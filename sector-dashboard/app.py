@@ -4,6 +4,8 @@
   python app.py                      start the dashboard (opens your browser)
   python app.py ingest FILE --time 12:15 [--date 2026-11-27] [--tf 15] [--dataset live]
   python app.py demo                 reload the demo day
+  python app.py demo --remove        remove the demo day (your live scans stay)
+  python app.py reset --yes          delete every scan, live and demo, and start empty
   python app.py reprocess            re-read every stored paste with the current metrics.json
   python app.py reload-map           re-read the sector map and overrides
   python app.py days                 list stored days
@@ -46,7 +48,10 @@ def main(argv=None):
     i.add_argument("--time", help="capture time HH:MM IST (default: from the file name)")
     i.add_argument("--tf", help="candle timeframe in minutes (default: from the file name, else 15)")
     i.add_argument("--dataset", default="live")
-    sub.add_parser("demo", help="reload the demo day")
+    dm = sub.add_parser("demo", help="reload the demo day, or remove it with --remove")
+    dm.add_argument("--remove", action="store_true", help="remove the demo day; live scans stay")
+    rs = sub.add_parser("reset", help="delete every scan (live and demo) and start empty")
+    rs.add_argument("--yes", action="store_true", help="confirm the reset")
     sub.add_parser("reprocess", help="re-read stored pastes with the current metric registry")
     sub.add_parser("reload-map", help="re-read the sector map and overrides")
     sub.add_parser("days", help="list stored days")
@@ -56,9 +61,9 @@ def main(argv=None):
     cmd = args.cmd or "serve"
 
     if cmd == "serve":
-        from sdash.demo import load_demo
-        if conn.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0] == 0:
-            n = load_demo(conn, cfg)
+        from sdash.demo import seed_on_first_run
+        n = seed_on_first_run(conn, cfg)
+        if n:
             print(f"  First run: loaded the demo day ({n} scans). Remove it from the Data tab when you like.")
         conn.close()
         from sdash.server import serve
@@ -79,8 +84,17 @@ def main(argv=None):
         for w in res["warnings"]:
             print("  !", w)
     elif cmd == "demo":
-        from sdash.demo import load_demo
-        print(f"Loaded {load_demo(conn, cfg)} demo scans.")
+        from sdash.demo import load_demo, remove_demo
+        if args.remove:
+            print(f"Removed {remove_demo(conn)} demo scans. Your live scans are untouched.")
+        else:
+            print(f"Loaded {load_demo(conn, cfg)} demo scans.")
+    elif cmd == "reset":
+        from sdash.demo import reset_all
+        if not args.yes:
+            sys.exit("This deletes every scan, live and demo. Run it again with --yes to confirm:\n"
+                     "  python app.py reset --yes")
+        print(f"Deleted {reset_all(conn)} scans. The database is empty and the demo will not come back.")
     elif cmd == "reprocess":
         for r in ingest.reprocess_all(conn, cfg):
             print(f"  {r['dataset']} {r['date']} {r['time']}: {r['rows']} rows, {r['warnings']} warning(s)")

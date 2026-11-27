@@ -223,3 +223,51 @@ def load_demo(conn, cfg) -> int:
                       file_bytes=p.read_bytes(), filename=src)
         n += 1
     return n
+
+
+# ---------------------------------------------------------------- first run and removal
+# The demo loads once, on the very first start of a new database. A flag in the meta table
+# records that, so removing the demo is permanent: an empty database stays empty after a restart.
+
+def _flag(conn, key):
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def _set_flag(conn, key, value):
+    with conn:
+        conn.execute("INSERT INTO meta(key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+def seed_on_first_run(conn, cfg) -> int:
+    """Load the demo only when this database has never held data. Returns scans loaded (0 if none)."""
+    if _flag(conn, "first_run_done") == "1":
+        return 0
+    n = 0
+    empty = conn.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0] == 0
+    if empty and cfg.get("load_demo_on_first_run", True):
+        n = load_demo(conn, cfg)
+    _set_flag(conn, "first_run_done", "1")
+    return n
+
+
+def remove_demo(conn) -> int:
+    """Delete every demo scan. Live scans are never touched. The demo does not come back on restart."""
+    n = ingest.delete_dataset(conn, "demo")
+    _set_flag(conn, "first_run_done", "1")
+    return n
+
+
+def reset_all(conn) -> int:
+    """Delete every scan in every dataset (live and demo). The sector map and settings stay."""
+    with conn:
+        n = conn.execute("DELETE FROM snapshot").rowcount
+        db.bump_version(conn)
+    _set_flag(conn, "first_run_done", "1")
+    return n
+
+
+def has_demo(conn) -> bool:
+    return conn.execute("SELECT 1 FROM snapshot WHERE dataset = 'demo' LIMIT 1").fetchone() is not None
+

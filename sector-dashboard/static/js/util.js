@@ -1,0 +1,136 @@
+// Small DOM, format and colour helpers shared by every view. No external libraries.
+
+export const SVGNS = 'http://www.w3.org/2000/svg';
+export const MINUS = '−';
+
+function applyAttrs(el, attrs, svg) {
+  if (!attrs) return;
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.setAttribute('class', v);
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k === 'style') {
+      if (typeof v === 'string') el.setAttribute('style', v);
+      else for (const [p, q] of Object.entries(v)) if (q != null) { if (p.startsWith('--')) el.style.setProperty(p, q); else el.style[p] = q; }
+    } else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (!svg && (k === 'value' || k === 'checked' || k === 'disabled' || k === 'selected')) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+}
+function addKids(el, kids) {
+  for (const k of kids.flat(Infinity)) {
+    if (k == null || k === false) continue;
+    el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+}
+/** HTML element: h('div', { class, style, text, onclick }, ...children) */
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  applyAttrs(el, attrs, false);
+  addKids(el, kids);
+  return el;
+}
+/** SVG element, appended to parent when given. */
+export function s(tag, attrs, parent) {
+  const el = document.createElementNS(SVGNS, tag);
+  applyAttrs(el, attrs, true);
+  if (parent) parent.append(el);
+  return el;
+}
+export function svgEl(w, hgt, attrs = {}) {
+  return s('svg', { width: w, height: hgt, viewBox: `0 0 ${w} ${hgt}`, ...attrs });
+}
+
+// ---------------------------------------------------------------- numbers and time
+export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export function fmt(v, d = 2) { return isNum(v) ? v.toFixed(d).replace('-', MINUS) : '–'; }
+export function fmtSigned(v, d = 2, unit = '') {
+  if (!isNum(v)) return '–';
+  const r = Number(v.toFixed(d));
+  if (r === 0) return (0).toFixed(d) + unit;
+  return (r > 0 ? '+' : MINUS) + Math.abs(r).toFixed(d) + unit;
+}
+export const pct = (k, n) => (n ? Math.round((100 * k) / n) : null);
+export const pcs = (k, n) => (n ? `${Math.round((100 * k) / n)}%` : '–');
+export function minutes(t) { const [hh, mm] = String(t).split(':').map(Number); return hh * 60 + mm; }
+export function hhmm(m) { return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`; }
+export const WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+export const word = (n, cap) => { const w = n >= 0 && n < WORDS.length ? WORDS[n] : String(n); return cap ? w[0].toUpperCase() + w.slice(1) : w; };
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+export function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  const p = (sorted.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (p - lo);
+}
+export const median = (vals) => quantile(vals.filter(isNum).sort((a, b) => a - b), 0.5);
+
+// ---------------------------------------------------------------- colour (CSS strings; the browser resolves the theme)
+export const v = (name) => `var(--${name})`;
+export const mixc = (a, p, b = 'transparent') => `color-mix(in oklab, ${a.startsWith('var') || a.startsWith('#') || a.startsWith('color') ? a : v(a)} ${Math.round(p)}%, ${b.startsWith('var') || b === 'transparent' || b.startsWith('#') || b.startsWith('color') ? b : v(b)})`;
+export const LOCC = [v('down'), mixc('down', 55, v('ink3')), mixc('up', 55, v('ink3')), v('up')];
+export const LOCB = [v('down'), mixc('down', 42, v('mid')), mixc('up', 42, v('mid')), v('up')];
+export const LOC_LABEL = ['≤ PD low', '> PD low', '> PD VWAP', '> PD high'];
+export const LOC_LONG = ['At or below PD low', 'Above PD low, at or below PD VWAP', 'Above PD VWAP, at or below PD high', 'Above PD high'];
+export const LOC_BAND = ['≤ PD low', 'PD low → VWAP', 'VWAP → PD high', '> PD high'];
+export const PD_RANGE = ['≤ PD low', 'Inside range', 'Inside range', '> PD high'];
+export const RVB = [mixc('rvol', 24, v('mid')), mixc('rvol', 48, v('mid')), mixc('rvol', 76, v('mid')), v('rvol')];
+export function tint(hv) {
+  if (!hv) return 'transparent';
+  return mixc(hv > 0 ? 'oiadd' : 'oired', 6 + 42 * Math.min(1, Math.abs(hv)));
+}
+
+// ---------------------------------------------------------------- tooltip
+const tipEl = () => document.getElementById('tip');
+export const tip = {
+  show(ev, title, rows = [], note = null) {
+    const el = tipEl();
+    if (!el) return;
+    el.replaceChildren();
+    if (title) el.append(h('div', { class: 'tip-t', text: title }));
+    for (const r of rows || []) {
+      if (!r) continue;
+      el.append(h('div', { class: 'tip-r' }, r.color ? h('i', { style: { background: r.color } }) : h('i', { class: 'none' }),
+        h('span', { class: 'tip-l', text: r.label }), h('b', { text: r.value })));
+    }
+    if (note) el.append(h('div', { class: 'tip-n', text: note }));
+    el.classList.add('on');
+    const pad = 14, w = el.offsetWidth, hh = el.offsetHeight;
+    let x = ev.clientX + pad, y = ev.clientY + pad;
+    if (x + w > window.innerWidth - 8) x = ev.clientX - w - pad;
+    if (y + hh > window.innerHeight - 8) y = ev.clientY - hh - pad;
+    el.style.left = Math.max(8, x) + 'px';
+    el.style.top = Math.max(8, y) + 'px';
+  },
+  hide() { const el = tipEl(); if (el) el.classList.remove('on'); },
+};
+/** Attach a tooltip to an element. rowsFn(ev) returns [title, rows, note]. */
+export function hover(el, fn) {
+  el.addEventListener('pointermove', (ev) => { const [t, r, n] = fn(ev); tip.show(ev, t, r, n); });
+  el.addEventListener('pointerleave', () => tip.hide());
+  return el;
+}
+
+// ---------------------------------------------------------------- files
+export function downloadCSV(name, rows) {
+  const esc = (x) => { const t = x == null ? '' : String(x); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const text = rows.map((r) => r.map(esc).join(',')).join('\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+export function icon(d, size = 13, extra = {}) {
+  const el = s('svg', { width: size, height: size, viewBox: '0 0 16 16', 'aria-hidden': 'true', class: 'ico', ...extra });
+  for (const p of String(d).split('|')) s('path', { d: p }, el);
+  return el;
+}
+export const ICON = {
+  arrowR: 'M3 8h10M9 4l4 4-4 4', chevR: 'M6 3.5 10.5 8 6 12.5', chevL: 'M10 3.5 5.5 8l4.5 4.5', chevD: 'M4 6l4 4 4-4',
+  plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', cal: 'M3 4h10v9H3zM3 7h10M6 2.5V5M10 2.5V5',
+  sun: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1',
+  moon: 'M13 9.5A5.5 5.5 0 0 1 6.5 3a5.5 5.5 0 1 0 6.5 6.5Z', info: 'M8 7v4M8 4.8v.1M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0Z',
+  swap: 'M3 5h9l-2.5-2.5M13 11H4l2.5 2.5', grid: 'M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z',
+  search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM14 14l-3.5-3.5', upload: 'M8 11V2.5m0 0-3.5 3.5M8 2.5l3.5 3.5M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11',
+  trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5', download: 'M8 2.5V11m0 0-3.5-3.5M8 11l3.5-3.5M2.5 13.5h11',
+};

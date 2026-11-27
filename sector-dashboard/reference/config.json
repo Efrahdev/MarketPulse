@@ -36,5 +36,54 @@
   "score_oi_high_pct": 1.5,
   "score_oi_rise_pp": 0.25,
   "heat_clamp_oi_pct": 3.0,
-  "heat_rvol_max": 250
+  "heat_rvol_max": 250,
+  "load_demo_on_first_run": true,
+  "theme": "dark",
+  "oi_colours": "green / red",
+  "vitals": {
+    "_help": "Thresholds for the five vital signs on the Pulse page. Shares are of names with a value.",
+    "direction_up_share": 0.55,
+    "direction_down_share": 0.45,
+    "momentum_up_share": 0.55,
+    "momentum_down_share": 0.45,
+    "location_strong_share": 0.25,
+    "participation_light_below": 90,
+    "participation_heavy_above": 110,
+    "positioning_building_pct": 1.5,
+    "positioning_unwinding_pct": -1.5
+  },
+  "buildup_weights": {
+    "_help": "OI build-up score = weighted mean of three percentiles (0 to 100). Equal weights by default.",
+    "oi_pct": 1,
+    "consistency": 1,
+    "last_candle": 1
+  },
+  "breadth_square_steps": [
+    0.5,
+    1,
+    2
+  ],
+  "rotation_full_gap_pts": 70,
+  "sector_codes": {
+    "Finance": "FIN",
+    "Producer Manufacturing": "CAPG",
+    "Technology Services": "IT",
+    "Non-Energy Minerals": "METL",
+    "Consumer Non-Durables": "FMCG",
+    "Health Technology": "PHRM",
+    "Electronic Technology": "ELEC",
+    "Consumer Durables": "AUTO",
+    "Utilities": "UTIL",
+    "Process Industries": "CHEM",
+    "Energy Minerals": "ENGY",
+    "Transportation": "TRAN",
+    "Retail Trade": "RETL",
+    "Health Services": "HOSP",
+    "Industrial Services": "INFR",
+    "Communications": "TELE",
+    "Consumer Services": "LEIS",
+    "Commercial Services": "COMS",
+    "Distribution Services": "DIST",
+    "Unmapped": "UNMP"
+  }
 }

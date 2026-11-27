@@ -132,6 +132,16 @@ def make_handler(app: App):
                 if u.path == "/api/delete-dataset":
                     with app.lock, app.conn() as c:
                         return self._json({"ok": True, "deleted": ingest.delete_dataset(c, str(body["dataset"]))})
+                if u.path == "/api/remove-demo":
+                    from .demo import remove_demo
+                    with app.lock, app.conn() as c:
+                        return self._json({"ok": True, "deleted": remove_demo(c)})
+                if u.path == "/api/reset-all":
+                    from .demo import reset_all
+                    if body.get("confirm") != "DELETE":
+                        return self._json({"ok": False, "error": "Type DELETE to confirm."}, 400)
+                    with app.lock, app.conn() as c:
+                        return self._json({"ok": True, "deleted": reset_all(c)})
                 if u.path == "/api/load-demo":
                     from .demo import load_demo
                     with app.lock, app.conn() as c:
