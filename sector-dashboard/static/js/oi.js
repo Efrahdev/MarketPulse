@@ -89,7 +89,7 @@ function patternsCard() {
     : 'Column 4 (OI added %) is each candle’s size against its average: the shock. The tremor count is rebuilt from the readings your scans made, because these scans have no OI added bars column (Screener 2 before 2.05).';
   return section('Shocks and tremors', sub, null,
     h('div', { class: 'pats' }, ...panels.map(panel)),
-    h('div', { class: 'card-f' }, h('span', {}, 'Strips: one bar per candle, dashed line = its average (100), tall bar = a shock, short coloured bars = tremors, dashed slot = not uploaded. Rules are in config.json (oi_patterns).'), oiLegend()));
+    h('div', { class: 'card-f' }, h('span', {}, 'Strips: one bar per candle, dashed line = its average (100), tall bar = a shock, short coloured bars = tremors, dashed slot = not uploaded. Click a name for its detail. Rules are in config.json (oi_patterns).')));
 }
 
 // ---------------------------------------------------------------- the three criteria
