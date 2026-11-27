@@ -48,27 +48,54 @@ function renderHeader() {
 }
 function renderSubbar() {
   const d = D();
-  const live = $('liveBtn');
-  live.classList.toggle('on', state.follow);
-  live.setAttribute('aria-pressed', String(state.follow));
+  const live = $('liveBtn'), asof = $('asof');
   if (!d || !d.T) {
-    $('asof').replaceChildren(h('div', { class: 'asof-t' }, h('span', { class: 'big', text: '--:--' }), h('span', { class: 'z', text: 'IST' })), h('span', { class: 'asof-s', text: 'No scans yet' }));
+    asof.classList.remove('behind');
+    asof.replaceChildren(h('div', { class: 'asof-t' }, h('span', { class: 'big', text: '--:--' }), h('span', { class: 'z', text: 'IST' })), h('div', { class: 'asof-s' }, h('span', { text: 'No scans yet' })));
     $('timeline').replaceChildren();
+    $('timeline').removeAttribute('role'); $('timeline').removeAttribute('tabindex');
     $('prevScan').disabled = true; $('nextScan').disabled = true;
+    liveState(live, state.follow ? 'live' : 'paused', null, false);
     return;
   }
-  const a = A(), sc = d.scans[a], isClose = minutes(sc.time) >= d.close;
-  $('asof').replaceChildren(h('div', { class: 'asof-t' }, h('span', { class: 'big', text: sc.time }), h('span', { class: 'z', text: isClose ? 'IST · close' : 'IST' })),
-    h('span', { class: 'asof-s', text: `Scan ${a + 1} of ${d.T} · ${sc.candles} candle${sc.candles === 1 ? '' : 's'}` }));
-  $('prevScan').disabled = a <= 0;
-  $('nextScan').disabled = a >= d.T - 1;
-  const M = d.groups.market[state.scope] || d.groups.market.all;
+  const a = A(), sc = d.scans[a], last = d.T - 1, behind = a < last, isClose = minutes(sc.time) >= d.close;
   const today = d.date === state.meta.today_ist;
+  asof.classList.toggle('behind', behind);
+  asof.replaceChildren(
+    h('div', { class: 'asof-t' },
+      h('span', { class: 'big', text: sc.time }), h('span', { class: 'z', text: isClose ? 'IST · close' : 'IST' }),
+      behind
+        ? h('span', { class: 'asof-tag back', title: `Looking back: ${last - a} scan${last - a === 1 ? '' : 's'} before the latest one (${d.scans[last].time}). Nothing after ${sc.time} is used.` }, 'Earlier', h('span', { class: 'wide-only', text: ' scan' }))
+        : h('span', { class: 'asof-tag now', title: 'The newest scan of this day' }, 'Latest', h('span', { class: 'wide-only', text: ' scan' }))),
+    h('div', { class: 'asof-s' },
+      h('span', { class: 'tf', text: `${sc.tf} min`, title: 'Candle timeframe of this scan' }),
+      h('span', { text: `Scan ${a + 1} of ${d.T}` }),
+      h('span', { text: `${sc.candles} candle${sc.candles === 1 ? '' : 's'}` })));
+  $('prevScan').disabled = a <= 0;
+  $('nextScan').disabled = a >= last;
+  liveState(live, state.follow ? 'live' : behind ? 'back' : 'paused', d.scans[last].time, today);
+  const M = d.groups.market[state.scope] || d.groups.market.all;
   timeline($('timeline'), {
-    open: d.open, close: d.close, asof: a, nowMinute: today ? minutes(istNow()) : null,
-    scans: d.scans.map((x, t) => { const y = st(M, t); return { minute: minutes(x.time), time: x.time, share: y.n ? (100 * y.up) / y.n : null, label: y.n ? `${y.up} up, ${y.down} down · ${x.candles} candles` : `${x.candles} candles` }; }),
+    open: d.open, close: d.close, asof: a, tf: sc.tf, nowMinute: today ? minutes(istNow()) : null,
+    scans: d.scans.map((x, t) => { const y = st(M, t); return { minute: minutes(x.time), time: x.time, share: y.n ? (100 * y.up) / y.n : null, label: y.n ? `${y.up} up, ${y.down} down (${Math.round((100 * y.up) / y.n)}% up) · ${x.candles} candles` : `${x.candles} candles` }; }),
     onPick: (i) => setAsof(i, true),
   });
+}
+/** The follow control: Live (follows new scans), Paused (on the latest scan, not following) or Back to latest. */
+function liveState(btn, mode, latest, today) {
+  btn.className = 'live ' + mode + (mode === 'live' ? ' on' : '') + (mode === 'live' && !today ? ' still' : '');
+  btn.setAttribute('aria-pressed', String(mode === 'live'));
+  if (mode === 'back') {
+    btn.replaceChildren(h('span', { class: 'wide-only', text: 'Back to latest' }), h('span', { class: 'narrow-only', text: 'Latest' }), h('span', { class: 'lt', text: latest }), icon(ICON.arrowR, 12));
+    btn.title = `Jump to the latest scan (${latest}) and follow new scans as they arrive`;
+  } else if (mode === 'live') {
+    btn.replaceChildren(h('span', { class: 'live-dot' }), h('span', { text: 'Live' }));
+    btn.title = 'Following: the newest scan is shown as soon as it arrives. Click to pause.';
+  } else {
+    btn.replaceChildren(h('span', { class: 'live-dot' }), h('span', { text: 'Paused' }));
+    btn.title = 'Not following new scans. Click to follow them again.';
+  }
+  btn.setAttribute('aria-label', btn.title);
 }
 function renderNotices() {
   const el = $('notices'), d = D();
@@ -342,6 +369,8 @@ function wire() {
   $('prevScan').addEventListener('click', () => setAsof(A() - 1, true));
   $('nextScan').addEventListener('click', () => setAsof(A() + 1, true));
   $('liveBtn').addEventListener('click', () => {
+    const d = D();
+    if (!state.follow && d && d.T && A() < d.T - 1) { setAsof(d.T - 1, true); return; }
     state.follow = !state.follow;
     if (state.follow) refresh(true); else render();
   });
@@ -369,6 +398,8 @@ function wire() {
     if (ev.target.closest && ev.target.closest('input, textarea, select') || document.querySelector('.sheet.open')) return;
     if (ev.key === 'ArrowLeft') { ev.preventDefault(); setAsof(A() - 1, true); }
     if (ev.key === 'ArrowRight') { ev.preventDefault(); setAsof(A() + 1, true); }
+    if (ev.key === 'Home' && ev.target.closest && ev.target.closest('#timeline')) { ev.preventDefault(); setAsof(0, true); }
+    if (ev.key === 'End' && ev.target.closest && ev.target.closest('#timeline')) { ev.preventDefault(); const d = D(); if (d && d.T) setAsof(d.T - 1, true); }
   });
   let rt;
   window.addEventListener('resize', () => { if (window.innerWidth === lastW) return; clearTimeout(rt); rt = setTimeout(render, 160); });

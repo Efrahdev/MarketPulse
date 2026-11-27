@@ -63,30 +63,62 @@ export function niceStep(span, count = 3) {
 const hourTicks = (open, close) => { const out = []; for (let m = Math.ceil((open + 1) / 60) * 60; m < close; m += 60) out.push(m); return out; };
 
 // ---------------------------------------------------------------- header timeline
+/**
+ * The scan rail. One dot per uploaded scan on the session axis, one tick per candle close at the scan's
+ * timeframe (a tick with no dot = a candle no scan read). The axis is solid up to the scan in view; scans after
+ * it sit in a faint band with hollow dots, because nothing after the scan in view is used. When looking back,
+ * the latest scan keeps a ring and its time. Above the axis: share of names up per scan (dashed line = 50%).
+ */
 export function timeline(el, o) {
-  const W = widthOf(el, 800), H = 52, L = 8, R = 8;
+  const W = widthOf(el, 800), H = 58, L = 10, R = 10, AX = 36, MID = 14;
   const X = (m) => L + ((m - o.open) / (o.close - o.open)) * (W - L - R);
-  const svg = svgEl(W, H, { class: 'tl-svg', role: 'img', 'aria-label': `Session timeline, ${o.scans.length} scans` });
-  s('line', { x1: L, y1: 15, x2: W - R, y2: 15, style: `stroke:${v('line2')};stroke-width:1` }, svg);
-  const Y = (p) => clamp(15 - (p - 50) * 0.26, 2, 28);
-  const now = o.asof;
+  const n = o.scans.length, sel = Math.min(o.asof, n - 1), last = n - 1, behind = sel < last;
+  const svg = svgEl(W, H, { class: 'tl-svg', 'aria-hidden': 'true' });
+  const xs = X(o.scans[sel].minute), xl = X(o.scans[last].minute);
+  if (behind) s('rect', { x: xs, y: 0, width: Math.max(0, xl - xs + 6), height: AX + 7, rx: 4, style: `fill:${mixc(v('ink'), 5)}` }, svg);
+  // share of names up, one point per scan
+  s('line', { x1: L, y1: MID, x2: W - R, y2: MID, style: `stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 3` }, svg);
+  const Y = (p) => clamp(MID - (p - 50) * 0.24, 2, 26);
   const pts = o.scans.map((x) => (isNum(x.share) ? [X(x.minute), Y(x.share)] : null));
-  const past = pts.map((p, i) => (i <= now ? p : null)), fut = pts.map((p, i) => (i >= now ? p : null));
-  const g1 = s('g', {}, svg), g2 = s('g', { style: 'opacity:.35' }, svg);
-  signedSeries(g1, past, 15, { width: 0.001, fillPct: 24 });
+  const past = pts.map((p, i) => (i <= sel ? p : null)), fut = pts.map((p, i) => (i >= sel ? p : null));
+  const g1 = s('g', {}, svg), g2 = s('g', { style: 'opacity:.3' }, svg);
+  signedSeries(g1, past, MID, { width: 0.001, fillPct: 24 });
   lineOf(g1, past, v('ink2'), 1.25, 'opacity:.85');
-  signedSeries(g2, fut, 15, { width: 0.001, fillPct: 24 });
+  signedSeries(g2, fut, MID, { width: 0.001, fillPct: 24 });
   lineOf(g2, fut, v('ink2'), 1.25);
-  s('line', { x1: L, y1: 35, x2: W - R, y2: 35, style: `stroke:${v('line2')};stroke-width:1` }, svg);
-  for (const m of hourTicks(o.open, o.close)) text(svg, X(m), 49, hhmm(m), { textAnchor: 'middle' });
-  if (isNum(o.nowMinute) && o.nowMinute > o.open && o.nowMinute < o.close) s('line', { x1: X(o.nowMinute), y1: 30, x2: X(o.nowMinute), y2: 40, style: `stroke:${v('ink3')};stroke-width:1;stroke-dasharray:2 2` }, svg);
-  o.scans.forEach((x, i) => { if (i !== now) s('circle', { cx: X(x.minute), cy: 35, r: 2.2, style: `fill:${i < now ? v('ink3') : v('line2')}` }, svg); });
-  if (o.scans[now]) {
-    const cx = X(o.scans[now].minute);
-    s('line', { x1: cx, y1: 2, x2: cx, y2: 35, style: `stroke:${v('ink')};stroke-width:1.2` }, svg);
-    s('circle', { cx, cy: 35, r: 4.6, style: `fill:${v('ink')};stroke:${v('sunk')};stroke-width:2` }, svg);
+  // the axis: thin for the whole session, solid up to the scan in view
+  s('line', { x1: L, y1: AX, x2: W - R, y2: AX, style: `stroke:${v('line2')};stroke-width:1` }, svg);
+  s('line', { x1: X(o.open), y1: AX, x2: xs, y2: AX, style: `stroke:${v('ink3')};stroke-width:2;stroke-linecap:round` }, svg);
+  if (o.tf > 0) for (let m = o.open + o.tf; m <= o.close + 1e-9; m += o.tf) s('line', { x1: X(m), y1: AX - 3, x2: X(m), y2: AX + 3, style: `stroke:${v('line2')};stroke-width:1` }, svg);
+  if (isNum(o.nowMinute) && o.nowMinute > o.open && o.nowMinute < o.close) {
+    const xn = X(o.nowMinute);
+    s('line', { x1: xn, y1: AX - 8, x2: xn, y2: AX + 8, style: `stroke:${v('ink3')};stroke-width:1;stroke-dasharray:2 2` }, svg);
   }
+  o.scans.forEach((x, i) => {
+    if (i === sel) return;
+    const cx = X(x.minute);
+    if (i < sel) s('circle', { cx, cy: AX, r: 2.4, style: `fill:${v('ink2')}` }, svg);
+    else if (i === last) s('circle', { cx, cy: AX, r: 3.6, style: `fill:${v('sunk')};stroke:${v('ink')};stroke-width:1.5` }, svg);
+    else s('circle', { cx, cy: AX, r: 2.2, style: `fill:${v('sunk')};stroke:${v('ink3')};stroke-width:1` }, svg);
+  });
+  s('line', { x1: xs, y1: 2, x2: xs, y2: AX, style: `stroke:${v('ink')};stroke-width:1.4` }, svg);
+  s('circle', { cx: xs, cy: AX, r: 5.4, style: `fill:${v('ink')};stroke:${v('sunk')};stroke-width:2` }, svg);
+  // labels: hours, the scan in view as a pill, and the latest scan's time when looking back
+  const pw = 42, px = clamp(xs - pw / 2, 0, W - pw), keep = [[px - 6, px + pw + 6]];
+  let lx = null;
+  if (behind && xl - (px + pw) > 34) { lx = xl; keep.push([xl - 22, xl + 22]); }
+  for (const m of hourTicks(o.open, o.close)) { const x = X(m); if (!keep.some(([a, b]) => x > a - 14 && x < b + 14)) text(svg, x, 53, hhmm(m), { textAnchor: 'middle' }); }
+  s('rect', { x: px, y: 43, width: pw, height: 15, rx: 7.5, style: `fill:${v('ink')}` }, svg);
+  text(svg, px + pw / 2, 53.6, o.scans[sel].time, { textAnchor: 'middle', fill: v('sunk'), font: `600 10px/1 ${MONO}` });
+  if (lx !== null) text(svg, clamp(lx, 20, W - 20), 53, o.scans[last].time, { textAnchor: 'middle', fill: v('ink'), font: `600 10px/1 ${MONO}` });
   el.replaceChildren(svg);
+  el.tabIndex = 0;
+  el.setAttribute('role', 'slider');
+  el.setAttribute('aria-label', 'Scan in view (left and right arrows step, Home and End jump)');
+  el.setAttribute('aria-valuemin', '1');
+  el.setAttribute('aria-valuemax', String(n));
+  el.setAttribute('aria-valuenow', String(sel + 1));
+  el.setAttribute('aria-valuetext', `${o.scans[sel].time}, scan ${sel + 1} of ${n}${behind ? `, latest is ${o.scans[last].time}` : ', the latest scan'}`);
   const pick = (ev) => {
     const r = svg.getBoundingClientRect(), mx = ev.clientX - r.left;
     let best = 0, bd = 1e9;
@@ -97,7 +129,7 @@ export function timeline(el, o) {
   svg.addEventListener('pointerdown', (ev) => { dragging = true; svg.setPointerCapture(ev.pointerId); const i = pick(ev); if (i !== o.asof) o.onPick(i); });
   svg.addEventListener('pointermove', (ev) => {
     const i = pick(ev), x = o.scans[i];
-    if (x) tip.show(ev, `${x.time}`, [{ label: x.label, value: '' }]);
+    if (x) tip.show(ev, `${x.time}${i === last ? ' · latest scan' : ''}${i === sel ? ' · in view' : ''}`, [{ label: x.label, value: '' }]);
     if (dragging && i !== o.asof) o.onPick(i);
   });
   const end = () => { dragging = false; };
