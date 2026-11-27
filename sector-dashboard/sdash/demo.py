@@ -1,9 +1,14 @@
 """Demo day: 25 synthetic scans (09:30 to 15:30 at 15 minutes) built around the real 12:15 paste.
 
-The 12:15 scan reuses the ten real columns of your 26 Nov paste exactly. The morning scans are
-Brownian bridges that end on those real values; the afternoon scans continue from them with a
-market dip and recovery, sector drifts and stock noise. The two OV % columns did not exist when the
-paste was taken, so they are synthetic in every scan. Everything is seeded by name, so the files are
+The 12:15 scan reuses the real columns of your 26 Nov paste. The morning scans are Brownian bridges
+that end on those real values; the afternoon scans continue from them with a market dip and recovery,
+sector drifts and stock noise. Two kinds of column are synthetic in every scan:
+  OV % futures / OV % cash   they did not exist when the paste was taken;
+  OI added % / OI reduced %  the paste used the old Screener 2 meaning (a share of today's candles).
+                             The demo keeps how many unusual candles each stock had by 12:15, places
+                             them in the morning, and writes each candle's reading in today's meaning:
+                             its size against its average, 100 = average. Some stocks get one large
+                             shock, others a run of small tremors just above 100, so both show. Everything is seeded by name, so the files are
 identical on every run. They are written to sample/demo/ as CSV, the same format as a live upload,
 and live in the 'demo' dataset, which can be removed from the Data tab.
 """
@@ -131,22 +136,48 @@ def generate(out_dir: Path = DEMO_DIR) -> list:
                 move = abs(price[K + j] - fp)
                 rvol[K + j] = max(5.0, fv * (1 + 0.18 * math.tanh(rv_walk[j] / 3)) * (1 + 0.08 * move))
 
-        # ---- unusual OI events: real counts placed in the morning, new ones drawn in the afternoon
+        # ---- unusual OI events: the real 12:15 counts placed in the morning, new ones drawn in the afternoon
         def events(freq):
             if freq is None:
-                return None, 0
+                return None
             for den in (K, K + 1):
                 c = freq * den / 100
                 if abs(c - round(c)) < 0.02:
                     break
             c = int(round(freq * den / 100))
-            cand = sorted(rng.sample(range(1, den + 1), c)) if c else []
+            cand = sorted(rng.sample(range(1, K + 1), min(c, K))) if c else []
             rate = min(0.5, 0.04 + 0.6 * c / den)
-            cand += [k for k in range(den + 1, K_END + 1 + (den - K)) if rng.random() < rate]
-            return cand, den - K  # offset: rows with a 13-candle denominator count one extra candle
+            cand += [k for k in range(K + 1, K_END + 1) if rng.random() < rate]
+            return set(cand)
 
-        ev_a, off_a = events(fa)
-        ev_r, off_r = events(fr)
+        ev_a, ev_r = events(fa), events(fr)
+        if ev_a is not None and ev_r is not None:
+            ev_r -= ev_a  # one candle either adds or cuts OI
+
+        def unusual(evs):
+            """Each unusual candle's size against its average: a run of tremors, sometimes one big shock."""
+            out = {k: 100.5 + abs(rng.gauss(0, 14)) for k in sorted(evs)}
+            if out and rng.random() < (0.55 if len(out) <= 2 else 0.2):
+                out[rng.choice(sorted(out))] = 180 + 280 * rng.random()
+            return out
+
+        mag_a = unusual(ev_a or set())
+        mag_r = unusual(ev_r or set())
+
+        def oi_reading(k):
+            """(OI added %, OI reduced %) for candle k, as Screener 2 (2.03+) writes them."""
+            if fa is None and fr is None:
+                return "", ""
+            if k in mag_a:
+                return f"{mag_a[k]:.2f}", "0"
+            if k in mag_r:
+                return "0", f"{mag_r[k]:.2f}"
+            prev_oi = oi[k - 1] if k >= 1 and oi[k - 1] is not None else None
+            trend = 0 if prev_oi is None or oi[k] is None else (1 if oi[k] > prev_oi else -1)
+            size = 4 + 94 * rng.random() ** 1.4  # an ordinary candle: below its average
+            if rng.random() < 0.5 + 0.25 * trend:
+                return f"{size:.2f}", "0"
+            return "0", f"{size:.2f}"
 
         # previous-day thresholds (Price % terms), consistent with the real 12:15 flags
         uu = lambda a, b: a + (b - a) * rng.random()
@@ -166,22 +197,19 @@ def generate(out_dir: Path = DEMO_DIR) -> list:
 
         c_fut, c_cash = uu(3.0, 9.0), uu(2.0, 16.0)
         for k in range(1, K_END + 1):
-            def freq(evs, off):
-                if evs is None:
-                    return ""
-                den = k + off
-                return _fmt(100.0 * sum(1 for e in evs if e <= den) / den)
-
             activity = max(0.25, (rvol[k] or 100.0) / 100.0)
             ov_f = None if oi[k] is None else oi[k] * c_fut / activity
             ov_c = None if oi[k] is None else oi[k] * c_cash / activity
-            if k == K:  # the real paste, column for column, plus the synthetic OV columns
-                scans[k].append(list(r[:len(header)]) + [_fmt(ov_f), _fmt(ov_c)])
+            add_s, red_s = oi_reading(k)
+            if k == K:  # the real paste, with today's OI added/reduced meaning and the synthetic OV columns
+                row = list(r[:len(header)])
+                row[col["OI added %"]], row[col["OI reduced %"]] = add_s, red_s
+                scans[k].append(row + [_fmt(ov_f), _fmt(ov_c)])
                 continue
             p = price[k]
             scans[k].append([
                 sym, r[1], _fmt(p), _fmt(oi[k]), _fmt(rvol[k]),
-                freq(ev_a, off_a), freq(ev_r, off_r),
+                add_s, red_s,
                 str(int(p > vw)), str(int(p > pdh)), str(int(p > pdl)), _fmt(ov_f), _fmt(ov_c),
             ])
 
@@ -203,12 +231,9 @@ def generate(out_dir: Path = DEMO_DIR) -> list:
 
 
 def write_real_csv() -> Path:
-    """The real 12:15 paste as a CSV file, to try the upload panel with."""
-    rows = [ln.split("\t") for ln in REAL_FILE.read_text(encoding="utf-8").strip().split("\n")]
+    """A CSV to try the upload panel with: the demo's 12:15 scan (real values, today's OI meaning)."""
     out = REAL_FILE.with_suffix(".csv")
-    buf = io.StringIO()
-    csv.writer(buf, lineterminator="\n").writerows(rows)
-    out.write_text(buf.getvalue(), encoding="utf-8", newline="")
+    out.write_bytes((DEMO_DIR / f"{DEMO_DATE}_1215_15m.csv").read_bytes())
     return out
 
 
@@ -218,7 +243,7 @@ def load_demo(conn, cfg) -> int:
     n = 0
     for p in files:
         date, hhmm, tf = ingest.meta_from_filename(p.name)
-        src = "demo: real 12:15 values, synthetic OV %" if hhmm == "12:15" else "demo: synthetic"
+        src = "demo: real 12:15 values, synthetic OI added/reduced % and OV %" if hhmm == "12:15" else "demo: synthetic"
         ingest.ingest(conn, cfg, dataset="demo", date=date, time=hhmm, timeframe=tf or 15,
                       file_bytes=p.read_bytes(), filename=src)
         n += 1

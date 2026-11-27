@@ -242,36 +242,36 @@ def parse_rows(rows: list[list[str]], registry: list[dict], ident: dict) -> Pars
 
 # ---------------------------------------------------------------- checks
 
-def denominator_check(records, candles: int) -> dict | None:
-    """OI added/reduced % are k/N x 100. Find the N the values actually fit and compare."""
+def old_format_check(records, candles: int) -> dict | None:
+    """Screener 2 before version 2.03 exported OI added/reduced % as a share of today's candles (k/N x 100).
+    Since 2.03 they are the candle's size against its average. Values that sit exactly on a k/N grid
+    almost certainly come from the old export."""
     vals = []
-    for sym, _, v in records:
-        for key in ("oi_added_freq", "oi_reduced_freq"):
-            x = v.get(key, (None, ""))[0]
-            if x is not None and x > 0:
+    for sym, _, mv in records:
+        for key in ("oi_added_pct", "oi_reduced_pct"):
+            x = mv.get(key, (None, ""))[0]
+            if x is not None and x != 0:
                 vals.append((sym, x))
-    if not vals or candles <= 0:
+    if len(vals) < 8 or candles <= 0:
         return None
 
     def fits(x, n):
         k = x * n / 100.0
-        return abs(k - round(k)) < 0.02 and 1 <= round(k) <= n
+        return 0 < x <= 100 and abs(k - round(k)) < 0.02
 
-    def share(n):
-        return sum(1 for _, x in vals if fits(x, n)) / len(vals)
-
-    expected = share(candles)
-    best_n, best = candles, expected
-    for n in range(1, 80):
-        s = share(n)
-        if s > best + 1e-9 or (abs(s - best) < 1e-9 and abs(n - candles) < abs(best_n - candles)):
-            best_n, best = n, s
-    misfits = sorted({sym for sym, x in vals if not fits(x, candles)})
-    return {"expected_n": candles, "expected_fit": round(expected, 3), "best_n": best_n,
-            "best_fit": round(best, 3), "values": len(vals), "misfits": misfits}
+    best = max(sum(1 for _, x in vals if fits(x, n)) / len(vals) for n in range(max(1, candles - 2), candles + 3))
+    return {"values": len(vals), "grid_share": round(best, 3), "old_format": best >= 0.9}
 
 
-# ---------------------------------------------------------------- store
+def both_sides(records) -> list[str]:
+    """One candle either adds or cuts OI, so OI added % and OI reduced % cannot both be above zero."""
+    out = []
+    for sym, _, mv in records:
+        a, r = mv.get("oi_added_pct", (None, ""))[0], mv.get("oi_reduced_pct", (None, ""))[0]
+        if a is not None and r is not None and a > 0 and r > 0:
+            out.append(sym)
+    return sorted(out)
+
 
 def ingest(conn: sqlite3.Connection, cfg: dict, *, dataset: str = "live", date: str, time: str,
            timeframe, text: str | None = None, file_bytes: bytes | None = None,
@@ -310,19 +310,19 @@ def ingest(conn: sqlite3.Connection, cfg: dict, *, dataset: str = "live", date: 
         warnings.append(f"Capture time {time} is outside the session ({cfg['market_open']}-{cfg['market_close']} IST).")
     if candles == 0:
         warnings.append("No completed candle yet at this capture time: OI added/reduced % cannot be read.")
-    elif candles < cfg["early_session_candles"]:
-        warnings.append(f"Early session: only {candles} completed candle(s), so one OI event moves "
-                        f"OI added/reduced % by {100 / candles:.0f} points.")
     lookup = db.instrument_lookup(conn)
     klass_of = {sym: db.classify(sym, desc, lookup)["klass"] for sym, desc, _ in parsed.records}
-    # Index and futures rows can use a different event denominator, so only stocks are checked.
-    dc = denominator_check([r for r in parsed.records if klass_of[r[0]] in ("stock", "unmapped")], candles)
-    if dc and dc["best_n"] != candles and dc["best_fit"] >= 0.9 and dc["expected_fit"] < 0.9:
-        warnings.append(f"OI added/reduced values fit {dc['best_n']} candles ({dc['best_fit']:.0%}) but "
-                        f"{time} at {tf} min implies {candles} ({dc['expected_fit']:.0%}). Check the capture time.")
-    elif dc and dc["misfits"]:
-        warnings.append(f"OI frequency values that do not fit {candles} candles: {', '.join(dc['misfits'][:8])}"
-                        + (" ..." if len(dc["misfits"]) > 8 else "") + ".")
+    stock_rows = [r for r in parsed.records if klass_of[r[0]] in ("stock", "unmapped")]
+    fmt = old_format_check(stock_rows, candles)
+    if fmt and fmt["old_format"]:
+        warnings.append("OI added % and OI reduced % look like the old Screener 2 export (a share of today's "
+                        "candles). Since version 2.03 they are this candle's size against its average, and the "
+                        "dashboard reads them that way. Re-export this scan with the current Screener 2.")
+    both = both_sides(stock_rows)
+    if both:
+        warnings.append(f"OI added % and OI reduced % are both above zero for {', '.join(both[:8])}"
+                        + (" ..." if len(both) > 8 else "") + ". One candle either adds or cuts OI, so "
+                        "these readings are left out of the event counts.")
 
     other_tf = conn.execute(
         "SELECT DISTINCT timeframe_min FROM snapshot WHERE dataset = ? AND trade_date = ? AND capture_time <> ?",
@@ -374,7 +374,7 @@ def ingest(conn: sqlite3.Connection, cfg: dict, *, dataset: str = "live", date: 
         "time": time, "timeframe": tf, "candles": candles, "rows": len(parsed.records),
         "matched_columns": parsed.matched, "new_columns": [m["label"] for m in parsed.new_metrics],
         "unmapped": unmapped, "benchmarks": benches, "ignored": ignored, "warnings": warnings,
-        "denominator": dc,
+        "oi_format": fmt,
     }
 
 
@@ -388,6 +388,24 @@ def delete_snapshot(conn: sqlite3.Connection, snapshot_id: int) -> bool:
 def delete_dataset(conn: sqlite3.Connection, dataset: str) -> int:
     with conn:
         n = conn.execute("DELETE FROM snapshot WHERE dataset = ?", (dataset,)).rowcount
+        db.bump_version(conn)
+    return n
+
+
+def migrate_metrics(conn: sqlite3.Connection, cfg: dict) -> int:
+    """After a metric key is renamed in metrics.json, re-read the stored pastes so every value sits under
+    the new key, then drop the old key. Returns the number of scans re-read."""
+    stale = db.stale_builtin_metrics(conn)
+    if not stale:
+        return 0
+    marks = ",".join("?" * len(stale))
+    with conn:  # the old key must not claim its old column headers while the pastes are re-read
+        conn.execute(f"UPDATE metric SET aliases = '[]' WHERE key IN ({marks})", stale)
+    used = conn.execute(f"SELECT COUNT(*) FROM observation WHERE metric IN ({marks})", stale).fetchone()[0]
+    n = len(reprocess_all(conn, cfg)) if used else 0
+    with conn:
+        conn.execute(f"DELETE FROM observation WHERE metric IN ({marks})", stale)
+        conn.execute(f"DELETE FROM metric WHERE key IN ({marks})", stale)
         db.bump_version(conn)
     return n
 

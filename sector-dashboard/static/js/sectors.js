@@ -1,7 +1,7 @@
 // Sectors: drill down (sector -> industry -> every stock, OI first), rotation through the day,
 // the scorecard, and one card per sector.
 import {
-  state, D, A, cfg, st, val, mkt, idxs, series, xsNow, present, sectorRows, industryRows, code, pill, scoreMeta, whyText, buildType, TYPE_COLOR, signal, eventCells,
+  state, D, A, cfg, st, val, mkt, idxs, series, xsNow, present, sectorRows, industryRows, code, pill, scoreMeta, whyText, buildType, TYPE_COLOR, signal, eventCells, seismo, evText, oiReading, evThr,
   section, pageHead, seg, codeChip, arrow, udPair, legendKey, ladder, rvBar, goSector, openStock, hooks, store,
   h, v, mixc, isNum, fmtSigned, fmt, pcs, hhmm, hover, icon, ICON, clamp,
 } from './core.js';
@@ -27,8 +27,8 @@ export function renderSectors(el, later) {
 }
 
 // ---------------------------------------------------------------- drill down
-const SORTS = { sym: 'Symbol', oi: 'OI %', k: 'OI added', r: 'OI reduced', d: 'OI change in the last candle', rv: 'RVOL', ovf: 'OV % futures', ovc: 'OV % cash', p: 'Price %', vw: 'VWAP', loc: 'PD range', ty: 'Build-up' };
-const DRILL_COLS = '156px 82px 176px 64px 74px 104px 70px 70px 86px 74px 120px 112px';
+const SORTS = { sym: 'Symbol', oi: 'OI %', k: 'unusual additions', ax: 'OI added % now', rx: 'OI reduced % now', r: 'unusual reductions', d: 'OI change since the previous scan', rv: 'RVOL', ovf: 'OV % futures', ovc: 'OV % cash', p: 'Price %', vw: 'VWAP', loc: 'PD range', ty: 'Build-up' };
+const DRILL_COLS = '146px 76px 170px 64px 70px 52px 62px 88px 62px 64px 82px 64px 104px 104px';
 function drillCard(rows) {
   const d = D(), a = A(), N = d.scans[a].candles;
   const cur = rows.find((r) => r.key === state.sector);
@@ -63,8 +63,8 @@ function drillCard(rows) {
   const list = present(a).filter((m) => m.sector === cur.key && (!state.industry || m.industry === state.industry));
   const rowsData = list.map((m) => {
     const p = val(m, 'price_pct', a), oi = val(m, 'oi_pct', a), k = m.d.add_k[a], r = m.d.red_k[a], dd = m.d.doi[a], rv = val(m, 'rvol_pct', a);
-    const vw = val(m, 'above_pd_vwap', a), loc = m.d.loc[a];
-    return { m, sym: m.sym, oi, k, r, d: dd, rv, ovf: val(m, 'ov_fut_pct', a), ovc: val(m, 'ov_cash_pct', a), p, vw, loc, ty: buildType(p, oi) };
+    const vw = val(m, 'above_pd_vwap', a), loc = m.d.loc[a], ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a);
+    return { m, sym: m.sym, oi, k, r, ax: ea.now, rx: er.now, ea, er, d: dd, rv, ovf: val(m, 'ov_fut_pct', a), ovc: val(m, 'ov_cash_pct', a), p, vw, loc, ty: buildType(p, oi) };
   });
   const { key, dir } = state.drillSort;
   rowsData.sort((p, q) => {
@@ -79,30 +79,52 @@ function drillCard(rows) {
     onclick: () => { state.drillSort = { key: k, dir: k === key ? -dir : (k === 'sym' || k === 'ty' ? 1 : -1) }; hooks.render(); } }, label + (k === key ? (dir < 0 ? ' ↓' : ' ↑') : ''));
   const table = h('div', { class: 'dt-scroll' }, h('div', { class: 'dt' },
     h('div', { class: 'sticky dt-head' },
-      h('div', { class: 'dt-groups', style: { gridTemplateColumns: DRILL_COLS } }, h('span', {}), h('span', { class: 'grp', style: { gridColumn: 'span 4' }, text: 'OPEN INTEREST' }),
+      h('div', { class: 'dt-groups', style: { gridTemplateColumns: DRILL_COLS } }, h('span', {}), h('span', { class: 'grp', style: { gridColumn: 'span 6' }, text: 'OPEN INTEREST' }),
         h('span', { class: 'grp', style: { gridColumn: 'span 3' }, text: 'VOLUME' }), h('span', { class: 'grp', style: { gridColumn: 'span 3' }, text: 'PRICE & LEVELS' }), h('span', {})),
-      h('div', { class: 'dt-cols', style: { gridTemplateColumns: DRILL_COLS } }, hdr('sym', 'Symbol'), hdr('oi', 'OI %', true), hdr('k', 'OI added · consistency'), hdr('r', 'Cut', true), hdr('d', 'Δ last', true),
+      h('div', { class: 'dt-cols', style: { gridTemplateColumns: DRILL_COLS } }, hdr('sym', 'Symbol'), hdr('oi', 'OI %', true), hdr('k', 'Unusual adds · when'),
+        hdr('ax', 'Added %', true), hdr('rx', 'Reduced %', true), hdr('r', 'Cuts', true), hdr('d', 'Δ OI %', true),
         hdr('rv', 'RVOL'), hdr('ovf', 'OV fut', true), hdr('ovc', 'OV cash', true), hdr('p', 'Price %', true), hdr('vw', 'VWAP'), hdr('loc', 'PD range'), hdr('ty', 'Build-up'))),
     ...rowsData.map((r) => drillRow(r, N, a)),
     rowsData.length ? null : h('div', { class: 'empty-row', text: 'No stocks in this group at this scan.' })));
   const foot = h('div', { class: 'card-f' },
     h('span', {}, h('b', { text: `${rowsData.length} ${rowsData.length === 1 ? 'stock' : 'stocks'}` }), ` · sorted by ${SORTS[key]}${key === 'sym' || key === 'ty' ? (dir > 0 ? ', A to Z' : ', Z to A') : dir < 0 ? ', highest first' : ', lowest first'} · click any column to re-sort`),
-    h('span', { class: 'legend' }, h('span', { class: 'lk' }, h('i', { class: 'wide', style: { background: mixc('oiadd', 40) } }), 'stronger OI build-up'),
-      h('span', { class: 'lk' }, h('i', { class: 'wide', style: { background: mixc('oired', 40) } }), 'OI falling'),
-      h('span', { class: 'lk' }, h('span', { class: 'mini-cells' }, h('i', { style: { background: v('oiadd') } }), h('i', { style: { background: v('line2') } })), 'one cell per candle: unusual OI addition')));
+    oiLegend());
   return section('Drill down', 'Pick a sector, then an industry. Every stock, with open interest first: how much OI was added, how consistently, and how busy it is, then price against VWAP and yesterday’s range.',
     h('div', { class: 'legend' }, legendKey(v('oiadd'), 'OI added'), legendKey(v('oired'), 'OI reduced')), chips, head, indChips, table, foot);
 }
+/** The key under every table that shows the OI readings. */
+export function oiLegend() {
+  const thr = evThr();
+  return h('span', { class: 'legend' },
+    h('span', { class: 'lk' }, h('span', { class: 'mini-seis' }, h('i', { style: { height: '5px', background: mixc('ink3', 45) } }), h('i', { style: { height: '9px', background: v('oiadd') } }), h('i', { style: { height: '14px', background: v('oiadd') } }), h('i', { class: 'unk' })),
+      `one bar per candle: its OI addition against its average; coloured above ${thr} (unusual), dashed = not uploaded`),
+    h('span', { class: 'lk' }, h('b', { text: 'Added % · Reduced %' }), ` this candle’s reading, ${thr} = average, n/a = blank in the scan`),
+    h('span', { class: 'lk' }, h('b', { text: 'Δ OI %' }), deltaWindow()));
+}
+/** What the Δ OI % column covers at the selected scan. */
+export function deltaWindow() {
+  const d = D(), a = A(), sc = d.scans[a];
+  if (a === 0) return 'change in OI % since the previous scan; starts with the second scan';
+  if (!sc.comparable) return 'not shown: the previous scan used another timeframe';
+  return `change in OI % since the ${d.scans[a - 1].time} scan${sc.span === 1 ? ' (one candle)' : ` (${sc.span} candles: a scan was missed)`}`;
+}
+const nowCell = (x, hue) => {
+  const thr = evThr();
+  if (!isNum(x)) return h('span', { class: 'r muted', text: 'n/a', title: 'Blank in this scan: no valid ΔOI or no average yet' });
+  return h('span', { class: 'r' + (x > thr ? '' : ' muted2'), title: x === 0 ? 'This candle did not ' + (hue === 'oiadd' ? 'add' : 'cut') + ' OI' : `${(x / 100).toFixed(2)}× the average` },
+    x > thr ? h('b', { style: { color: v(hue) }, text: String(Math.round(x)) }) : String(Math.round(x)));
+};
+export { nowCell };
 function drillRow(r, N, a) {
-  const m = r.m, sig = signal(m, a), cells = eventCells(m, 'add', a);
-  const strip = h('span', { class: 'cells', 'aria-hidden': 'true' }, ...cells.cells.map((c) => h('i', { style: { background: c ? v('oiadd') : v('line2') } })));
+  const m = r.m, sig = signal(m, a), ev = r.ea;
   const el = h('a', { class: 'hrow dt-row' + (state.stocks.sel === m.sym ? ' sel' : ''), href: '#', style: { gridTemplateColumns: DRILL_COLS }, onclick: (ev) => { ev.preventDefault(); openStock(m.sym); } },
     h('span', { class: 'sym-cell' }, h('span', { class: 'sym', text: m.sym }),
       h('span', { class: 'sub' }, h('i', { style: { background: sig ? (sig.sg > 0 ? v('up') : v('down')) : 'transparent' } }), h('span', { class: sig ? 'on' : '', text: sig ? sig.text : m.desc }))),
     h('span', { class: 'r' }, h('span', { class: 'tag b', style: { background: tint(isNum(r.oi) ? r.oi / 12 : 0) }, text: fmtSigned(r.oi, 2, '%') })),
-    h('span', {}, h('span', { class: 'kbox', style: { background: tint(isNum(r.k) && N ? Math.min(1, (2 * r.k) / N) : 0) } },
-      h('b', { text: r.k == null ? '–' : `${r.k}/${N}` }), strip, h('span', { class: 'kp', text: r.k == null ? '' : pcs(r.k, N) }))),
-    h('span', { class: 'r muted2', text: r.r == null ? '–' : `${r.r}/${N}` }),
+    h('span', { title: evText(ev) }, h('span', { class: 'kwrap' },
+      h('b', { class: 'kbadge', style: { background: tint(isNum(r.k) && ev.obs ? Math.min(1, (2 * r.k) / ev.obs) : 0) }, text: r.k == null ? '–' : `${r.k}/${ev.obs}` }), seismo(ev, { w: 108, h: 22 }))),
+    nowCell(r.ax, 'oiadd'), nowCell(r.rx, 'oired'),
+    h('span', { class: 'r muted2', title: evText(r.er), text: r.r == null ? '–' : `${r.r}/${r.er.obs}` }),
     h('span', { class: 'r' }, h('span', { class: 'tag', style: { background: tint(isNum(r.d) ? clamp(r.d / 0.45, -1, 1) : 0) }, text: r.d == null ? '–' : fmtSigned(r.d, 2) })),
     h('span', {}, rvBar(r.rv)),
     h('span', { class: 'r', text: fmtSigned(r.ovf, 1, '%') }),

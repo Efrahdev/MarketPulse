@@ -223,10 +223,11 @@ svg text { font-family: var(--M); }
 .hrow.sel { background: color-mix(in oklab, var(--ink) 7%, transparent); }
 .th, .th2 { display: flex; justify-content: flex-start; align-items: center; padding: 0; border: 0; background: none; font: 600 10px/1.2 var(--I); letter-spacing: .07em; text-transform: uppercase; color: var(--ink3); text-align: left; white-space: nowrap; }
 .th.r { justify-content: flex-end; text-align: right; }
+.st-head .th { white-space: normal; }
 .th:hover, .th.on, .th2:hover, .th2.on { color: var(--ink); }
 .sym-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .sym { font: 600 12.5px/1 var(--M); color: var(--ink); }
-.sym-cell .sub { display: flex; align-items: center; gap: 5px; min-width: 0; font: 400 10.5px/1.2 var(--I); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sym-cell .sub { border: 0; background: none; display: flex; align-items: center; gap: 5px; min-width: 0; font: 400 10.5px/1.2 var(--I); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sym-cell .sub i { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .sym-cell .sub span { overflow: hidden; text-overflow: ellipsis; }
 .sym-cell .sub .on { color: var(--ink2); }
@@ -239,6 +240,17 @@ svg text { font-family: var(--M); }
 .cells { display: flex; gap: 1px; }
 .cells i { display: block; width: 3px; height: 14px; border-radius: 1px; }
 .kp { font: 500 10.5px/1 var(--I); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.seis { display: block; flex: none; overflow: visible; }
+.kwrap { display: inline-flex; align-items: center; gap: 8px; }
+.kbadge { min-width: 44px; padding: 6px 7px; border-radius: 6px; text-align: center; font: 600 12.5px/1 var(--I); font-variant-numeric: tabular-nums; }
+.seis.wide { width: 100%; height: auto; max-width: 350px; }
+.mini-seis { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 14px; }
+.mini-seis i { display: block; width: 3px; border-radius: 1px; }
+.mini-seis i.unk { height: 13px; border: 1px dashed var(--line2); width: 3px; box-sizing: border-box; }
+.kc { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.kc small { font: 500 10px/1 var(--I); color: var(--ink3); }
+.kc small.hot-add { color: var(--oiadd); font-weight: 600; }
+.kc small.hot-red { color: var(--oired); font-weight: 600; }
 .vw { padding: 5px 7px; border-radius: 5px; font: 500 11.5px/1 var(--I); }
 .pd { display: flex; align-items: center; gap: 7px; font: 500 11.5px/1 var(--I); color: var(--ink2); white-space: nowrap; }
 .ty { display: flex; align-items: center; gap: 7px; font: 500 11.5px/1.2 var(--I); color: var(--ink2); white-space: nowrap; }

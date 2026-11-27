@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS metric (
   key         TEXT PRIMARY KEY,
   label       TEXT NOT NULL,
-  kind        TEXT NOT NULL,            -- pct | rvol | freq | flag | number | text
+  kind        TEXT NOT NULL,            -- pct | rvol | avg | flag | number | text
   aliases     TEXT NOT NULL,            -- JSON list of normalised headers
   description TEXT,
   sort_order  INTEGER NOT NULL DEFAULT 1000,
@@ -99,8 +99,8 @@ SELECT s.dataset, s.trade_date, s.capture_time, s.candles, r.symbol, r.descripti
        MAX(CASE WHEN o.metric = 'price_pct'       THEN o.value END) AS price_pct,
        MAX(CASE WHEN o.metric = 'oi_pct'          THEN o.value END) AS oi_pct,
        MAX(CASE WHEN o.metric = 'rvol_pct'        THEN o.value END) AS rvol_pct,
-       MAX(CASE WHEN o.metric = 'oi_added_freq'   THEN o.value END) AS oi_added_freq,
-       MAX(CASE WHEN o.metric = 'oi_reduced_freq' THEN o.value END) AS oi_reduced_freq,
+       MAX(CASE WHEN o.metric = 'oi_added_pct'    THEN o.value END) AS oi_added_pct,
+       MAX(CASE WHEN o.metric = 'oi_reduced_pct'  THEN o.value END) AS oi_reduced_pct,
        MAX(CASE WHEN o.metric = 'above_pd_vwap'   THEN o.value END) AS above_pd_vwap,
        MAX(CASE WHEN o.metric = 'above_pd_high'   THEN o.value END) AS above_pd_high,
        MAX(CASE WHEN o.metric = 'above_pd_low'    THEN o.value END) AS above_pd_low,
@@ -119,7 +119,7 @@ DEFAULT_CONFIG = {
     "market_close": "15:30",
     "default_timeframe_min": 15,
     "rvol_active": 100,
-    "early_session_candles": 4,
+    "oi_event_above": 100,
     "thin_group_n": 3,
     "broad_agree_share": 0.7,
     "narrow_top2_share": 0.6,
@@ -200,6 +200,12 @@ def sync_registry(conn: sqlite3.Connection) -> None:
              now_ist().strftime("%Y-%m-%d %H:%M")),
         )
     conn.commit()
+
+
+def stale_builtin_metrics(conn: sqlite3.Connection) -> list[str]:
+    """Built-in metrics that metrics.json no longer lists (for example after a key was renamed)."""
+    keys = {m["key"] for m in load_registry_file()["metrics"]}
+    return [r[0] for r in conn.execute("SELECT key FROM metric WHERE builtin = 1") if r[0] not in keys]
 
 
 def identity_aliases() -> dict:

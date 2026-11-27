@@ -32,6 +32,9 @@ def open_db(path: str | None):
     db.init_db(conn)
     db.sync_registry(conn)
     db.load_reference(conn, cfg)
+    n = ingest.migrate_metrics(conn, cfg)
+    if n:
+        print(f"  Re-read {n} stored scans for the updated metric registry.")
     return conn, cfg, db_path
 
 

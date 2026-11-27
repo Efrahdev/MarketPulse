@@ -9,6 +9,10 @@ Vocabulary
              span = N[t] - N[t-1]; span 1 means "the last completed candle", more is a gap
   matched    a stock present in both scans of an interval (used for interval breadth)
   location   0 = at/below PD low, 1 = above PD low only, 2 = above PD VWAP, 3 = above PD high
+  OI events  each scan reads one candle: the one that closed at its capture time (candle number N[t]).
+             OI added % / OI reduced % = that candle's addition / cut as a % of its own average
+             (100 = average). Above `oi_event_above` (100) it is an unusual event. Events are counted
+             once per candle across the day's scans; a candle no scan read is unknown, never zero.
 """
 from __future__ import annotations
 
@@ -24,25 +28,18 @@ STOCK_CLASSES = ("stock", "unmapped")
 
 # ---------------------------------------------------------------- per stock
 
-def kcount(freq, n):
-    """Frequency % back to an event count k = freq x N / 100. Returns (k, fits)."""
-    if freq is None or not n:
-        return None, True
-    k = freq * n / 100.0
-    kr = int(round(k))
-    return kr, abs(k - kr) < 0.05
-
-
 def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
     T = len(scans)
     none = [None] * T
     price, oi, rvol = m.get("price_pct", none), m.get("oi_pct", none), m.get("rvol_pct", none)
-    fa, fr = m.get("oi_added_freq", none), m.get("oi_reduced_freq", none)
+    fa, fr = m.get("oi_added_pct", none), m.get("oi_reduced_pct", none)
     fv, fh, fl = m.get("above_pd_vwap", none), m.get("above_pd_high", none), m.get("above_pd_low", none)
     thr = cfg["rvol_active"]
+    ev_thr = cfg.get("oi_event_above", 100)
 
     loc, loc_bad, dprice, drvol, doi = [], [], [], [], []
-    add_k, red_k, add_new, red_new, k_misfit, ev_bad = [], [], [], [], [], []
+    add_k, red_k, add_new, red_new, ev_obs, ev_both, add_pk, red_pk = [], [], [], [], [], [], [], []
+    read = {}  # candle number -> (added %, reduced %) as read by the latest scan of that candle
     bull, bear, bull_streak, bear_streak = [], [], [], []
     for t in range(T):
         v, h, l = fv[t], fh[t], fl[t]
@@ -62,28 +59,26 @@ def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
         drvol.append(rvol[t] - rvol[t - 1] if both and rvol[t] is not None and rvol[t - 1] is not None else None)
         doi.append(oi[t] - oi[t - 1] if both and oi[t] is not None and oi[t - 1] is not None else None)
 
+        # ---- OI events: one reading per candle, counted once per candle
         n = scans[t]["candles"]
-        ka, fit_a = kcount(fa[t] if pres[t] else None, n)
-        kr, fit_r = kcount(fr[t] if pres[t] else None, n)
-        add_k.append(ka)
-        red_k.append(kr)
-        k_misfit.append(not (fit_a and fit_r))
-        na = nr = None
-        evb = False
-        if t == 0:
-            na, nr = ka, kr  # events from the open to the first scan
-        elif comparable and pres[t - 1]:
-            if ka is not None and add_k[t - 1] is not None:
-                na = ka - add_k[t - 1]
-            if kr is not None and red_k[t - 1] is not None:
-                nr = kr - red_k[t - 1]
-            if (na is not None and na < 0) or (nr is not None and nr < 0):
-                evb = True
-                na = None if na is not None and na < 0 else na
-                nr = None if nr is not None and nr < 0 else nr
-        add_new.append(na)
-        red_new.append(nr)
-        ev_bad.append(evb)
+        ax = fa[t] if pres[t] else None
+        rx = fr[t] if pres[t] else None
+        both_bad = ax is not None and rx is not None and ax > 0 and rx > 0
+        ev_both.append(both_bad)
+        fresh = n >= 1 and n not in read
+        if n >= 1 and not both_bad and (ax is not None or rx is not None):
+            read[n] = (ax, rx)
+        ea = None if both_bad or ax is None else int(ax > ev_thr)
+        er = None if both_bad or rx is None else int(rx > ev_thr)
+        add_new.append(None if ea is None else ea if fresh else 0)
+        red_new.append(None if er is None else er if fresh else 0)
+        av = [x[0] for x in read.values() if x[0] is not None]
+        rv_ = [x[1] for x in read.values() if x[1] is not None]
+        add_k.append(sum(1 for x in av if x > ev_thr) if av else None)
+        red_k.append(sum(1 for x in rv_ if x > ev_thr) if rv_ else None)
+        ev_obs.append(len(read))
+        add_pk.append(max(av) if av else None)
+        red_pk.append(max(rv_) if rv_ else None)
 
         p, rv = price[t], rvol[t]
         b = s = 0
@@ -98,8 +93,8 @@ def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
         bear_streak.append((bear_streak[-1] + 1 if t and bear_streak[-1] and pres[t - 1] else 1) if s else 0)
 
     return {"loc": loc, "loc_bad": loc_bad, "dprice": dprice, "drvol": drvol, "doi": doi,
-            "add_k": add_k, "red_k": red_k,
-            "add_new": add_new, "red_new": red_new, "k_misfit": k_misfit, "ev_bad": ev_bad,
+            "add_k": add_k, "red_k": red_k, "add_new": add_new, "red_new": red_new,
+            "ev_obs": ev_obs, "ev_both": ev_both, "add_pk": add_pk, "red_pk": red_pk,
             "bull": bull, "bear": bear, "bull_streak": bull_streak, "bear_streak": bear_streak}
 
 
@@ -320,7 +315,9 @@ def change_log(T, scans, stocks, display_groups, market, cfg) -> list:
                                           (drop_bear, "neutral", "picks", "No longer bearish")):
                 if lst:
                     add(tone, kind, f"{text}: {_names(lst)}.", text, lst)
-            where = "in the last candle" if scans[t]["span"] == 1 else f"in the {scans[t]['span']}-candle gap"
+            gap = scans[t]["span"] - 1 if scans[t]["comparable"] else 0
+            where = "in the last candle" if gap <= 0 else \
+                f"in the last candle ({gap} earlier candle{'s' if gap > 1 else ''} not uploaded)"
             if oi_add:
                 add("oi-add", "oi", f"Unusual OI addition {where}: {_names(oi_add)}.", f"Unusual OI addition {where}", oi_add)
             if oi_red:
@@ -473,12 +470,22 @@ def build_day(conn, dataset: str, date: str, cfg: dict) -> dict:
             "log": log, "quality": quality}
 
 
+def unread_candles(scans, t, cfg) -> list:
+    """Candles up to scan t that no scan of the day has read, as 'HH:MM-HH:MM'. Their OI events are unknown."""
+    tf = scans[t]["tf"]
+    got = {s["candles"] for s in scans[:t + 1] if s["tf"] == tf}
+    h0, m0 = map(int, cfg["market_open"].split(":"))
+    o = h0 * 60 + m0
+    hm = lambda x: f"{x // 60:02d}:{x % 60:02d}"
+    return [f"{hm(o + (c - 1) * tf)}-{hm(o + c * tf)}" for c in range(1, scans[t]["candles"] + 1) if c not in got]
+
+
 def build_quality(T, scans, stocks, benches, groups, cfg) -> list:
     out = []
     for t in range(T):
         here = [s for s in stocks if s["pres"][t]]
         missing = {}
-        for key in ("price_pct", "oi_pct", "rvol_pct", "oi_added_freq", "oi_reduced_freq",
+        for key in ("price_pct", "oi_pct", "rvol_pct", "oi_added_pct", "oi_reduced_pct",
                     "above_pd_vwap", "above_pd_high", "above_pd_low"):
             miss = [s["sym"] for s in here if not s["m"].get(key) or s["m"][key][t] is None]
             if miss:
@@ -491,11 +498,10 @@ def build_quality(T, scans, stocks, benches, groups, cfg) -> list:
             "benchmarks": sorted(s["sym"] for s in benches if s["pres"][t]),
             "missing": missing,
             "loc_bad": sorted(s["sym"] for s in here if s["d"]["loc_bad"][t]),
-            "k_misfit": sorted(s["sym"] for s in here if s["d"]["k_misfit"][t]),
-            "ev_bad": sorted(s["sym"] for s in here if s["d"]["ev_bad"][t]),
+            "ev_both": sorted(s["sym"] for s in here if s["d"]["ev_both"][t]),
+            "unread": unread_candles(scans, t, cfg),
             "thin": sorted(k for k, g in groups["sector"].items()
                            if 0 < g["series"][t].get("n", 0) < cfg["thin_group_n"]),
-            "early": 0 < scans[t]["candles"] < cfg["early_session_candles"],
             "warnings": scans[t]["warnings"],
         }
         if t > 0:

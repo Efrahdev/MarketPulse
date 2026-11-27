@@ -53,7 +53,7 @@ function kpiStrip(later) {
     tile('RVOL rising', a > 0 ? String(x.rv_up ?? '–') : '–', a > 0 && x.rv_in ? pcs(x.rv_up, x.rv_in) : '',
       a > 0 ? `${x.rv_dn} falling since ${prev} · matched names` : 'Starts with the second scan', ln('rv_up', v('rvol'))),
     tile('Net OI up', String(x.oi_up ?? '–'), x.oi_n ? pcs(x.oi_up, x.oi_n) : '', x.oi_n ? `${x.oi_down} with OI down · median ${fmtSigned(x.oi_med, 2, '%')}` : 'No OI in this scan', ln('oi_up', v('oiadd'))),
-    tile('Unusual OI events today', evBig, '', `added · reduced · +${x.add_new ?? 0} / +${x.red_new ?? 0} ${a > 0 ? 'in the last candle' : 'so far'}`,
+    tile('Unusual OI events today', evBig, '', `added · reduced, candles read so far · +${x.add_new ?? 0} / +${x.red_new ?? 0} in the latest candle`,
       (w) => twoLines(series(M, 'add_k'), series(M, 'red_k'), w, 26)),
   );
 }

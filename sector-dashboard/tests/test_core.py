@@ -78,19 +78,34 @@ class Ingest(unittest.TestCase):
         self.assertEqual((re_dev["n"], re_dev["up"]), (7, 7))
         self.assertEqual(re_dev["score_d"], 1)  # all seven up with a positive median
         self.assertIn(re_dev["score"], (1, 2))
-        prestige = next(s for s in day["stocks"] if s["sym"] == "PRESTIGE")
-        self.assertEqual((prestige["d"]["add_k"][0], prestige["d"]["red_k"][0]), (3, 4))
+        # this paste predates Screener 2 version 2.03 (OI added/reduced % were a share of candles)
+        self.assertTrue(any("old Screener 2 export" in w for w in res["warnings"]), res["warnings"])
 
     def test_blank_oi_is_null_not_zero(self):
         ingest.ingest(self.conn, self.cfg, date="2026-11-26", time="12:15", timeframe=15, text=REAL)
         v = self.conn.execute("SELECT value, raw FROM observation WHERE symbol='IEX' AND metric='oi_pct'").fetchone()
         self.assertEqual(v, (None, ""))
-        z = self.conn.execute("SELECT value FROM observation WHERE symbol='360ONE' AND metric='oi_added_freq'").fetchone()
+        z = self.conn.execute("SELECT value FROM observation WHERE symbol='360ONE' AND metric='oi_added_pct'").fetchone()
         self.assertEqual(z[0], 0.0)
 
-    def test_denominator_warning(self):
-        res = ingest.ingest(self.conn, self.cfg, date="2026-11-26", time="12:00", timeframe=15, text=REAL)
-        self.assertTrue(any("fit 12 candles" in w for w in res["warnings"]), res["warnings"])
+    def test_new_format_has_no_old_format_warning(self):
+        res = ingest.ingest(self.conn, self.cfg, date="2026-11-26", time="12:15", timeframe=15,
+                            file_bytes=(ROOT / "sample" / "2026-11-26_1215_15m.csv").read_bytes(), filename="x.csv")
+        self.assertFalse(any("old Screener 2" in w or "both above zero" in w for w in res["warnings"]), res["warnings"])
+
+    def test_metric_rename_rereads_stored_scans(self):
+        ingest.ingest(self.conn, self.cfg, date="2026-11-26", time="12:15", timeframe=15, text=OI_HEAD + "A\tA Ltd\t1\t1\t100\t240.3\t0\n")
+        with self.conn:  # pretend this database was written before the key was renamed
+            self.conn.execute("INSERT INTO metric(key, label, kind, aliases, description, sort_order, builtin, first_seen) "
+                              "VALUES ('oi_added_freq', 'OI added %', 'freq', '[\"oi added %\", \"oi added\"]', '', -1, 1, '')")
+            self.conn.execute("UPDATE observation SET metric = 'oi_added_freq' WHERE metric = 'oi_added_pct'")
+        self.assertEqual(ingest.migrate_metrics(self.conn, self.cfg), 1)
+        keys = {r[0] for r in self.conn.execute("SELECT DISTINCT metric FROM observation")}
+        self.assertIn("oi_added_pct", keys)
+        self.assertNotIn("oi_added_freq", keys)
+        v = self.conn.execute("SELECT value FROM observation WHERE metric = 'oi_added_pct' AND symbol = 'A'").fetchone()
+        self.assertAlmostEqual(v[0], 240.3)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM metric WHERE key = 'oi_added_freq'").fetchone())
 
     def test_new_column_is_registered_and_stored(self):
         lines = REAL.strip().split("\n")
@@ -153,6 +168,83 @@ class Ingest(unittest.TestCase):
     def test_missing_time_is_rejected(self):
         with self.assertRaises(ValueError):
             ingest.ingest(self.conn, self.cfg, date="2026-11-26", time="", timeframe=15, text=REAL)
+
+
+OI_HEAD = "Symbol\tDescription\tPrice %\tOI %\tRVOL %\tOI added %\tOI reduced %\n"
+
+
+class OiContract(unittest.TestCase):
+    """OI added % / OI reduced % = this candle's size against its own average (Screener 2 version 2.03+).
+    100 = an average candle. Strictly above 100 is an unusual event, counted once per candle."""
+
+    def setUp(self):
+        self.conn, self.cfg = fresh()
+
+    def tearDown(self):
+        self.conn.close()
+
+    def day(self, scans):
+        """scans: [(time, {symbol: (added %, reduced %)})]; '' = blank cell."""
+        for time, rows in scans:
+            text = OI_HEAD + "".join(f"{s}\t{s} Ltd\t-1\t2\t120\t{a}\t{r}\n" for s, (a, r) in rows.items())
+            ingest.ingest(self.conn, self.cfg, date="2026-11-27", time=time, timeframe=15, text=text)
+        d = analytics.build_day(self.conn, "live", "2026-11-27", self.cfg)
+        return d, {s["sym"]: s for s in d["stocks"]}
+
+    def test_one_shock_and_eight_tremors_both_count(self):
+        # Against a 120k baseline: one 240k candle reads 200; eight 121k candles read 100.83 each
+        times = ["09:30", "09:45", "10:00", "10:15", "10:30", "10:45", "11:00", "11:15"]
+        scans = [(t, {"SHOCK": (200 if i == 0 else 40, 0), "TREMOR": (100.83, 0), "AVG": (100, 0)}) for i, t in enumerate(times)]
+        d, by = self.day(scans)
+        self.assertEqual(by["SHOCK"]["d"]["add_k"][-1], 1)
+        self.assertEqual(by["SHOCK"]["d"]["add_pk"][-1], 200)
+        self.assertEqual(by["TREMOR"]["d"]["add_k"][-1], 8)
+        self.assertAlmostEqual(by["TREMOR"]["d"]["add_pk"][-1], 100.83)
+        self.assertEqual(by["AVG"]["d"]["add_k"][-1], 0)  # exactly average is not unusual ("more than")
+        self.assertEqual(by["TREMOR"]["d"]["ev_obs"][-1], 8)
+        self.assertEqual(d["groups"]["market"]["all"]["series"][-1]["add_k"], 9)  # events, not names
+        self.assertEqual(d["groups"]["market"]["all"]["series"][-1]["add_k_names"], 2)
+
+    def test_hyundai_row_reaches_the_payload_with_blanks_intact(self):
+        text = (OI_HEAD.replace("\n", "\tAbove PD VWAP\tAbove PD high\tAbove PD low\n")
+                + "HYUNDAI\tHyundai Motor India Limited\t-4.55\t5.15\t110\t240.30\t0.00\t0\t0\t1\n"
+                + "BLANKCO\tBlank Co\t1\t1\t90\t\t\t1\t0\t1\n")
+        ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="10:15", timeframe=15, text=text)
+        d = analytics.build_day(self.conn, "live", "2026-11-27", self.cfg)
+        by = {s["sym"]: s for s in d["stocks"]}
+        h = by["HYUNDAI"]
+        self.assertAlmostEqual(h["m"]["oi_added_pct"][0], 240.3)
+        self.assertEqual(h["m"]["oi_reduced_pct"][0], 0)  # a real zero, not missing
+        self.assertAlmostEqual(h["m"]["oi_pct"][0], 5.15)
+        self.assertEqual((h["d"]["add_new"][0], h["d"]["red_new"][0], h["d"]["add_k"][0], h["d"]["red_k"][0]), (1, 0, 1, 0))
+        b = by["BLANKCO"]
+        self.assertEqual((b["m"]["oi_added_pct"][0], b["m"]["oi_reduced_pct"][0]), (None, None))  # blank stays blank
+        self.assertEqual((b["d"]["add_new"][0], b["d"]["add_k"][0], b["d"]["ev_obs"][0]), (None, None, 0))
+
+    def test_missed_candles_are_unknown_not_zero(self):
+        d, by = self.day([("09:30", {"X": (150, 0)}), ("10:15", {"X": (130, 0)})])
+        self.assertEqual(by["X"]["d"]["add_k"][-1], 2)
+        self.assertEqual(by["X"]["d"]["ev_obs"][-1], 2)  # 2 of 4 candles read
+        self.assertEqual(d["quality"][-1]["unread"], ["09:30-09:45", "09:45-10:00"])
+        self.assertEqual(by["X"]["d"]["add_new"][-1], 1)  # the event sits in the 10:00-10:15 candle only
+
+    def test_same_candle_read_twice_counts_once(self):
+        d, by = self.day([("09:31", {"X": (150, 0)}), ("09:40", {"X": (150, 0)})])
+        self.assertEqual([s["candles"] for s in d["scans"]], [1, 1])
+        self.assertEqual(by["X"]["d"]["add_k"], [1, 1])
+        self.assertEqual(by["X"]["d"]["add_new"], [1, 0])
+
+    def test_added_and_reduced_both_above_zero_is_left_out(self):
+        res = ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="09:30", timeframe=15,
+                            text=OI_HEAD + "X\tX Ltd\t1\t1\t100\t150\t120\n")
+        self.assertTrue(any("both above zero" in w for w in res["warnings"]))
+        d = analytics.build_day(self.conn, "live", "2026-11-27", self.cfg)
+        x = d["stocks"][0]
+        self.assertEqual((x["d"]["add_k"][0], x["d"]["ev_both"][0], d["quality"][0]["ev_both"]), (None, 1, ["X"]))
+
+    def test_reductions_mirror_additions(self):
+        d, by = self.day([("09:30", {"X": (0, 180)}), ("09:45", {"X": (0, 90)}), ("10:00", {"X": (60, 0)})])
+        self.assertEqual((by["X"]["d"]["red_k"][-1], by["X"]["d"]["add_k"][-1], by["X"]["d"]["red_pk"][-1]), (1, 0, 180))
 
 
 def make_xlsx(tsv: str) -> bytes:

@@ -113,13 +113,13 @@ function qualityCard(d) {
   const miss = Object.entries(q.missing || {}).map(([k, x]) => `${k} (${x.length}: ${x.slice(0, 6).join(', ')}${x.length > 6 ? '…' : ''})`);
   return section(`Data quality at ${q.time}`, 'What this scan contains, and anything odd in it.', null, h('ul', { class: 'qlist' },
     h('li', {}, h('b', { text: 'Rows: ' }), `${q.rows} (${q.stocks} mapped stocks, ${q.unmapped.length} unmapped, ${q.benchmarks.length} index or futures rows). ${(cfg().ignore_symbols || []).join(' and ')} are ignored on upload.`),
-    h('li', {}, h('b', { text: 'Candles so far: ' }), `${q.candles}${q.early ? ' (early session: OI frequencies are coarse)' : ''}`),
+    h('li', {}, h('b', { text: 'Candles so far: ' }), `${q.candles}, of which ${q.candles - (q.unread || []).length} were read by a scan`),
+    li('Candles no scan has read (their OI added/reduced % are unknown, not zero)', q.unread),
     li('Unmapped stocks (their own row; assign them in reference/instrument_overrides.csv)', q.unmapped),
     li('Index and futures rows (benchmarks, never counted in breadth)', q.benchmarks),
     li('Blank values among stocks (stored as missing, never as zero)', miss),
     li('Impossible PD flag combinations (location left blank)', q.loc_bad),
-    li('OI frequencies that do not fit the candle count', q.k_misfit),
-    li('OI event counts that fell between scans', q.ev_bad),
+    li('OI added % and OI reduced % both above zero (one candle cannot do both; left out of event counts)', q.ev_both),
     li(`Sectors with fewer than ${cfg().thin_group_n} names`, q.thin),
     a > 0 ? li('New since the previous scan', q.new_symbols) : null,
     a > 0 ? li('Missing since the previous scan', q.dropped_symbols) : null));

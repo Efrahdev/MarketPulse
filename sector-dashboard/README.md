@@ -12,7 +12,7 @@ A local intraday dashboard for TradingView Pine Screener scans of NSE F&O stocks
    python3 app.py         (Mac or Linux)
    ```
 
-3. Your browser opens at http://127.0.0.1:8765. On the first run a **demo day** is loaded, so every view has something to show. It has 25 scans from 09:30 to 15:30. The 12:15 scan holds the real values of your 26 Nov paste. The other scans, and the two OV % columns in every scan, are synthetic (made up by a fixed formula). Remove the demo from the **Data** tab whenever you like.
+3. Your browser opens at http://127.0.0.1:8765. On the first run a **demo day** is loaded, so every view has something to show. It has 25 scans from 09:30 to 15:30. The 12:15 scan holds the real values of your 26 Nov paste, except the OI added % and OI reduced % columns, because that paste used the old Screener 2 format. The other scans, the OI added % and OI reduced % readings, and the two OV % columns in every scan are synthetic (made up by a fixed formula). Remove the demo from the **Data** tab whenever you like.
 
 Stop the app with Ctrl+C. All data lives in `data/sector_pulse.db`, one SQLite file (a small database in a single file). To back it up, copy that file.
 
@@ -48,13 +48,14 @@ The bar at the top holds the day, a **timeline** of the session (09:15 to 15:30)
 
 | Tab | Question it answers | What is on it |
 |---|---|---|
-| **Overview** | Is the move spreading, and is it still spreading in the last candle? | Four tiles, each with its own line through the day: **Index return** (NIFTY 50, BANK NIFTY, with location), **Day breadth** (up, down, unchanged, each with its % of the total), **A/D ratio**, and **Last-candle breadth**. Then **Through the day**: day breadth and last-candle breadth as up/down columns, **Location** (share of names in each band against the previous day's low, VWAP and high), **Activity** (share of names in each RVOL band), and **Unusual OI events** per interval. **What changed** lists every scan's changes, newest first; click a stock chip for its detail. **Sectors now** ranks sectors by net breadth with up/down bars, % up, median and a sparkline (a tiny line chart). |
-| **Sectors** | Which groups move together, which are turning, and is OI building there? | Sector-first. Pick a sector in the dropdown to drill into its industries and stocks. **Sector matrix:** every measure at the scan you are viewing, each column on its own colour scale, sortable. **Through the day heatmap:** one row per sector, one column per candle, with a measure picker: up/down counts (split cells: up on top, down below), median %, last candle, above PD high / PD VWAP / PD low, OI up/down, median OI, OI rising/falling, total OI added and reduced, median RVOL, RVOL above 100, RVOL rising/falling. Rows can stay fixed or be ranked. **Sector cards:** large up/down counts with %, the score, and two line charts: median Price % (dashed line = all stocks) and median net OI %. |
-| **Stocks** | Which names have direction, location and activity agreeing? | **Bullish**, **Bearish** and **All stocks**, with a sector filter and search. Columns: symbol, sector, industry, **Sector score**, **Industry score**, Price %, last candle, location, RVOL, OI %, OI added, OI reduced, OV % fut, OV % cash, and for Bullish/Bearish the tier and how many scans in a row it has held. Click a row for the stock detail. |
-| **RVOL & OI** | Where is volume unusual, and is OI building beside it? | Five tiles (median RVOL, RVOL above 100, RVOL rising, net OI up, unusual OI events today), a sector heatmap of RVOL and OI measures, a **Sector participation** table (RVOL and OI side by side), **Highest RVOL now** and **Volume picking up**. |
-| **Data** | Can I trust this scan? | Scans of the day (with delete and CSV export), a data-quality report, datasets, and the metric registry. |
+| **Pulse** | Is the move spreading, and is it still spreading in the last candle? | A one-line read of the session, the index cards, vital signs, **The session** (breadth through the day), **Since [time]** (what changed in the latest interval, with the stocks that had an unusual OI addition or reduction in the latest candle), **OI by sector** (unusual events per candle), **Where the breadth is**, and **Beneath the surface**. |
+| **OI build-up** | Where is open interest being added hardest and most consistently? | The three criteria (net OI %, consistency, change since the previous scan), the **OI heat map** (one tile per stock, grouped by sector; click a tile to drill into its industry) and the ranked **Leaders** table with the unusual-addition strip for every name. |
+| **Sectors** | Which groups move together, which are turning, and is OI building there? | **Drill down** (pick a sector, then its industries and stocks, with every OI column), **Rotation through the day** (heat grid per candle with a measure picker), the **Scorecard** at the scan you are viewing, and **Sector cards** (median Price % and median net OI % through the day). |
+| **Stocks** | Which names have direction, location and activity agreeing? | The **Conviction map**, the stock detail panel and the **Bullish**, **Bearish** and **All stocks** tables, with a sector filter and search. |
+| **Flows** | Where is volume unusual, and is OI building beside it? | **Sector participation** (RVOL and OI side by side), **Highest RVOL now**, **Volume picking up** and **Volume through the day**. |
+| **Data** | Can I trust this scan? | Start with live data, display settings, scans of the day (with delete and CSV export), the data-quality report, datasets and the metric registry. |
 
-**Stock detail** (the side panel): Price %, OI %, RVOL, location, OI added and reduced as k/N, both OV % values, the sector and industry scores, the bullish/bearish status, **OI recurrence** strips (which candles had an unusual OI addition or reduction), and Price %, OI % and RVOL through the day.
+**Stock detail** (the side panel): Price %, OI %, RVOL, location, this candle's OI added % and OI reduced %, unusual additions and cuts as k of the candles read (with the largest one), both OV % values, the sector and industry scores, the bullish/bearish status, the **OI recurrence** strips, and Price %, OI % and RVOL through the day.
 
 ## Rules (all deterministic)
 
@@ -69,8 +70,16 @@ The bar at the top holds the day, a **timeline** of the session (09:15 to 15:30)
   - Score = direction, doubled when OI is building: **▲▲ Strong up** (+2), **▲ Up** (+1), **◆ Mixed** (0), **▼ Down** (−1), **▼▼ Strong down** (−2). Hover a score for the reasons behind it. Groups with fewer than 3 names show a dashed, faded pill. The thresholds are `score_breadth_share`, `score_oi_high_pct` and `score_oi_rise_pp` in `reference/config.json`.
 - **OI up / down:** names whose net OI % (near + next futures, against the previous session) is above or below zero.
 - **OI rising / falling** and **RVOL rising / falling:** names whose net OI % or RVOL went up or down since the previous scan (matched names only).
-- **OI recurrence:** event count k = OI added % × N ÷ 100 (the same for reductions). When k rises by one across two neighbouring scans, the event is placed in the newly completed candle. Across a missed scan, events are counted for the gap but not placed. If the values fit a different N from the one your capture time gives, the scan is flagged, because the capture time is probably wrong.
-- **Total OI added / reduced** (for a sector or industry): the sum of k over its names, so it counts candles with an unusual OI addition (or reduction) so far today. "+3" beside it means three new events in the latest interval.
+- **The four OI columns** (Screener 2 v2.03 or later):
+  - **OI %** = how far net OI (near + next futures) has moved against the previous session.
+  - **Δ OI %** = how that OI % reading changed between two uploaded scans, in points.
+  - **OI added %** = 100 × this candle's OI addition ÷ the average addition candle of the same timeframe over roughly the prior 20 sessions. So 100 = an average addition, 240.30 = 2.4 times the average. **OI reduced %** is the mirror for reduction candles, with its own separate average. 0 = the candle did not add (or cut) OI. Blank = no valid ΔOI or no average yet, shown as n/a, never as zero.
+- **Unusual OI event:** a candle whose OI added % (or OI reduced %) is **above 100**, that is above its own average (`oi_event_above` in `reference/config.json`). Each scan reads the candle that closed at its capture time, so every event belongs to one candle and is counted once, even if two scans read the same candle.
+- **OI recurrence (the seismograph):** one bar per candle. Height = the size against average, capped at 3 times; a notch on top means it was bigger than the cap. The dashed line is the average (100). Coloured bars are unusual, grey bars are ordinary, a dashed empty slot is a candle no uploaded scan read. One large shock and eight small tremors both show: the shock as one tall bar, the tremors as many short coloured bars just over the line.
+- **k / N** beside the strip = unusual candles ÷ candles read. A candle that no scan read is unknown, not zero, so it is left out of N. To fill it later, run Screener 2 with its Candle setting on that candle and upload it with that capture time.
+- **Both sides above zero:** a single candle either adds or cuts OI. If a row shows both readings above zero, that candle is left out of the counts and listed in the data-quality report.
+- **Old exports:** files from Screener 2 before v2.03 sent these columns as a share of the day's candles. The app recognises them on upload and warns you to re-export.
+- **Total OI added / reduced** (for a sector or industry): the sum of unusual events over its names, so it counts candles with an unusual OI addition (or reduction) so far today. "+3" beside it means three new events in the latest candle.
 - **RVOL bands** (Activity lane): at or below 50, above 50 to 100, above 100 to 200, above 200. The two upper bands together are the "RVOL above 100" count.
 - **OV % futures** = 100 × today's OI change ÷ near + next futures volume from 09:15 to the scan's candle. On a roll day it uses the shared contract's OI change and that contract's volume only. **OV % cash** = 100 × the same OI change ÷ the stock's cash volume from 09:15. Both are read as today so far, as the screener sends them. Sector views show their median.
 - **Blank is not zero:** a blank cell is stored as missing, with its raw text, and every count states its own denominator.
@@ -85,7 +94,7 @@ The bar at the top holds the day, a **timeline** of the session (09:15 to 15:30)
 | `snapshot` | scan | dataset, date, capture time, timeframe, candles so far, the raw file, warnings |
 | `snapshot_row` | scan × symbol | description, row order |
 | `observation` | scan × symbol × metric | value (NULL when blank) and the raw cell text |
-| `metric` | column | label, kind (pct, rvol, freq, flag, number, text), header aliases, meaning |
+| `metric` | column | label, kind (pct, rvol, avg, flag, number, text), header aliases, meaning |
 | `instrument` | symbol | sector, industry and class (stock, unmapped, index, future) |
 
 The views `v_core_wide` (the standard columns, including both OV % columns, side by side) and `v_observation` (every value with its sector) are ready for any SQLite tool or Excel.
@@ -107,6 +116,7 @@ The views `v_core_wide` (the standard columns, including both OV % columns, side
 | `timeframes` | 5, 15, 30, 75 | the timeframe tags in the upload panel |
 | `score_breadth_share`, `score_oi_high_pct`, `score_oi_rise_pp` | 0.6, 1.5, 0.25 | the score rule above |
 | `heat_clamp_price_pct`, `heat_clamp_interval_pp`, `heat_clamp_oi_pct`, `heat_rvol_max` | 2.0, 0.5, 3.0, 250 | where heatmap colours reach full strength |
+| `oi_event_above` | 100 | OI added % or OI reduced % above this counts as an unusual OI event |
 
 ## Commands
 
@@ -132,6 +142,7 @@ sdash/server.py            local web server (127.0.0.1 only) and the inbox folde
 sdash/demo.py              demo-day generator and loader
 static/                    the dashboard page (HTML, CSS, JavaScript; no external libraries, works offline)
 reference/                 config.json, metrics.json, sector_map.md, instrument_overrides.csv
-sample/                    your real 12:15 paste (as TSV and CSV) and the 25 demo scans
+sample/                    your 26 Nov 12:15 paste as TSV (old Screener 2 format, the demo's source), the demo's 12:15 scan as CSV
+                           (current format, good for a test upload) and the 25 demo scans
 tests/                     unit tests against your real paste (92 up / 71 down, 86 / 39 / 28 / 58)
 ```

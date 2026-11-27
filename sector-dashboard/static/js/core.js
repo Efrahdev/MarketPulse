@@ -157,32 +157,67 @@ export function intervalStreak(g, a = A()) {
   }
   return run * sign;
 }
-/** Which completed candles had an unusual OI event, placed only when two neighbouring scans show k rising by one. */
+/** OI added % / OI reduced % of one stock, one reading per candle (100 = that candle type's average).
+ * cells[c] is candle c+1's reading, or null when no scan read it (unknown, never zero). */
 export function eventCells(m, kind, a = A()) {
-  const d = D(), K = d.scans[a].candles, cells = new Array(Math.max(0, K)).fill(0), gaps = [];
-  let lastK = 0, lastN = 0, bad = false;
+  const d = D(), K = Math.max(0, d.scans[a].candles), key = kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct';
+  const cells = new Array(K).fill(null), xs = (m.m && m.m[key]) || [];
   for (let t = 0; t <= a; t++) {
-    if (!m.pres[t]) continue;
-    const k = m.d[kind + '_k'][t], N = d.scans[t].candles;
-    if (k == null || N < 1) continue;
-    const diff = k - lastK;
-    if (diff < 0) bad = true;
-    else if (diff > 0) {
-      if (N - lastN === 1) cells[N - 1] += diff; else gaps.push({ from: lastN + 1, to: N, count: diff });
-    }
-    lastK = k; lastN = N;
+    const N = d.scans[t].candles;
+    if (!m.pres[t] || N < 1 || N > K || m.d.ev_both[t] || xs[t] == null) continue;
+    cells[N - 1] = xs[t];
   }
-  return { K, cells, gaps, total: m.d[kind + '_k'][a], bad };
+  const peak = m.d[kind + '_pk'][a];
+  return { K, cells, kind, thr: evThr(), total: m.d[kind + '_k'][a], obs: m.d.ev_obs[a] || 0, peak,
+    peakAt: isNum(peak) ? cells.lastIndexOf(peak) : -1, now: m.pres[a] && !m.d.ev_both[a] ? xs[a] ?? null : null };
+}
+export const evThr = () => cfg().oi_event_above ?? 100;
+/** 'HH:MM-HH:MM' of candle number c (1-based) on the current day. */
+export function candleLabel(c) { const d = D(); return `${hhmm(d.open + (c - 1) * d.tf)}–${hhmm(d.open + c * d.tf)}`; }
+/** OI added % or OI reduced % as a short text: '240', '0', or 'n/a' when the cell was blank. */
+export const oiReading = (x) => (isNum(x) ? String(Math.round(x)) : 'n/a');
+/** Seismograph strip: one column per candle. Height = size against its average (capped at 3x),
+ * coloured when above the average line (an unusual event), grey when below, a dashed slot when no scan read it. */
+export function seismo(ev, o = {}) {
+  const W = o.w || 120, H = o.h || 16, K = Math.max(1, o.slots || ev.K), gap = K > 40 ? 0.5 : K > 30 ? 1 : 1.5;
+  const bw = Math.max(0.6, (W - gap * (K - 1)) / K), cap = o.cap || 3 * ev.thr, hue = ev.kind === 'add' ? 'oiadd' : 'oired';
+  const y = (x) => H - 1 - ((H - 2) * Math.min(x, cap)) / cap;
+  const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'seis' + (o.slots ? ' wide' : ''), role: 'img',
+    'aria-label': `${ev.kind === 'add' ? 'Unusual OI additions' : 'Unusual OI reductions'}: ${ev.total ?? 0} of ${ev.obs} candles read${isNum(ev.peak) ? `, largest ${Math.round(ev.peak)}% of average` : ''}` });
+  s('line', { x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
+  ev.cells.forEach((x, i) => {
+    const x0 = i * (bw + gap);
+    if (x == null) { s('rect', { x: x0 + 0.25, y: 1.25, width: Math.max(0.3, bw - 0.5), height: H - 2.5, rx: 0.8, style: `fill:none;stroke:${v('line2')};stroke-width:0.7;stroke-dasharray:1.5 1.5` }, svg); return; }
+    if (x <= 0) return;
+    const top = y(x), on = x > ev.thr;
+    s('rect', { x: x0, y: top, width: bw, height: H - 0.5 - top, rx: Math.min(1, bw / 2), style: `fill:${on ? v(hue) : mixc('ink3', 45)}` }, svg);
+    if (x > cap) s('rect', { x: x0, y: 0, width: bw, height: 1.5, style: `fill:${v('ink')}` }, svg);
+  });
+  s('line', { x1: 0, x2: W, y1: y(ev.thr), y2: y(ev.thr), style: `stroke:${v('ink3')};stroke-width:0.8;stroke-dasharray:2 2;opacity:.8` }, svg);
+  if (o.tip !== false) hover(svg, (e) => {
+    const r = svg.getBoundingClientRect(), i = clamp(Math.floor(((e.clientX - r.left) / r.width) * K), 0, K - 1), x = ev.cells[i];
+    if (i >= ev.K) return [`Candle ${candleLabel(i + 1)}`, [{ label: 'not closed yet at this scan', value: '' }]];
+    return [`Candle ${candleLabel(i + 1)}`, [{ color: x == null ? null : x > ev.thr ? v(hue) : v('ink3'), label: ev.kind === 'add' ? 'OI added %' : 'OI reduced %',
+      value: x == null ? 'not uploaded' : x === 0 ? (ev.kind === 'add' ? '0 · did not add OI' : '0 · did not cut OI') : `${Math.round(x)} · ${(x / 100).toFixed(2)}× average` }],
+      x != null && x > ev.thr ? 'Unusual: above its average (100).' : x == null ? 'No scan read this candle, so its OI reading is unknown.' : null];
+  });
+  return svg;
+}
+/** One-line summary of a stock's unusual OI for tooltips and exports. */
+export function evText(ev) {
+  if (!ev.obs) return 'no OI readings yet';
+  const word2 = ev.kind === 'add' ? 'addition' : 'cut';
+  return `${ev.total ?? 0} of ${ev.obs} candle${ev.obs === 1 ? '' : 's'} read had an unusual ${word2}${isNum(ev.peak) && ev.peak > ev.thr ? ` · largest ${(ev.peak / 100).toFixed(1)}× average (${candleLabel(ev.peakAt + 1)})` : ''}`;
 }
 
 // ---------------------------------------------------------------- OI build-up score
 /** Percentile (0-100) of each name on three criteria, then their weighted mean. mode 'build' or 'unwind'. */
 export function buildupScores(a = A(), mode = 'build') {
-  const names = present(a), N = Math.max(1, D().scans[a].candles), w = cfg().buildup_weights || {};
+  const names = present(a), w = cfg().buildup_weights || {};
   const sgn = mode === 'build' ? 1 : -1;
   const crit = [
     { key: 'oi', w: w.oi_pct ?? 1, get: (m) => { const q = val(m, 'oi_pct', a); return isNum(q) ? sgn * q : null; } },
-    { key: 'cons', w: w.consistency ?? 1, get: (m) => { const k = m.d[mode === 'build' ? 'add_k' : 'red_k'][a]; return isNum(k) ? k / N : null; } },
+    { key: 'cons', w: w.consistency ?? 1, get: (m) => { const k = m.d[mode === 'build' ? 'add_k' : 'red_k'][a], o = m.d.ev_obs[a]; return isNum(k) && o ? k / o : null; } },
     { key: 'last', w: w.last_candle ?? 1, get: (m) => { const q = m.d.doi[a]; return isNum(q) ? sgn * q : null; } },
   ];
   const ranks = crit.map((c) => {
@@ -279,7 +314,7 @@ export function vitals(a = A()) {
     rule: `Light when the median RVOL is below ${light}; Heavy above ${heavy}; otherwise Normal. RVOL ${thr} is a name’s usual volume by this time of day.` });
   const om = x.oi_med, b0 = vc.positioning_building_pct, u0 = vc.positioning_unwinding_pct;
   rows.push({ key: 'pos', label: 'Positioning', status: !isNum(om) ? '–' : om >= b0 ? 'Building' : om <= u0 ? 'Unwinding' : 'Flat', hue: !isNum(om) ? 'ink3' : om >= b0 ? 'oiadd' : om <= u0 ? 'oired' : 'ink3',
-    bigText: [fmtSigned(om, 2, '%'), 'median OI'], desc: `${x.oi_up} of ${x.oi_n} names with net OI up · +${x.add_new ?? 0} / ${'−'}${x.red_new ?? 0} unusual OI events ${a ? 'this candle' : 'since the open'}`,
+    bigText: [fmtSigned(om, 2, '%'), 'median OI'], desc: `${x.oi_up} of ${x.oi_n} names with net OI up · +${x.add_new ?? 0} / ${'−'}${x.red_new ?? 0} unusual OI events in the latest candle`,
     rule: `Building when the median net OI change (near + next futures) is at least ${fmtSigned(b0, 1, '%')}; Unwinding at or below ${fmtSigned(u0, 1, '%')}; otherwise Flat.` });
   return rows;
 }

@@ -1,7 +1,7 @@
 // Pulse: the market read, vital signs, the session, what the last candle changed, OI by sector,
 // where the breadth is, and what sits beneath the surface.
 import {
-  state, D, A, cfg, st, val, mkt, idxs, series, xsNow, present, sectorRows, code, pill, intervalStreak, marketRead, vitals, keyMoments,
+  state, D, A, cfg, st, val, mkt, candleLabel, idxs, series, xsNow, present, sectorRows, code, pill, intervalStreak, marketRead, vitals, keyMoments,
   section, eyebrow, codeChip, arrow, udPair, legendKey, ladder, chipList, seg, goSector, openStock, go, hooks,
   h, v, mixc, isNum, fmtSigned, fmt, pcs, hhmm, hover, icon, ICON,
 } from './core.js';
@@ -169,10 +169,12 @@ function sinceCard() {
     lists.append(sig);
   }
   const names = present(a);
-  const addList = a > 0 ? names.filter((m) => m.d.add_new[a] > 0).map((m) => m.sym) : names.filter((m) => m.d.add_k[a] > 0).map((m) => m.sym);
-  const redList = a > 0 ? names.filter((m) => m.d.red_new[a] > 0).map((m) => m.sym) : names.filter((m) => m.d.red_k[a] > 0).map((m) => m.sym);
-  block(null, null, a > 0 ? 'Unusual OI addition' : 'Unusual OI addition since the open', addList.sort(), 'oi-add');
-  block(null, null, a > 0 ? 'Unusual OI reduction' : 'Unusual OI reduction since the open', redList.sort(), 'oi-red');
+  // each scan reads one candle: the one that closed at its capture time
+  const addList = names.filter((m) => m.d.add_new[a] > 0).map((m) => m.sym);
+  const redList = names.filter((m) => m.d.red_new[a] > 0).map((m) => m.sym);
+  const cl = sc.candles >= 1 ? ` · ${candleLabel(sc.candles)} candle` : '';
+  block(null, null, `Unusual OI addition${cl}`, addList.sort(), 'oi-add');
+  block(null, null, `Unusual OI reduction${cl}`, redList.sort(), 'oi-red');
   if (!lists.childNodes.length && a > 0) lists.append(h('div', { class: 'muted small', text: 'No names crossed a level, changed list or had an unusual OI event in this candle.' }));
   body.append(lists);
   if (a > 0) {
@@ -194,8 +196,8 @@ function oiBySectorCard(later) {
   for (const m of names) (by[m.sector] = by[m.sector] || []).push(m);
   const cols = sectorRows(a).map((r) => {
     const mem = by[r.key] || [];
-    const added = mem.filter((m) => (a > 0 ? m.d.add_new[a] > 0 : m.d.add_k[a] > 0)).map((m) => m.sym).sort();
-    const reduced = mem.filter((m) => (a > 0 ? m.d.red_new[a] > 0 : m.d.red_k[a] > 0)).map((m) => m.sym).sort();
+    const added = mem.filter((m) => m.d.add_new[a] > 0).map((m) => m.sym).sort();
+    const reduced = mem.filter((m) => m.d.red_new[a] > 0).map((m) => m.sym).sort();
     const add = r.x.add_k ?? 0, red = r.x.red_k ?? 0, n = r.x.n;
     return { key: r.key, label: r.label, code: r.code, n, thin: r.thin, unmapped: r.unmapped, added, reduced, add, red,
       addV: state.oiPer10 ? (10 * add) / Math.max(1, n) : add, redV: state.oiPer10 ? (10 * red) / Math.max(1, n) : red };
@@ -204,19 +206,20 @@ function oiBySectorCard(later) {
   const tA = cols.reduce((p, c) => p + c.added.length, 0), tR = cols.reduce((p, c) => p + c.reduced.length, 0);
   const across = new Set(cols.flatMap((c) => [...c.added, ...c.reduced])).size;
   const totA = cols.reduce((p, c) => p + c.add, 0), totR = cols.reduce((p, c) => p + c.red, 0);
-  const interval = a === 0 ? `${cfg().market_open} → ${sc.time}` : `${d.scans[a - 1].time} → ${sc.time}${sc.span > 1 ? ` (${sc.span}-candle gap)` : ''}`;
+  const interval = `${sc.candles >= 1 ? candleLabel(sc.candles) : sc.time} candle${a > 0 && sc.comparable && sc.span > 1 ? ` (${sc.span - 1} earlier not uploaded)` : ''}`;
+  const unread = (d.quality[a]?.unread || []).length;
   const chart = h('div', { class: 'chart-box oi-sec' });
   const right = h('div', { class: 'legend' }, legendKey(v('oiadd'), 'OI added'), legendKey(v('oired'), 'OI reduced'),
     seg([{ v: 'ev', t: 'Events' }, { v: 'p10', t: 'Per 10 names' }], state.oiPer10 ? 'p10' : 'ev', (q) => { state.oiPer10 = q === 'p10'; hooks.render(); }, 'Measure'));
   const legendGrid = h('div', { class: 'code-grid' }, ...cols.map((c) => h('span', { class: 'cg' }, codeChip(c.code), h('span', { class: 'cg-n', text: c.label }))));
   const card = section('OI by sector', 'Unusual OI additions above the line, reductions below. Top: the candle you are viewing, one block per stock. Bottom: everything since the open. Both keep the same sector order, ranked by net additions since the open, so you can read straight down.', right,
     chart, legendGrid,
-    h('div', { class: 'card-f' }, h('span', { text: `An event is a completed candle with an unusually large OI addition or reduction, as the screener flags it. Faded: fewer than ${cfg().thin_group_n} names.` }),
+    h('div', { class: 'card-f' }, h('span', { text: `An event is one candle whose OI addition (or cut) was above its own average: OI added % (or OI reduced %) over ${cfg().oi_event_above ?? 100}. Bottom bars count events, so one stock with three events adds three. Faded: fewer than ${cfg().thin_group_n} names.` }),
       h('a', { href: '#', class: 'go', onclick: (ev) => { ev.preventDefault(); go('sectors'); } }, 'Drill into a sector', icon(ICON.arrowR))));
   later.push(() => oiSectorChart(chart, {
     cols, per10: state.oiPer10,
     thisCaption: ` · ${interval} · ${tA} addition${tA === 1 ? '' : 's'}, ${tR} reduction${tR === 1 ? '' : 's'} across ${across} name${across === 1 ? '' : 's'}`,
-    sinceCaption: ` · ${cfg().market_open} → ${sc.time}, ${sc.candles === d.cols.length ? `all ${sc.candles}` : sc.candles} candle${sc.candles === 1 ? '' : 's'} · ${totA} additions, ${totR} reductions${state.oiPer10 ? ' · bars per 10 names' : ''}`,
+    sinceCaption: ` · ${cfg().market_open} → ${sc.time}, ${sc.candles - unread} of ${sc.candles} candle${sc.candles === 1 ? '' : 's'} read · ${totA} additions, ${totR} reductions${state.oiPer10 ? ' · bars per 10 names' : ''}`,
     onSector: (k) => goSector(k), onStock: (sym) => openStock(sym),
   }));
   return card;
@@ -286,14 +289,14 @@ function beneath(later) {
     layers: [0, 1, 2, 3].map((i) => ({ color: RVB[i], values: xs.map((t) => (st(M, t).rv_bands || [])[i] || 0) })),
     tip: (i) => { const y = st(M, i), tot = (y.rv_bands || []).reduce((p, q) => p + q, 0); return [d.scans[i].time, [3, 2, 1, 0].map((k) => ({ color: RVB[k], label: bands[k], value: `${(y.rv_bands || [])[k] ?? 0} · ${pcs((y.rv_bands || [])[k] ?? 0, tot)}` })).concat([{ label: 'median RVOL', value: fmt(y.rvol_med, 0) }])]; } }));
   const oiChart = h('div', { class: 'chart-box small' });
-  const upS = a > 0 ? series(M, 'add_new') : series(M, 'add_k'), dnS = a > 0 ? series(M, 'red_new') : series(M, 'red_k');
-  const oiCard = h('div', { class: 'card sub' }, h('h3', { text: 'Unusual OI' }), h('p', { text: 'Names with a new unusual OI addition (above) or reduction (below) in each candle' }),
+  const upS = series(M, 'add_new'), dnS = series(M, 'red_new');
+  const oiCard = h('div', { class: 'card sub' }, h('h3', { text: 'Unusual OI' }), h('p', { text: 'Unusual OI additions (above) and reductions (below) in each candle read' }),
     h('div', { class: 'oi-big' },
-      h('div', {}, h('div', { class: 'ob' }, h('i', { class: 'dot', style: { background: v('oiadd') } }), h('b', { text: String(a > 0 ? x.add_new ?? 0 : x.add_k ?? 0) }), h('span', { text: 'added' })), h('div', { class: 'os', text: `${x.add_k ?? 0} events today` })),
-      h('div', {}, h('div', { class: 'ob' }, h('i', { class: 'dot', style: { background: v('oired') } }), h('b', { text: String(a > 0 ? x.red_new ?? 0 : x.red_k ?? 0) }), h('span', { text: 'reduced' })), h('div', { class: 'os', text: `${x.red_k ?? 0} events today` }))),
+      h('div', {}, h('div', { class: 'ob' }, h('i', { class: 'dot', style: { background: v('oiadd') } }), h('b', { text: String(x.add_new ?? 0) }), h('span', { text: 'added' })), h('div', { class: 'os', text: `${x.add_k ?? 0} events today` })),
+      h('div', {}, h('div', { class: 'ob' }, h('i', { class: 'dot', style: { background: v('oired') } }), h('b', { text: String(x.red_new ?? 0) }), h('span', { text: 'reduced' })), h('div', { class: 'os', text: `${x.red_k ?? 0} events today` }))),
     oiChart);
-  later.push(() => divCols(oiChart, { open: d.open, close: d.close, tf: d.tf, xs: xsNow(), up: upS.map((q, i) => (i === 0 && a > 0 ? st(M, 0).add_k : q)), down: dnS.map((q, i) => (i === 0 && a > 0 ? st(M, 0).red_k : q)), upColor: v('oiadd'), downColor: v('oired'), height: 92,
-    tip: (i) => { const y = st(M, i); return [`${d.scans[i].time}${i === 0 ? ' · since the open' : ''}`, [{ color: v('oiadd'), label: 'new OI addition events', value: String(i === 0 ? y.add_k ?? 0 : y.add_new ?? '–') }, { color: v('oired'), label: 'new OI reduction events', value: String(i === 0 ? y.red_k ?? 0 : y.red_new ?? '–') }, { label: 'events today (add / reduce)', value: `${y.add_k ?? '–'} / ${y.red_k ?? '–'}` }]]; } }));
+  later.push(() => divCols(oiChart, { open: d.open, close: d.close, tf: d.tf, xs: xsNow(), up: upS, down: dnS, upColor: v('oiadd'), downColor: v('oired'), height: 92,
+    tip: (i) => { const y = st(M, i); return [`${d.scans[i].time} · ${candleLabel(d.scans[i].candles)} candle`, [{ color: v('oiadd'), label: 'unusual OI additions', value: String(y.add_new ?? '–') }, { color: v('oired'), label: 'unusual OI reductions', value: String(y.red_new ?? '–') }, { label: 'events today (add / reduce)', value: `${y.add_k ?? '–'} / ${y.red_k ?? '–'}` }]]; } }));
   return h('div', { class: 'beneath' },
     h('div', { class: 'bn-h' }, h('h2', { text: 'Beneath the surface' }), h('span', { text: `Location, activity and positioning for all ${x.n} names, now and through the day` })),
     h('div', { class: 'bn-row' }, loc, actCard, oiCard));

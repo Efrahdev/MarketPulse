@@ -81,7 +81,7 @@ function renderNotices() {
   if (!d.T) return;
   const a = A(), q = d.quality[a], sc = d.scans[a];
   const msgs = [...((q && q.warnings) || [])];
-  if (a > 0 && sc.comparable && sc.span > 1) msgs.push(`A scan was missed: the latest interval spans ${sc.span} candles, so its OI events cannot be placed in one candle.`);
+  if (a > 0 && sc.comparable && sc.span > 1) msgs.push(`${sc.span - 1} candle${sc.span > 2 ? 's' : ''} before this one ${sc.span > 2 ? 'were' : 'was'} not uploaded (${(q?.unread || []).slice(-(sc.span - 1)).join(', ')}), so ${sc.span > 2 ? 'their' : 'its'} OI added/reduced % ${sc.span > 2 ? 'are' : 'is'} unknown. To fill the gap, run Screener 2 with Candle set to that time and add it with that capture time.`);
   if (a > 0 && !sc.comparable) msgs.push('This scan uses a different timeframe from the one before it, so the “since the previous scan” views are skipped.');
   if (msgs.length) el.append(h('div', { class: 'note warn' }, icon(ICON.info, 14), h('span', {}, h('b', { text: `Scan ${sc.time}: ` }), msgs.join(' '))));
 }

@@ -3,7 +3,7 @@
     "The metric registry. Each paste column is matched to a metric through its aliases (case, spaces and punctuation are ignored).",
     "To add a column formally: add an entry here, then run 'python app.py reprocess' so stored scans pick it up.",
     "A column that matches nothing is still stored: it is registered automatically as kind 'number', 'flag' or 'text'.",
-    "kind: pct = signed percent change; rvol = 100 means normal; freq = share of candles (0-100); flag = strict 1/0 test; number; text."
+    "kind: pct = signed percent change; rvol = 100 means normal; avg = size against its own average, 100 means an average candle; flag = strict 1/0 test; number; text."
   ],
   "identity": {
     "symbol": [
@@ -56,24 +56,24 @@
       "description": "Cumulative volume from 09:15 against the 20-day average to the same time. 100 = normal. Says nothing about the latest candle alone."
     },
     {
-      "key": "oi_added_freq",
+      "key": "oi_added_pct",
       "label": "OI added %",
-      "kind": "freq",
+      "kind": "avg",
       "aliases": [
         "oi added %",
         "oi added"
       ],
-      "description": "Share of today's completed candles with an unusually large OI addition. Frequency, not size or net change."
+      "description": "This candle's OI addition (near + next month futures ΔOI) as a % of the average addition candle on the earlier days loaded (about 19 sessions on 15 min). 100 = an average addition; above 100 counts as an unusual addition. 0 = the candle did not add OI. Blank = no valid ΔOI or no average yet. Screener 2 version 2.03 or later."
     },
     {
-      "key": "oi_reduced_freq",
+      "key": "oi_reduced_pct",
       "label": "OI reduced %",
-      "kind": "freq",
+      "kind": "avg",
       "aliases": [
         "oi reduced %",
         "oi reduced"
       ],
-      "description": "Share of today's completed candles with an unusually large OI reduction. Frequency, not size or net change."
+      "description": "The mirror for cuts: the size of this candle's OI reduction as a % of the average reduction candle on the earlier days loaded. 100 = an average cut; above 100 counts as an unusual reduction. 0 = the candle did not cut OI. Blank = no valid ΔOI or no average yet."
     },
     {
       "key": "above_pd_vwap",
