@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sector Pulse</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='8' width='3.2' height='7' rx='1.2' fill='%23e0534a'/%3E%3Crect x='6.4' y='4' width='3.2' height='11' rx='1.2' fill='%230c9a7a'/%3E%3Crect x='11.8' y='1' width='3.2' height='14' rx='1.2' fill='%230c9a7a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="appbar">
+    <div class="appbar-row">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="12" width="5" height="10" rx="1.6" class="bm-down"/>
+          <rect x="9.5" y="6" width="5" height="16" rx="1.6" class="bm-up"/>
+          <rect x="17" y="2" width="5" height="20" rx="1.6" class="bm-up"/>
+        </svg>
+        <div>
+          <div class="brand-name">Sector Pulse</div>
+          <div class="brand-sub">NSE F&amp;O · intraday breadth</div>
+        </div>
+      </div>
+      <div class="session">
+        <select id="daySel" class="select" aria-label="Trading day"></select>
+        <div class="scrub">
+          <button id="prevScan" class="icon-btn" title="Previous scan (left arrow)" aria-label="Previous scan">
+            <svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+          <div id="timeline" class="timeline" aria-label="Scans through the session"></div>
+          <button id="nextScan" class="icon-btn" title="Next scan (right arrow)" aria-label="Next scan">
+            <svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+        </div>
+        <div id="asofLabel" class="asof"></div>
+        <button id="liveBtn" class="live" title="Follow the newest scan as it arrives">
+          <span class="live-dot"></span><span class="live-text">Live</span></button>
+      </div>
+      <div class="actions">
+        <div class="seg" id="scopeSeg" role="group" aria-label="Universe">
+          <button data-v="all" title="Every stock in the scan, including ones outside the sector map">All stocks</button>
+          <button data-v="fo" title="Only the names in your F&amp;O sector map">F&amp;O map</button>
+        </div>
+        <button id="themeBtn" class="icon-btn" aria-label="Theme"></button>
+        <button id="addBtn" class="btn primary">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>Add scan</span></button>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Views">
+      <button data-tab="overview">Overview</button>
+      <button data-tab="sectors">Sectors</button>
+      <button data-tab="stocks">Stocks</button>
+      <button data-tab="rvol">RVOL &amp; OI</button>
+      <button data-tab="data">Data</button>
+    </nav>
+  </header>
+
+  <div id="notices" class="notices"></div>
+  <main id="main">
+    <section id="tab-overview" class="tab"></section>
+    <section id="tab-sectors" class="tab" hidden></section>
+    <section id="tab-stocks" class="tab" hidden></section>
+    <section id="tab-rvol" class="tab" hidden></section>
+    <section id="tab-data" class="tab" hidden></section>
+  </main>
+  <footer class="foot"><span id="status"></span></footer>
+
+  <div id="scrim" class="scrim" hidden></div>
+
+  <aside id="upload" class="sheet" aria-label="Add a scan" aria-hidden="true">
+    <form id="upForm" novalidate>
+      <div class="sheet-h">
+        <div>
+          <div class="sheet-title">Add a scan</div>
+          <div class="sheet-sub">The Pine Screener export, one CSV per scan</div>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="Close">
+          <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+      <div class="sheet-body">
+        <label id="drop" class="drop" tabindex="0">
+          <input type="file" id="upFile" accept=".csv,text/csv" hidden>
+          <svg class="drop-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="drop-main">Drop the screener CSV here</span>
+          <span class="drop-sub">or <u>choose a file</u></span>
+        </label>
+        <div id="fileInfo" class="file-info" hidden></div>
+        <div class="field">
+          <div class="field-l">Date</div>
+          <input type="date" id="upDate" class="input" required>
+        </div>
+        <div class="field">
+          <div class="field-l">Candle timeframe</div>
+          <div class="tags" id="upTf" role="radiogroup" aria-label="Candle timeframe in minutes"></div>
+        </div>
+        <div class="field">
+          <div class="field-l">Capture time <span class="muted">IST</span></div>
+          <select id="upTime" class="select wide" required></select>
+          <div id="timeHint" class="hint"></div>
+        </div>
+        <div id="upErrors" class="errors" hidden></div>
+        <details class="adv"><summary>Advanced</summary>
+          <label class="field-l" for="upDataset">Dataset</label>
+          <input id="upDataset" class="input" value="live">
+          <div class="hint">Keep “live” for real scans. A scan with the same date and time replaces the earlier one.</div>
+        </details>
+      </div>
+      <div class="sheet-f">
+        <button type="submit" id="upSubmit" class="btn primary block" disabled>Add scan</button>
+        <div id="upResult"></div>
+      </div>
+    </form>
+  </aside>
+
+  <aside id="inspector" class="sheet wide-sheet" aria-label="Stock detail" aria-hidden="true">
+    <div class="sheet-h">
+      <div id="insTitle"></div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
+    <div id="insBody" class="sheet-body"></div>
+  </aside>
+
+  <div id="dropCover" class="drop-cover" hidden><div>Drop the CSV to add a scan</div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="tip" role="tooltip"></div>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

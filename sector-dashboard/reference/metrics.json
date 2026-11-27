@@ -1,0 +1,137 @@
+{
+  "_help": [
+    "The metric registry. Each paste column is matched to a metric through its aliases (case, spaces and punctuation are ignored).",
+    "To add a column formally: add an entry here, then run 'python app.py reprocess' so stored scans pick it up.",
+    "A column that matches nothing is still stored: it is registered automatically as kind 'number', 'flag' or 'text'.",
+    "kind: pct = signed percent change; rvol = 100 means normal; freq = share of candles (0-100); flag = strict 1/0 test; number; text."
+  ],
+  "identity": {
+    "symbol": [
+      "symbol",
+      "ticker",
+      "symbol name"
+    ],
+    "description": [
+      "description",
+      "name",
+      "company",
+      "company name"
+    ]
+  },
+  "metrics": [
+    {
+      "key": "price_pct",
+      "label": "Price %",
+      "kind": "pct",
+      "aliases": [
+        "price %",
+        "price change %",
+        "change %",
+        "chg %",
+        "price chg %"
+      ],
+      "description": "Change from the previous session's cash close."
+    },
+    {
+      "key": "oi_pct",
+      "label": "OI %",
+      "kind": "pct",
+      "aliases": [
+        "oi %",
+        "oi change %",
+        "oi chg %"
+      ],
+      "description": "Net change in near plus next month futures OI since the previous session's last print (shared contract only on roll days)."
+    },
+    {
+      "key": "rvol_pct",
+      "label": "RVOL %",
+      "kind": "rvol",
+      "aliases": [
+        "rvol %",
+        "rvol",
+        "relative volume %",
+        "relative volume"
+      ],
+      "description": "Cumulative volume from 09:15 against the 20-day average to the same time. 100 = normal. Says nothing about the latest candle alone."
+    },
+    {
+      "key": "oi_added_freq",
+      "label": "OI added %",
+      "kind": "freq",
+      "aliases": [
+        "oi added %",
+        "oi added"
+      ],
+      "description": "Share of today's completed candles with an unusually large OI addition. Frequency, not size or net change."
+    },
+    {
+      "key": "oi_reduced_freq",
+      "label": "OI reduced %",
+      "kind": "freq",
+      "aliases": [
+        "oi reduced %",
+        "oi reduced"
+      ],
+      "description": "Share of today's completed candles with an unusually large OI reduction. Frequency, not size or net change."
+    },
+    {
+      "key": "above_pd_vwap",
+      "label": "Above PD VWAP",
+      "kind": "flag",
+      "aliases": [
+        "above pd vwap",
+        "above pdvwap",
+        "above prev day vwap"
+      ],
+      "description": "Strict close test: 1 = above the previous day's VWAP, 0 = at or below."
+    },
+    {
+      "key": "above_pd_high",
+      "label": "Above PD high",
+      "kind": "flag",
+      "aliases": [
+        "above pd high",
+        "above pdh",
+        "above prev day high"
+      ],
+      "description": "Strict close test: 1 = above the previous day's high, 0 = at or below."
+    },
+    {
+      "key": "above_pd_low",
+      "label": "Above PD low",
+      "kind": "flag",
+      "aliases": [
+        "above pd low",
+        "above pdl",
+        "above prev day low"
+      ],
+      "description": "Strict close test: 1 = above the previous day's low, 0 = at or below (does not prove a close below the low)."
+    },
+    {
+      "key": "ov_fut_pct",
+      "label": "OV % futures",
+      "kind": "pct",
+      "aliases": [
+        "ov % futures",
+        "ov % fut",
+        "ov futures %",
+        "ov fut %",
+        "ov % futs",
+        "oi to volume % futures"
+      ],
+      "description": "100 x today's OI change (the same change as OI %) / near plus next month futures volume from 09:15 to the selected candle. On a roll day it uses the shared contract's OI change and that contract's volume only."
+    },
+    {
+      "key": "ov_cash_pct",
+      "label": "OV % cash",
+      "kind": "pct",
+      "aliases": [
+        "ov % cash",
+        "ov cash %",
+        "oi to volume % cash"
+      ],
+      "description": "100 x the same OI change / the stock's cash volume from 09:15 to the selected candle."
+    }
+  ]
+}

@@ -1,0 +1,505 @@
+"""Deterministic analytics for one trading day of scans.
+
+Everything the dashboard shows is computed here, from stored values only, and sent as one
+JSON payload. Nothing looks ahead: a value at scan t uses scans 0..t only.
+
+Vocabulary
+  scan       one ingested snapshot (capture time, timeframe, N completed candles)
+  interval   the candles between the previous scan and this one: (N[t-1], N[t]]
+             span = N[t] - N[t-1]; span 1 means "the last completed candle", more is a gap
+  matched    a stock present in both scans of an interval (used for interval breadth)
+  location   0 = at/below PD low, 1 = above PD low only, 2 = above PD VWAP, 3 = above PD high
+"""
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+
+from . import db
+from .util import quantile, r4
+
+LOC_NAMES = ["At/below PD low", "Above PD low", "Above PD VWAP", "Above PD high"]
+STOCK_CLASSES = ("stock", "unmapped")
+
+
+# ---------------------------------------------------------------- per stock
+
+def kcount(freq, n):
+    """Frequency % back to an event count k = freq x N / 100. Returns (k, fits)."""
+    if freq is None or not n:
+        return None, True
+    k = freq * n / 100.0
+    kr = int(round(k))
+    return kr, abs(k - kr) < 0.05
+
+
+def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
+    T = len(scans)
+    none = [None] * T
+    price, oi, rvol = m.get("price_pct", none), m.get("oi_pct", none), m.get("rvol_pct", none)
+    fa, fr = m.get("oi_added_freq", none), m.get("oi_reduced_freq", none)
+    fv, fh, fl = m.get("above_pd_vwap", none), m.get("above_pd_high", none), m.get("above_pd_low", none)
+    thr = cfg["rvol_active"]
+
+    loc, loc_bad, dprice, drvol, doi = [], [], [], [], []
+    add_k, red_k, add_new, red_new, k_misfit, ev_bad = [], [], [], [], [], []
+    bull, bear, bull_streak, bear_streak = [], [], [], []
+    for t in range(T):
+        v, h, l = fv[t], fh[t], fl[t]
+        bad = False
+        if not pres[t] or v is None or h is None or l is None:
+            lc = None
+        elif (h == 1 and v == 0) or (v == 1 and l == 0) or (h == 1 and l == 0):
+            lc, bad = None, True  # impossible: PD VWAP always sits inside the PD low-high range
+        else:
+            lc = 3 if h == 1 else 2 if v == 1 else 1 if l == 1 else 0
+        loc.append(lc)
+        loc_bad.append(bad)
+
+        comparable = t > 0 and scans[t]["comparable"]
+        both = comparable and pres[t] and pres[t - 1]
+        dprice.append(price[t] - price[t - 1] if both and price[t] is not None and price[t - 1] is not None else None)
+        drvol.append(rvol[t] - rvol[t - 1] if both and rvol[t] is not None and rvol[t - 1] is not None else None)
+        doi.append(oi[t] - oi[t - 1] if both and oi[t] is not None and oi[t - 1] is not None else None)
+
+        n = scans[t]["candles"]
+        ka, fit_a = kcount(fa[t] if pres[t] else None, n)
+        kr, fit_r = kcount(fr[t] if pres[t] else None, n)
+        add_k.append(ka)
+        red_k.append(kr)
+        k_misfit.append(not (fit_a and fit_r))
+        na = nr = None
+        evb = False
+        if t == 0:
+            na, nr = ka, kr  # events from the open to the first scan
+        elif comparable and pres[t - 1]:
+            if ka is not None and add_k[t - 1] is not None:
+                na = ka - add_k[t - 1]
+            if kr is not None and red_k[t - 1] is not None:
+                nr = kr - red_k[t - 1]
+            if (na is not None and na < 0) or (nr is not None and nr < 0):
+                evb = True
+                na = None if na is not None and na < 0 else na
+                nr = None if nr is not None and nr < 0 else nr
+        add_new.append(na)
+        red_new.append(nr)
+        ev_bad.append(evb)
+
+        p, rv = price[t], rvol[t]
+        b = s = 0
+        if pres[t] and p is not None and rv is not None and v is not None:
+            if p > 0 and v == 1 and rv > thr:
+                b = 2 if h == 1 else 1
+            if p < 0 and v == 0 and rv > thr:
+                s = 2 if l == 0 else 1
+        bull.append(b)
+        bear.append(s)
+        bull_streak.append((bull_streak[-1] + 1 if t and bull_streak[-1] and pres[t - 1] else 1) if b else 0)
+        bear_streak.append((bear_streak[-1] + 1 if t and bear_streak[-1] and pres[t - 1] else 1) if s else 0)
+
+    return {"loc": loc, "loc_bad": loc_bad, "dprice": dprice, "drvol": drvol, "doi": doi,
+            "add_k": add_k, "red_k": red_k,
+            "add_new": add_new, "red_new": red_new, "k_misfit": k_misfit, "ev_bad": ev_bad,
+            "bull": bull, "bear": bear, "bull_streak": bull_streak, "bear_streak": bear_streak}
+
+
+# ---------------------------------------------------------------- groups
+
+def _share(vals, test):
+    vv = [x for x in vals if x is not None]
+    return sum(1 for x in vv if test(x)), len(vv)
+
+
+def group_stats(members: list, t: int, cfg: dict, extra_metrics: list) -> dict:
+    """Statistics for one group at one scan. members: list of stock dicts present or not."""
+    here = [s for s in members if s["pres"][t]]
+    prices = [s["m"]["price_pct"][t] for s in here if s["m"].get("price_pct") and s["m"]["price_pct"][t] is not None]
+    n = len(prices)
+    out = {"n": n, "rows": len(here)}
+    if n:
+        sp = sorted(prices)
+        up = sum(1 for x in prices if x > 0)
+        down = sum(1 for x in prices if x < 0)
+        med = quantile(sp, 0.5)
+        mean = sum(prices) / n
+        out.update(up=up, down=down, flat=n - up - down, ad=(up / down) if down else None,
+                   pct_up=100.0 * up / n, med=med, mean=mean, skew=mean - med,
+                   p25=quantile(sp, 0.25), p75=quantile(sp, 0.75), lo=sp[0], hi=sp[-1])
+    # interval breadth: matched names only
+    d = [s["d"]["dprice"][t] for s in here if s["d"]["dprice"][t] is not None]
+    if d:
+        sd = sorted(d)
+        out.update(i_n=len(d), i_up=sum(1 for x in d if x > 0), i_down=sum(1 for x in d if x < 0),
+                   i_med=quantile(sd, 0.5))
+        out["i_flat"] = out["i_n"] - out["i_up"] - out["i_down"]
+    flag = lambda key: [s["m"][key][t] if s["m"].get(key) else None for s in here]
+    out["vwap_k"], out["vwap_n"] = _share(flag("above_pd_vwap"), lambda x: x == 1)
+    out["pdh_k"], out["pdh_n"] = _share(flag("above_pd_high"), lambda x: x == 1)
+    out["pdl_k"], out["pdl_n"] = _share(flag("above_pd_low"), lambda x: x == 0)  # at or below PD low
+    out["pdla_k"], _ = _share(flag("above_pd_low"), lambda x: x == 1)  # above PD low (same denominator)
+    rv = flag("rvol_pct")
+    out["rvol_k"], out["rvol_n"] = _share(rv, lambda x: x > cfg["rvol_active"])
+    rvs = sorted(x for x in rv if x is not None)
+    out["rvol_med"] = quantile(rvs, 0.5) if rvs else None
+    # RVOL bands around the active threshold (default 100): quiet <= 50, 50-100, above 100 to 200, above 200
+    act = cfg["rvol_active"]
+    out["rv_bands"] = [sum(1 for x in rvs if x <= act / 2), sum(1 for x in rvs if act / 2 < x <= act),
+                       sum(1 for x in rvs if act < x <= 2 * act), sum(1 for x in rvs if x > 2 * act)]
+    ois = sorted(x for x in flag("oi_pct") if x is not None)
+    if ois:
+        out.update(oi_med=quantile(ois, 0.5), oi_up=sum(1 for x in ois if x > 0),
+                   oi_down=sum(1 for x in ois if x < 0), oi_n=len(ois))
+    # since the previous scan (matched names only): is RVOL / net OI rising or falling?
+    for key, (k_up, k_dn, k_n) in (("drvol", ("rv_up", "rv_dn", "rv_in")), ("doi", ("oi_rise", "oi_fall", "oi_in"))):
+        dv = [s["d"][key][t] for s in here if s["d"][key][t] is not None]
+        out[k_up], out[k_dn], out[k_n] = sum(1 for v in dv if v > 0), sum(1 for v in dv if v < 0), len(dv)
+    for key, name in (("ov_fut_pct", "ovf"), ("ov_cash_pct", "ovc")):
+        ov = sorted(x for x in flag(key) if x is not None)
+        out[name + "_med"], out[name + "_n"] = (quantile(ov, 0.5) if ov else None), len(ov)
+    locs = [s["d"]["loc"][t] for s in here if s["d"]["loc"][t] is not None]
+    out["loc_mean"] = sum(locs) / len(locs) if locs else None
+    out["loc_counts"] = [sum(1 for x in locs if x == i) for i in range(4)]
+    for key in ("add_k", "red_k", "add_new", "red_new"):
+        vals = [s["d"][key][t] for s in here if s["d"][key][t] is not None]
+        out[key] = sum(vals) if vals else None
+        out[key + "_names"] = sum(1 for x in vals if x > 0)
+    out["bull"] = sum(1 for s in here if s["d"]["bull"][t])
+    out["bear"] = sum(1 for s in here if s["d"]["bear"][t])
+    # who is moving it
+    ranked = sorted(((s["m"]["price_pct"][t], s["sym"]) for s in here
+                     if s["m"].get("price_pct") and s["m"]["price_pct"][t] is not None),
+                    key=lambda x: (-x[0], x[1]))
+    out["top_up"] = [[sym, r4(p)] for p, sym in ranked[:2] if p > 0]
+    out["top_down"] = [[sym, r4(p)] for p, sym in reversed(ranked[-2:]) if p < 0]
+    for m in extra_metrics:
+        vals = [x for x in flag(m["key"]) if x is not None]
+        if m["kind"] == "flag":
+            out["x:" + m["key"]] = 100.0 * sum(1 for x in vals if x == 1) / len(vals) if vals else None
+        elif m["kind"] != "text":
+            out["x:" + m["key"]] = quantile(sorted(vals), 0.5) if vals else None
+    return out
+
+
+def apply_scores(series: list, scans: list, cfg: dict) -> None:
+    """Group score, written into each scan's stats. Deterministic and explainable:
+
+    direction d: +1 when the median is above zero and at least `score_breadth_share` of the names are up,
+                 -1 when the median is below zero and at least that share is down, otherwise 0 (mixed).
+    OI building: the median net OI % is at least `score_oi_high_pct` (high), or it rose by at least
+                 `score_oi_rise_pp` points since the previous comparable scan (rising).
+    score = d x (2 if OI is building else 1), so it runs from -2 (down, OI building) to +2 (up, OI building).
+    """
+    share = cfg["score_breadth_share"]
+    for t, x in enumerate(series):
+        n = x.get("n") or 0
+        if not n:
+            continue
+        d = 1 if x["med"] > 0 and x["up"] / n >= share else -1 if x["med"] < 0 and x["down"] / n >= share else 0
+        oim = x.get("oi_med")
+        prev = series[t - 1].get("oi_med") if t > 0 and scans[t]["comparable"] else None
+        doi = oim - prev if oim is not None and prev is not None else None
+        high = oim is not None and oim >= cfg["score_oi_high_pct"]
+        rising = doi is not None and doi >= cfg["score_oi_rise_pp"]
+        x.update(score=d * (2 if high or rising else 1), score_d=d, oi_hi=int(high), oi_rising=int(rising),
+                 oi_med_d=doi)
+
+
+def streak_of_sign(series: list) -> list:
+    out, prev_sign, run = [], 0, 0
+    for v in series:
+        sign = 0 if v is None or v == 0 else (1 if v > 0 else -1)
+        run = run + 1 if sign != 0 and sign == prev_sign else (1 if sign != 0 else 0)
+        prev_sign = sign
+        out.append(run * sign)
+    return out
+
+
+# ---------------------------------------------------------------- change log
+
+def _names(lst, k=6):
+    lst = sorted(lst)
+    return ", ".join(lst[:k]) + (f" +{len(lst) - k} more" if len(lst) > k else "")
+
+
+def _pc(k, n):
+    return f"{100.0 * k / n:.0f}%" if n else "–"
+
+
+def change_log(T, scans, stocks, display_groups, market, cfg) -> list:
+    """Deterministic list of state changes per scan. Each event has a tone, a kind and a plain sentence;
+    list events also carry `label` and `items` (symbols or group names) so the page can show them as chips."""
+    log = []
+    for t in range(T):
+        ev = []
+
+        def add(tone, kind, text, label=None, items=None):
+            e = {"tone": tone, "kind": kind, "text": text}
+            if label is not None:
+                e["label"], e["items"] = label, sorted(items or [])
+            ev.append(e)
+
+        mk = market[t]
+        if mk.get("n"):
+            ad = f"A/D {mk['ad']:.2f}" if mk.get("ad") else "no decliners"
+            add("neutral", "breadth",
+                f"Day breadth {mk['up']} up ({_pc(mk['up'], mk['n'])}) · {mk['down']} down ({_pc(mk['down'], mk['n'])})"
+                f" · {mk['flat']} unchanged · {ad}.")
+        if t == 0:
+            add("neutral", "info", f"First scan of the day: {scans[0]['candles']} completed candle(s).")
+        elif not scans[t]["comparable"]:
+            add("warn", "gap", "Not comparable with the previous scan (different timeframe); interval views skipped.")
+        else:
+            span = scans[t]["span"]
+            when = "last candle" if span == 1 else f"last {span} candles, a scan was missed"
+            if mk.get("i_n"):
+                add("neutral", "interval",
+                    f"Since {scans[t - 1]['time']} ({when}): {mk['i_up']} up ({_pc(mk['i_up'], mk['i_n'])}) · "
+                    f"{mk['i_down']} down ({_pc(mk['i_down'], mk['i_n'])}) of {mk['i_n']} matched names.")
+                day_net = mk["up"] - mk["down"]
+                int_net = mk["i_up"] - mk["i_down"]
+                if day_net > 0 and int_net < 0:
+                    add("down", "divergence", "Day breadth still positive, but more names fell than rose in this interval.")
+                elif day_net < 0 and int_net > 0:
+                    add("up", "divergence", "Day breadth still negative, but more names rose than fell in this interval.")
+            prev = market[t - 1]
+            parts = []
+            for key, nkey, label in (("pdh_k", "pdh_n", "above PD high"), ("vwap_k", "vwap_n", "above PD VWAP"),
+                                     ("pdl_k", "pdl_n", "at/below PD low")):
+                if prev.get(key) is not None and mk.get(key) is not None and prev[key] != mk[key]:
+                    parts.append(f"{label} {prev[key]} → {mk[key]} ({_pc(mk[key], mk[nkey])})")
+            if parts:
+                add("neutral", "location", "Location: " + " · ".join(parts) + ".")
+            if prev.get("rvol_k") is not None and mk.get("rvol_k") is not None and prev["rvol_k"] != mk["rvol_k"]:
+                add("neutral", "activity", f"RVOL above {cfg['rvol_active']}: {prev['rvol_k']} → {mk['rvol_k']} "
+                                           f"({_pc(mk['rvol_k'], mk['rvol_n'])}).")
+            turned_up, turned_down = [], []
+            for g in display_groups:
+                sr = g["series"]
+                a, b = sr[t - 1].get("med"), sr[t].get("med")
+                if a is None or b is None or sr[t].get("n", 0) < cfg["thin_group_n"]:
+                    continue
+                if a <= 0 < b:
+                    turned_up.append(g["label"])
+                elif a > 0 >= b:
+                    turned_down.append(g["label"])
+            if turned_up:
+                add("up", "sector", f"Median turned positive: {_names(turned_up, 8)}.", "Median turned positive", turned_up)
+            if turned_down:
+                add("down", "sector", f"Median turned negative: {_names(turned_down, 8)}.", "Median turned negative", turned_down)
+            lead = lambda tt: max((g for g in display_groups if g["series"][tt].get("med") is not None
+                                   and g["series"][tt].get("n", 0) >= cfg["thin_group_n"]),
+                                  key=lambda g: (g["series"][tt]["med"], g["label"]), default=None)
+            l0, l1 = lead(t - 1), lead(t)
+            if l0 and l1 and l0["key"] != l1["key"]:
+                add("neutral", "leader", f"Strongest group now {l1['label']} (was {l0['label']}).")
+            new_pdh, lost_pdh, new_pdl, left_pdl = [], [], [], []
+            new_bull, new_bear, drop_bull, drop_bear, oi_add, oi_red = [], [], [], [], [], []
+            for st in stocks:
+                if not (st["pres"][t] and st["pres"][t - 1]):
+                    continue
+                hh = st["m"].get("above_pd_high", [None] * T)
+                ll = st["m"].get("above_pd_low", [None] * T)
+                if hh[t - 1] == 0 and hh[t] == 1: new_pdh.append(st["sym"])
+                if hh[t - 1] == 1 and hh[t] == 0: lost_pdh.append(st["sym"])
+                if ll[t - 1] == 1 and ll[t] == 0: new_pdl.append(st["sym"])
+                if ll[t - 1] == 0 and ll[t] == 1: left_pdl.append(st["sym"])
+                d = st["d"]
+                if d["bull"][t] and not d["bull"][t - 1]: new_bull.append(st["sym"])
+                if d["bear"][t] and not d["bear"][t - 1]: new_bear.append(st["sym"])
+                if d["bull"][t - 1] and not d["bull"][t]: drop_bull.append(st["sym"])
+                if d["bear"][t - 1] and not d["bear"][t]: drop_bear.append(st["sym"])
+                if d["add_new"][t]: oi_add.append(st["sym"])
+                if d["red_new"][t]: oi_red.append(st["sym"])
+            for lst, tone, kind, text in ((new_pdh, "up", "stocks", "Closed above PD high"),
+                                          (lost_pdh, "down", "stocks", "Fell back to/below PD high"),
+                                          (new_pdl, "down", "stocks", "Closed at/below PD low"),
+                                          (left_pdl, "up", "stocks", "Back above PD low"),
+                                          (new_bull, "up", "picks", "New bullish"),
+                                          (new_bear, "down", "picks", "New bearish"),
+                                          (drop_bull, "neutral", "picks", "No longer bullish"),
+                                          (drop_bear, "neutral", "picks", "No longer bearish")):
+                if lst:
+                    add(tone, kind, f"{text}: {_names(lst)}.", text, lst)
+            where = "in the last candle" if scans[t]["span"] == 1 else f"in the {scans[t]['span']}-candle gap"
+            if oi_add:
+                add("oi-add", "oi", f"Unusual OI addition {where}: {_names(oi_add)}.", f"Unusual OI addition {where}", oi_add)
+            if oi_red:
+                add("oi-red", "oi", f"Unusual OI reduction {where}: {_names(oi_red)}.", f"Unusual OI reduction {where}", oi_red)
+        log.append({"t": t, "time": scans[t]["time"], "events": ev})
+    return log
+
+
+# ---------------------------------------------------------------- the day payload
+
+def list_days(conn) -> list:
+    rows = conn.execute(
+        "SELECT dataset, trade_date, COUNT(*), MIN(capture_time), MAX(capture_time), "
+        "GROUP_CONCAT(capture_time || '/' || timeframe_min) FROM snapshot "
+        "GROUP BY dataset, trade_date ORDER BY trade_date DESC, dataset").fetchall()
+    return [{"dataset": r[0], "date": r[1], "scans": r[2], "first": r[3], "last": r[4],
+             "times": sorted((r[5] or "").split(",")) if r[5] else []} for r in rows]
+
+
+def map_layout(conn, cfg, present_sectors: dict) -> dict:
+    """Fixed row order: sectors by map size (largest first), industries likewise inside each."""
+    counts = defaultdict(lambda: defaultdict(set))
+    for sector, industry, nse in conn.execute(
+            "SELECT sector, industry, COALESCE(nse_symbol, symbol) FROM instrument WHERE source IN ('map','override') "
+            "AND klass = 'stock'"):
+        counts[sector][industry].add(nse)
+    for sector, inds in present_sectors.items():
+        for ind in inds:
+            counts[sector][ind]  # make sure every present group has a slot
+    def sec_size(s):
+        return sum(len(v) for v in counts[s].values())
+    sectors = sorted(counts, key=lambda s: (s == "Unmapped", -sec_size(s), s))
+    out = []
+    for s in sectors:
+        inds = sorted(counts[s], key=lambda i: (-len(counts[s][i]), i))
+        out.append({"sector": s, "map_n": sec_size(s),
+                    "split": sec_size(s) >= cfg["split_sector_min_names"] and s != "Unmapped",
+                    "industries": [{"industry": i, "map_n": len(counts[s][i])} for i in inds]})
+    return {"sectors": out}
+
+
+def build_day(conn, dataset: str, date: str, cfg: dict) -> dict:
+    srows = conn.execute(
+        "SELECT id, capture_time, timeframe_min, candles, row_count, warnings, source, ingested_at "
+        "FROM snapshot WHERE dataset = ? AND trade_date = ? ORDER BY capture_time", (dataset, date)).fetchall()
+    T = len(srows)
+    reg = db.metrics(conn)
+    base = {"dataset": dataset, "date": date, "config": cfg, "metrics": reg, "loc_names": LOC_NAMES}
+    if T == 0:
+        return {**base, "scans": [], "stocks": [], "benchmarks": [], "groups": {}, "log": [], "quality": []}
+
+    scans = []
+    for i, r in enumerate(srows):
+        comparable = i > 0 and r[2] == srows[i - 1][2]
+        scans.append({"id": r[0], "time": r[1], "tf": r[2], "candles": r[3], "rows": r[4],
+                      "warnings": json.loads(r[5] or "[]"), "source": r[6], "ingested_at": r[7],
+                      "comparable": comparable,
+                      "span": (r[3] - srows[i - 1][3]) if comparable else r[3]})
+    idx = {s["id"]: i for i, s in enumerate(scans)}
+
+    pres = defaultdict(lambda: [False] * T)
+    desc = {}
+    for sid, sym, d in conn.execute(
+            "SELECT r.snapshot_id, r.symbol, r.description FROM snapshot_row r JOIN snapshot s ON s.id = r.snapshot_id "
+            "WHERE s.dataset = ? AND s.trade_date = ?", (dataset, date)):
+        pres[sym][idx[sid]] = True
+        if d:
+            desc[sym] = d
+    vals = defaultdict(dict)
+    for sid, sym, metric, value in conn.execute(
+            "SELECT o.snapshot_id, o.symbol, o.metric, o.value FROM observation o JOIN snapshot s ON s.id = o.snapshot_id "
+            "WHERE s.dataset = ? AND s.trade_date = ?", (dataset, date)):
+        arr = vals[sym].get(metric)
+        if arr is None:
+            arr = vals[sym][metric] = [None] * T
+        arr[idx[sid]] = value
+
+    lookup = db.instrument_lookup(conn)
+    ignore = {x.upper() for x in cfg.get("ignore_symbols", [])}
+    stocks, benches = [], []
+    for sym in sorted(pres):
+        if sym.upper() in ignore:
+            continue  # e.g. ES1!, USDINR1!: never shown, even in scans stored before the rule existed
+        c = db.classify(sym, desc.get(sym, ""), lookup)
+        rec = {"sym": sym, "desc": desc.get(sym, c.get("company") or ""), "klass": c["klass"],
+               "sector": c["sector"], "industry": c["industry"], "pres": pres[sym], "m": vals.get(sym, {})}
+        rec["d"] = derive_stock(rec["m"], rec["pres"], scans, cfg)
+        (stocks if c["klass"] in STOCK_CLASSES else benches).append(rec)
+
+    extra = [m for m in reg if not m["builtin"] and m["kind"] != "text"]
+
+    # groups
+    members = defaultdict(list)
+    for s in stocks:
+        members[("market", "all")].append(s)
+        if s["klass"] == "stock":
+            members[("market", "fo")].append(s)
+        members[("sector", s["sector"])].append(s)
+        members[("industry", s["sector"] + "|" + s["industry"])].append(s)
+    groups = {"market": {}, "sector": {}, "industry": {}}
+    for (level, key), mem in members.items():
+        series = [group_stats(mem, t, cfg, extra) for t in range(T)]
+        apply_scores(series, scans, cfg)
+        g = {"key": key, "label": key.split("|")[-1], "series": series,
+             "med_streak": streak_of_sign([x.get("med") for x in series]),
+             "members": sorted(s["sym"] for s in mem)}
+        if level == "industry":
+            g["sector"] = key.split("|")[0]
+        groups[level][key] = g
+
+    present_sectors = defaultdict(set)
+    for s in stocks:
+        present_sectors[s["sector"]].add(s["industry"])
+    layout = map_layout(conn, cfg, present_sectors)
+
+    display = []  # rows for the change log: sectors, with large sectors split into industries
+    for sec in layout["sectors"]:
+        if sec["sector"] not in groups["sector"]:
+            continue
+        if sec["split"]:
+            for ind in sec["industries"]:
+                g = groups["industry"].get(sec["sector"] + "|" + ind["industry"])
+                if g:
+                    display.append({**g, "label": f"{sec['sector']} · {ind['industry']}"})
+        else:
+            display.append(groups["sector"][sec["sector"]])
+    log = change_log(T, scans, stocks, display, groups["market"]["all"]["series"] if stocks else [{}] * T, cfg)
+
+    quality = build_quality(T, scans, stocks, benches, groups, cfg)
+
+    def pack(s):
+        return {"sym": s["sym"], "desc": s["desc"], "klass": s["klass"], "sector": s["sector"],
+                "industry": s["industry"], "pres": [1 if x else 0 for x in s["pres"]],
+                "m": {k: [r4(x) for x in v] for k, v in s["m"].items()},
+                "d": {k: [r4(x) if not isinstance(x, bool) else (1 if x else 0) for x in v] for k, v in s["d"].items()}}
+
+    def pack_group(g):
+        out = {k: v for k, v in g.items() if k != "series"}
+        out["series"] = [{k: r4(v) for k, v in st.items()} for st in g["series"]]
+        return out
+
+    index_names = cfg.get("index_symbols", {})
+    bench_order = {sym: i for i, sym in enumerate(list(index_names) + ["NIFTY1!", "BANKNIFTY1!"])}
+    benches.sort(key=lambda s: (bench_order.get(s["sym"], 99), s["klass"] != "index", s["sym"]))
+    present = {b["sym"] for b in benches}
+    indices = [{"sym": sym, "name": name} for sym, name in index_names.items() if sym in present]
+    return {**base, "scans": scans, "layout": layout, "indices": indices,
+            "stocks": [pack(s) for s in stocks], "benchmarks": [pack(s) for s in benches],
+            "groups": {lvl: {k: pack_group(g) for k, g in d.items()} for lvl, d in groups.items()},
+            "log": log, "quality": quality}
+
+
+def build_quality(T, scans, stocks, benches, groups, cfg) -> list:
+    out = []
+    for t in range(T):
+        here = [s for s in stocks if s["pres"][t]]
+        missing = {}
+        for key in ("price_pct", "oi_pct", "rvol_pct", "oi_added_freq", "oi_reduced_freq",
+                    "above_pd_vwap", "above_pd_high", "above_pd_low"):
+            miss = [s["sym"] for s in here if not s["m"].get(key) or s["m"][key][t] is None]
+            if miss:
+                missing[key] = miss
+        q = {
+            "t": t, "time": scans[t]["time"], "candles": scans[t]["candles"], "span": scans[t]["span"],
+            "comparable": scans[t]["comparable"], "rows": scans[t]["rows"],
+            "stocks": sum(1 for s in here if s["klass"] == "stock"),
+            "unmapped": sorted(s["sym"] for s in here if s["klass"] == "unmapped"),
+            "benchmarks": sorted(s["sym"] for s in benches if s["pres"][t]),
+            "missing": missing,
+            "loc_bad": sorted(s["sym"] for s in here if s["d"]["loc_bad"][t]),
+            "k_misfit": sorted(s["sym"] for s in here if s["d"]["k_misfit"][t]),
+            "ev_bad": sorted(s["sym"] for s in here if s["d"]["ev_bad"][t]),
+            "thin": sorted(k for k, g in groups["sector"].items()
+                           if 0 < g["series"][t].get("n", 0) < cfg["thin_group_n"]),
+            "early": 0 < scans[t]["candles"] < cfg["early_session_candles"],
+            "warnings": scans[t]["warnings"],
+        }
+        if t > 0:
+            q["new_symbols"] = sorted(s["sym"] for s in stocks if s["pres"][t] and not s["pres"][t - 1])
+            q["dropped_symbols"] = sorted(s["sym"] for s in stocks if s["pres"][t - 1] and not s["pres"][t])
+        out.append(q)
+    return out

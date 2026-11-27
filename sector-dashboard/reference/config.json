@@ -1,0 +1,40 @@
+{
+  "_help": "Thresholds and settings. Edit and restart the app. All rules are deterministic.",
+  "port": 8765,
+  "market_open": "09:15",
+  "market_close": "15:30",
+  "default_timeframe_min": 15,
+  "rvol_active": 100,
+  "early_session_candles": 4,
+  "thin_group_n": 3,
+  "broad_agree_share": 0.7,
+  "narrow_top2_share": 0.6,
+  "sector_map": "reference/sector_map.md",
+  "overrides": "reference/instrument_overrides.csv",
+  "inbox_enabled": true,
+  "poll_seconds": 5,
+  "split_sector_min_names": 30,
+  "skew_flag_pp": 0.5,
+  "heat_clamp_price_pct": 2.0,
+  "heat_clamp_interval_pp": 0.5,
+  "default_scope": "all",
+  "ignore_symbols": [
+    "ES1!",
+    "USDINR1!"
+  ],
+  "index_symbols": {
+    "NIFTY": "NIFTY 50",
+    "BANKNIFTY": "BANK NIFTY"
+  },
+  "timeframes": [
+    5,
+    15,
+    30,
+    75
+  ],
+  "score_breadth_share": 0.6,
+  "score_oi_high_pct": 1.5,
+  "score_oi_rise_pp": 0.25,
+  "heat_clamp_oi_pct": 3.0,
+  "heat_rvol_max": 250
+}

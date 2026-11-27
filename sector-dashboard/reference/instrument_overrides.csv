@@ -1,0 +1,10 @@
+# Rows here win over the sector map and the automatic rules. Lines starting with # are ignored.
+# class: stock (counts in F&O breadth) | unmapped (stock outside the map) | index | future
+# Example: give IEX a sector so it joins sector breadth:
+# IEX,stock,Finance,Investment Banks/Brokers,Indian Energy Exchange Ltd.
+symbol,class,sector,industry,company
+NIFTY,index,Benchmarks,Index,Nifty 50 Index
+BANKNIFTY,index,Benchmarks,Index,Nifty Bank Index
+FINNIFTY,index,Benchmarks,Index,Nifty Financial Services Index
+MIDCPNIFTY,index,Benchmarks,Index,Nifty Midcap Select Index
+NIFTYNXT50,index,Benchmarks,Index,Nifty Next 50 Index
