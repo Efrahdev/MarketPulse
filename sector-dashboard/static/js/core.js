@@ -18,7 +18,7 @@ export const state = {
   rot: store.get('rot', { measure: 'net', ranked: true }), scSort: { key: 'breadth', dir: -1 }, oiPer10: false,
   stocks: { side: store.get('side', 'bull'), sector: '', q: '', sel: null, panel: true, showAll: false, sort: null },
   flows: { measure: store.get('flowMeasure', 'rvmed') },
-  oi: { filter: 'all', measure: 'score', mode: 'build', table: 'build', showAll: false },
+  oi: { filter: 'all', measure: 'score', mode: 'build', table: 'build', showAll: false, patAll: {} },
   howOpen: false,
   up: { file: null, info: null, tf: store.get('tf', 15), time: '', timeSource: '', touched: false, busy: false },
 };
@@ -158,18 +158,33 @@ export function intervalStreak(g, a = A()) {
   return run * sign;
 }
 /** OI added % / OI reduced % of one stock, one reading per candle (100 = that candle type's average).
- * cells[c] is candle c+1's reading, or null when no scan read it (unknown, never zero). */
+ * cells[c] is candle c+1's reading, or null when no scan read it (unknown, never zero).
+ * gaps[c] = { n, from, to } when candle c+1 was not read but Screener 2's bar count says n unusual candles
+ * happened somewhere in that unread run. total / den = unusual candles out of the candles counted:
+ * Screener 2's own count of today's candles (src 1), or the candles the scans read (src 0, older exports). */
 export function eventCells(m, kind, a = A()) {
   const d = D(), K = Math.max(0, d.scans[a].candles), key = kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct';
-  const cells = new Array(K).fill(null), xs = (m.m && m.m[key]) || [];
+  const cells = new Array(K).fill(null), gaps = new Array(K).fill(null), xs = (m.m && m.m[key]) || [];
+  const gp = m.d[kind + '_gap'] || [];
   for (let t = 0; t <= a; t++) {
     const N = d.scans[t].candles;
-    if (!m.pres[t] || N < 1 || N > K || m.d.ev_both[t] || xs[t] == null) continue;
-    cells[N - 1] = xs[t];
+    if (!m.pres[t] || N < 1 || N > K) continue;
+    if (!m.d.ev_both[t] && xs[t] != null) cells[N - 1] = xs[t];
+    const g = gp[t];
+    if (isNum(g) && g > 0) {
+      const from = t > 0 && d.scans[t].comparable ? d.scans[t - 1].candles + 1 : 1;
+      for (let c = from; c < N; c++) gaps[c - 1] = { n: g, from, to: N - 1 };
+    }
   }
-  const peak = m.d[kind + '_pk'][a];
-  return { K, cells, kind, thr: evThr(), total: m.d[kind + '_k'][a], obs: m.d.ev_obs[a] || 0, peak,
-    peakAt: isNum(peak) ? cells.lastIndexOf(peak) : -1, now: m.pres[a] && !m.d.ev_both[a] ? xs[a] ?? null : null };
+  const peak = m.d[kind + '_pk'][a], pc = (m.d[kind + '_pk_c'] || [])[a];
+  return { K, cells, gaps, kind, thr: evThr(), total: m.d[kind + '_k'][a], obs: m.d.ev_obs[a] || 0,
+    den: (m.d.ev_den || m.d.ev_obs)[a] || 0, src: (m.d.ev_src || [])[a] || 0, peak,
+    peakAt: isNum(pc) ? pc - 1 : isNum(peak) ? cells.lastIndexOf(peak) : -1, now: m.pres[a] && !m.d.ev_both[a] ? xs[a] ?? null : null };
+}
+/** True when the scan in view carries the OV % columns (Screener 2 before 2.05). 2.05 replaced them with the bar counts. */
+export function hasOV(a = A()) {
+  const d = D();
+  return !!d && d.stocks.some((m) => m.pres[a] && m.m && ((m.m.ov_fut_pct && m.m.ov_fut_pct[a] != null) || (m.m.ov_cash_pct && m.m.ov_cash_pct[a] != null)));
 }
 export const evThr = () => cfg().oi_event_above ?? 100;
 /** 'HH:MM-HH:MM' of candle number c (1-based) on the current day. */
@@ -183,11 +198,15 @@ export function seismo(ev, o = {}) {
   const bw = Math.max(0.6, (W - gap * (K - 1)) / K), cap = o.cap || 3 * ev.thr, hue = ev.kind === 'add' ? 'oiadd' : 'oired';
   const y = (x) => H - 1 - ((H - 2) * Math.min(x, cap)) / cap;
   const svg = s('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'seis' + (o.slots ? ' wide' : ''), role: 'img',
-    'aria-label': `${ev.kind === 'add' ? 'Unusual OI additions' : 'Unusual OI reductions'}: ${ev.total ?? 0} of ${ev.obs} candles read${isNum(ev.peak) ? `, largest ${Math.round(ev.peak)}% of average` : ''}` });
+    'aria-label': `${ev.kind === 'add' ? 'Unusual OI additions' : 'Unusual OI reductions'}: ${ev.total ?? 0} of ${ev.den} candles${ev.src ? '' : ' read'}${isNum(ev.peak) ? `, largest ${Math.round(ev.peak)}% of average` : ''}` });
   s('line', { x1: 0, x2: W, y1: H - 0.5, y2: H - 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
   ev.cells.forEach((x, i) => {
     const x0 = i * (bw + gap);
-    if (x == null) { s('rect', { x: x0 + 0.25, y: 1.25, width: Math.max(0.3, bw - 0.5), height: H - 2.5, rx: 0.8, style: `fill:none;stroke:${v('line2')};stroke-width:0.7;stroke-dasharray:1.5 1.5` }, svg); return; }
+    if (x == null) {
+      const g = ev.gaps && ev.gaps[i];
+      s('rect', { x: x0 + 0.25, y: 1.25, width: Math.max(0.3, bw - 0.5), height: H - 2.5, rx: 0.8, style: `fill:${g ? mixc(hue, 22) : 'none'};stroke:${g ? v(hue) : v('line2')};stroke-width:0.7;stroke-dasharray:1.5 1.5` }, svg);
+      return;
+    }
     if (x <= 0) return;
     const top = y(x), on = x > ev.thr;
     s('rect', { x: x0, y: top, width: bw, height: H - 0.5 - top, rx: Math.min(1, bw / 2), style: `fill:${on ? v(hue) : mixc('ink3', 45)}` }, svg);
@@ -197,17 +216,23 @@ export function seismo(ev, o = {}) {
   if (o.tip !== false) hover(svg, (e) => {
     const r = svg.getBoundingClientRect(), i = clamp(Math.floor(((e.clientX - r.left) / r.width) * K), 0, K - 1), x = ev.cells[i];
     if (i >= ev.K) return [`Candle ${candleLabel(i + 1)}`, [{ label: 'not closed yet at this scan', value: '' }]];
+    const g = ev.gaps && ev.gaps[i], word = ev.kind === 'add' ? 'addition' : 'cut';
     return [`Candle ${candleLabel(i + 1)}`, [{ color: x == null ? null : x > ev.thr ? v(hue) : v('ink3'), label: ev.kind === 'add' ? 'OI added %' : 'OI reduced %',
       value: x == null ? 'not uploaded' : x === 0 ? (ev.kind === 'add' ? '0 · did not add OI' : '0 · did not cut OI') : `${Math.round(x)} · ${(x / 100).toFixed(2)}× average` }],
-      x != null && x > ev.thr ? 'Unusual: above its average (100).' : x == null ? 'No scan read this candle, so its OI reading is unknown.' : null];
+      x != null && x > ev.thr ? 'Unusual: above its average (100).'
+        : x == null && g ? `No scan read this candle. Screener 2's count says ${g.n} unusual ${word}${g.n === 1 ? '' : 's'} happened somewhere in ${g.from === g.to ? candleLabel(g.from) : `${hhmm(D().open + (g.from - 1) * D().tf)}–${hhmm(D().open + g.to * D().tf)}`}.`
+        : x == null ? 'No scan read this candle, so its OI reading is unknown.' : null];
   });
   return svg;
 }
 /** One-line summary of a stock's unusual OI for tooltips and exports. */
 export function evText(ev) {
-  if (!ev.obs) return 'no OI readings yet';
+  if (!ev.den) return 'no OI readings yet';
   const word2 = ev.kind === 'add' ? 'addition' : 'cut';
-  return `${ev.total ?? 0} of ${ev.obs} candle${ev.obs === 1 ? '' : 's'} read had an unusual ${word2}${isNum(ev.peak) && ev.peak > ev.thr ? ` · largest ${(ev.peak / 100).toFixed(1)}× average (${candleLabel(ev.peakAt + 1)})` : ''}`;
+  const head = ev.src
+    ? `${ev.total ?? 0} of today's ${ev.den} candle${ev.den === 1 ? '' : 's'} had an unusual ${word2} (Screener 2's count)`
+    : `${ev.total ?? 0} of ${ev.den} candle${ev.den === 1 ? '' : 's'} read had an unusual ${word2}`;
+  return head + (isNum(ev.peak) && ev.peak > ev.thr ? ` · largest ${(ev.peak / 100).toFixed(1)}× average (${candleLabel(ev.peakAt + 1)})` : '');
 }
 
 // ---------------------------------------------------------------- OI build-up score
@@ -217,7 +242,7 @@ export function buildupScores(a = A(), mode = 'build') {
   const sgn = mode === 'build' ? 1 : -1;
   const crit = [
     { key: 'oi', w: w.oi_pct ?? 1, get: (m) => { const q = val(m, 'oi_pct', a); return isNum(q) ? sgn * q : null; } },
-    { key: 'cons', w: w.consistency ?? 1, get: (m) => { const k = m.d[mode === 'build' ? 'add_k' : 'red_k'][a], o = m.d.ev_obs[a]; return isNum(k) && o ? k / o : null; } },
+    { key: 'cons', w: w.consistency ?? 1, get: (m) => { const k = m.d[mode === 'build' ? 'add_k' : 'red_k'][a], o = (m.d.ev_den || m.d.ev_obs)[a]; return isNum(k) && o ? k / o : null; } },
     { key: 'last', w: w.last_candle ?? 1, get: (m) => { const q = m.d.doi[a]; return isNum(q) ? sgn * q : null; } },
   ];
   const ranks = crit.map((c) => {

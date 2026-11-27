@@ -1,13 +1,15 @@
 // Stocks: the conviction map (Price % against RVOL), the stock detail, and the signal tables.
 import {
-  state, D, A, cfg, st, val, idxs, xsNow, present, code, pill, groupOf, signal, eventCells, seismo, evText, evThr, candleLabel, buildType, TYPE_COLOR,
+  state, D, A, cfg, st, val, idxs, xsNow, present, code, pill, groupOf, signal, eventCells, seismo, evText, evThr, candleLabel, buildType, TYPE_COLOR, hasOV,
   section, pageHead, seg, codeChip, arrow, ladder, rvBar, openStock, goSector, hooks, store,
   h, v, mixc, isNum, fmtSigned, fmt, pcs, hhmm, hover, icon, ICON, clamp,
 } from './core.js';
 import { scatter, miniLine } from './charts.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV, s, svgEl } from './util.js';
 
-const TBL = '150px 100px 100px 112px 52px 92px 80px 72px 88px 88px 64px 68px 88px';
+const TBL_OV = '150px 100px 100px 112px 52px 92px 80px 72px 88px 88px 64px 68px 88px';
+const TBL_NO = '150px 100px 100px 112px 52px 92px 96px 80px 104px 104px 96px';
+let TBL = TBL_OV;
 export function renderStocks(el, later) {
   const d = D(), a = A(), f = state.stocks, thr = cfg().rvol_active;
   const base = present(a);
@@ -77,8 +79,8 @@ function detailCard(m, later) {
   const reading = (x, word2) => (!isNum(x) ? 'blank in this scan: no valid ΔOI or no average yet' : x === 0 ? `this candle did not ${word2} OI`
     : `${(x / 100).toFixed(2)}× its average${x > thrE ? ': unusual' : ''}`);
   const nowTile = (label, ev, word2, hue) => tile(label, isNum(ev.now) ? h('span', { style: { color: ev.now > thrE ? v(hue) : null }, text: String(Math.round(ev.now)) }) : h('span', { class: 'muted', text: 'n/a' }), reading(ev.now, word2));
-  const kTile = (label, ev) => tile(label, [ev.total == null ? '–' : String(ev.total), h('span', { class: 'of', text: ` /${ev.obs}` })],
-    !ev.obs ? 'no readings yet' : `${pcs(ev.total ?? 0, ev.obs)} of candles read${isNum(ev.peak) && ev.peak > thrE ? ` · largest ${(ev.peak / 100).toFixed(1)}×` : ''}`);
+  const kTile = (label, ev) => tile(label, [ev.total == null ? '–' : String(ev.total), h('span', { class: 'of', text: ` /${ev.den}` })],
+    !ev.den ? 'no readings yet' : `${pcs(ev.total ?? 0, ev.den)} of ${ev.src ? "today's candles" : 'candles read'}${isNum(ev.peak) && ev.peak > thrE ? ` · largest ${(ev.peak / 100).toFixed(1)}×` : ''}`);
   const tiles = h('div', { class: 'dtiles' },
     tile('Price %', [fmtSigned(p, 2, '%'), arrow(p)], m.d.dprice[a] != null ? `${fmtSigned(m.d.dprice[a], 2)} pts in the last candle` : 'vs previous close'),
     tile('RVOL', fmt(rv, 0), !isNum(rv) ? '' : rv > thr ? 'busier than normal' : 'at or below normal'),
@@ -88,8 +90,8 @@ function detailCard(m, later) {
     nowTile('OI reduced %', er, 'cut', 'oired'),
     kTile('Unusual adds', ea),
     kTile('Unusual cuts', er),
-    tile('OV % futures', fmtSigned(val(m, 'ov_fut_pct', a), 1, '%'), 'OI change ÷ futures volume'),
-    tile('OV % cash', fmtSigned(val(m, 'ov_cash_pct', a), 1, '%'), 'OI change ÷ cash volume'));
+    hasOV(a) ? tile('OV % futures', fmtSigned(val(m, 'ov_fut_pct', a), 1, '%'), 'OI change ÷ futures volume') : null,
+    hasOV(a) ? tile('OV % cash', fmtSigned(val(m, 'ov_cash_pct', a), 1, '%'), 'OI change ÷ cash volume') : null);
   const c1 = h('div', {}), c2 = h('div', {}), c3 = h('div', {});
   const through = h('div', { class: 'dblock' }, h('div', { class: 'eyebrow', text: 'Through the day' }),
     h('div', { class: 'tri' }, h('div', {}, h('div', { class: 'eyebrow sm', text: 'Price %' }), c1), h('div', {}, h('div', { class: 'eyebrow sm', text: 'RVOL' }), c2), h('div', {}, h('div', { class: 'eyebrow sm', text: 'OI %' }), c3)));
@@ -97,11 +99,13 @@ function detailCard(m, later) {
   const axisTicks = h('div', { class: 'eaxis' }, ...[1, 3, 5].map((hr) => { const mm = d.open + 45 + (hr - 1) * 60; return h('span', { style: { left: `${(100 * (mm - d.open)) / (d.close - d.open)}%` }, text: hhmm(mm) }); }));
   const unread = ea.cells.filter((x) => x == null).length;
   const rec = h('div', { class: 'dblock' }, h('div', { class: 'dblock-h' }, h('div', { class: 'eyebrow', text: 'OI recurrence' }), h('span', { class: 'muted small', text: `how often and how big · one bar per candle · dashed line = its average (${thrE})` })),
-    h('div', { class: 'erow' }, h('span', { text: 'Added' }), seismo(ea, { w: 350, h: 30, slots }), h('b', { title: evText(ea), text: ea.total == null ? '–' : `${ea.total}/${ea.obs}` })),
-    h('div', { class: 'erow' }, h('span', { text: 'Reduced' }), seismo(er, { w: 350, h: 30, slots }), h('b', { title: evText(er), text: er.total == null ? '–' : `${er.total}/${er.obs}` })),
+    h('div', { class: 'erow' }, h('span', { text: 'Added' }), seismo(ea, { w: 350, h: 30, slots }), h('b', { title: evText(ea), text: ea.total == null ? '–' : `${ea.total}/${ea.den}` })),
+    h('div', { class: 'erow' }, h('span', { text: 'Reduced' }), seismo(er, { w: 350, h: 30, slots }), h('b', { title: evText(er), text: er.total == null ? '–' : `${er.total}/${er.den}` })),
     h('div', { class: 'erow axis' }, h('span'), axisTicks, h('span')),
     h('div', { class: 'muted small', text: `${evText(ea)}.` }),
-    unread ? h('div', { class: 'warn small', text: `${unread} candle${unread === 1 ? ' was' : 's were'} not uploaded (dashed), so ${unread === 1 ? 'its' : 'their'} OI reading${unread === 1 ? ' is' : 's are'} unknown, not zero.` }) : null,
+    unread ? h('div', { class: 'warn small', text: ea.src
+      ? `${unread} candle${unread === 1 ? ' was' : 's were'} not uploaded (dashed), so ${unread === 1 ? 'its size is' : 'their sizes are'} unknown. Screener 2's count still includes ${unread === 1 ? 'it' : 'them'}; a tinted slot means its run held an unusual candle.`
+      : `${unread} candle${unread === 1 ? ' was' : 's were'} not uploaded (dashed), so ${unread === 1 ? 'its' : 'their'} OI reading${unread === 1 ? ' is' : 's are'} unknown, not zero.` }) : null,
     m.d.ev_both[a] ? h('div', { class: 'warn small', text: 'This scan shows both OI added % and OI reduced % above zero, which one candle cannot do; the reading is left out.' }) : null);
   const ty = buildType(p, oi);
   const card = h('section', { class: 'card detail growd' },
@@ -142,9 +146,9 @@ function colDefs(a, side) {
     { key: 'oi', label: 'OI %', r: true, get: (m) => val(m, 'oi_pct', a) },
     { key: 'add', label: 'Unusual adds', r: true, get: (m) => m.d.add_k[a] },
     { key: 'red', label: 'Unusual cuts', r: true, get: (m) => m.d.red_k[a] },
-    { key: 'ovf', label: 'OV fut', r: true, get: (m) => val(m, 'ov_fut_pct', a) },
-    { key: 'ovc', label: 'OV cash', r: true, get: (m) => val(m, 'ov_cash_pct', a) },
-  ];
+    hasOV(a) && { key: 'ovf', label: 'OV fut', r: true, get: (m) => val(m, 'ov_fut_pct', a) },
+    hasOV(a) && { key: 'ovc', label: 'OV cash', r: true, get: (m) => val(m, 'ov_cash_pct', a) },
+  ].filter(Boolean);
   if (side === 'all') cols.push({ key: 'ty', label: 'Build-up', get: (m) => buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) });
   else cols.push({ key: 'tier', label: 'Tier · held', get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   cols.N = N;
@@ -152,13 +156,14 @@ function colDefs(a, side) {
 }
 /** Unusual events / candles read, with this candle's reading underneath (n/a when blank). */
 function kCell(m, kind, a) {
-  const k = m.d[kind + '_k'][a], obs = m.d.ev_obs[a], x = val(m, kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct', a), thrE = evThr();
+  const k = m.d[kind + '_k'][a], obs = (m.d.ev_den || m.d.ev_obs)[a], x = val(m, kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct', a), thrE = evThr();
   return h('span', { class: 'r kc', title: `${evText(eventCells(m, kind, a))}. This candle: ${isNum(x) ? Math.round(x) : 'n/a'} (${thrE} = average).` },
     h('span', {}, h('b', { text: k == null ? '–' : String(k) }), h('span', { class: 'muted', text: `/${obs}` })),
     h('small', { class: isNum(x) && x > thrE ? 'hot-' + kind : '', text: `now ${isNum(x) ? Math.round(x) : 'n/a'}` }));
 }
 function tableCard(rows, a, side, thr) {
-  const d = D(), f = state.stocks, cols = colDefs(a, side), N = cols.N;
+  const d = D(), f = state.stocks, cols = colDefs(a, side), N = cols.N, ov = hasOV(a);
+  TBL = ov ? TBL_OV : TBL_NO;
   const maxP = Math.max(1, ...rows.map((m) => Math.abs(val(m, 'price_pct', a) ?? 0)));
   const srt = f.sort;
   const head = h('div', { class: 'st-head', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
@@ -185,8 +190,8 @@ function tableCard(rows, a, side, thr) {
       h('span', {}, rvBar(val(m, 'rvol_pct', a), 40)),
       h('span', { class: 'r b', text: fmtSigned(oi, 2, '%') }),
       kCell(m, 'add', a), kCell(m, 'red', a),
-      h('span', { class: 'r', text: fmtSigned(val(m, 'ov_fut_pct', a), 1, '%') }),
-      h('span', { class: 'r', text: fmtSigned(val(m, 'ov_cash_pct', a), 1, '%') }),
+      ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_fut_pct', a), 1, '%') }) : null,
+      ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_cash_pct', a), 1, '%') }) : null,
       tail);
   });
   const rules = {
@@ -196,9 +201,9 @@ function tableCard(rows, a, side, thr) {
   };
   const title = `${side === 'bull' ? 'Bullish' : side === 'bear' ? 'Bearish' : 'All stocks'} at ${d.scans[a].time}`;
   const exp = h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
-    const out = [['symbol', 'sector', 'industry', 'price_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_read', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'ov_fut_pct', 'ov_cash_pct', 'signal']];
+    const out = [['symbol', 'sector', 'industry', 'price_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_counted', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'ov_fut_pct', 'ov_cash_pct', 'signal']];
     for (const m of rows) out.push([m.sym, m.sector, m.industry, val(m, 'price_pct', a), m.d.dprice[a], m.d.loc[a] == null ? '' : LOC_LABEL[m.d.loc[a]], val(m, 'rvol_pct', a), val(m, 'oi_pct', a), m.d.doi[a],
-      val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], m.d.ev_obs[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), signal(m, a)?.text || '']);
+      val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], (m.d.ev_den || m.d.ev_obs)[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), signal(m, a)?.text || '']);
     downloadCSV(`${side}_${d.date}_${d.scans[a].time.replace(':', '')}.csv`, out);
   } }, icon(ICON.grid), 'Export CSV');
   const order = side === 'all' ? 'sorted by Price %' : 'Strong first, then the longest run, then the largest move';

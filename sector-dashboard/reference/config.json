@@ -7,6 +7,18 @@
   "rvol_active": 100,
   "oi_event_above": 100,
   "_oi_event_help": "An OI addition (or reduction) is unusual when OI added % (or OI reduced %) is strictly above this. 100 = the candle's own average, as Screener 2 reports it.",
+  "oi_patterns": {
+    "_help": "The four readings in the Shocks and tremors section (OI build-up tab). Bars = Screener 2 columns 9 and 10.",
+    "shock_min": 200,
+    "_shock": "One big shock: the largest OI added % read today is at least this (200 = twice the average) and OI added bars is at most shock_max_bars.",
+    "shock_max_bars": 2,
+    "steady_min_bars": 3,
+    "steady_min_share": 0.3,
+    "_steady": "Steady build-up: OI added bars is at least steady_min_bars and at least steady_min_share of today's candles so far.",
+    "window_candles": 4,
+    "window_min_bars": 2,
+    "_window": "Building with conviction: over the last window_candles candles, OI % rose and OI added bars rose by at least window_min_bars. Unwinding: OI % fell and OI reduced bars rose by at least window_min_bars."
+  },
   "thin_group_n": 3,
   "broad_agree_share": 0.7,
   "narrow_top2_share": 0.6,

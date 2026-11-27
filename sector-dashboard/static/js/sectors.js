@@ -1,7 +1,7 @@
 // Sectors: drill down (sector -> industry -> every stock, OI first), rotation through the day,
 // the scorecard, and one card per sector.
 import {
-  state, D, A, cfg, st, val, mkt, idxs, series, xsNow, present, sectorRows, industryRows, code, pill, scoreMeta, whyText, buildType, TYPE_COLOR, signal, eventCells, seismo, evText, oiReading, evThr,
+  state, D, A, cfg, st, val, mkt, idxs, series, xsNow, present, sectorRows, industryRows, code, pill, scoreMeta, whyText, buildType, TYPE_COLOR, signal, eventCells, seismo, evText, oiReading, evThr, hasOV,
   section, pageHead, seg, codeChip, arrow, udPair, legendKey, ladder, rvBar, goSector, openStock, hooks, store,
   h, v, mixc, isNum, fmtSigned, fmt, pcs, hhmm, hover, icon, ICON, clamp,
 } from './core.js';
@@ -28,7 +28,9 @@ export function renderSectors(el, later) {
 
 // ---------------------------------------------------------------- drill down
 const SORTS = { sym: 'Symbol', oi: 'OI %', k: 'unusual additions', ax: 'OI added % now', rx: 'OI reduced % now', r: 'unusual reductions', d: 'OI change since the previous scan', rv: 'RVOL', ovf: 'OV % futures', ovc: 'OV % cash', p: 'Price %', vw: 'VWAP', loc: 'PD range', ty: 'Build-up' };
-const DRILL_COLS = '146px 76px 170px 64px 70px 52px 62px 88px 62px 64px 82px 64px 104px 104px';
+const DRILL_COLS_OV = '146px 76px 170px 64px 70px 52px 62px 88px 62px 64px 82px 64px 104px 104px';
+const DRILL_COLS_NO = '146px 76px 170px 64px 70px 52px 62px 110px 82px 64px 104px 104px';
+let DRILL_COLS = DRILL_COLS_OV;
 function drillCard(rows) {
   const d = D(), a = A(), N = d.scans[a].candles;
   const cur = rows.find((r) => r.key === state.sector);
@@ -77,13 +79,15 @@ function drillCard(rows) {
   });
   const hdr = (k, label, right) => h('button', { type: 'button', class: 'th' + (right ? ' r' : '') + (k === key ? ' on' : ''),
     onclick: () => { state.drillSort = { key: k, dir: k === key ? -dir : (k === 'sym' || k === 'ty' ? 1 : -1) }; hooks.render(); } }, label + (k === key ? (dir < 0 ? ' ↓' : ' ↑') : ''));
+  const ov = hasOV(a);
+  DRILL_COLS = ov ? DRILL_COLS_OV : DRILL_COLS_NO;
   const table = h('div', { class: 'dt-scroll' }, h('div', { class: 'dt' },
     h('div', { class: 'sticky dt-head' },
       h('div', { class: 'dt-groups', style: { gridTemplateColumns: DRILL_COLS } }, h('span', {}), h('span', { class: 'grp', style: { gridColumn: 'span 6' }, text: 'OPEN INTEREST' }),
-        h('span', { class: 'grp', style: { gridColumn: 'span 3' }, text: 'VOLUME' }), h('span', { class: 'grp', style: { gridColumn: 'span 3' }, text: 'PRICE & LEVELS' }), h('span', {})),
+        h('span', { class: 'grp', style: { gridColumn: `span ${ov ? 3 : 1}` }, text: 'VOLUME' }), h('span', { class: 'grp', style: { gridColumn: 'span 3' }, text: 'PRICE & LEVELS' }), h('span', {})),
       h('div', { class: 'dt-cols', style: { gridTemplateColumns: DRILL_COLS } }, hdr('sym', 'Symbol'), hdr('oi', 'OI %', true), hdr('k', 'Unusual adds · when'),
         hdr('ax', 'Added %', true), hdr('rx', 'Reduced %', true), hdr('r', 'Cuts', true), hdr('d', 'Δ OI %', true),
-        hdr('rv', 'RVOL'), hdr('ovf', 'OV fut', true), hdr('ovc', 'OV cash', true), hdr('p', 'Price %', true), hdr('vw', 'VWAP'), hdr('loc', 'PD range'), hdr('ty', 'Build-up'))),
+        hdr('rv', 'RVOL'), ov ? hdr('ovf', 'OV fut', true) : null, ov ? hdr('ovc', 'OV cash', true) : null, hdr('p', 'Price %', true), hdr('vw', 'VWAP'), hdr('loc', 'PD range'), hdr('ty', 'Build-up'))),
     ...rowsData.map((r) => drillRow(r, N, a)),
     rowsData.length ? null : h('div', { class: 'empty-row', text: 'No stocks in this group at this scan.' })));
   const foot = h('div', { class: 'card-f' },
@@ -122,13 +126,13 @@ function drillRow(r, N, a) {
       h('span', { class: 'sub' }, h('i', { style: { background: sig ? (sig.sg > 0 ? v('up') : v('down')) : 'transparent' } }), h('span', { class: sig ? 'on' : '', text: sig ? sig.text : m.desc }))),
     h('span', { class: 'r' }, h('span', { class: 'tag b', style: { background: tint(isNum(r.oi) ? r.oi / 12 : 0) }, text: fmtSigned(r.oi, 2, '%') })),
     h('span', { title: evText(ev) }, h('span', { class: 'kwrap' },
-      h('b', { class: 'kbadge', style: { background: tint(isNum(r.k) && ev.obs ? Math.min(1, (2 * r.k) / ev.obs) : 0) }, text: r.k == null ? '–' : `${r.k}/${ev.obs}` }), seismo(ev, { w: 108, h: 22 }))),
+      h('b', { class: 'kbadge', style: { background: tint(isNum(r.k) && ev.den ? Math.min(1, (2 * r.k) / ev.den) : 0) }, title: evText(ev), text: r.k == null ? '–' : `${r.k}/${ev.den}` }), seismo(ev, { w: 108, h: 22 }))),
     nowCell(r.ax, 'oiadd'), nowCell(r.rx, 'oired'),
-    h('span', { class: 'r muted2', title: evText(r.er), text: r.r == null ? '–' : `${r.r}/${r.er.obs}` }),
+    h('span', { class: 'r muted2', title: evText(r.er), text: r.r == null ? '–' : `${r.r}/${r.er.den}` }),
     h('span', { class: 'r' }, h('span', { class: 'tag', style: { background: tint(isNum(r.d) ? clamp(r.d / 0.45, -1, 1) : 0) }, text: r.d == null ? '–' : fmtSigned(r.d, 2) })),
     h('span', {}, rvBar(r.rv)),
-    h('span', { class: 'r', text: fmtSigned(r.ovf, 1, '%') }),
-    h('span', { class: 'r', text: fmtSigned(r.ovc, 1, '%') }),
+    DRILL_COLS === DRILL_COLS_OV ? h('span', { class: 'r', text: fmtSigned(r.ovf, 1, '%') }) : null,
+    DRILL_COLS === DRILL_COLS_OV ? h('span', { class: 'r', text: fmtSigned(r.ovc, 1, '%') }) : null,
     h('span', { class: 'r' }, h('b', { text: fmtSigned(r.p, 2, '%') }), arrow(r.p, 'sm')),
     h('span', {}, r.vw == null ? h('span', { class: 'muted', text: '–' }) : h('span', { class: 'vw', style: { background: mixc(r.vw ? 'up' : 'down', 16) }, text: r.vw ? 'Above' : 'Below' })),
     h('span', { class: 'pd', title: r.loc == null ? '' : LOC_LONG[r.loc] }, ladder(r.loc), h('span', { text: r.loc == null ? '–' : PD_RANGE[r.loc] })),

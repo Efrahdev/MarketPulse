@@ -247,6 +247,115 @@ class OiContract(unittest.TestCase):
         self.assertEqual((by["X"]["d"]["red_k"][-1], by["X"]["d"]["add_k"][-1], by["X"]["d"]["red_pk"][-1]), (1, 0, 180))
 
 
+V205_HEAD = ("Symbol\tDescription\tPrice %\tOI %\tRVOL %\tOI added %\tOI reduced %\tAbove PD VWAP\tAbove PD high\t"
+             "Above PD low\tOI added bars\tOI reduced bars\n")
+V205_SAMPLE = V205_HEAD + (  # the user's Screener 2 version 2.05 rows, verbatim
+    "SHRIRAMFIN\tShriram Finance Limited\t-4.164937759\t8.228148148\t361.4821125\t116.8018332\t0\t0\t0\t0\t19\t1\n"
+    "HYUNDAI\tHyundai Motor India Limited\t-5.200945626\t15.52413513\t242.421663\t321.7516934\t0\t0\t0\t0\t14\t1\n"
+    "SBICARD\tSBI Cards & Payment Services Ltd\t-3.792517007\t19.41198467\t289.0661281\t263.266348\t0\t0\t0\t0\t11\t1\n"
+    "ASHOKLEY\tAshok Leyland Limited\t-3.354632588\t11.54104774\t154.925951\t115.0384766\t0\t0\t0\t0\t8\t2\n")
+
+
+class Screener205(unittest.TestCase):
+    """Screener 2 version 2.05: columns 9 and 10 are OI added bars / OI reduced bars, today's count of candles
+    (09:15 up to and including the selected one) with an addition / cut strictly above the average."""
+
+    def setUp(self):
+        self.conn, self.cfg = fresh()
+
+    def tearDown(self):
+        self.conn.close()
+
+    def day(self, scans):
+        """scans: [(time, {symbol: (OI %, added %, reduced %, added bars, reduced bars)})]"""
+        for time, rows in scans:
+            text = V205_HEAD + "".join(f"{s}\t{s} Ltd\t-1\t{o}\t120\t{a}\t{r}\t0\t0\t1\t{ab}\t{rb}\n" for s, (o, a, r, ab, rb) in rows.items())
+            ingest.ingest(self.conn, self.cfg, date="2026-11-27", time=time, timeframe=15, text=text)
+        d = analytics.build_day(self.conn, "live", "2026-11-27", self.cfg)
+        return d, {s["sym"]: s for s in d["stocks"]}
+
+    def test_sample_maps_every_column(self):
+        res = ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="14:45", timeframe=15, text=V205_SAMPLE)
+        self.assertEqual(res["new_columns"], [])
+        self.assertIn("OI added bars", res["matched_columns"])
+        self.assertIn("OI reduced bars", res["matched_columns"])
+        self.assertEqual(res["warnings"], [])
+        d = analytics.build_day(self.conn, "live", "2026-11-27", self.cfg)
+        by = {s["sym"]: s for s in d["stocks"]}
+        sh = by["SHRIRAMFIN"]
+        self.assertEqual((sh["d"]["add_k"][0], sh["d"]["red_k"][0], sh["d"]["ev_den"][0], sh["d"]["ev_src"][0]), (19, 1, 22, 1))
+        self.assertAlmostEqual(by["HYUNDAI"]["m"]["oi_added_pct"][0], 321.7517, places=4)  # the payload keeps 4 decimals
+        self.assertEqual(by["HYUNDAI"]["d"]["add_new"][0], 14)  # first scan: the interval runs from the open
+        self.assertEqual(d["quality"][0]["bars_chk"], [])
+        self.assertTrue(by["SHRIRAMFIN"]["d"]["pat_steady"][0])  # 19 of 22 candles above average
+
+    def test_count_above_candles_is_flagged_at_upload(self):
+        res = ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="10:00", timeframe=15, text=V205_SAMPLE)
+        self.assertTrue(any("larger than the 3 candles" in w and "SHRIRAMFIN" in w for w in res["warnings"]))
+
+    def test_reading_above_average_with_zero_count_is_flagged(self):
+        res = ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="10:00", timeframe=15,
+                            text=V205_HEAD + "X\tX Ltd\t1\t1\t100\t150\t0\t1\t0\t1\t0\t0\n")
+        self.assertTrue(any("bar count is 0" in w for w in res["warnings"]))
+
+    def test_neighbouring_candles_cross_check(self):
+        d, by = self.day([("10:00", {"OK": (1, 40, 0, 2, 0), "STEP": (1, 40, 0, 2, 0), "FELL": (1, 40, 0, 2, 0)}),
+                          ("10:15", {"OK": (2, 150, 0, 3, 0), "STEP": (2, 80, 0, 3, 0), "FELL": (2, 40, 0, 1, 0)})])
+        self.assertEqual(by["OK"]["d"]["add_chk"], [None, None])
+        self.assertEqual(by["OK"]["d"]["add_new"], [2, 1])
+        self.assertEqual(by["STEP"]["d"]["add_chk"][-1], "step")  # rose by 1 but the candle read 80
+        self.assertEqual(by["FELL"]["d"]["add_chk"][-1], "fell")
+        self.assertEqual({(x["sym"], x["code"]) for x in d["quality"][-1]["bars_chk"]}, {("STEP", "step"), ("FELL", "fell")})
+
+    def test_count_covers_missed_scans(self):
+        # scans at candle 4 and candle 7: candles 5 and 6 were never uploaded
+        d, by = self.day([("10:15", {"X": (1, 40, 0, 2, 0)}), ("11:00", {"X": (2, 130, 0, 4, 0)})])
+        x = by["X"]["d"]
+        self.assertEqual((x["add_k"][-1], x["ev_den"][-1], x["ev_obs"][-1]), (4, 7, 2))
+        self.assertEqual((x["add_new"][-1], x["add_gap"][-1]), (2, 1))  # one in 11:00's candle, one somewhere in 10:15-10:45
+        self.assertIsNone(x["add_chk"][-1])
+
+    def test_four_readings(self):
+        times = ["09:30", "09:45", "10:00", "10:15", "10:30", "10:45", "11:00", "11:15"]
+        rows = []
+        for i, t in enumerate(times):
+            n = i + 1
+            rows.append((t, {
+                "SHOCK": (1.0, 320 if n == 2 else 30, 0, 1 if n >= 2 else 0, 0),          # one big one, nothing else
+                "STEADY": (0.5 + 0.1 * n, 105, 0, n, 0),                               # every candle just above average
+                "UNWIND": (2.0 - 0.3 * max(0, n - 4), 0, 130 if n > 4 else 0, 0, max(0, n - 4)),  # cuts pile up late
+            }))
+        d, by = self.day(rows)
+        self.assertTrue(by["SHOCK"]["d"]["pat_shock"][-1])
+        self.assertFalse(by["SHOCK"]["d"]["pat_steady"][-1])
+        self.assertTrue(by["STEADY"]["d"]["pat_steady"][-1])
+        self.assertTrue(by["STEADY"]["d"]["pat_conv"][-1])  # OI % up and 4 more unusual additions in the last 4 candles
+        self.assertEqual(by["STEADY"]["d"]["win_from"][-1], 4)
+        self.assertFalse(by["SHOCK"]["d"]["pat_conv"][-1])
+        self.assertTrue(by["UNWIND"]["d"]["pat_unw"][-1])
+        self.assertEqual(by["UNWIND"]["d"]["win_dred"][-1], 4)
+
+    def test_auto_registered_bar_columns_move_to_the_registry_key(self):
+        ingest.ingest(self.conn, self.cfg, date="2026-11-27", time="14:45", timeframe=15, text=V205_SAMPLE)
+        with self.conn:  # pretend these scans were stored before the registry knew the two columns
+            for k in ("oi_added_bars", "oi_reduced_bars"):
+                self.conn.execute("INSERT INTO metric(key, label, kind, aliases, description, sort_order, builtin, first_seen) "
+                                  f"VALUES ('x_{k}', ?, 'number', ?, '', 1000, 0, '')", (k.replace("_", " "), f'["{k.replace("_", " ")}"]'))
+                self.conn.execute(f"UPDATE observation SET metric = 'x_{k}' WHERE metric = '{k}'")
+        self.assertEqual(ingest.migrate_metrics(self.conn, self.cfg), 1)
+        v = self.conn.execute("SELECT value FROM observation WHERE metric = 'oi_added_bars' AND symbol = 'SHRIRAMFIN'").fetchone()
+        self.assertEqual(v[0], 19)
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM metric WHERE key = 'x_oi_added_bars'").fetchone())
+
+    def test_demo_follows_the_205_layout_and_passes_the_cross_check(self):
+        from sdash import demo
+        demo.load_demo(self.conn, self.cfg)
+        day = analytics.build_day(self.conn, "demo", "2026-11-26", self.cfg)
+        self.assertTrue(all(q["bars_chk"] == [] for q in day["quality"]))
+        self.assertEqual(day["quality"][-1]["bars_src"], 161)
+        self.assertFalse(any("ov_fut_pct" in s["m"] for s in day["stocks"]))
+
+
 def make_xlsx(tsv: str) -> bytes:
     rows = [ln.split("\t") for ln in tsv.strip().split("\n")]
     def col(i):

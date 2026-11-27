@@ -273,6 +273,40 @@ def both_sides(records) -> list[str]:
     return sorted(out)
 
 
+def bars_check(records, candles: int, thr: float = 100.0) -> list[str]:
+    """Screener 2 columns 9 and 10 (OI added / reduced bars) checked against the capture time and against
+    the selected candle's own reading. The count includes the selected candle, so a reading above the
+    threshold needs a count of at least 1, and no count can exceed the candles completed so far."""
+    over, short, frac = [], [], []
+    for sym, _, mv in records:
+        for kind, bk, pk in (("added", "oi_added_bars", "oi_added_pct"), ("reduced", "oi_reduced_bars", "oi_reduced_pct")):
+            b = mv.get(bk, (None, ""))[0]
+            if b is None:
+                continue
+            if b < 0 or abs(b - round(b)) > 1e-6:
+                frac.append(sym)
+                continue
+            if candles and b > candles:
+                over.append(sym)
+            x = mv.get(pk, (None, ""))[0]
+            if x is not None and x > thr + 1e-6 and b < 1:
+                short.append(f"{sym} ({kind})")
+    out = []
+    uniq = lambda xs: sorted(set(xs))
+    if over:
+        u = uniq(over)
+        out.append(f"OI added/reduced bars is larger than the {candles} candles this capture time gives, for "
+                   f"{', '.join(u[:8])}{' ...' if len(u) > 8 else ''}. The capture time is probably too early.")
+    if short:
+        out.append(f"OI added/reduced % is above {thr:g} but the bar count is 0 for {', '.join(short[:8])}"
+                   f"{' ...' if len(short) > 8 else ''}. Screener 2 counts the selected candle itself, so this "
+                   "should not happen: check that the export is from Screener 2 version 2.05.")
+    if frac:
+        u = uniq(frac)
+        out.append(f"OI bar counts are not whole numbers for {', '.join(u[:8])}{' ...' if len(u) > 8 else ''}.")
+    return out
+
+
 def ingest(conn: sqlite3.Connection, cfg: dict, *, dataset: str = "live", date: str, time: str,
            timeframe, text: str | None = None, file_bytes: bytes | None = None,
            filename: str | None = None, extra_warnings: list | None = None) -> dict:
@@ -313,11 +347,14 @@ def ingest(conn: sqlite3.Connection, cfg: dict, *, dataset: str = "live", date: 
     lookup = db.instrument_lookup(conn)
     klass_of = {sym: db.classify(sym, desc, lookup)["klass"] for sym, desc, _ in parsed.records}
     stock_rows = [r for r in parsed.records if klass_of[r[0]] in ("stock", "unmapped")]
-    fmt = old_format_check(stock_rows, candles)
+    has_bars = any(mv.get("oi_added_bars", (None, ""))[0] is not None or mv.get("oi_reduced_bars", (None, ""))[0] is not None
+                   for _, _, mv in stock_rows)
+    fmt = None if has_bars else old_format_check(stock_rows, candles)
     if fmt and fmt["old_format"]:
         warnings.append("OI added % and OI reduced % look like the old Screener 2 export (a share of today's "
                         "candles). Since version 2.03 they are this candle's size against its average, and the "
                         "dashboard reads them that way. Re-export this scan with the current Screener 2.")
+    warnings += bars_check(stock_rows, candles, float(cfg.get("oi_event_above", 100)))
     both = both_sides(stock_rows)
     if both:
         warnings.append(f"OI added % and OI reduced % are both above zero for {', '.join(both[:8])}"

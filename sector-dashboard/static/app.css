@@ -744,3 +744,29 @@ svg text { font-family: var(--M); }
   .headline { font-size: 26px; }
   .navl { padding: 0 7px; font-size: 12.5px; }
 }
+
+/* ------------------------------------------------------------------ shocks and tremors (OI build-up) */
+.pats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 4px 20px 18px; }
+.pat { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 14px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.pat-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.pat-h h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font: 600 14px/1.25 var(--IT); }
+.pat-h p { margin: 0; font: 400 11.5px/1.45 var(--I); color: var(--ink3); max-width: 46ch; }
+.pat-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.pat-n { flex: none; min-width: 30px; padding: 5px 8px; border-radius: 7px; text-align: center; font: 600 15px/1 var(--IT); font-variant-numeric: tabular-nums; background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.pat-list { display: flex; flex-direction: column; }
+.pat-row { display: grid; grid-template-columns: minmax(118px, 168px) 132px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 40px; padding: 4px 6px; border-radius: 7px; border-top: 1px solid var(--line); }
+.pat-row:first-child { border-top: 0; }
+.pat-row .sym-l { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pat-row .sym { font: 600 12.5px/1 var(--M); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pat-v { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; font-variant-numeric: tabular-nums; }
+.pat-m { font: 600 13.5px/1 var(--I); }
+.pat-v small { font: 400 11px/1.2 var(--I); color: var(--ink3); white-space: nowrap; }
+.pat-empty { padding: 10px 6px; font: 400 12px/1.4 var(--I); color: var(--ink3); }
+.pat-more { align-self: flex-start; margin-left: 6px; }
+@media (max-width: 900px) { .pats { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .pats { padding: 4px 12px 14px; }
+  .pat { padding: 12px 10px 10px; }
+  .pat-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "sym val" "strip val"; gap: 6px 10px; padding: 8px 4px; }
+  .pat-row .sym-l { grid-area: sym; } .pat-row .seis { grid-area: strip; } .pat-row .pat-v { grid-area: val; }
+}

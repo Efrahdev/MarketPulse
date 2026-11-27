@@ -109,13 +109,15 @@ function renderNotices() {
   const a = A(), q = d.quality[a], sc = d.scans[a];
   const msgs = [...((q && q.warnings) || [])];
   if (a > 0 && sc.comparable && sc.span > 1) msgs.push(`${sc.span - 1} candle${sc.span > 2 ? 's' : ''} before this one ${sc.span > 2 ? 'were' : 'was'} not uploaded (${(q?.unread || []).slice(-(sc.span - 1)).join(', ')}), so ${sc.span > 2 ? 'their' : 'its'} OI added/reduced % ${sc.span > 2 ? 'are' : 'is'} unknown. To fill the gap, run Screener 2 with Candle set to that time and add it with that capture time.`);
+  const chk = (q && q.bars_chk) || [];
+  if (chk.length) msgs.push(`Screener 2 cross-check: the OI bar count disagrees with the OI added/reduced % reading for ${[...new Set(chk.map((x) => x.sym))].slice(0, 6).join(', ')}${chk.length > 6 ? ' and others' : ''}. See Data quality.`);
   if (a > 0 && !sc.comparable) msgs.push('This scan uses a different timeframe from the one before it, so the “since the previous scan” views are skipped.');
   if (msgs.length) el.append(h('div', { class: 'note warn' }, icon(ICON.info, 14), h('span', {}, h('b', { text: `Scan ${sc.time}: ` }), msgs.join(' '))));
 }
 function renderFooter() {
   const d = D(), c = cfg();
   const mid = d && d.dataset === 'demo'
-    ? `Demo day: ${d.T} synthetic scans built around the real 26 Nov 12:15 paste (OV % columns are synthetic throughout)`
+    ? `Demo day: ${d.T} synthetic scans built around the real 26 Nov 12:15 paste (OI added/reduced % and the bar counts are synthetic throughout)`
     : `Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
   $('foot').replaceChildren(h('span', { text: `Runs only on this computer · checks for new scans every ${c.poll_seconds} s` }), h('span', { text: mid }),
     h('span', { class: 'grow r', text: 'Every figure follows fixed rules in reference/config.json' }));
@@ -289,7 +291,7 @@ async function readFileInfo(file) {
     if (!lines.length) return { error: 'The file is empty.' };
     const head = lines[0].split(lines[0].includes('\t') ? '\t' : ',').map((x) => x.replace(/^"|"$/g, '').trim().toLowerCase());
     if (!head.some((x) => x === 'symbol' || x === 'ticker')) return { rows: lines.length, cols: head.length, warn: 'No Symbol header found: the app will try the standard column order.' };
-    return { rows: lines.length - 1, cols: head.length, ov: head.filter((x) => x.startsWith('ov')).length };
+    return { rows: lines.length - 1, cols: head.length, ov: head.filter((x) => x.startsWith('ov')).length, bars: head.filter((x) => /^oi (added|reduced) bars?$/.test(x)).length };
   } catch { return { error: 'The file could not be read.' }; }
 }
 async function setUploadFile(file) {
@@ -301,7 +303,7 @@ async function setUploadFile(file) {
   fi.hidden = false;
   fi.replaceChildren(h('span', { class: 'fi-ico', text: (file.name.split('.').pop() || 'file').slice(0, 4).toUpperCase() }),
     h('div', { class: 'fi-t' }, h('div', { class: 'fi-name', text: file.name }),
-      h('div', { class: 'fi-meta', text: u.info.error ? u.info.error : `${u.info.rows} rows · ${u.info.cols} columns${u.info.ov ? ' · OV % columns found' : ''}${u.info.warn ? ' · ' + u.info.warn : ''}` })),
+      h('div', { class: 'fi-meta', text: u.info.error ? u.info.error : `${u.info.rows} rows · ${u.info.cols} columns${u.info.bars ? ' · OI bar counts found (Screener 2.05)' : u.info.ov ? ' · OV % columns found (Screener 2 before 2.05)' : ''}${u.info.warn ? ' · ' + u.info.warn : ''}` })),
     h('button', { type: 'button', class: 'iconbtn ghost', 'aria-label': 'Remove file', onclick: () => { $('upFile').value = ''; setUploadFile(null); } }, icon(ICON.close, 14)));
   validateUpload();
 }

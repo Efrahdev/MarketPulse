@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS metric (
   key         TEXT PRIMARY KEY,
   label       TEXT NOT NULL,
-  kind        TEXT NOT NULL,            -- pct | rvol | avg | flag | number | text
+  kind        TEXT NOT NULL,            -- pct | rvol | avg | count | flag | number | text
   aliases     TEXT NOT NULL,            -- JSON list of normalised headers
   description TEXT,
   sort_order  INTEGER NOT NULL DEFAULT 1000,
@@ -101,6 +101,8 @@ SELECT s.dataset, s.trade_date, s.capture_time, s.candles, r.symbol, r.descripti
        MAX(CASE WHEN o.metric = 'rvol_pct'        THEN o.value END) AS rvol_pct,
        MAX(CASE WHEN o.metric = 'oi_added_pct'    THEN o.value END) AS oi_added_pct,
        MAX(CASE WHEN o.metric = 'oi_reduced_pct'  THEN o.value END) AS oi_reduced_pct,
+       MAX(CASE WHEN o.metric = 'oi_added_bars'   THEN o.value END) AS oi_added_bars,
+       MAX(CASE WHEN o.metric = 'oi_reduced_bars' THEN o.value END) AS oi_reduced_bars,
        MAX(CASE WHEN o.metric = 'above_pd_vwap'   THEN o.value END) AS above_pd_vwap,
        MAX(CASE WHEN o.metric = 'above_pd_high'   THEN o.value END) AS above_pd_high,
        MAX(CASE WHEN o.metric = 'above_pd_low'    THEN o.value END) AS above_pd_low,
@@ -120,6 +122,8 @@ DEFAULT_CONFIG = {
     "default_timeframe_min": 15,
     "rvol_active": 100,
     "oi_event_above": 100,
+    "oi_patterns": {"shock_min": 200, "shock_max_bars": 2, "steady_min_bars": 3, "steady_min_share": 0.3,
+                    "window_candles": 4, "window_min_bars": 2},
     "thin_group_n": 3,
     "broad_agree_share": 0.7,
     "narrow_top2_share": 0.6,
@@ -148,7 +152,13 @@ def load_config() -> dict:
     p = ROOT / "reference" / "config.json"
     if p.exists():
         data = json.loads(p.read_text(encoding="utf-8"))
-        cfg.update({k: v for k, v in data.items() if not k.startswith("_")})
+        for k, v in data.items():
+            if k.startswith("_"):
+                continue
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k] = {**cfg[k], **{a: b for a, b in v.items() if not a.startswith("_")}}
+            else:
+                cfg[k] = v
     return cfg
 
 
@@ -203,9 +213,21 @@ def sync_registry(conn: sqlite3.Connection) -> None:
 
 
 def stale_builtin_metrics(conn: sqlite3.Connection) -> list[str]:
-    """Built-in metrics that metrics.json no longer lists (for example after a key was renamed)."""
-    keys = {m["key"] for m in load_registry_file()["metrics"]}
-    return [r[0] for r in conn.execute("SELECT key FROM metric WHERE builtin = 1") if r[0] not in keys]
+    """Metrics to retire: built-in ones that metrics.json no longer lists (for example after a key was renamed),
+    and auto-registered ones whose header a built-in metric now claims (for example 'OI added bars', stored as
+    x_oi_added_bars before the registry knew it)."""
+    reg = load_registry_file()["metrics"]
+    keys = {m["key"] for m in reg}
+    claimed = set()
+    for m in reg:
+        claimed |= {norm_header(a) for a in m.get("aliases", [])} | {norm_header(m["label"])}
+    out = []
+    for key, builtin, aliases in conn.execute("SELECT key, builtin, aliases FROM metric"):
+        if builtin and key not in keys:
+            out.append(key)
+        elif not builtin and set(json.loads(aliases or "[]")) & claimed:
+            out.append(key)
+    return out
 
 
 def identity_aliases() -> dict:

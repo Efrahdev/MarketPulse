@@ -3,7 +3,7 @@
     "The metric registry. Each paste column is matched to a metric through its aliases (case, spaces and punctuation are ignored).",
     "To add a column formally: add an entry here, then run 'python app.py reprocess' so stored scans pick it up.",
     "A column that matches nothing is still stored: it is registered automatically as kind 'number', 'flag' or 'text'.",
-    "kind: pct = signed percent change; rvol = 100 means normal; avg = size against its own average, 100 means an average candle; flag = strict 1/0 test; number; text."
+    "kind: pct = signed percent change; rvol = 100 means normal; avg = size against its own average, 100 means an average candle; count = a whole number of candles; flag = strict 1/0 test; number; text."
   ],
   "identity": {
     "symbol": [
@@ -76,6 +76,30 @@
       "description": "The mirror for cuts: the size of this candle's OI reduction as a % of the average reduction candle on the earlier days loaded. 100 = an average cut; above 100 counts as an unusual reduction. 0 = the candle did not cut OI. Blank = no valid ΔOI or no average yet."
     },
     {
+      "key": "oi_added_bars",
+      "label": "OI added bars",
+      "kind": "count",
+      "aliases": [
+        "oi added bars",
+        "oi added bar",
+        "added bars",
+        "oi add bars"
+      ],
+      "description": "Screener 2 column 9 (version 2.05 or later): how many of today's candles so far, from 09:15 up to and including the selected candle, had a valid OI addition strictly above the average addition (the same average as OI added %). The tremor count. Blank = no average yet."
+    },
+    {
+      "key": "oi_reduced_bars",
+      "label": "OI reduced bars",
+      "kind": "count",
+      "aliases": [
+        "oi reduced bars",
+        "oi reduced bar",
+        "reduced bars",
+        "oi red bars"
+      ],
+      "description": "Screener 2 column 10 (version 2.05 or later): the mirror of OI added bars: how many of today's candles so far had a valid OI cut strictly larger than the average reduction. Blank = no average yet."
+    },
+    {
       "key": "above_pd_vwap",
       "label": "Above PD VWAP",
       "kind": "flag",
@@ -120,7 +144,7 @@
         "ov % futs",
         "oi to volume % futures"
       ],
-      "description": "100 x today's OI change (the same change as OI %) / near plus next month futures volume from 09:15 to the selected candle. On a roll day it uses the shared contract's OI change and that contract's volume only."
+      "description": "100 x today's OI change (the same change as OI %) / near plus next month futures volume from 09:15 to the selected candle. On a roll day it uses the shared contract's OI change and that contract's volume only. Screener 2 before version 2.05 only: 2.05 replaced the two OV columns with the OI bar counts."
     },
     {
       "key": "ov_cash_pct",
@@ -131,7 +155,7 @@
         "ov cash %",
         "oi to volume % cash"
       ],
-      "description": "100 x the same OI change / the stock's cash volume from 09:15 to the selected candle."
+      "description": "100 x the same OI change / the stock's cash volume from 09:15 to the selected candle. Screener 2 before version 2.05 only."
     }
   ]
 }

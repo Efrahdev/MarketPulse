@@ -106,6 +106,12 @@ function scansCard(d) {
 }
 
 // ---------------------------------------------------------------- data quality
+const BARS_CHK = {
+  over: 'count is above the candles so far (capture time too early?)',
+  short: 'count is below the unusual readings already seen today',
+  fell: 'count fell since the previous scan',
+  step: 'count moved by a different amount than this candle’s reading says',
+};
 function qualityCard(d) {
   const a = A(), q = d.quality[a];
   if (!q) return null;
@@ -120,6 +126,11 @@ function qualityCard(d) {
     li('Blank values among stocks (stored as missing, never as zero)', miss),
     li('Impossible PD flag combinations (location left blank)', q.loc_bad),
     li('OI added % and OI reduced % both above zero (one candle cannot do both; left out of event counts)', q.ev_both),
+    h('li', {}, h('b', { text: 'Screener 2 bar counts (columns 9 and 10): ' }), q.bars_src
+      ? `${q.bars_src} stock${q.bars_src === 1 ? '' : 's'} carry them; they are the unusual-candle counts (k of ${q.candles} candles).`
+      : h('span', { class: 'muted', text: 'not in this scan (Screener 2 before 2.05), so counts are rebuilt from the readings the scans made' })),
+    li('Bar-count cross-check failures (count vs this candle’s OI added/reduced %, never falling, never above the candles so far)',
+      (q.bars_chk || []).map((x) => `${x.sym} ${x.side}: ${BARS_CHK[x.code] || x.code}`), 'none: every count agrees with the readings'),
     li(`Sectors with fewer than ${cfg().thin_group_n} names`, q.thin),
     a > 0 ? li('New since the previous scan', q.new_symbols) : null,
     a > 0 ? li('Missing since the previous scan', q.dropped_symbols) : null));

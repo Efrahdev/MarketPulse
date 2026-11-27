@@ -11,8 +11,15 @@ Vocabulary
   location   0 = at/below PD low, 1 = above PD low only, 2 = above PD VWAP, 3 = above PD high
   OI events  each scan reads one candle: the one that closed at its capture time (candle number N[t]).
              OI added % / OI reduced % = that candle's addition / cut as a % of its own average
-             (100 = average). Above `oi_event_above` (100) it is an unusual event. Events are counted
-             once per candle across the day's scans; a candle no scan read is unknown, never zero.
+             (100 = average). Above `oi_event_above` (100) it is an unusual event (a "tremor"; a big one
+             is a "shock"). Screener 2 version 2.05 also sends the day's count directly: OI added bars /
+             OI reduced bars = candles from 09:15 up to and including the selected one that were unusual.
+             When a scan has that count it is the event count (k of N candles), complete even across
+             missed scans. Without it, events are counted once per candle from the readings the day's
+             scans made; a candle no scan read is unknown, never zero.
+  Cross-check the two must agree: across two neighbouring candles the count rises by exactly 1 when the
+             newer candle's reading is above 100 and by 0 otherwise; it never falls, never exceeds N, and
+             is never below the number of unusual readings already seen. Breaks are listed per scan.
 """
 from __future__ import annotations
 
@@ -28,17 +35,69 @@ STOCK_CLASSES = ("stock", "unmapped")
 
 # ---------------------------------------------------------------- per stock
 
+PATTERN_DEFAULTS = {"shock_min": 200, "shock_max_bars": 2, "steady_min_bars": 3, "steady_min_share": 0.3,
+                    "window_candles": 4, "window_min_bars": 2}
+
+
+def _count(x):
+    """A screener bar count as an int, or None when blank or not a whole number >= 0."""
+    if x is None or x < 0 or abs(x - round(x)) > 1e-6:
+        return None
+    return int(round(x))
+
+
+def _oi_side(t, scans, b_now, b_prev, x, bad, rec_k, rec_new, n_read, thr):
+    """One side (additions or reductions) at scan t. Returns k, den, src, new, gap, chk.
+    k/den = unusual candles out of the candles it covers; src 1 = Screener 2's own count, 0 = rebuilt from the
+    readings; new = unusual candles in this interval; gap = unusual candles among the interval's unread
+    candles (known only from the count); chk = None or the cross-check that failed."""
+    n, span = scans[t]["candles"], scans[t]["span"]
+    if b_now is None:
+        return rec_k, n_read, 0, rec_new, None, None
+    chk = None
+    if n and b_now > n:
+        chk = "over"
+    elif b_now < (rec_k or 0):
+        chk = "short"
+    this = None if bad else 0 if x is None else int(x > thr)   # blank reading = no valid ΔOI = not counted
+    sharp = this is not None and (x is None or abs(x - thr) > 1e-6)
+    new = gap = None
+    if b_prev is not None or t == 0:  # first scan of the day: the interval runs from the open
+        d = b_now - (b_prev or 0)
+        if d < 0:
+            chk = chk or "fell"
+        else:
+            new = d
+            if span == 0:  # the same candle read again
+                if d != 0:
+                    chk = chk or "step"
+            elif span == 1:
+                if sharp and d != this:
+                    chk = chk or "step"
+            elif this is not None:
+                gap = d - this
+                if gap < 0 or gap > span - 1:
+                    chk, gap = chk or "step", None
+    else:
+        new = rec_new
+    return b_now, n, 1, new, gap, chk
+
+
 def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
     T = len(scans)
     none = [None] * T
     price, oi, rvol = m.get("price_pct", none), m.get("oi_pct", none), m.get("rvol_pct", none)
     fa, fr = m.get("oi_added_pct", none), m.get("oi_reduced_pct", none)
+    fab, frb = m.get("oi_added_bars", none), m.get("oi_reduced_bars", none)
     fv, fh, fl = m.get("above_pd_vwap", none), m.get("above_pd_high", none), m.get("above_pd_low", none)
     thr = cfg["rvol_active"]
     ev_thr = cfg.get("oi_event_above", 100)
+    pat = {**PATTERN_DEFAULTS, **(cfg.get("oi_patterns") or {})}
 
     loc, loc_bad, dprice, drvol, doi = [], [], [], [], []
-    add_k, red_k, add_new, red_new, ev_obs, ev_both, add_pk, red_pk = [], [], [], [], [], [], [], []
+    add_k, red_k, add_new, red_new, ev_obs, ev_den, ev_src, ev_both = [], [], [], [], [], [], [], []
+    add_pk, red_pk, add_pk_c, red_pk_c, add_gap, red_gap, add_chk, red_chk = [], [], [], [], [], [], [], []
+    pat_shock, pat_steady, pat_conv, pat_unw, win_from, win_doi, win_dadd, win_dred = [], [], [], [], [], [], [], []
     read = {}  # candle number -> (added %, reduced %) as read by the latest scan of that candle
     bull, bear, bull_streak, bear_streak = [], [], [], []
     for t in range(T):
@@ -70,15 +129,50 @@ def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
             read[n] = (ax, rx)
         ea = None if both_bad or ax is None else int(ax > ev_thr)
         er = None if both_bad or rx is None else int(rx > ev_thr)
-        add_new.append(None if ea is None else ea if fresh else 0)
-        red_new.append(None if er is None else er if fresh else 0)
-        av = [x[0] for x in read.values() if x[0] is not None]
-        rv_ = [x[1] for x in read.values() if x[1] is not None]
-        add_k.append(sum(1 for x in av if x > ev_thr) if av else None)
-        red_k.append(sum(1 for x in rv_ if x > ev_thr) if rv_ else None)
+        av = [(x[0], c) for c, x in read.items() if x[0] is not None]
+        rv_ = [(x[1], c) for c, x in read.items() if x[1] is not None]
+        rk_a = sum(1 for x, _ in av if x > ev_thr) if av else None
+        rk_r = sum(1 for x, _ in rv_ if x > ev_thr) if rv_ else None
         ev_obs.append(len(read))
-        add_pk.append(max(av) if av else None)
-        red_pk.append(max(rv_) if rv_ else None)
+        pa, pr = max(av, default=None), max(rv_, default=None)
+        add_pk.append(pa[0] if pa else None); add_pk_c.append(pa[1] if pa else None)
+        red_pk.append(pr[0] if pr else None); red_pk_c.append(pr[1] if pr else None)
+
+        ba = _count(fab[t]) if pres[t] else None
+        br = _count(frb[t]) if pres[t] else None
+        pa_ = _count(fab[t - 1]) if both else None
+        pr_ = _count(frb[t - 1]) if both else None
+        ka, den, src, na_, ga, ca = _oi_side(t, scans, ba, pa_, ax, both_bad, rk_a,
+                                             None if ea is None else ea if fresh else 0, len(read), ev_thr)
+        kr, _, _, nr_, gr, cr = _oi_side(t, scans, br, pr_, rx, both_bad, rk_r,
+                                         None if er is None else er if fresh else 0, len(read), ev_thr)
+        add_k.append(ka); red_k.append(kr); add_new.append(na_); red_new.append(nr_)
+        ev_den.append(den); ev_src.append(src); add_gap.append(ga); red_gap.append(gr)
+        add_chk.append(ca); red_chk.append(cr)
+
+        # ---- the four readings (see reference/config.json, oi_patterns)
+        shock = steady = conv = unw = False
+        wf = wo = wa = wr = None
+        if pres[t] and ka is not None:
+            shock = add_pk[t] is not None and add_pk[t] >= pat["shock_min"] and ka <= pat["shock_max_bars"]
+            steady = den > 0 and ka >= pat["steady_min_bars"] and ka >= pat["steady_min_share"] * den
+            ref, target = None, n - pat["window_candles"]
+            if target <= 0:
+                ref = (0, 0.0, 0, 0)  # the open: nothing counted yet and OI % at zero
+            else:
+                for u in range(t - 1, -1, -1):
+                    if scans[u]["tf"] != scans[t]["tf"]:
+                        break
+                    if scans[u]["candles"] <= target:
+                        if pres[u] and oi[u] is not None and add_k[u] is not None and red_k[u] is not None and ev_src[u] == src:
+                            ref = (scans[u]["candles"], oi[u], add_k[u], red_k[u])
+                        break
+            if ref and oi[t] is not None and kr is not None:
+                wf, wo, wa, wr = ref[0], oi[t] - ref[1], ka - ref[2], kr - ref[3]
+                conv = wo > 0 and wa >= pat["window_min_bars"]
+                unw = wo < 0 and wr >= pat["window_min_bars"]
+        pat_shock.append(shock); pat_steady.append(steady); pat_conv.append(conv); pat_unw.append(unw)
+        win_from.append(wf); win_doi.append(wo); win_dadd.append(wa); win_dred.append(wr)
 
         p, rv = price[t], rvol[t]
         b = s = 0
@@ -94,7 +188,11 @@ def derive_stock(m: dict, pres: list, scans: list, cfg: dict) -> dict:
 
     return {"loc": loc, "loc_bad": loc_bad, "dprice": dprice, "drvol": drvol, "doi": doi,
             "add_k": add_k, "red_k": red_k, "add_new": add_new, "red_new": red_new,
-            "ev_obs": ev_obs, "ev_both": ev_both, "add_pk": add_pk, "red_pk": red_pk,
+            "ev_obs": ev_obs, "ev_den": ev_den, "ev_src": ev_src, "ev_both": ev_both,
+            "add_pk": add_pk, "red_pk": red_pk, "add_pk_c": add_pk_c, "red_pk_c": red_pk_c,
+            "add_gap": add_gap, "red_gap": red_gap, "add_chk": add_chk, "red_chk": red_chk,
+            "pat_shock": pat_shock, "pat_steady": pat_steady, "pat_conv": pat_conv, "pat_unw": pat_unw,
+            "win_from": win_from, "win_doi": win_doi, "win_dadd": win_dadd, "win_dred": win_dred,
             "bull": bull, "bear": bear, "bull_streak": bull_streak, "bear_streak": bear_streak}
 
 
@@ -485,8 +583,11 @@ def build_quality(T, scans, stocks, benches, groups, cfg) -> list:
     for t in range(T):
         here = [s for s in stocks if s["pres"][t]]
         missing = {}
-        for key in ("price_pct", "oi_pct", "rvol_pct", "oi_added_pct", "oi_reduced_pct",
-                    "above_pd_vwap", "above_pd_high", "above_pd_low"):
+        keys = ["price_pct", "oi_pct", "rvol_pct", "oi_added_pct", "oi_reduced_pct",
+                "above_pd_vwap", "above_pd_high", "above_pd_low"]
+        if any(s["d"]["ev_src"][t] for s in here):  # a Screener 2.05 scan: the bar counts belong in it too
+            keys += ["oi_added_bars", "oi_reduced_bars"]
+        for key in keys:
             miss = [s["sym"] for s in here if not s["m"].get(key) or s["m"][key][t] is None]
             if miss:
                 missing[key] = miss
@@ -499,6 +600,9 @@ def build_quality(T, scans, stocks, benches, groups, cfg) -> list:
             "missing": missing,
             "loc_bad": sorted(s["sym"] for s in here if s["d"]["loc_bad"][t]),
             "ev_both": sorted(s["sym"] for s in here if s["d"]["ev_both"][t]),
+            "bars_chk": [{"sym": s["sym"], "side": side, "code": s["d"][k][t]}
+                         for s in here for side, k in (("added", "add_chk"), ("reduced", "red_chk")) if s["d"][k][t]],
+            "bars_src": sum(1 for s in here if s["d"]["ev_src"][t]),
             "unread": unread_candles(scans, t, cfg),
             "thin": sorted(k for k, g in groups["sector"].items()
                            if 0 < g["series"][t].get("n", 0) < cfg["thin_group_n"]),

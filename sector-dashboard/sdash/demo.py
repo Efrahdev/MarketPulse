@@ -2,8 +2,9 @@
 
 The 12:15 scan reuses the real columns of your 26 Nov paste. The morning scans are Brownian bridges
 that end on those real values; the afternoon scans continue from them with a market dip and recovery,
-sector drifts and stock noise. Two kinds of column are synthetic in every scan:
-  OV % futures / OV % cash   they did not exist when the paste was taken;
+sector drifts and stock noise. The files follow the Screener 2 version 2.05 layout (10 columns, the
+last two being OI added bars and OI reduced bars; the old OV % columns are gone). Synthetic in every scan:
+  OI added bars / reduced    the day's count of unusual candles so far, consistent with the readings;
   OI added % / OI reduced %  the paste used the old Screener 2 meaning (a share of today's candles).
                              The demo keeps how many unusual candles each stock had by 12:15, places
                              them in the morning, and writes each candle's reading in today's meaning:
@@ -195,28 +196,26 @@ def generate(out_dir: Path = DEMO_DIR) -> list:
             lo = max(fp, pdl)
             vw = lo + uu(0.2, 0.8) * (pdh - lo) if pdh >= fp else fp + 0.01
 
-        c_fut, c_cash = uu(3.0, 9.0), uu(2.0, 16.0)
         for k in range(1, K_END + 1):
-            activity = max(0.25, (rvol[k] or 100.0) / 100.0)
-            ov_f = None if oi[k] is None else oi[k] * c_fut / activity
-            ov_c = None if oi[k] is None else oi[k] * c_cash / activity
             add_s, red_s = oi_reading(k)
-            if k == K:  # the real paste, with today's OI added/reduced meaning and the synthetic OV columns
+            # Screener 2 columns 9 and 10: unusual candles from 09:15 up to and including candle k
+            bars = ["", ""] if fa is None and fr is None else [str(sum(1 for c in mag_a if c <= k)), str(sum(1 for c in mag_r if c <= k))]
+            if k == K:  # the real paste, with today's OI added/reduced meaning and the bar counts
                 row = list(r[:len(header)])
                 row[col["OI added %"]], row[col["OI reduced %"]] = add_s, red_s
-                scans[k].append(row + [_fmt(ov_f), _fmt(ov_c)])
+                scans[k].append(row + bars)
                 continue
             p = price[k]
             scans[k].append([
                 sym, r[1], _fmt(p), _fmt(oi[k]), _fmt(rvol[k]),
                 add_s, red_s,
-                str(int(p > vw)), str(int(p > pdh)), str(int(p > pdl)), _fmt(ov_f), _fmt(ov_c),
+                str(int(p > vw)), str(int(p > pdh)), str(int(p > pdl)), *bars,
             ])
 
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in list(out_dir.glob("*.tsv")) + list(out_dir.glob("*.csv")):
         old.unlink()
-    full_header = header + ["OV % futures", "OV % cash"]
+    full_header = header + ["OI added bars", "OI reduced bars"]
     written = []
     for k in range(1, K_END + 1):
         minutes = 9 * 60 + 15 + 15 * k
@@ -243,7 +242,7 @@ def load_demo(conn, cfg) -> int:
     n = 0
     for p in files:
         date, hhmm, tf = ingest.meta_from_filename(p.name)
-        src = "demo: real 12:15 values, synthetic OI added/reduced % and OV %" if hhmm == "12:15" else "demo: synthetic"
+        src = "demo: real 12:15 values, synthetic OI added/reduced % and bar counts" if hhmm == "12:15" else "demo: synthetic"
         ingest.ingest(conn, cfg, dataset="demo", date=date, time=hhmm, timeframe=tf or 15,
                       file_bytes=p.read_bytes(), filename=src)
         n += 1
