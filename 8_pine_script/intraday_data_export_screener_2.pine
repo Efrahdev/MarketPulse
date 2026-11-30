@@ -1,0 +1,517 @@
+//@version=6
+indicator("Final Screener v1.0", overlay=true, calc_bars_count=500)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SCREENER 2 (version 2.10, 30 Nov 2026) — for TradingView's Pine Screener
+//   2.10: column 45 "Candle open" added (the open price of the selected candle). Columns 1–44 are unchanged.
+//   2.09: columns 1–16 are exactly as in 2.07 (same names, order and calculations). 28 new columns come AFTER
+//         Scan ID (17–44). The "Candle" list now has every 5-minute start, so one script serves 5, 15, 30 and
+//         75 minute charts. Data requests are still 5 (the screener's limit): the new columns reuse them.
+//   2.07: the 10 original columns first, then Avg OI added (k), OV % of avg, ΔOI (k), close, volume, Scan ID.
+//   Run it on a watchlist of F&O stocks' CASH symbols (for example NSE:RELIANCE), on an intraday timeframe
+//   (15 min recommended; 5 min works too). The screener shows the first 10 columns: tick the rest once in
+//   "Manage columns". Scan ID (16) is what the dashboard dates every file by, so always keep it ticked.
+//
+//   THE CANDLE (the "Candle" setting)
+//     · by default the LATEST CLOSED candle, or
+//     · the time you pick: the candle of the latest day that contains that time (on 15 min, 10:00 and 10:05
+//       both pick 10:00–10:15; on 5 min, 10:05 picks 10:05–10:10). Every column is worked out AS AT THAT
+//       CANDLE'S CLOSE, using only today's candles up to it. It fills once that candle has closed; until then the
+//       columns stay empty. A forming candle is never used.
+//
+//   FUTURES = near month (1!) + next month (2!), always both, for OI AND for volume. Contract-roll day (1! and 2!
+//   switched contracts overnight): the one contract both days share (today's near = yesterday's next), for OI and
+//   volume alike. Units are TradingView's: OI and futures volume in SHARES (not lots), cash volume in shares.
+//
+//   SCREENER COLUMNS 1–16 (unchanged from 2.07)
+//   Every percentage is rounded to a whole number. Thousands and prices keep 1 decimal.
+//     1 Price %        cash: the candle's close against the previous day's close
+//     2 OI %           near (1!) + next (2!) month futures OI at the candle against the previous day's last prints.
+//                      Contract-roll day: the one contract both days share (today's near = yesterday's next).
+//     3 RVOL %         cash volume from 09:15 to the candle ÷ the average cash volume from 09:15 to the same time
+//                      on the last N earlier days (at least the minimum). 100 = normal for this time of day.
+//     4 OI added %     the selected candle's ΔOI as a % of the average addition: 100 × ΔOI ÷ average addition
+//                      (152 = 1.52 times the average). 0 when the candle did not add OI.
+//     5 OI reduced %   the mirror: the size of the selected candle's OI cut as a % of the average reduction:
+//                      100 × |ΔOI| ÷ average reduction (152 = 1.52 times the average cut). 0 when it did not reduce OI.
+//                      Both are empty when the candle's ΔOI is not valid or no average exists yet.
+//     6 Above PD VWAP  1 = the candle closed above the previous day's VWAP, 0 = at or below
+//     7 Above PD high  1 = the candle closed above the previous day's high, 0 = at or below
+//     8 Above PD low   1 = the candle closed above the previous day's low, 0 = at or below (below PD low)
+//     9 OI added bars    how many of today's candles so far (09:15 up to the selected candle, that candle included)
+//                        had a valid ΔOI addition strictly above the average addition (the same average as column 4)
+//     10 OI reduced bars the mirror: how many had a valid OI reduction strictly larger than the average reduction
+//                        (the same average as column 5)
+//     11 Avg OI added (k)  the average addition (the yardstick of columns 4 and 9), in thousands, 1 decimal
+//     12 OV % of avg   the selected candle's OV ratio as a % of the average OV ratio, the same way as column 4:
+//                      100 × OV ÷ average OV (100 = exactly average, 152 = 1.52 times, negative = the candle cut OI).
+//                      OV ratio = 100 × ΔOI ÷ (near-month + next-month futures volume) over that candle, never cash
+//                      volume. Roll morning: the shared contract's ΔOI ÷ near-month volume.
+//                      Valid only when the ΔOI is valid, both futures volume candles start with the cash candle, and
+//                      |OV| is not above 100. Average OV = the mean OV of every valid OI-adding candle on earlier days
+//                      (roll mornings left out), the same candles and days as the average addition.
+//     13 ΔOI (k)       the selected candle's actual ΔOI (near + next, as in columns 4 and 5), in thousands, 1 decimal.
+//                      Negative = the candle cut OI. Empty when the ΔOI is not valid.
+//     14 Close         cash: the selected candle's closing price, 1 decimal
+//     15 Volume        cash: the selected candle's volume (shares), whole number
+//     16 Scan ID       the scanned candle as one number, India time: YYMMDDHHMM + the chart interval in 2 digits.
+//                      27 Nov 2026, 09:15 candle, 5 min chart = 261127091505 (15 min = …15, 30 min = …30, 75 min = …75).
+//                      HHMM is the candle's START time. This is the row's identifier.
+//
+//   NEW COLUMNS 17–44 (2.09). Prices keep 2 decimals (NSE ticks are 0.05 or 0.01), OI and volumes are whole shares.
+//     17 Day open         cash: today's open, the first price of the day's first candle
+//     18 Candle high      cash: the selected candle's high
+//     19 Candle low       cash: the selected candle's low
+//     20 Day high         cash: today's high from the first candle to the selected one
+//     21 Day low          cash: today's low from the first candle to the selected one
+//     22 VWAP             cash: today's VWAP up to the selected candle's close, the same method as the PD VWAP
+//     23 Fut volume       near + next futures volume over the selected candle (roll morning: near only). Empty when
+//                         a futures candle is missing, exactly as for the OV ratio.
+//     24 Fut close        near-month (1!) futures close at the selected candle
+//     25 Near OI          near-month (1!) OI at the selected candle
+//     26 Next OI          next-month (2!) OI at the selected candle
+//     27 Near ΔOI         near-month OI change over the selected candle (empty on a roll morning: the contract switched)
+//     28 Next ΔOI         next-month OI change over the selected candle (empty on a roll morning)
+//     29 Near fut volume  near-month futures volume over the selected candle
+//     30 Next fut volume  next-month futures volume over the selected candle
+//     31 OV ratio %       the selected candle's OV ratio itself (the numerator of column 12), 2 decimals
+//     32 Avg OV ratio %   the average OV ratio (the denominator of column 12), 2 decimals
+//     33 Day ΔOI          today's OI change so far in shares: the numerator of column 2 (near + next, roll: shared)
+//     34 Day fut volume   today's futures volume so far, the same contracts as column 33
+//     35 OV % futures     100 × column 33 ÷ column 34, 2 decimals
+//     36 OV % cash        100 × column 33 ÷ column 37, 2 decimals
+//     37 Day cash volume  today's cash volume from the first candle to the selected one (the base of RVOL)
+//     38 PD close         the previous day's cash close (the base of column 1)
+//     39 PD VWAP          the previous day's VWAP (behind column 6)
+//     40 PD high          the previous day's high (behind column 7)
+//     41 PD low           the previous day's low (behind column 8)
+//     42 Avg OI reduced (k) the average reduction (the yardstick of columns 5 and 10), in thousands, 1 decimal
+//     43 Roll day         1 = 1! and 2! switched contracts since the previous day, 0 = not
+//     44 ΔOI valid        1 = the selected candle's ΔOI is valid (columns 4, 5, 12, 13 can fill), 0 = not
+//     45 Candle open      cash: the selected candle's open price, 2 decimals
+//
+//   ΔOI OF A CANDLE
+//     ΔOI = near-month OI change + next-month OI change over that candle. Fresh, not cumulative.
+//     Valid only when both contracts' OI candles start exactly with the cash candle and each contract's previous
+//     OI print is the cash chart's previous candle or later, on the same date. Contract-roll morning (1! and 2!
+//     switched contracts overnight): the day's first candle uses the one contract both days share.
+//     Anything else (missing or misaligned candle) is not valid: it counts in "today's candles so far" but can
+//     never be an above-average candle.
+//
+//   THE AVERAGES (the yardsticks), from every earlier day loaded (the screener holds 500 candles: about 19
+//   days on 15 min, about 6 on 5 min), never from today, roll-morning candles left out, any time of day:
+//     Average addition  = the mean ΔOI of every valid candle that added OI (ΔOI > 0)
+//     Average reduction = the mean size of every valid candle that reduced OI (ΔOI < 0)
+//     "More than" means strictly greater.
+//
+//   PREVIOUS DAY (the last full regular day, 09:15–15:30)
+//     VWAP = Σ((high + low + close) ÷ 3 × volume) ÷ Σ volume over that day, from its 1-minute candles (from the
+//     chart's own candles on a 1-minute chart, or where 1-minute data is not available).
+//     High and low = that day's highest high and lowest low.
+//
+//   DATA REQUESTS: 5, the Pine Screener's limit (near and next month OI, near and next month price and volume,
+//   1-minute candles). No timeframe, symbol or time inputs. No repainting: every request uses lookahead_off, only
+//   closed candles are used, and nothing comes from a later candle.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────── INPUTS ─────────────────────────────────
+slotIn = input.string("Latest closed candle", "Candle", options=["Latest closed candle", "09:15", "09:20", "09:25", "09:30", "09:35", "09:40", "09:45", "09:50", "09:55", "10:00", "10:05", "10:10", "10:15", "10:20", "10:25", "10:30", "10:35", "10:40", "10:45", "10:50", "10:55", "11:00", "11:05", "11:10", "11:15", "11:20", "11:25", "11:30", "11:35", "11:40", "11:45", "11:50", "11:55", "12:00", "12:05", "12:10", "12:15", "12:20", "12:25", "12:30", "12:35", "12:40", "12:45", "12:50", "12:55", "13:00", "13:05", "13:10", "13:15", "13:20", "13:25", "13:30", "13:35", "13:40", "13:45", "13:50", "13:55", "14:00", "14:05", "14:10", "14:15", "14:20", "14:25", "14:30", "14:35", "14:40", "14:45", "14:50", "14:55", "15:00", "15:05", "15:10", "15:15", "15:20", "15:25"], display=display.none, tooltip="Latest closed candle: the newest candle that has closed.\nA time: the candle of the latest day that contains that time (on 15 min, 10:00 and 10:05 both pick 10:00–10:15). It fills once that candle has closed.")
+rvDays = input.int(20, "RVOL: same time of day on the last N days", minval=1, maxval=60, display=display.none, tooltip="The screener holds 500 candles: on 15 min about 19 earlier days, on 5 min about 5.")
+rvMin  = input.int(5, "RVOL: fewest earlier days needed", minval=1, maxval=60, display=display.none, tooltip="With fewer earlier days loaded, RVOL stays empty.")
+
+// ─────────────────────────── CHART CHECK AND CONSTANTS ───────────────────────────
+if not timeframe.isminutes
+    runtime.error("Screener 2: use an intraday timeframe (1 minute to 4 hours). 15 minutes is recommended.")
+
+const string TZ    = "Asia/Kolkata"
+const string NOSYM = "NSE:SCR2_NO_SYMBOL_0"        // deliberately invalid: a request that is not needed loads nothing
+int  TF_MIN  = math.max(1, math.round(timeframe.in_seconds() / 60))
+int  TF_MS   = timeframe.in_seconds() * 1000
+int  MAXSLOT = math.max(1, math.ceil(375.0 / TF_MIN))     // candles in the regular day, 09:15–15:30
+bool M1_OK   = TF_MIN > 1                                  // 1-minute candles exist inside the chart's candle
+bool SLOT_ON = slotIn != "Latest closed candle"
+int  SLOT_H  = SLOT_ON ? math.round(str.tonumber(str.substring(slotIn, 0, 2))) : 9
+int  SLOT_M  = SLOT_ON ? math.round(str.tonumber(str.substring(slotIn, 3, 5))) : 15
+
+// ─────────────────────────────── UTILITIES ───────────────────────────────
+f_ymd(int t) => year(t, TZ) * 10000 + month(t, TZ) * 100 + dayofmonth(t, TZ)
+f_min(int t) => hour(t, TZ) * 60 + minute(t, TZ)
+f_pct(float x, float base) => na(x) or na(base) or base == 0 ? na : 100.0 * (x - base) / math.abs(base)
+// A futures value's previous candle belongs to the cash chart's previous candle: same date, and not earlier
+f_prevOk(int prevT, float prevV, int pt) => not na(pt) and not na(prevT) and prevT >= pt and f_ymd(prevT) == f_ymd(pt) and not na(prevV)
+f_r(float x, int d) => na(x) ? na : math.round(x, d)
+
+// Relative volume, cumulative: volume from 09:15 to this candle ÷ the average volume from 09:15 to the same time
+// on the last rvDays earlier days. One column per day (a ring), one row per candle slot of the day.
+f_rv(float v) =>
+    var matrix<float> M = matrix.new<float>(MAXSLOT, rvDays + 1, na)
+    var int   col  = 0
+    var float cum  = 0.0
+    var int   dKey = na
+    int   mins = f_min(time)
+    float out  = na
+    if mins >= 555 and mins < 930
+        int k = f_ymd(time)
+        if na(dKey) or k != dKey
+            dKey := k
+            col  := (col + 1) % (rvDays + 1)
+            for r = 0 to MAXSLOT - 1
+                M.set(r, col, na)
+            cum := 0.0
+        cum += nz(v)
+        int slot = math.min(MAXSLOT - 1, math.floor((mins - 555) / TF_MIN))
+        M.set(slot, col, cum)
+        float s = 0.0
+        int   c = 0
+        for j = 0 to rvDays
+            if j != col
+                float x = M.get(slot, j)
+                if not na(x)
+                    s += x
+                    c += 1
+        out := c >= rvMin and s > 0 and cum > 0 ? 100.0 * cum / (s / c) : na
+    out
+
+// Inside a futures OI series: this candle, the one before it, and the previous day's last OI (as FCOI Screener)
+f_oiReq() =>
+    var float eod  = na
+    var int   eodT = na
+    if not na(time[1]) and f_ymd(time) != f_ymd(time[1])
+        eod  := close[1]
+        eodT := time[1]
+    [time, close, time[1], close[1], eod, eodT]
+
+// ─────────────────────────────── DATA REQUESTS (5) ───────────────────────────────
+string EXCH = syminfo.prefix == "BSE" ? "NSE" : syminfo.prefix
+string FUT1 = EXCH + ":" + syminfo.ticker + "1!"
+string FUT2 = EXCH + ":" + syminfo.ticker + "2!"
+[n1T, n1C, n1PT, n1PC, n1E, n1ET] = request.security(FUT1 + "_OI", timeframe.period, f_oiReq(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[n2T, n2C, n2PT, n2PC, n2E, n2ET] = request.security(FUT2 + "_OI", timeframe.period, f_oiReq(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+f_vReq() => [time, volume, close]
+[v1T, v1V, v1Cl] = request.security(FUT1, timeframe.period, f_vReq(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[v2T, v2V, v2Cl] = request.security(FUT2, timeframe.period, f_vReq(), gaps=barmerge.gaps_on, lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+// The stock's own 1-minute candles inside this chart candle (for the VWAP); about the last 2.5 days
+[mH, mL, mC, mV] = request.security_lower_tf(M1_OK ? syminfo.tickerid : NOSYM, "1", [high, low, close, volume], ignore_invalid_symbol=true, ignore_invalid_timeframe=true, calc_bars_count=1000)
+
+// The stock's own relative volume, every candle (read below only from closed candles)
+float rvNow = f_rv(volume)
+
+// ─────────────────────────────── CANDLE AND DAY ───────────────────────────────
+// A candle counts only once it has closed. The time test also guards the screener's last candle while it forms.
+bool closed = barstate.isconfirmed and (barstate.isrealtime or na(timenow) or time_close <= timenow)
+int  bD0    = timestamp(TZ, year(time, TZ), month(time, TZ), dayofmonth(time, TZ), 9, 15, 0)
+bool inDay  = time >= bD0 and time < timestamp(TZ, year(time, TZ), month(time, TZ), dayofmonth(time, TZ), 15, 30, 0)
+bool cBar   = closed and inDay
+var int dayKey = na
+bool newDay = cBar and (na(dayKey) or bD0 != dayKey)
+int  pT     = time[1]                                       // the cash chart's previous candle
+// The candle to read: the latest closed one, or the one that contains the picked time
+int  slotT  = timestamp(TZ, year(time, TZ), month(time, TZ), dayofmonth(time, TZ), SLOT_H, SLOT_M, 0)
+bool isSlot = SLOT_ON and time <= slotT and slotT < time + TF_MS
+bool take   = cBar and (not SLOT_ON or isSlot)
+
+// ─────────────────────────────── THIS CANDLE'S ΔOI ───────────────────────────────
+bool o1   = not na(n1T) and n1T == time and n1C > 0 and f_prevOk(n1PT, n1PC, pT) and n1PC > 0
+bool o2   = not na(n2T) and n2T == time and n2C > 0 and f_prevOk(n2PT, n2PC, pT) and n2PC > 0
+// Contract roll (only overnight): today's near month looks like yesterday's next month
+bool roll = newDay and o1 and o2 and math.abs(n1C - n2PC) < math.abs(n1C - n1PC)
+float cD  = roll ? n1C - n2PC : o1 and o2 ? (n1C - n1PC) + (n2C - n2PC) : na
+// This candle's OV ratio: ΔOI ÷ the futures volume of the same contracts over the same candle (|OV| ≤ 100)
+bool  q1  = not na(v1T) and v1T == time and not na(v1V)
+bool  q2  = not na(v2T) and v2T == time and not na(v2V)
+float fV  = roll ? (q1 ? v1V : na) : (q1 and q2 ? v1V + v2V : na)
+float cO0 = na(cD) or na(fV) or fV <= 0 ? na : 100.0 * cD / fV
+float cO  = na(cO0) or math.abs(cO0) > 100.0 ? na : cO0
+
+// ─────────────────────────────── STATE ───────────────────────────────
+// The averages: running sums over every finished day (roll mornings left out)
+var float sAdd = 0.0
+var int   nAdd = 0
+var float sRed = 0.0
+var int   nRed = 0
+// Today's candles, folded into the averages when the day is over
+var float tdSAdd = 0.0
+var int   tdNAdd = 0
+var float tdSRed = 0.0
+var int   tdNRed = 0
+// The average OV ratio: running sums over every finished day, and today's (OI-adding candles, roll mornings left out)
+var float sOV   = 0.0
+var int   nOV   = 0
+var float tdSOV = 0.0
+var int   tdNOV = 0
+// Today's counts
+var int nToday = 0
+var int nAbvA  = 0
+var int nAbvR  = 0
+// The day in progress and the previous day
+var float dClose  = na
+var int   dLastT  = na
+var float dHi     = na
+var float dLo     = na
+var float dPV     = 0.0
+var float dVol    = 0.0
+var float pdClose = na
+var float pdHi    = na
+var float pdLo    = na
+var float pdVwap  = na
+var int   pvYmd   = na
+// 2.09: today's open and today's running volumes (cash; near and next futures, missing futures candle = no trades)
+var float dOpen = na
+var float dCV   = 0.0
+var float dFV1  = 0.0
+var float dFV2  = 0.0
+// Today's base OI: the previous day's last prints, from the first candle where both futures series have data
+var bool  stOI  = false
+var float sP1   = na
+var float sP2   = na
+var bool  sRoll = false
+var float c1    = na
+var float c2    = na
+// The columns, as at the candle being read
+var bool  show  = false
+var float tPx   = na
+var float tOIp  = na
+var float tRv   = na
+var float tAddF = na
+var float tRedF = na
+var float tVw   = na
+var float tHi   = na
+var float tLo   = na
+var float tAddN = na
+var float tRedN = na
+var float tId   = na
+var float tDK   = na
+var float tCl   = na
+var float tVol  = na
+var float tAvgK = na
+var float tOVr  = na
+// 2.09 columns
+var float xDOp  = na
+var float xCH   = na
+var float xCL   = na
+var float xDH   = na
+var float xDL   = na
+var float xVw   = na
+var float xFV   = na
+var float xFCl  = na
+var float xN1   = na
+var float xN2   = na
+var float xD1   = na
+var float xD2   = na
+var float xV1   = na
+var float xV2   = na
+var float xOV   = na
+var float xAOV  = na
+var float xDD   = na
+var float xDFV  = na
+var float xOVF  = na
+var float xOVC  = na
+var float xDCV  = na
+var float xPdC  = na
+var float xPdVw = na
+var float xPdH  = na
+var float xPdL  = na
+var float xAvgR = na
+var float xRoll = na
+var float xOk   = na
+var float xCO   = na
+
+// ─────────────────────────────── A NEW DAY: finish the previous one ───────────────────────────────
+if newDay
+    // The finished day's candles join the averages, and its levels become the previous day's
+    sAdd += tdSAdd
+    nAdd += tdNAdd
+    sRed += tdSRed
+    nRed += tdNRed
+    sOV  += tdSOV
+    nOV  += tdNOV
+    if not na(dLastT)
+        pdClose := dClose
+        pdHi    := dHi
+        pdLo    := dLo
+        pdVwap  := dVol > 0 ? dPV / dVol : na
+        pvYmd   := f_ymd(dLastT)
+    tdSAdd := 0.0
+    tdNAdd := 0
+    tdSRed := 0.0
+    tdNRed := 0
+    tdSOV  := 0.0
+    tdNOV  := 0
+    nToday := 0
+    nAbvA  := 0
+    nAbvR  := 0
+    dayKey := bD0
+    dHi    := na
+    dLo    := na
+    dPV    := 0.0
+    dVol   := 0.0
+    dOpen  := open
+    dCV    := 0.0
+    dFV1   := 0.0
+    dFV2   := 0.0
+    stOI   := false
+    sP1    := na
+    sP2    := na
+    sRoll  := false
+    c1     := na
+    c2     := na
+    if SLOT_ON
+        show := false                      // the picked candle of a new day has not closed yet
+
+// ─────────────────────────────── EVERY CLOSED CANDLE OF THE DAY ───────────────────────────────
+if cBar
+    // The day's levels: high, low and VWAP (1-minute candles when they are all there, else this candle)
+    dHi := na(dHi) ? high : math.max(dHi, high)
+    dLo := na(dLo) ? low : math.min(dLo, low)
+    float pv = 0.0
+    float vv = 0.0
+    if M1_OK and not na(mV) and mV.size() > 0
+        for i = 0 to mV.size() - 1
+            float v = nz(mV.get(i))
+            pv += (mH.get(i) + mL.get(i) + mC.get(i)) / 3.0 * v
+            vv += v
+    if not na(pv) and vv > 0 and math.abs(vv - volume) < 0.5
+        dPV  += pv
+        dVol += vv
+    else
+        dPV  += hlc3 * volume
+        dVol += volume
+    // 2.09: today's running volumes, this candle included
+    dCV  += nz(volume)
+    dFV1 += q1 ? v1V : 0.0
+    dFV2 += q2 ? v2V : 0.0
+    // Today's base OI and latest prints
+    if not stOI and not na(pvYmd) and not na(n1T) and n1T == time and not na(n2T) and n2T == time and not na(n1ET) and not na(n2ET) and f_ymd(n1ET) == pvYmd and f_ymd(n2ET) == pvYmd and n1E > 0 and n2E > 0 and n1C > 0
+        stOI  := true
+        sP1   := n1E
+        sP2   := n2E
+        sRoll := math.abs(n1C - n2E) < math.abs(n1C - n1E)
+    if not na(n1T) and n1T == time and n1C > 0
+        c1 := n1C
+    if not na(n2T) and n2T == time and n2C > 0
+        c2 := n2C
+    // This candle: against the averages of the earlier days, then into today's sums (roll morning stays out)
+    float avgA = nAdd > 0 ? sAdd / nAdd : na
+    float avgR = nRed > 0 ? sRed / nRed : na
+    nToday += 1
+    if not na(cD)
+        if cD > 0 and not na(avgA) and cD > avgA
+            nAbvA += 1
+        if cD < 0 and not na(avgR) and -cD > avgR
+            nAbvR += 1
+        if not roll
+            if cD > 0
+                tdSAdd += cD
+                tdNAdd += 1
+                if not na(cO)
+                    tdSOV += cO
+                    tdNOV += 1
+            else if cD < 0
+                tdSRed += -cD
+                tdNRed += 1
+    // The candle being read: every column as at its close
+    if take
+        show := true
+        float base = stOI ? (sRoll ? sP2 : sP1 + sP2) : na
+        float m    = stOI ? (sRoll ? c1 : c1 + c2) : na
+        float avgO = nOV > 0 ? sOV / nOV : na
+        tId   := (year(time, TZ) % 100) * 1e10 + month(time, TZ) * 1e8 + dayofmonth(time, TZ) * 1e6 + hour(time, TZ) * 1e4 + minute(time, TZ) * 1e2 + (TF_MIN % 100)
+        tPx   := math.round(f_pct(close, pdClose))
+        tOIp  := math.round(f_pct(m, base))
+        tRv   := math.round(rvNow)
+        tAddF := na(cD) or na(avgA) or avgA == 0 ? na : cD > 0 ? math.round(100.0 * cD / avgA) : 0.0
+        tRedF := na(cD) or na(avgR) or avgR == 0 ? na : cD < 0 ? math.round(100.0 * (-cD) / avgR) : 0.0
+        tAvgK := na(avgA) ? na : math.round(avgA / 100.0) / 10.0
+        tOVr  := na(cO) or na(avgO) or avgO == 0 ? na : math.round(100.0 * cO / avgO)
+        tDK   := na(cD) ? na : math.round(cD / 100.0) / 10.0
+        tCl   := math.round(close * 10.0) / 10.0
+        tVol  := na(volume) ? na : math.round(volume)
+        tAddN := na(avgA) ? na : nAbvA
+        tRedN := na(avgR) ? na : nAbvR
+        tVw   := na(pdVwap) ? na : close > pdVwap ? 1.0 : 0.0
+        tHi   := na(pdHi) ? na : close > pdHi ? 1.0 : 0.0
+        tLo   := na(pdLo) ? na : close > pdLo ? 1.0 : 0.0
+        // 2.09 columns, as at the same candle
+        float dD  = na(m) or na(base) ? na : m - base
+        float dFV = sRoll ? dFV1 : dFV1 + dFV2
+        xDOp  := f_r(dOpen, 2)
+        xCH   := f_r(high, 2)
+        xCL   := f_r(low, 2)
+        xDH   := f_r(dHi, 2)
+        xDL   := f_r(dLo, 2)
+        xVw   := dVol > 0 ? f_r(dPV / dVol, 2) : na
+        xFV   := f_r(fV, 0)
+        xFCl  := not na(v1T) and v1T == time ? f_r(v1Cl, 2) : na
+        xN1   := not na(n1T) and n1T == time and n1C > 0 ? n1C : na
+        xN2   := not na(n2T) and n2T == time and n2C > 0 ? n2C : na
+        xD1   := o1 and not roll ? n1C - n1PC : na
+        xD2   := o2 and not roll ? n2C - n2PC : na
+        xV1   := q1 ? v1V : na
+        xV2   := q2 ? v2V : na
+        xOV   := f_r(cO, 2)
+        xAOV  := f_r(avgO, 2)
+        xDD   := dD
+        xDFV  := stOI ? dFV : na
+        xOVF  := na(dD) or dFV <= 0 ? na : f_r(100.0 * dD / dFV, 2)
+        xOVC  := na(dD) or dCV <= 0 ? na : f_r(100.0 * dD / dCV, 2)
+        xDCV  := dCV
+        xPdC  := f_r(pdClose, 2)
+        xPdVw := f_r(pdVwap, 2)
+        xPdH  := f_r(pdHi, 2)
+        xPdL  := f_r(pdLo, 2)
+        xAvgR := na(avgR) ? na : math.round(avgR / 100.0) / 10.0
+        xRoll := stOI ? (sRoll ? 1.0 : 0.0) : na
+        xOk   := na(cD) ? 0.0 : 1.0
+        xCO   := f_r(open, 2)
+    dClose := close
+    dLastT := time
+
+// ─────────────────────────────── SCREENER COLUMNS 1–16 (unchanged from 2.07) ───────────────────────────────
+// Not drawn on the chart: the values appear in the Pine Screener (and in a chart's data window).
+plot(show ? tPx : na, "Price %", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tOIp : na, "OI %", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tRv : na, "RVOL %", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tAddF : na, "OI added %", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tRedF : na, "OI reduced %", #EF5350, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tVw : na, "Above PD VWAP", #7E57C2, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tHi : na, "Above PD high", #7E57C2, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tLo : na, "Above PD low", #c257bd, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tAddN : na, "OI added bars", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tRedN : na, "OI reduced bars", #EF5350, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tAvgK : na, "Avg OI added (k)", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=1)
+plot(show ? tOVr : na, "OV % of avg", #00897B, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tDK : na, "ΔOI (k)", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=1)
+plot(show ? tCl : na, "Close", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=1)
+plot(show ? tVol : na, "Volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? tId : na, "Scan ID", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+
+// ─────────────────────────────── SCREENER COLUMNS 17–44 (new in 2.09) ───────────────────────────────
+plot(show ? xDOp : na, "Day open", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xCH : na, "Candle high", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xCL : na, "Candle low", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xDH : na, "Day high", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xDL : na, "Day low", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xVw : na, "VWAP", #7E57C2, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xFV : na, "Fut volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xFCl : na, "Fut close", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xN1 : na, "Near OI", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xN2 : na, "Next OI", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xD1 : na, "Near ΔOI", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xD2 : na, "Next ΔOI", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xV1 : na, "Near fut volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xV2 : na, "Next fut volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xOV : na, "OV ratio %", #00897B, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xAOV : na, "Avg OV ratio %", #00897B, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xDD : na, "Day ΔOI", #26A69A, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xDFV : na, "Day fut volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xOVF : na, "OV % futures", #00897B, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xOVC : na, "OV % cash", #00897B, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xDCV : na, "Day cash volume", #FF9800, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xPdC : na, "PD close", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xPdVw : na, "PD VWAP", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xPdH : na, "PD high", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xPdL : na, "PD low", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
+plot(show ? xAvgR : na, "Avg OI reduced (k)", #EF5350, display=display.all - display.pane - display.price_scale - display.status_line, precision=1)
+plot(show ? xRoll : na, "Roll day", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xOk : na, "ΔOI valid", #9E9E9E, display=display.all - display.pane - display.price_scale - display.status_line, precision=0)
+plot(show ? xCO : na, "Candle open", #2962FF, display=display.all - display.pane - display.price_scale - display.status_line, precision=2)
