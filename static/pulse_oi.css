@@ -1,0 +1,112 @@
+/* Pulse, 2 Dec 2026 (Arhaan): Unusual OI by sector and Steady OI by sector, the shrunk Location tile, the step
+   arrows grouped on the right of the candle row and Top sectors on its own. Loaded last, so these rules win over
+   app.css and rail.css. */
+
+/* ------------------------------------------------------------ step arrows, together on the right */
+.stepgrp { flex: none; display: inline-flex; align-items: center; padding: 2px; gap: 2px; border: 1px solid var(--line2); border-radius: 10px; background: var(--raised); }
+.rail-main .stepgrp .stepbtn.iconbtn { width: 28px; height: 26px; border: 0; border-radius: 7px; background: transparent; }
+.rail-main .stepgrp .stepbtn.iconbtn:hover:not(:disabled) { background: var(--surface); box-shadow: 0 0 0 1px var(--line2); }
+.rail-main .stepgrp .stepbtn.iconbtn:disabled { opacity: .35; }
+.stepgrp .stepbtn + .stepbtn { position: relative; }
+.stepgrp .stepbtn + .stepbtn::before { content: ''; position: absolute; left: -2px; top: 6px; bottom: 6px; width: 1px; background: var(--line2); }
+@media (max-width: 760px) { .stepgrp { order: 3; } }
+
+/* ------------------------------------------------------------ section heads and Top sectors on its own */
+.view-pulse .pk .pk-end { margin-left: auto; }
+.view-pulse .ptop.solo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .view-pulse .ptop.solo { grid-template-columns: minmax(0, 1fr); } .view-pulse .ptop.solo .mv { grid-row: auto; } }
+
+/* ------------------------------------------------------------ OI by sector: the two cards */
+.osc-wrap { display: grid; gap: 14px; }
+.osc { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.osc-h { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.osc-t { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.osc-t::before { content: ''; flex: none; width: 4px; height: 18px; border-radius: 2px; background: var(--mark); }
+.osc.un { --mark: linear-gradient(180deg, var(--oiadd) 0 50%, var(--oired) 50% 100%); }
+.osc.sd { --mark: linear-gradient(180deg, var(--violet), var(--k-ind)); }
+.osc-t h3 { margin: 0; font: 700 15.5px/1.2 var(--IT); letter-spacing: -.01em; color: var(--ink); white-space: nowrap; }
+.osc-when { padding: 4px 8px; border-radius: 6px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); font: 600 11px/1 var(--M); color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.osc-tots { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.osc-tot { --c: var(--ink2); display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 8px; border-radius: 12px; font: 500 11.5px/1 var(--I); color: var(--ink2);
+  background: color-mix(in oklab, var(--c) 8%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c) 24%, var(--line)); white-space: nowrap; cursor: default; }
+.osc-tot.p { --c: var(--oiadd); }
+.osc-tot.m { --c: var(--oired); }
+.osc-tot i { width: 7px; height: 7px; border-radius: 2px; background: var(--c); }
+.osc-tot.nt { --c: var(--violet); }
+.osc-tot.nt i { background: linear-gradient(180deg, var(--violet), var(--k-ind)); }
+.osc-tot b { font: 700 12px/1 var(--M); color: var(--ink); font-variant-numeric: tabular-nums; }
+.osc-sec { font: 500 11.5px/1 var(--I); color: var(--ink3); padding-left: 2px; white-space: nowrap; }
+.osc-empty { margin: 0; font: 400 12.5px/1.45 var(--I); color: var(--ink3); }
+.osc .oin-warn { margin: 0; }
+
+/* the grid: a label column, then the fixed sector columns. Rows: names above the strip, the strip, names below. */
+.osc-body { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.osc-grid { display: grid; grid-template-rows: auto auto auto; justify-content: start; }
+.osc-grid.single { grid-template-rows: auto auto; }
+.osc-gl { display: flex; align-items: center; justify-content: flex-end; gap: 7px; padding-right: 12px; white-space: nowrap; font: 700 9.5px/1 var(--I); letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }
+.osc-gl i { flex: none; width: 3px; height: 12px; border-radius: 2px; }
+.osc-gl.u { align-self: end; padding-bottom: 13px; }
+.osc-gl.d { align-self: start; padding-top: 13px; }
+.osc-gl.m { opacity: .75; }
+.osc-cell { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; min-height: 36px; padding: 8px 6px; }
+.osc-cell + .osc-cell { box-shadow: inset 1px 0 0 var(--grid); }
+.osc-cell.u { flex-direction: column-reverse; justify-content: flex-start; }
+.osc-cell.empty::after { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--line2); margin: 2px 0; }
+
+/* capsules: the old Unusual OI / Steady build-up size (25 px tall, 11.5 px type), filling their column */
+.osc-chip { --c: var(--ink2); display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; max-width: 150px; min-width: 0; height: 25px; padding: 0 7px; border-radius: 7px;
+  font: 700 11.5px/1 var(--IT); letter-spacing: .005em; color: var(--ink); text-decoration: none; white-space: nowrap;
+  background: color-mix(in oklab, var(--c) 12%, var(--surface)); border: 1px solid color-mix(in oklab, var(--c) 30%, var(--line));
+  transition: background-color .12s, border-color .12s, transform .12s, box-shadow .12s; }
+.osc-chip:hover { color: var(--ink); background: color-mix(in oklab, var(--c) 21%, var(--surface)); border-color: color-mix(in oklab, var(--c) 58%, var(--line)); transform: translateY(-1px); box-shadow: 0 2px 6px -2px var(--shadow); }
+.osc-chip.p { --c: var(--oiadd); }
+.osc-chip.m { --c: var(--oired); }
+.osc-sym { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* every capsule carries a small count badge, white on a deep, sharp colour (2 Dec 2026, Arhaan):
+   Unusual: dark green = additions today, dark maroon = reductions today; Steady: dark indigo = above-average OI
+   candles today. Steady capsules are a soft violet. */
+.osc { --k-add: #0B7A3E; --k-red: #8A1C2C; --k-ind: #312E91; --violet: #7C5CF0; }
+.osc-chip.p, .osc-chip.m, .osc-chip.nt { justify-content: space-between; padding: 0 3px 0 8px; }
+.osc-k { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 17px; padding: 0 4px; border-radius: 4px; font: 700 10px/1 var(--IT); font-variant-numeric: tabular-nums; color: #FFFFFF; background: var(--kb); box-shadow: inset 0 -1px 0 rgba(0,0,0,.18); }
+.osc-chip.p .osc-k { --kb: var(--k-add); }
+.osc-chip.m .osc-k { --kb: var(--k-red); }
+.osc-chip.nt .osc-k { --kb: var(--k-ind); }
+.osc-chip.nt { --c: var(--violet); background: linear-gradient(180deg, color-mix(in oklab, var(--violet) 7%, var(--surface)), color-mix(in oklab, var(--violet) 15%, var(--surface))); border-color: color-mix(in oklab, var(--violet) 34%, var(--line)); }
+.osc-chip.nt:hover { background: linear-gradient(180deg, color-mix(in oklab, var(--violet) 12%, var(--surface)), color-mix(in oklab, var(--violet) 24%, var(--surface))); border-color: color-mix(in oklab, var(--violet) 60%, var(--line)); }
+
+/* the sector strip: one continuous rounded rail; each sector a link to its stocks */
+.osc-ax { display: grid; justify-items: center; align-content: center; gap: 4px; min-width: 0; padding: 8px 6px; background: var(--sunk); color: var(--ink); text-decoration: none;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; transition: background-color .12s; }
+.osc-ax + .osc-ax::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line2); opacity: .7; }
+.osc-ax.first { border-left: 1px solid var(--line); border-radius: 10px 0 0 10px; }
+.osc-ax.last { border-right: 1px solid var(--line); border-radius: 0 10px 10px 0; }
+.osc-ax:hover { background: color-mix(in oklab, var(--kicker) 9%, var(--sunk)); color: var(--ink); }
+.osc-ax-t { display: inline-flex; align-items: center; gap: 6px; min-height: 16px; }
+.osc-code { font: 700 11.5px/1 var(--M); letter-spacing: .05em; }
+.osc-ax.quiet .osc-code { color: var(--ink3); font-weight: 600; }
+.osc-ud { display: inline-flex; gap: 4px; }
+.osc-ud em { font: 700 10.5px/1 var(--M); font-style: normal; font-variant-numeric: tabular-nums; }
+.osc-ud em.p { color: var(--oiadd); }
+.osc-ud em.m { color: var(--oired); }
+.osc-n { display: inline-grid; place-items: center; min-width: 17px; height: 16px; padding: 0 4px; border-radius: 8px; font: 700 10px/1 var(--M); color: #FFFFFF; background: var(--k-ind); }
+.osc-mn { font-variant-numeric: tabular-nums; opacity: .85; }
+.osc-nm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px/1.1 var(--I); color: var(--ink3); }
+.osc-ax.quiet .osc-nm { opacity: .75; }
+@media (max-width: 760px) { .osc { padding: 12px 10px 12px; } .osc-tots { width: 100%; } }
+
+/* ------------------------------------------------------------ Vital signs: Location, the Key changes view shrunk */
+.vtile.vt-loc { gap: 9px; }
+.kt-grid.mini { flex: 1; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; border-top: 1px solid var(--line); }
+.kt.mini { gap: 4px; padding: 6px 8px 6px; }
+.kt.mini .kt-h { align-items: center; gap: 4px; }
+.kt.mini .pdt { gap: 1px; }
+.kt.mini .pdt-a { gap: 4px; }
+.kt.mini .pdt-a .sq { width: 7px; height: 7px; }
+.kt.mini .pdt-a b { font-size: 11.5px; }
+.kt.mini .pdt-s { padding-left: 11px; font-size: 7.5px; letter-spacing: .1em; }
+.kt.mini .kt-d { font-size: 10.5px; padding: 2px 5px; border-radius: 5px; }
+.kt.mini .kt-n b { font-size: 17px; }
+.kt.mini .kt-n .of { font-size: 10.5px; }
+.kt.mini .kt-p { font-size: 10.5px; }
+.kt.mini .rd-bar { height: 6px; border-radius: 3px; flex: none; }
+.kt.mini .kt-f { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

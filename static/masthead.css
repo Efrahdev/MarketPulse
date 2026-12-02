@@ -1,0 +1,59 @@
+/* The masthead search (static/js/search.js) and the tidied top bar (1 Dec 2026, Arhaan). */
+.msearch { position: relative; width: 120px; height: 26px; flex: none; }
+.ms-box { position: absolute; top: 0; right: 0; z-index: 5; display: inline-flex; align-items: center; gap: 6px; width: 120px; height: 26px; padding: 0 6px 0 8px; border-radius: 7px;
+  border: 1px solid var(--mast-line); background: rgba(255, 255, 255, .05); color: var(--mast-ink2); cursor: text; transition: width .16s ease, background-color .12s ease, border-color .12s ease; }
+.ms-box:hover { background: rgba(255, 255, 255, .09); }
+.ms-box:focus-within { width: 240px; background: var(--mast); box-shadow: 0 0 0 3px var(--mast); border-color: rgba(255, 255, 255, .28); }
+.ms-box .ico { stroke: var(--mast-ink2); flex: none; }
+.ms-in { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: #fff; font: 500 12px/1 var(--I); }
+.ms-in::placeholder { color: var(--mast-k); }
+.ms-in::-webkit-search-cancel-button { display: none; }
+.ms-k { flex: none; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 3px; border: 1px solid var(--mast-line); font: 600 9.5px/1 var(--M); color: var(--mast-k); }
+.ms-box:focus-within .ms-k { display: none; }
+.ms-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; width: 340px; padding: 5px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line2); box-shadow: 0 14px 36px var(--shadow); }
+.ms-list[hidden] { display: none; }
+.ms-o { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 7px; cursor: pointer; }
+.ms-o.on { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.ms-s { font: 650 12.5px/1 var(--I); color: var(--ink); }
+.ms-c { font: 500 11.5px/1 var(--I); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-o mark { background: transparent; color: var(--kicker); }
+.ms-c mark { color: var(--ink); font-weight: 650; }
+.ms-sec { height: 18px; padding: 0 6px; border-radius: 9px; background: #E9EDF3; color: #0A0C10; font: 700 9px/18px var(--M); letter-spacing: .06em; }
+.ms-eod { font: 600 9px/1 var(--M); letter-spacing: .06em; color: var(--ink3); }
+.ms-none { padding: 12px 10px; font: 500 12px/1 var(--I); color: var(--ink3); }
+
+/* ---------------------------------------------------------------- the masthead, tidied (1 Dec 2026, Arhaan) */
+/* the Market Pulse mark is the home button (Pulse lost its tab) */
+.tabbar.navy .brand { padding: 0 10px 0 0; min-height: 48px; position: relative; }
+.tabbar.navy .brand:hover .brand-n { color: #fff; }
+.tabbar.navy .brand.on::after { content: ''; position: absolute; left: 0; right: 10px; bottom: 0; height: 2px; background: var(--spark-up); }
+/* Nifty and Bank Nifty: the day's % in green or red */
+.tabbar.navy .mix-i.up .mix-v { color: var(--spark-up); }
+.tabbar.navy .mix-i.down .mix-v { color: var(--spark-dn); }
+/* the trading day: smaller */
+.tabbar.navy .daybtn { height: 26px; gap: 6px; padding: 0 7px 0 8px; border-radius: 7px; font-size: 11.5px; }
+.tabbar.navy .daybtn .ico { width: 12px; height: 12px; }
+.tabbar.navy .daybtn .badge { padding: 2px 4px; font-size: 8.5px; letter-spacing: .06em; border-radius: 3px; background: rgba(255, 255, 255, .08); color: var(--mast-ink2); border-color: var(--mast-line); }
+.tabbar.navy #themeBtn { width: 26px; height: 26px; }
+@media (max-width: 1100px) { .msearch { width: 30px; } .ms-box { width: 30px; padding: 0 7px; } .ms-box .ms-in::placeholder { color: transparent; } .ms-k { display: none; } }
+
+/* ---------------------------------------------------------------- the tabs never hide (2 Dec 2026, Arhaan)
+   Cause: the tab strip was allowed to shrink and scroll inside itself, with its scrollbar hidden (strategy.css,
+   29 Nov). Once the Scan tab and the search box joined the bar (1 Dec), the row ran out of room, the strip shrank,
+   and the last tabs (Last 90, Short-term, Setup) slid out of sight with no sign they were there. On wide windows it
+   was worst, because the index readings grew their sparklines there while the row itself stays capped at 1440 px.
+   Fix: the tab strip always keeps its full width. The index readings give way instead: no sparkline or open-chip
+   in the bar, and a reading that still does not fit drops out whole (it wraps to a hidden second line). */
+.tabbar.navy .nav { flex: none; overflow: visible; }
+.tabbar.navy .brand { margin-right: 4px; }
+.tabbar.navy .mast-ix { flex: 0 1 auto; min-width: 0; height: 48px; overflow: hidden; flex-wrap: wrap; align-content: flex-start; gap: 0 14px; }
+.tabbar.navy .mast-ix > .mix-i { height: 48px; flex: none; }
+.tabbar.navy .mast-ix .spark, .tabbar.navy .mast-ix .occ.mast { display: none; }
+/* at 1000 px and below the tabs and the day picker cannot share one row: the tabs take a row of their own */
+@media (max-width: 1000px) {
+  .tabbar.navy .tabbar-row { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+  .tabbar.navy .brand-n { display: inline; }
+  .tabbar.navy .nav { order: 5; width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .tabbar.navy .navl { min-height: 38px; }
+}
