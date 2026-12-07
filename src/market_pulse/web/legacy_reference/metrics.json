@@ -1,0 +1,372 @@
+{
+  "_help": [
+    "The metric registry. Each paste column is matched to a metric through its aliases (case, spaces and punctuation are ignored).",
+    "To add a column formally: add an entry here, then run 'python app.py reprocess' so stored scans pick it up.",
+    "A column that matches nothing is still stored: it is registered automatically as kind 'number', 'flag' or 'text'.",
+    "kind: pct = signed percent change; rvol = 100 means normal; avg = size against its own average, 100 means an average candle; count = a whole number of candles; flag = strict 1/0 test; number; text.",
+    "Scan ID (Screener 2 version 2.07 or later, always the last column) is not a metric: it names the scan's candle (YYMMDDHHMM in India time + the interval in 2 digits, HHMM = the candle's start), so the date, candle and interval need no picking."
+  ],
+  "identity": {
+    "symbol": [
+      "symbol",
+      "ticker",
+      "symbol name"
+    ],
+    "description": [
+      "description",
+      "name",
+      "company",
+      "company name"
+    ],
+    "scan_id": [
+      "scan id",
+      "scanid",
+      "scan id last"
+    ]
+  },
+  "metrics": [
+    {
+      "key": "price_pct",
+      "label": "Price %",
+      "kind": "pct",
+      "aliases": [
+        "price %",
+        "price change %",
+        "change %",
+        "chg %",
+        "price chg %"
+      ],
+      "description": "Change from the previous session's cash close."
+    },
+    {
+      "key": "oi_pct",
+      "label": "OI %",
+      "kind": "pct",
+      "aliases": [
+        "oi %",
+        "oi change %",
+        "oi chg %"
+      ],
+      "description": "Net change in near plus next month futures OI since the previous session's last print (shared contract only on roll days)."
+    },
+    {
+      "key": "rvol_pct",
+      "label": "RVOL %",
+      "kind": "rvol",
+      "aliases": [
+        "rvol %",
+        "rvol",
+        "relative volume %",
+        "relative volume"
+      ],
+      "description": "Cumulative volume from 09:15 against the 20-day average to the same time. 100 = normal. Says nothing about the latest candle alone."
+    },
+    {
+      "key": "oi_added_pct",
+      "label": "OI added %",
+      "kind": "avg",
+      "aliases": [
+        "oi added %",
+        "oi added"
+      ],
+      "description": "This candle's OI addition (near + next month futures ΔOI) as a % of the average addition candle on the earlier days loaded (about 19 sessions on 15 min). 100 = an average addition; above 100 counts as an unusual addition. 0 = the candle did not add OI. Blank = no valid ΔOI or no average yet. Screener 2 version 2.03 or later."
+    },
+    {
+      "key": "oi_reduced_pct",
+      "label": "OI reduced %",
+      "kind": "avg",
+      "aliases": [
+        "oi reduced %",
+        "oi reduced"
+      ],
+      "description": "The mirror for cuts: the size of this candle's OI reduction as a % of the average reduction candle on the earlier days loaded. 100 = an average cut; above 100 counts as an unusual reduction. 0 = the candle did not cut OI. Blank = no valid ΔOI or no average yet."
+    },
+    {
+      "key": "oi_added_bars",
+      "label": "OI added bars",
+      "kind": "count",
+      "aliases": [
+        "oi added bars",
+        "oi added bar",
+        "added bars",
+        "oi add bars"
+      ],
+      "description": "Screener 2 column 9 (version 2.05 or later): how many of today's candles so far, from 09:15 up to and including the selected candle, had a valid OI addition strictly above the average addition (the same average as OI added %). The tremor count. Blank = no average yet."
+    },
+    {
+      "key": "oi_reduced_bars",
+      "label": "OI reduced bars",
+      "kind": "count",
+      "aliases": [
+        "oi reduced bars",
+        "oi reduced bar",
+        "reduced bars",
+        "oi red bars"
+      ],
+      "description": "Screener 2 column 10 (version 2.05 or later): the mirror of OI added bars: how many of today's candles so far had a valid OI cut strictly larger than the average reduction. Blank = no average yet."
+    },
+    {
+      "key": "above_pd_vwap",
+      "label": "Above PD VWAP",
+      "kind": "flag",
+      "aliases": [
+        "above pd vwap",
+        "above pdvwap",
+        "above prev day vwap"
+      ],
+      "description": "Strict close test: 1 = above the previous day's VWAP, 0 = at or below."
+    },
+    {
+      "key": "above_pd_high",
+      "label": "Above PD high",
+      "kind": "flag",
+      "aliases": [
+        "above pd high",
+        "above pdh",
+        "above prev day high"
+      ],
+      "description": "Strict close test: 1 = above the previous day's high, 0 = at or below."
+    },
+    {
+      "key": "above_pd_low",
+      "label": "Above PD low",
+      "kind": "flag",
+      "aliases": [
+        "above pd low",
+        "above pdl",
+        "above prev day low"
+      ],
+      "description": "Strict close test: 1 = above the previous day's low, 0 = at or below (does not prove a close below the low)."
+    },
+    {
+      "key": "avg_oi_added_k",
+      "label": "Avg OI added (k)",
+      "kind": "number",
+      "aliases": [
+        "avg oi added (k)",
+        "avg oi added k",
+        "avg oi added",
+        "average oi added (k)",
+        "average oi added",
+        "avg oi add (k)",
+        "avg addition (k)"
+      ],
+      "description": "Screener 2 column 11 (version 2.07 or later): the average addition, in thousands of SHARES (TradingView gives OI in shares, never contracts or lots). It is the yardstick behind OI added % and OI added bars: the mean ΔOI of every valid candle that added OI on the earlier days loaded (never today). Blank = no average yet."
+    },
+    {
+      "key": "ov_pct_avg",
+      "label": "OV % of avg",
+      "kind": "avg",
+      "aliases": [
+        "ov % of avg",
+        "ov % of average",
+        "ov % avg",
+        "ov vs avg %",
+        "ov of avg %"
+      ],
+      "description": "Screener 2 column 12 (version 2.07 or later): this candle's OV ratio against its usual level, 100 x OV / average OV (100 = average, 152 = 1.52 times). OV ratio = 100 x the candle's ΔOI / near plus next month futures volume over the same candle. Negative = the candle cut OI. Blank = no valid ΔOI, a futures volume candle missing, |OV| above 100 or no average yet."
+    },
+    {
+      "key": "doi_k",
+      "label": "ΔOI (k)",
+      "kind": "number",
+      "aliases": [
+        "Δoi (k)",
+        "delta oi (k)",
+        "delta oi k",
+        "doi (k)",
+        "doi k",
+        "oi k",
+        "change in oi (k)"
+      ],
+      "description": "Screener 2 column 13 (version 2.07 or later): this candle's actual ΔOI (near plus next month futures), in thousands of SHARES (TradingView gives OI in shares, never contracts or lots). Negative = the candle cut OI. OI added % is 100 x this / Avg OI added (k). Blank = the ΔOI is not valid."
+    },
+    {
+      "key": "close",
+      "label": "Close",
+      "kind": "number",
+      "aliases": [
+        "close",
+        "close price",
+        "candle close"
+      ],
+      "description": "Screener 2 column 14 (version 2.07 or later): the selected candle's cash close, 1 decimal."
+    },
+    {
+      "key": "volume",
+      "label": "Volume",
+      "kind": "number",
+      "aliases": [
+        "volume",
+        "candle volume",
+        "cash volume"
+      ],
+      "description": "Screener 2 column 15 (version 2.07 or later): the selected candle's cash volume in shares."
+    },
+    {
+      "key": "day_open",
+      "label": "Day open",
+      "kind": "number",
+      "aliases": [
+        "open",
+        "day open",
+        "today open",
+        "todays open",
+        "today's open",
+        "open price",
+        "day open price"
+      ],
+      "description": "Screener 2 column 17 (version 2.09 or later): today's cash open, the first price of the 09:15 candle. With Close it gives the open-to-close change: 100 x (Close / Day open - 1). The same in every scan of the day."
+    },
+    {
+      "key": "ov_fut_pct",
+      "label": "OV % futures",
+      "kind": "pct",
+      "aliases": [
+        "ov % futures",
+        "ov % fut",
+        "ov futures %",
+        "ov fut %",
+        "ov % futs",
+        "oi to volume % futures"
+      ],
+      "description": "100 x today's OI change (the same change as OI %) / near plus next month futures volume from 09:15 to the selected candle. On a roll day it uses the shared contract's OI change and that contract's volume only. OI and volume are both in shares. In Screener 2 before version 2.05, and again from version 2.09 (column 35)."
+    },
+    {
+      "key": "ov_cash_pct",
+      "label": "OV % cash",
+      "kind": "pct",
+      "aliases": [
+        "ov % cash",
+        "ov cash %",
+        "oi to volume % cash"
+      ],
+      "description": "100 x the same OI change / the stock's cash volume from 09:15 to the selected candle, both in shares. In Screener 2 before version 2.05, and again from version 2.09 (column 36)."
+    },
+    {
+      "key": "candle_high",
+      "label": "Candle high",
+      "kind": "number",
+      "aliases": ["candle high", "high", "cash high", "candle high (cash)"],
+      "description": "Screener 2 version 2.09, column 18: this candle's cash high. Last 90 uses it for the stop; without it the stop uses the late closes."
+    },
+    {
+      "key": "candle_low",
+      "label": "Candle low",
+      "kind": "number",
+      "aliases": ["candle low", "low", "cash low", "candle low (cash)"],
+      "description": "Screener 2 version 2.09, column 19: this candle's cash low. Last 90 uses it for the stop."
+    },
+    {
+      "key": "day_high",
+      "label": "Day high",
+      "kind": "number",
+      "aliases": ["day high", "day high so far", "high so far", "hod"],
+      "description": "Screener 2 version 2.09, column 20: today's cash high from 09:15 to this candle. Last 90 'close in the top quarter of the day's range'."
+    },
+    {
+      "key": "day_low",
+      "label": "Day low",
+      "kind": "number",
+      "aliases": ["day low", "day low so far", "low so far", "lod"],
+      "description": "Screener 2 version 2.09, column 21: today's cash low from 09:15 to this candle."
+    },
+    {
+      "key": "vwap",
+      "label": "VWAP",
+      "kind": "number",
+      "aliases": ["vwap", "today vwap", "today's vwap", "day vwap", "cash vwap"],
+      "description": "Screener 2 version 2.09, column 22: today's cash VWAP from 09:15. Last 90 'above today's VWAP'; skipped without it."
+    },
+    {
+      "key": "fut_volume",
+      "label": "Fut volume",
+      "kind": "number",
+      "aliases": ["fut volume", "futures volume", "fut vol", "fut volume near+next"],
+      "description": "Screener 2 version 2.09, column 23: near (1!) plus next (2!) month futures volume in this candle, in SHARES (TradingView gives futures volume in shares, never contracts or lots)."
+    },
+    {
+      "key": "fut_close",
+      "label": "Fut close",
+      "kind": "number",
+      "aliases": ["fut close", "futures close", "near fut close", "near-month futures close"],
+      "description": "Screener 2 version 2.09, column 24: the near-month (1!) futures close. Algo Trail uses the premium on flat days."
+    },
+    {
+      "key": "near_oi", "label": "Near OI", "kind": "number", "aliases": ["near oi"],
+      "description": "Screener 2 version 2.09, column 25: near-month (1!) futures open interest at the candle's close, in SHARES."
+    },
+    {
+      "key": "next_oi", "label": "Next OI", "kind": "number", "aliases": ["next oi"],
+      "description": "Screener 2 version 2.09, column 26: next-month (2!) futures open interest, in SHARES."
+    },
+    {
+      "key": "near_doi", "label": "Near ΔOI", "kind": "number", "aliases": ["near δoi", "near doi", "near delta oi"],
+      "description": "Screener 2 version 2.09, column 27: this candle's near-month OI change, in SHARES."
+    },
+    {
+      "key": "next_doi", "label": "Next ΔOI", "kind": "number", "aliases": ["next δoi", "next doi", "next delta oi"],
+      "description": "Screener 2 version 2.09, column 28: this candle's next-month OI change, in SHARES. Near ΔOI + Next ΔOI = ΔOI (k) x 1000."
+    },
+    {
+      "key": "near_fut_volume", "label": "Near fut volume", "kind": "number", "aliases": ["near fut volume", "near futures volume"],
+      "description": "Screener 2 version 2.09, column 29: this candle's near-month futures volume, in SHARES."
+    },
+    {
+      "key": "next_fut_volume", "label": "Next fut volume", "kind": "number", "aliases": ["next fut volume", "next futures volume"],
+      "description": "Screener 2 version 2.09, column 30: this candle's next-month futures volume, in SHARES."
+    },
+    {
+      "key": "ov_ratio_pct", "label": "OV ratio %", "kind": "pct", "aliases": ["ov ratio %", "ov ratio"],
+      "description": "Screener 2 version 2.09, column 31: 100 x this candle's ΔOI / its futures volume (near + next, both in shares). Last 90 'holding' test."
+    },
+    {
+      "key": "avg_ov_ratio_pct", "label": "Avg OV ratio %", "kind": "pct", "aliases": ["avg ov ratio %", "avg ov ratio", "average ov ratio %"],
+      "description": "Screener 2 version 2.09, column 32: the stock's usual OV ratio % (the yardstick behind OV % of avg). Last 90 'holding' compares the late OV ratio with this."
+    },
+    {
+      "key": "day_doi", "label": "Day ΔOI", "kind": "number", "aliases": ["day δoi", "day doi", "day delta oi"],
+      "description": "Screener 2 version 2.09, column 33: near + next OI change from the previous session's last print to this candle, in SHARES."
+    },
+    {
+      "key": "day_fut_volume", "label": "Day fut volume", "kind": "number", "aliases": ["day fut volume", "day futures volume"],
+      "description": "Screener 2 version 2.09, column 34: near + next futures volume from 09:15 to this candle, in SHARES."
+    },
+    {
+      "key": "day_cash_volume", "label": "Day cash volume", "kind": "number", "aliases": ["day cash volume"],
+      "description": "Screener 2 version 2.09, column 37: cash volume from 09:15 to this candle, in shares."
+    },
+    {
+      "key": "pd_close", "label": "PD close", "kind": "number", "aliases": ["pd close", "prev day close"],
+      "description": "Screener 2 version 2.09, column 38: the previous session's cash close."
+    },
+    {
+      "key": "pd_vwap", "label": "PD VWAP", "kind": "number", "aliases": ["pd vwap", "prev day vwap"],
+      "description": "Screener 2 version 2.09, column 39: the previous session's cash VWAP (the level behind Above PD VWAP)."
+    },
+    {
+      "key": "pd_high", "label": "PD high", "kind": "number", "aliases": ["pd high", "prev day high"],
+      "description": "Screener 2 version 2.09, column 40: the previous session's cash high."
+    },
+    {
+      "key": "pd_low", "label": "PD low", "kind": "number", "aliases": ["pd low", "prev day low"],
+      "description": "Screener 2 version 2.09, column 41: the previous session's cash low."
+    },
+    {
+      "key": "avg_oi_reduced_k", "label": "Avg OI reduced (k)", "kind": "number", "aliases": ["avg oi reduced (k)", "avg oi reduced k", "avg oi reduced"],
+      "description": "Screener 2 version 2.09, column 42: the average OI reduction candle, in thousands of SHARES (the yardstick behind OI reduced %)."
+    },
+    {
+      "key": "roll_day", "label": "Roll day", "kind": "flag", "aliases": ["roll day"],
+      "description": "Screener 2 version 2.09, column 43: 1 = a contract-roll day (the near contract changes), so this candle's ΔOI is not comparable. Last 90 and Algo Trail leave such candles out."
+    },
+    {
+      "key": "doi_valid", "label": "ΔOI valid", "kind": "flag", "aliases": ["δoi valid", "doi valid", "delta oi valid"],
+      "description": "Screener 2 version 2.09, column 44: 1 = this candle's ΔOI is valid. 0 = do not use it: Last 90 and Algo Trail leave the candle out of slices, spikes and the late build."
+    },
+    {
+      "key": "candle_open", "label": "Candle open", "kind": "number", "aliases": ["candle open", "cash open", "candle open (cash)"],
+      "description": "Screener 2 version 2.10, column 45: this candle's cash open. The stock card draws today's candlesticks with it; a scan without it (2.09 and older) uses the previous candle's close as an estimated open."
+    }
+  ]
+}

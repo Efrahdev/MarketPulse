@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en-GB" class="mp-dark oi-gr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Market Pulse</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='12' width='5' height='10' rx='1.6' fill='%23F2605A'/%3E%3Crect x='9.5' y='6' width='5' height='16' rx='1.6' fill='%232FD0A0'/%3E%3Crect x='17' y='2' width='5' height='20' rx='1.6' fill='%232FD0A0'/%3E%3C/svg%3E">
+  <link rel="preload" href="/static/fonts/rubik.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/static/js/app.js">
+  <link rel="modulepreload" href="/static/js/core.js">
+  <link rel="modulepreload" href="/static/js/util.js">
+  <link rel="modulepreload" href="/static/js/window.js">
+  <link rel="modulepreload" href="/static/js/links.js">
+  <link rel="modulepreload" href="/static/js/pulse.js">
+  <link rel="modulepreload" href="/static/js/charts.js">
+  <link rel="modulepreload" href="/static/js/sectors.js">
+  <link rel="modulepreload" href="/static/js/stocks.js">
+  <link rel="modulepreload" href="/static/js/stockcharts.js">
+  <link rel="modulepreload" href="/static/js/momentum.js">
+  <link rel="modulepreload" href="/static/js/oi.js">
+  <link rel="modulepreload" href="/static/js/data.js">
+  <link rel="modulepreload" href="/static/js/strategy.js">
+  <link rel="modulepreload" href="/static/js/setup.js">
+  <link rel="modulepreload" href="/static/js/scan.js">
+  <link rel="modulepreload" href="/static/js/search.js">
+  <link rel="modulepreload" href="/static/js/tray.js">
+  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/strategy.css">
+  <link rel="stylesheet" href="/static/rail.css">
+  <link rel="stylesheet" href="/static/stockcard.css">
+  <link rel="stylesheet" href="/static/momentum.css">
+  <link rel="stylesheet" href="/static/last90.css">
+  <link rel="stylesheet" href="/static/masthead.css">
+  <link rel="stylesheet" href="/static/scan.css">
+  <link rel="stylesheet" href="/static/pulse_oi.css">
+  <script>
+    // apply the saved theme before the first paint, so the page never flashes the wrong colours
+    try {
+      var t = JSON.parse(localStorage.getItem('sp3.theme') || 'null'), o = JSON.parse(localStorage.getItem('sp3.oic') || 'null');
+      var r = document.documentElement;
+      if (t === 'light') { r.classList.remove('mp-dark'); r.classList.add('mp-light'); }
+      if (o === 'bo') { r.classList.remove('oi-gr'); r.classList.add('oi-bo'); }
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="tabbar navy" id="tabbar">
+    <div class="wr tabbar-row">
+      <a class="brand" href="#" id="brand" aria-label="Market Pulse, home" title="Home">
+        <span class="brand-mk" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 20 20"><path d="M10 2.5 17.5 10 10 17.5 2.5 10Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 6.6 13.4 10 10 13.4 6.6 10Z" fill="currentColor"/></svg></span>
+        <span class="brand-n">Market Pulse</span>
+      </a>
+      <nav id="nav" class="nav" aria-label="Views"></nav>
+      <a class="navl" href="/chart" target="_blank" rel="noopener">Chart</a>
+      <a class="navl" href="/rotation">Rotation</a>
+      <div class="grow"></div>
+      <div id="tbScan" class="tb-scan" aria-label="Scan in view"></div>
+      <div id="idxBar" class="mast-ix" aria-label="Indices"></div>
+      <div class="top-r">
+        <div id="mSearch" class="msearch"></div>
+        <div class="daybtn-w">
+          <button type="button" id="dayBtn" class="daybtn ghost" tabindex="-1" aria-hidden="true"></button>
+          <select id="daySel" class="day-sel" aria-label="Trading day"></select>
+        </div>
+        <button type="button" id="themeBtn" class="iconbtn sq ghost" aria-label="Switch theme" title="Switch theme"></button>
+      </div>
+      <span id="sessPill" class="sess-pill" hidden></span>
+      <div id="scope" class="seg" hidden></div>
+    </div>
+  </div>
+  <div class="wr rail-wrap" id="railWrap">
+    <div class="rail-shell" id="railShell">
+    <section class="rail" id="rail" aria-label="Scan in view">
+      <div id="asof" class="rail-info"></div>
+      <div class="rail-main">
+        <div id="chips" class="rchips" role="group" aria-label="Candles of the session"></div>
+        <!-- 2 Dec 2026 (Arhaan): both step arrows sit together on the right of the candle row -->
+        <div class="stepgrp" role="group" aria-label="Step through scans">
+        <button type="button" id="prevScan" class="iconbtn ghost stepbtn" aria-label="Previous scan (left arrow)" title="Previous scan (left arrow)"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" class="ico"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+        <button type="button" id="nextScan" class="iconbtn ghost stepbtn" aria-label="Next scan (right arrow)" title="Next scan (right arrow)"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" class="ico"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+        </div>
+        <div id="railMode" class="rmode" role="group" aria-label="Shade candles: up to the one in view, or a snapshot"></div>
+        <button type="button" id="liveBtn" class="live" hidden aria-pressed="true"></button>
+      </div>
+      <input type="range" id="scanSlider" class="scan-slider" min="0" max="0" value="0" step="1" aria-label="Jump to a scan" disabled hidden>
+    </section>
+    </div>
+  </div>
+  <div id="mbar" class="mbar" aria-label="Tabs and scan, pinned"></div>
+  <div id="feedStatus" class="wr muted small feed-status" role="status"></div>
+  <div id="notices" class="wr notices"></div>
+  <main id="main" class="wr main" tabindex="-1">
+    <section id="market-startup" class="card pad"><p role="status">Loading market data…</p></section>
+  </main>
+  <footer class="foot"><div class="wr foot-row" id="foot"></div></footer>
+
+  <div id="scrim" class="scrim" hidden></div>
+
+  <aside id="upload" class="sheet" aria-label="Import NSE delivery" aria-hidden="true">
+    <form id="upForm" novalidate>
+      <div class="sheet-h">
+        <div>
+          <div class="sheet-t">Import NSE delivery</div>
+          <div class="sheet-s">Choose the NSE security-wise delivery CSV. The trade date comes from the report.</div>
+        </div>
+        <button type="button" class="iconbtn ghost" data-close aria-label="Close"><svg width="15" height="15" viewBox="0 0 16 16" class="ico" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+      <div class="sheet-b">
+        <label id="drop" class="drop" tabindex="0">
+          <input type="file" id="upFile" accept=".csv,text/csv" hidden>
+          <svg class="drop-ico" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="drop-main">Drop the NSE delivery CSV here</span>
+          <span class="drop-sub">or <u>choose a file</u></span>
+        </label>
+        <div id="fileInfo" class="file-info" hidden></div>
+        <div id="upErrors" class="errors" hidden></div>
+
+      </div>
+      <div class="sheet-f">
+        <button type="submit" id="upSubmit" class="btn primary block" disabled>Import report</button>
+        <div id="upResult"></div>
+      </div>
+    </form>
+  </aside>
+
+  <aside id="logSheet" class="sheet" aria-label="Earlier scans" aria-hidden="true">
+    <div class="sheet-h">
+      <div>
+        <div class="sheet-t">Earlier scans</div>
+        <div class="sheet-s" id="logSub">What each scan changed, newest first</div>
+      </div>
+      <button type="button" class="iconbtn ghost" data-close aria-label="Close"><svg width="15" height="15" viewBox="0 0 16 16" class="ico" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
+    <div class="sheet-b" id="logBody"></div>
+  </aside>
+
+  <aside id="tray" class="sheet tray" aria-label="Stock card" aria-hidden="true">
+    <div class="sheet-h">
+      <div id="trayHead"><div class="sheet-t">Stock</div></div>
+      <div class="tray-act">
+        <button type="button" id="trayFull" class="tray-full" title="Open this stock's full page on the Stocks tab">Full page <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" class="ico"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+        <button type="button" class="iconbtn ghost" data-close aria-label="Close"><svg width="15" height="15" viewBox="0 0 16 16" class="ico" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+    </div>
+    <div class="sheet-b" id="trayBody"></div>
+  </aside>
+
+  <div id="dropCover" class="drop-cover" hidden><div>Drop the NSE delivery CSV</div></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="tip" role="tooltip"></div>
+  <script src="/perf.js" defer></script>
+  <script src="/watchlist.js" defer></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

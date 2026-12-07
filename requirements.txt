@@ -1,0 +1,14 @@
+# Market Pulse Zerodha runtime packages for Python 3.14.
+# Versions match the packages installed on this laptop on 7 December 2026.
+# Install with scripts\setup_environment.cmd, which also writes the exact
+# installed set to requirements.lock.txt.
+duckdb==2.0.1
+requests==2.34.2
+numpy==2.5.5
+pandas==3.1.1
+tzdata==2026.6
+# pandas reads NSE's FII derivative statistics (.xls) with it: without it the nightly import stops (7 Dec 2026).
+xlrd==2.0.2
+# The installed websockets version could not be read remotely; 15 or later
+# provides the sync client with recv(timeout=...) used by the collector.
+websockets>=15,<18

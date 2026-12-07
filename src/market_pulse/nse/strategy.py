@@ -1,0 +1,280 @@
+"""Build the legacy EOD strategy from the local operating DuckDB."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import time
+
+import numpy as np
+import pandas as pd
+
+from .. import market_calendar
+from . import engine as E
+from . import signals, weekly
+from .common import S, cfg, log
+
+SCORE_COLS = ["energy", "absorption", "sponsorship", "fuel", "ignition"]
+
+
+def jsonable(x):
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (np.floating, float)):
+        return None if (x is None or not np.isfinite(x)) else round(float(x), 4)
+    if isinstance(x, (dt.date, pd.Timestamp)):
+        return str(x)[:10]
+    if isinstance(x, (np.bool_,)):
+        return bool(x)
+    if isinstance(x, dict):
+        return {k: jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [jsonable(v) for v in x]
+    if x is pd.NA or (isinstance(x, float) and np.isnan(x)):
+        return None
+    return x
+
+
+def results_calendar(c) -> pd.DataFrame | None:
+    p = S.ROOT / c["vetoes"]["results_calendar_file"]
+    if not p.exists():
+        return None
+    df = pd.read_csv(p, dtype=str, comment="#")
+    if not len(df):
+        return None
+    df["symbol"] = df["symbol"].str.strip().str.upper()
+    df["result_date"] = pd.to_datetime(df["result_date"], errors="coerce").dt.date
+    return df.dropna()
+
+
+def readings_for(R: dict, side: str, i) -> dict:
+    return {ing: {k: (None if pd.isna(s.loc[i]) else round(float(s.loc[i]), 1)) for k, s in parts.items()}
+            for ing, parts in R[side].items()}
+
+
+def run(con) -> int:
+    t0 = time.time()
+    c = cfg()
+    run_id = con.execute("SELECT nextval('strategy.run_id_seq')").fetchall()[0][0]
+    started = dt.datetime.now()
+    con.execute("BEGIN")
+    try:
+        sg = signals.build(con)
+        f, tide, inst = sg["frame"], sg["tide"], sg["inst"]
+        # Keep cash history for warm-up and use daily eligibility for decisions.
+        keep = set(f.loc[f.is_fno, "symbol"])
+        f = f[f.symbol.isin(keep)].sort_values(["symbol", "trade_date"]).reset_index(drop=True)
+        # pass 1: end-of-day only; it gives Last 90 and Algo Trail their daily context (yesterday's scores)
+        f0 = f.copy()
+        R = E.readings(f, c, pd.DataFrame(), pd.DataFrame())
+        f = E.score(f, c, R)
+        at, l90 = E.intraday_inputs(con)
+        sb = E.steady_inputs(con)
+        if len(at) or len(l90) or len(sb):  # pass 2: with the intraday evidence
+            f = f0
+            R = E.readings(f, c, at, l90, sb)
+            f = E.score(f, c, R)
+        f = E.phases(f, c)
+        # the weekly picture (rolling 5 sessions): a score and one of five categories per stock per day
+        wkf = weekly.build(f, c, sb)
+        wkf["trade_date"] = pd.to_datetime(wkf["trade_date"])
+        f = f.assign(trade_date=pd.to_datetime(f["trade_date"])).merge(
+            wkf[["trade_date", "symbol", "weekly_score", "weekly_category"]], on=["trade_date", "symbol"], how="left")
+        signals.write(con, "sig.stock_weekly_1d", wkf.rename(columns={
+            "weekly_score": "score", "weekly_category": "category", **{f"w_{k}": k for k in
+                                                                     ("trend", "vwap", "levels", "run_up", "delivery", "oi")}}))
+        as_of = f.trade_date.max()
+        log(f"scored {f.symbol.nunique()} F&O stocks, {f.trade_date.nunique()} days, latest {as_of}")
+
+        # sig tables: per-side scores, scorecard (stronger side), setup levels
+        side_rows = []
+        today_idx = f.index[(f.trade_date == as_of) & f.eligible]
+        for side in E.SIDES:
+            part = f[["trade_date", "symbol"]].copy()
+            part["side"] = side
+            for ing in SCORE_COLS:
+                part[ing] = f[f"{ing}_{side}"]
+            part["conviction"] = f[f"conviction_{side}"]
+            part["readings"] = None
+            for i in today_idx:  # full reading detail for the latest day only (keeps the table small)
+                part.at[i, "readings"] = json.dumps(readings_for(R, side, i))
+            part["missing"] = "iv_rank, oi_carried_to_close" + ("" if len(at) else ", algo_trail, algo_low_impact") + (
+                "" if len(l90) else ", last90_tendency, last90_same_side")
+            side_rows.append(part[f.eligible])
+        signals.write(con, "sig.stock_side_score_1d", pd.concat(side_rows))
+        best_long = f["conviction_long"].fillna(-1) >= f["conviction_short"].fillna(-1)
+        sc = f[["trade_date", "symbol", "phase"]].copy()
+        for ing in SCORE_COLS:
+            sc[f"{ing}_score"] = np.where(best_long, f[f"{ing}_long"], f[f"{ing}_short"])
+        sc["direction"] = f["direction"]
+        sc["ingredients_agreeing"] = sum((sc[f"{ing}_score"] >= 60).astype(int) for ing in SCORE_COLS)
+        sc["calc_version"] = c["version"]
+        signals.write(con, "sig.stock_scorecard_1d", sc)
+        f["deliv_pct_falling"] = f["deliv_pct_falling"].astype("boolean")
+        signals.write(con, "sig.stock_setup_1d", f)
+
+        # playbooks over every day: setups and triggers
+        pb = E.playbook_rows(f, c)
+        results = results_calendar(c)
+        if len(pb):
+            pb = E.gate(pb, f, tide, c, results)
+        trig = pb[pb.stage == "triggered"] if len(pb) else pb
+        hist = trig[trig.veto.isna()] if len(trig) else trig
+        outc = E.play_forward(hist, f, c) if len(hist) else pd.DataFrame()
+        if len(outc):
+            signals.write(con, "strategy.outcome", outc)
+        else:
+            con.execute("DELETE FROM strategy.outcome")
+        odds = E.odds_table(outc, as_of, c)
+        con.execute("DELETE FROM strategy.odds")
+        historical_odds = pd.concat([E.odds_table(outc, day, c) for day in sorted(f.trade_date.unique())],
+                                    ignore_index=True)
+        if len(historical_odds):
+            con.register("_o", historical_odds)
+            con.execute("INSERT INTO strategy.odds SELECT as_of, playbook, side, tide, score_band, cases, wins, timeouts, "
+                        "playbook_cases, playbook_rate, p, p_low, p_high, provisional FROM _o")
+            con.unregister("_o")
+        log(f"past cases: {len(outc)} ({(outc.result == 'win').sum() if len(outc) else 0} wins, "
+            f"{(outc.result == 'open').sum() if len(outc) else 0} still open)")
+
+        # today
+        journal = E.read_journal(con)
+        open_rev = E.review_open(journal, f, as_of, c)
+        today_trig = trig[trig.trade_date == as_of] if len(trig) else trig
+        plans = E.decide(today_trig, odds, open_rev, c) if len(today_trig) else pd.DataFrame()
+        today_setups = pb[(pb.trade_date == as_of) & (pb.stage == "setup")] if len(pb) else pb
+        triggered_keys = set(zip(today_trig.symbol, today_trig.side)) if len(today_trig) else set()
+        if len(today_setups):
+            today_setups = today_setups[[(s, d) not in triggered_keys for s, d in zip(today_setups.symbol, today_setups.side)]]
+
+        # strategy.candidate (every candidate, every run) and strategy.trade_plan
+        cand = []
+        fi = f[f.trade_date == as_of].set_index("symbol")
+        for src, stage in ((plans, None), (today_setups, "setup")):
+            for _, k in (src.iterrows() if len(src) else []):
+                kd = k.to_dict()
+                rid = fi.index.get_loc(kd["symbol"]) if kd["symbol"] in fi.index else None
+                ridx = f.index[(f.trade_date == as_of) & (f.symbol == kd["symbol"])]
+                why = E.why_chain(kd, readings_for(R, kd["side"], ridx[0]) if len(ridx) else None)
+                kd["why"] = why
+                bucket = ("act" if kd.get("decision") == "act" else "none") if stage is None else (
+                    "none" if kd.get("veto") else "watch")
+                cand.append({"run_id": run_id, "as_of": as_of, "symbol": kd["symbol"], "side": kd["side"],
+                             "playbook": kd["playbook"], "stage": stage or ("triggered" if bucket == "act" else "rejected"),
+                             "bucket": bucket, "phase": kd.get("phase"), "tide": kd.get("tide"),
+                             "conviction": kd.get("conviction"), "side_threshold": kd.get("side_threshold"),
+                             **{x: kd.get(x) for x in SCORE_COLS}, "trigger_text": kd.get("trigger_text"),
+                             "reject_reason": kd.get("reject_reason") or kd.get("veto"), "why": json.dumps(jsonable(why)),
+                             "_card": kd})
+        cdf = pd.DataFrame(cand)
+        if len(cdf):
+            cdf = cdf.drop_duplicates(["run_id", "symbol", "side", "playbook"])
+            con.register("_c", cdf.drop(columns=["_card"]))
+            con.execute("INSERT INTO strategy.candidate SELECT run_id, as_of, symbol, side, playbook, stage, bucket, phase, "
+                        "tide, conviction, side_threshold, energy, absorption, sponsorship, fuel, ignition, trigger_text, "
+                        "reject_reason, why FROM _c")
+            con.unregister("_c")
+        if len(plans):
+            tp = plans.copy()
+            tp["run_id"], tp["as_of"] = run_id, as_of
+            tp["why"] = [json.dumps(jsonable(E.why_chain(k, None))) for k in plans.to_dict("records")]
+            tp["sector"] = tp["sector"]
+            con.register("_p", tp)
+            con.execute("""INSERT INTO strategy.trade_plan SELECT run_id, as_of, symbol, side, playbook, tide, score_band,
+                           entry, stop, target1, target2, time_stop_sessions, risk_per_share, rr, p, p_low, p_high, cases,
+                           playbook_rate, ev_r, passes, decision, lot_size, lots, risk_rupees, sector, provisional, why FROM _p""")
+            con.unregister("_p")
+        con.execute("INSERT INTO strategy.run_log VALUES (?, ?, ?, ?, 'ok', ?, ?)",
+                    [run_id, started, dt.datetime.now(), as_of,
+                     f"stocks={f.symbol.nunique()} cases={len(outc)} act={int((plans.decision == 'act').sum()) if len(plans) else 0} "
+                     f"watch={int((cdf.bucket == 'watch').sum()) if len(cdf) else 0}", c["version"]])
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+
+    export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_id, c)
+    write_weekly_cards(con, f, wkf, sb, l90, at, as_of, c)
+    S.log_pipeline("run_strategy", "ok", f"run {run_id} as of {as_of} in {time.time() - t0:.0f}s")
+    log(f"done in {time.time() - t0:.0f}s")
+    return 0
+
+
+def write_weekly_cards(con, f, wkf, sb, l90, at, as_of, c) -> None:
+    """6_pipeline\\state\\weekly_cards.json: the stock tray's card for every scored F&O stock (the weekly picture)."""
+    tvmap = dict(con.execute("SELECT symbol, tv_symbol FROM ref.instrument WHERE tv_symbol IS NOT NULL").fetchall())
+    cards = weekly.cards(f, wkf, sb, l90, at, as_of, c, tvmap)
+    counts = {}
+    for x in cards.values():
+        counts[x["category"]] = counts.get(x["category"], 0) + 1
+    out = {"as_of": str(as_of)[:10], "generated_at": S.now_ist().strftime("%Y-%m-%d %H:%M"), "sessions": c["weekly"]["sessions"],
+           "bands": c["weekly"]["bands"], "weights": c["weekly"]["weights"], "counts": counts,
+           "tv_to_nse": {v["tv_symbol"]: k for k, v in cards.items()}, "stocks": cards}
+    S.write_json(S.path("pipeline_state") / "weekly_cards.json", jsonable(out))
+    log(f"weekly cards: {len(cards)} stocks {counts}")
+
+
+def card(k: dict, c: dict) -> dict:
+    keep = ["symbol", "side", "playbook", "stage", "phase", "tide", "conviction", "side_threshold", "energy", "absorption",
+            "sponsorship", "fuel", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
+            "p_low", "p_high", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
+            "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why"]
+    out = {x: k.get(x) for x in keep}
+    out["playbook_name"] = E.playbook_name(k.get("playbook"), k.get("side"))
+    return jsonable(out)
+
+
+def export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_id, c) -> None:
+    state = S.path("pipeline_state")
+    state.mkdir(parents=True, exist_ok=True)
+    cards = [r["_card"] for r in cdf.to_dict("records")] if len(cdf) else []
+    act = [card(k, c) for k in cards if k.get("decision") == "act"]
+    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") != "act"]
+    watch = [card(k, c) for k in cards if k.get("stage") == "setup" and not k.get("veto")]
+    watch.sort(key=lambda x: -(x.get("conviction") or 0))
+    t = tide.sort_values("trade_date").tail(10)
+    n_days = f.trade_date.nunique()
+    gaps = [
+        "Implied volatility (IV rank) is not in NSE's files yet: its weight is shared out.",
+        "Results dates are not downloaded: fill 5_scripts\\strategy\\results_calendar.csv, or check each card's results date yourself.",
+        "Intraday lenses (Algo Trail, Last 90 tendency, OI carried to the close) start once the 15-minute history is loaded.",
+        f"Odds come from {n_days} sessions of history only: every probability is provisional until each playbook has "
+        f"{c['odds']['min_cases_for_proven']} finished cases.",
+        "Entries in past cases are the next session's open; the cards' entry is today's close as a reference.",
+    ]
+    snap = {
+        "as_of": as_of, "run_id": run_id, "generated_at": S.now_ist().strftime("%Y-%m-%d %H:%M"),
+        "config_version": c["version"], "provisional": True, "capital_set": bool(c["sizing"].get("capital_rupees")),
+        "tide": [jsonable(r) for r in t.to_dict("records")],
+        "act": act, "watch": watch[:60], "rejected": rejected,
+        "open_trades": jsonable(open_rev),
+        "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
+        "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},
+        "data_gaps": gaps,
+        "intraday_loaded": bool(len(at) or len(l90)),
+    }
+    S.write_json(state / "strategy_latest.json", jsonable(snap))
+
+    # daily context for Last 90 and the alerts: one row per scored F&O stock, as of the latest day
+    last = f[(f.trade_date == as_of) & f.is_fno]
+    exp = {r[0] for r in con.execute("SELECT expiry_date FROM ref.fo_expiry WHERE underlying_type='stock'").fetchall()}
+    tide_today = t.iloc[-1].to_dict() if len(t) else {}
+    tvmap = dict(con.execute("SELECT symbol, tv_symbol FROM ref.instrument WHERE tv_symbol IS NOT NULL").fetchall())
+    ctx = {"as_of": as_of, "tide": jsonable(tide_today), "stock_expiry_dates": sorted(str(x) for x in exp),
+           "known_holidays": sorted(set(c["last90"]["known_holidays"]) | {d.isoformat() for d in market_calendar.HOLIDAYS}), "stocks": {}, "tv_to_nse": {}}
+    for _, r in last.iterrows():
+        ctx["tv_to_nse"][tvmap.get(r["symbol"], r["symbol"])] = r["symbol"]
+        ctx["stocks"][r["symbol"]] = jsonable({
+            "tv_symbol": tvmap.get(r["symbol"], r["symbol"]),
+            "close": r["close"], "high": r["high"], "low": r["low"], "vwap": r["vwap"], "atr": r["atr_14"],
+            "lot_size": r.get("lot_size"), "sector": r.get("tv_sector"),
+            "conviction_long": r["conviction_rank_long"], "conviction_short": r["conviction_rank_short"],
+            "conviction_raw_long": r["conviction_raw_long"], "conviction_raw_short": r["conviction_raw_short"],
+            "weekly_category": r.get("weekly_category"), "weekly_score": r.get("weekly_score"),
+            "phase": r["phase"], "direction": r["direction"], "in_ban_next": bool(r.get("in_ban_next") or False),
+            "fut_turnover_avg_cr": r.get("fut_turnover_avg_cr"),
+            "cooked": bool(r["rvol_20"] > c["vetoes"]["cooked_volume_ratio"] and (r["deliv_rvol_20"] or 9) < 1),
+            "trail_block": "long" if bool(r.get("_trail_block_long")) else ("short" if bool(r.get("_trail_block_short")) else None),
+        })
+    S.write_json(state / "daily_context.json", jsonable(ctx))
+    log(f"snapshots written: act={len(act)} watch={len(watch)} rejected={len(rejected)} open={len(open_rev)}")
+

@@ -1,0 +1,25 @@
+{
+  "base_interval_minutes": 1,
+  "market_fields": [
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "open_interest"
+  ],
+  "persist_market_depth": false,
+  "archive_format": "parquet",
+  "archive_compression": "zstd",
+  "external_archive_destination": null,
+  "automatic_eviction_enabled": false,
+  "retention_policy_status": "proposed",
+  "minute_retention": "rolling_monthly_stock_futures_expiry_cycle",
+  "local_recovery_snapshots_proposed": 2,
+  "nightly_backup": {
+    "enabled": true,
+    "folder": "data/backups",
+    "keep": 2,
+    "when": "after live collection ends, and when the session closes after market hours"
+  }
+}

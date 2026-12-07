@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+data/
+runtime/
+migration/originals/
+config/*secret*
+config/*token*
+config/*credential*
+
+# Credentials and private keys (Kite API keys and access tokens never go in files)
+*.pem
+*.key
+.git-credentials
+.claude/settings.local.json
+
+# Market data, databases and archives (too large for GitHub; 2 GB+ locally)
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.zip
+backups/
+migration/originals/
+
+# Local runtime output and tooling
+*.log
+.pytest_cache/
+.mypy_cache/

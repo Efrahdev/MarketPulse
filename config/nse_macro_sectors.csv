@@ -1,0 +1,13 @@
+macro_code,macro_sector
+IN01,Commodities
+IN02,Consumer Discretionary
+IN03,Energy
+IN04,Fast Moving Consumer Goods
+IN05,Financial Services
+IN06,Healthcare
+IN07,Industrials
+IN08,Information Technology
+IN09,Services
+IN10,Telecommunication
+IN11,Utilities
+IN12,Diversified

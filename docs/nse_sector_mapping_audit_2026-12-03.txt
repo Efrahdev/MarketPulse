@@ -1,0 +1,366 @@
+Legacy sector-to-industry mapping audit | 3 December 2026
+
+Exact pair overlap: 0. Legacy: 64 pairs across 19 sectors. NSE: 59 pairs across 22 sectors.
+Shared exact sector labels: ['Consumer Durables', 'Consumer Services', 'Utilities']. Shared exact industry labels: ['Aerospace & Defense'].
+Legacy stock rows with an exact pair in the NSE hierarchy: 0 of 218.
+Legacy source: NSE DATA/7_app/market_pulse/reference/sector_map.md (TradingView snapshot, 26 November 2026).
+The live SQLite map agrees for all 218 symbols plus two TradingView aliases. Five benchmark overrides and automatically assigned rows fall outside the stock map.
+NSE classification page: https://betanseapi.nseindia.com/static/products-services/industry-classification
+Structure PDF: https://nsearchives.nseindia.com/web/sites/default/files/inline-files/nse-indices_industry-classification-structure-2023-07.pdf
+NSE Indices cross-check: https://www.niftyindices.com/resources/industry-classification
+Both linked PDF copies yielded the same code-label records. The audit joins each industry code to its parent sector code.
+PDF layout line breaks were removed, including within Telecommunication. Comparisons preserve case, spelling and punctuation.
+This inventory tests pair membership in the official hierarchy. The examples use indexed NSE quote pages for company-level verification.
+
+Company examples (symbol | legacy sector / industry | NSE sector / industry / basic industry | quote)
+HDFCBANK | Finance / Major Banks | Financial Services / Banks / Private Sector Bank | https://www.nseindia.com/get-quotes/equity?symbol=HDFCBANK
+SBIN | Finance / Regional Banks | Financial Services / Banks / Public Sector Bank | https://www.nseindia.com/get-quotes/equity?symbol=SBIN
+TCS | Technology Services / Information Technology Services | Information Technology / IT - Software / Computers - Software & Consulting | https://www.nseindia.com/get-quotes/equity?symbol=TCS
+LTM | Technology Services / Data Processing Services | Information Technology / IT - Software / Computers - Software & Consulting | https://www.nseindia.com/get-quotes/equity?symbol=LTM
+
+Legacy pairs (sector | industry | stock count | exact NSE pair)
+Commercial Services | Miscellaneous Commercial Services | 1 | No
+Communications | Wireless Telecommunications | 2 | No
+Consumer Durables | Motor Vehicles | 10 | No
+Consumer Durables | Other Consumer Specialties | 1 | No
+Consumer Non-Durables | Apparel/Footwear | 1 | No
+Consumer Non-Durables | Beverages: Alcoholic | 2 | No
+Consumer Non-Durables | Beverages: Non-Alcoholic | 1 | No
+Consumer Non-Durables | Food: Major Diversified | 1 | No
+Consumer Non-Durables | Food: Specialty/Candy | 2 | No
+Consumer Non-Durables | Household/Personal Care | 5 | No
+Consumer Non-Durables | Tobacco | 2 | No
+Consumer Services | Hotels/Resorts/Cruise lines | 1 | No
+Consumer Services | Restaurants | 1 | No
+Distribution Services | Wholesale Distributors | 1 | No
+Electronic Technology | Aerospace & Defense | 3 | No
+Electronic Technology | Electronic Equipment/Instruments | 2 | No
+Electronic Technology | Electronic Production Equipment | 5 | No
+Electronic Technology | Semiconductors | 2 | No
+Energy Minerals | Coal | 1 | No
+Energy Minerals | Integrated Oil | 3 | No
+Energy Minerals | Oil Refining/Marketing | 3 | No
+Finance | Finance/Rental/Leasing | 13 | No
+Finance | Financial Conglomerates | 1 | No
+Finance | Investment Banks/Brokers | 4 | No
+Finance | Investment Managers | 5 | No
+Finance | Life/Health Insurance | 6 | No
+Finance | Major Banks | 15 | No
+Finance | Multi-Line Insurance | 1 | No
+Finance | Real Estate Development | 7 | No
+Finance | Regional Banks | 7 | No
+Finance | Specialty Insurance | 1 | No
+Health Services | Hospital/Nursing Management | 3 | No
+Health Technology | Pharmaceuticals: Major | 11 | No
+Health Technology | Pharmaceuticals: Other | 3 | No
+Industrial Services | Engineering & Construction | 3 | No
+Non-Energy Minerals | Aluminum | 2 | No
+Non-Energy Minerals | Construction Materials | 4 | No
+Non-Energy Minerals | Other Metals/Minerals | 3 | No
+Non-Energy Minerals | Steel | 6 | No
+Process Industries | Agricultural Commodities/Milling | 1 | No
+Process Industries | Chemicals: Agricultural | 1 | No
+Process Industries | Chemicals: Specialty | 3 | No
+Process Industries | Industrial Specialties | 4 | No
+Producer Manufacturing | Auto Parts: OEM | 5 | No
+Producer Manufacturing | Electrical Products | 11 | No
+Producer Manufacturing | Industrial Machinery | 4 | No
+Producer Manufacturing | Metal Fabrication | 1 | No
+Producer Manufacturing | Miscellaneous Manufacturing | 2 | No
+Producer Manufacturing | Trucks/Construction/Farm Machinery | 3 | No
+Retail Trade | Apparel/Footwear Retail | 2 | No
+Retail Trade | Food Retail | 1 | No
+Retail Trade | Internet Retail | 1 | No
+Retail Trade | Specialty Stores | 1 | No
+Technology Services | Data Processing Services | 1 | No
+Technology Services | Information Technology Services | 9 | No
+Technology Services | Internet Software/Services | 2 | No
+Technology Services | Packaged Software | 4 | No
+Transportation | Air Freight/Couriers | 3 | No
+Transportation | Airlines | 1 | No
+Transportation | Other Transportation | 2 | No
+Transportation | Railroads | 1 | No
+Utilities | Alternative Power Generation | 1 | No
+Utilities | Electric Utilities | 7 | No
+Utilities | Gas Distributors | 2 | No
+
+NSE pairs (sector code | sector | industry code | industry | exact legacy pair)
+IN0101 | Chemicals | IN010101 | Chemicals & Petrochemicals | No
+IN0101 | Chemicals | IN010102 | Fertilizers & Agrochemicals | No
+IN0102 | Construction Materials | IN010203 | Cement & Cement Products | No
+IN0102 | Construction Materials | IN010204 | Other Construction Materials | No
+IN0103 | Metals & Mining | IN010301 | Ferrous Metals | No
+IN0103 | Metals & Mining | IN010302 | Non - Ferrous Metals | No
+IN0103 | Metals & Mining | IN010303 | Diversified Metals | No
+IN0103 | Metals & Mining | IN010304 | Minerals & Mining | No
+IN0103 | Metals & Mining | IN010305 | Metals & Minerals Trading | No
+IN0104 | Forest Materials | IN010401 | Paper, Forest & Jute Products | No
+IN0201 | Automobile and Auto Components | IN020101 | Automobiles | No
+IN0201 | Automobile and Auto Components | IN020102 | Auto Components | No
+IN0202 | Consumer Durables | IN020201 | Consumer Durables | No
+IN0203 | Textiles | IN020301 | Textiles & Apparels | No
+IN0204 | Media, Entertainment & Publication | IN020401 | Media | No
+IN0204 | Media, Entertainment & Publication | IN020402 | Entertainment | No
+IN0204 | Media, Entertainment & Publication | IN020403 | Printing & Publication | No
+IN0205 | Realty | IN020501 | Realty | No
+IN0206 | Consumer Services | IN020601 | Leisure Services | No
+IN0206 | Consumer Services | IN020602 | Other Consumer Services | No
+IN0206 | Consumer Services | IN020603 | Retailing | No
+IN0301 | Oil, Gas & Consumable Fuels | IN030101 | Gas | No
+IN0301 | Oil, Gas & Consumable Fuels | IN030102 | Oil | No
+IN0301 | Oil, Gas & Consumable Fuels | IN030103 | Petroleum Products | No
+IN0301 | Oil, Gas & Consumable Fuels | IN030104 | Consumable Fuels | No
+IN0401 | Fast Moving Consumer Goods | IN040101 | Agricultural Food & other Products | No
+IN0401 | Fast Moving Consumer Goods | IN040102 | Beverages | No
+IN0401 | Fast Moving Consumer Goods | IN040103 | Cigarettes & Tobacco Products | No
+IN0401 | Fast Moving Consumer Goods | IN040104 | Food Products | No
+IN0401 | Fast Moving Consumer Goods | IN040105 | Personal Products | No
+IN0401 | Fast Moving Consumer Goods | IN040106 | Household Products | No
+IN0401 | Fast Moving Consumer Goods | IN040107 | Diversified FMCG | No
+IN0501 | Financial Services | IN050101 | Finance | No
+IN0501 | Financial Services | IN050102 | Banks | No
+IN0501 | Financial Services | IN050103 | Capital Markets | No
+IN0501 | Financial Services | IN050104 | Insurance | No
+IN0501 | Financial Services | IN050105 | Financial Technology (Fintech) | No
+IN0601 | Healthcare | IN060101 | Pharmaceuticals & Biotechnology | No
+IN0601 | Healthcare | IN060102 | Healthcare Equipment & Supplies | No
+IN0601 | Healthcare | IN060103 | Healthcare Services | No
+IN0701 | Construction | IN070101 | Construction | No
+IN0702 | Capital Goods | IN070201 | Aerospace & Defense | No
+IN0702 | Capital Goods | IN070202 | Agricultural, Commercial & Construction Vehicles | No
+IN0702 | Capital Goods | IN070203 | Electrical Equipment | No
+IN0702 | Capital Goods | IN070204 | Industrial Manufacturing | No
+IN0702 | Capital Goods | IN070205 | Industrial Products | No
+IN0801 | Information Technology | IN080101 | IT - Software | No
+IN0801 | Information Technology | IN080102 | IT - Services | No
+IN0801 | Information Technology | IN080103 | IT - Hardware | No
+IN0901 | Services | IN090101 | Engineering Services | No
+IN0901 | Services | IN090102 | Transport Services | No
+IN0901 | Services | IN090103 | Transport Infrastructure | No
+IN0901 | Services | IN090104 | Commercial Services & Supplies | No
+IN0901 | Services | IN090105 | Public Services | No
+IN1001 | Telecommunication | IN100101 | Telecom - Services | No
+IN1001 | Telecommunication | IN100102 | Telecom - Equipment & Accessories | No
+IN1101 | Power | IN110101 | Power | No
+IN1102 | Utilities | IN110201 | Other Utilities | No
+IN1201 | Diversified | IN120101 | Diversified | No
+
+Mapped stocks (NSE symbol | legacy sector | legacy industry | exact NSE pair membership)
+360ONE | Finance | Investment Managers | No
+ABB | Producer Manufacturing | Electrical Products | No
+ABCAPITAL | Finance | Multi-Line Insurance | No
+ACUTAAS | Health Technology | Pharmaceuticals: Major | No
+ADANIENSOL | Utilities | Electric Utilities | No
+ADANIENT | Distribution Services | Wholesale Distributors | No
+ADANIGREEN | Utilities | Alternative Power Generation | No
+ADANIPORTS | Transportation | Other Transportation | No
+ADANIPOWER | Utilities | Electric Utilities | No
+ALKEM | Health Technology | Pharmaceuticals: Major | No
+AMBER | Producer Manufacturing | Industrial Machinery | No
+AMBUJACEM | Non-Energy Minerals | Construction Materials | No
+ANANDRATHI | Finance | Investment Managers | No
+ANGELONE | Finance | Investment Banks/Brokers | No
+APARINDS | Electronic Technology | Electronic Equipment/Instruments | No
+APLAPOLLO | Non-Energy Minerals | Steel | No
+APOLLOHOSP | Health Services | Hospital/Nursing Management | No
+ASHOKLEY | Producer Manufacturing | Trucks/Construction/Farm Machinery | No
+ASIANPAINT | Process Industries | Industrial Specialties | No
+ASTRAL | Producer Manufacturing | Miscellaneous Manufacturing | No
+ATHERENERG | Consumer Durables | Motor Vehicles | No
+AUBANK | Finance | Regional Banks | No
+AUROPHARMA | Health Technology | Pharmaceuticals: Other | No
+AXISBANK | Finance | Major Banks | No
+BAJAJ-AUTO | Consumer Durables | Motor Vehicles | No
+BAJAJFINSV | Finance | Life/Health Insurance | No
+BAJFINANCE | Finance | Finance/Rental/Leasing | No
+BANDHANBNK | Finance | Major Banks | No
+BANKBARODA | Finance | Major Banks | No
+BANKINDIA | Finance | Major Banks | No
+BDL | Electronic Technology | Aerospace & Defense | No
+BEL | Electronic Technology | Aerospace & Defense | No
+BHARATFORG | Producer Manufacturing | Metal Fabrication | No
+BHARTIARTL | Communications | Wireless Telecommunications | No
+BHEL | Producer Manufacturing | Electrical Products | No
+BIOCON | Health Technology | Pharmaceuticals: Major | No
+BLUESTARCO | Producer Manufacturing | Industrial Machinery | No
+BOSCHLTD | Producer Manufacturing | Auto Parts: OEM | No
+BPCL | Energy Minerals | Oil Refining/Marketing | No
+BRITANNIA | Consumer Non-Durables | Food: Specialty/Candy | No
+BSE | Finance | Investment Banks/Brokers | No
+CAMS | Technology Services | Information Technology Services | No
+CANBK | Finance | Major Banks | No
+CDSL | Finance | Investment Banks/Brokers | No
+CGPOWER | Producer Manufacturing | Electrical Products | No
+CHOLAFIN | Finance | Finance/Rental/Leasing | No
+CIPLA | Health Technology | Pharmaceuticals: Other | No
+COALINDIA | Energy Minerals | Coal | No
+COCHINSHIP | Producer Manufacturing | Trucks/Construction/Farm Machinery | No
+COFORGE | Technology Services | Information Technology Services | No
+COLPAL | Consumer Non-Durables | Household/Personal Care | No
+CONCOR | Transportation | Railroads | No
+COROMANDEL | Process Industries | Chemicals: Specialty | No
+CROMPTON | Producer Manufacturing | Industrial Machinery | No
+CUB | Finance | Regional Banks | No
+CUMMINSIND | Producer Manufacturing | Auto Parts: OEM | No
+DABUR | Consumer Non-Durables | Household/Personal Care | No
+DATAPATTNS | Electronic Technology | Electronic Production Equipment | No
+DELHIVERY | Transportation | Air Freight/Couriers | No
+DIVISLAB | Health Technology | Pharmaceuticals: Major | No
+DIXON | Electronic Technology | Electronic Production Equipment | No
+DLF | Finance | Real Estate Development | No
+DMART | Retail Trade | Food Retail | No
+DRREDDY | Health Technology | Pharmaceuticals: Major | No
+EICHERMOT | Consumer Durables | Motor Vehicles | No
+ENRIN | Producer Manufacturing | Electrical Products | No
+ETERNAL | Transportation | Air Freight/Couriers | No
+FEDERALBNK | Finance | Major Banks | No
+FORCEMOT | Consumer Durables | Motor Vehicles | No
+FORTIS | Health Services | Hospital/Nursing Management | No
+GAIL | Utilities | Gas Distributors | No
+GLENMARK | Health Technology | Pharmaceuticals: Major | No
+GMRAIRPORT | Transportation | Other Transportation | No
+GODFRYPHLP | Consumer Non-Durables | Tobacco | No
+GODREJCP | Consumer Non-Durables | Household/Personal Care | No
+GODREJPROP | Finance | Real Estate Development | No
+GRASIM | Non-Energy Minerals | Construction Materials | No
+GVT&D | Producer Manufacturing | Electrical Products | No
+HAL | Electronic Technology | Aerospace & Defense | No
+HAVELLS | Producer Manufacturing | Electrical Products | No
+HCLTECH | Technology Services | Information Technology Services | No
+HDFCAMC | Finance | Investment Managers | No
+HDFCBANK | Finance | Major Banks | No
+HDFCLIFE | Finance | Life/Health Insurance | No
+HEROMOTOCO | Consumer Durables | Motor Vehicles | No
+HINDALCO | Non-Energy Minerals | Other Metals/Minerals | No
+HINDPETRO | Energy Minerals | Oil Refining/Marketing | No
+HINDUNILVR | Consumer Non-Durables | Household/Personal Care | No
+HINDZINC | Non-Energy Minerals | Other Metals/Minerals | No
+HYUNDAI | Consumer Durables | Motor Vehicles | No
+ICICIBANK | Finance | Regional Banks | No
+ICICIGI | Finance | Specialty Insurance | No
+ICICILIFE | Finance | Life/Health Insurance | No
+IDEA | Communications | Wireless Telecommunications | No
+IDFCFIRSTB | Finance | Regional Banks | No
+INDHOTEL | Consumer Services | Hotels/Resorts/Cruise lines | No
+INDIANB | Finance | Major Banks | No
+INDIGO | Transportation | Airlines | No
+INDUSINDBK | Finance | Major Banks | No
+INDUSTOWER | Finance | Real Estate Development | No
+INFY | Technology Services | Information Technology Services | No
+INOXWIND | Producer Manufacturing | Electrical Products | No
+IOC | Energy Minerals | Integrated Oil | No
+IRFC | Finance | Finance/Rental/Leasing | No
+ITC | Consumer Non-Durables | Tobacco | No
+JINDALSTEL | Non-Energy Minerals | Steel | No
+JIOFIN | Finance | Financial Conglomerates | No
+JSWENERGY | Utilities | Electric Utilities | No
+JSWSTEEL | Non-Energy Minerals | Steel | No
+JUBLFOOD | Consumer Services | Restaurants | No
+KALYANKJIL | Retail Trade | Specialty Stores | No
+KARURVYSYA | Finance | Regional Banks | No
+KAYNES | Electronic Technology | Electronic Production Equipment | No
+KEI | Producer Manufacturing | Electrical Products | No
+KFINTECH | Technology Services | Packaged Software | No
+KOTAKBANK | Finance | Major Banks | No
+KPITTECH | Technology Services | Packaged Software | No
+LAURUSLABS | Health Technology | Pharmaceuticals: Major | No
+LICHSGFIN | Finance | Finance/Rental/Leasing | No
+LICI | Finance | Life/Health Insurance | No
+LODHA | Finance | Real Estate Development | No
+LT | Industrial Services | Engineering & Construction | No
+LTF | Finance | Finance/Rental/Leasing | No
+LTM | Technology Services | Data Processing Services | No
+LUPIN | Health Technology | Pharmaceuticals: Other | No
+M&M | Consumer Durables | Motor Vehicles | No
+MAHABANK | Finance | Major Banks | No
+MANAPPURAM | Finance | Finance/Rental/Leasing | No
+MANKIND | Health Technology | Pharmaceuticals: Major | No
+MARICO | Consumer Non-Durables | Household/Personal Care | No
+MARUTI | Consumer Durables | Motor Vehicles | No
+MAXHEALTH | Health Services | Hospital/Nursing Management | No
+MAZDOCK | Producer Manufacturing | Trucks/Construction/Farm Machinery | No
+MCX | Finance | Investment Banks/Brokers | No
+MFSL | Finance | Life/Health Insurance | No
+MOTHERSON | Producer Manufacturing | Auto Parts: OEM | No
+MOTILALOFS | Finance | Investment Managers | No
+MPHASIS | Technology Services | Packaged Software | No
+MUTHOOTFIN | Finance | Finance/Rental/Leasing | No
+NAM-INDIA | Finance | Investment Managers | No
+NATIONALUM | Non-Energy Minerals | Aluminum | No
+NAUKRI | Technology Services | Internet Software/Services | No
+NAVINFLUOR | Process Industries | Chemicals: Specialty | No
+NBCC | Industrial Services | Engineering & Construction | No
+NESTLEIND | Consumer Non-Durables | Food: Major Diversified | No
+NHPC | Utilities | Electric Utilities | No
+NMDC | Non-Energy Minerals | Other Metals/Minerals | No
+NTPC | Utilities | Electric Utilities | No
+NYKAA | Retail Trade | Internet Retail | No
+OBEROIRLTY | Finance | Real Estate Development | No
+OFSS | Technology Services | Packaged Software | No
+OIL | Energy Minerals | Integrated Oil | No
+ONGC | Energy Minerals | Integrated Oil | No
+PAGEIND | Consumer Non-Durables | Apparel/Footwear | No
+PATANJALI | Process Industries | Agricultural Commodities/Milling | No
+PAYTM | Finance | Finance/Rental/Leasing | No
+PERSISTENT | Technology Services | Information Technology Services | No
+PETRONET | Utilities | Gas Distributors | No
+PFC | Finance | Finance/Rental/Leasing | No
+PGEL | Electronic Technology | Electronic Production Equipment | No
+PHOENIXLTD | Finance | Real Estate Development | No
+PIDILITIND | Process Industries | Industrial Specialties | No
+PIIND | Process Industries | Chemicals: Specialty | No
+PNB | Finance | Major Banks | No
+PNBHOUSING | Finance | Finance/Rental/Leasing | No
+POLICYBZR | Technology Services | Internet Software/Services | No
+POLYCAB | Producer Manufacturing | Electrical Products | No
+POWERGRID | Utilities | Electric Utilities | No
+POWERINDIA | Electronic Technology | Electronic Equipment/Instruments | No
+PREMIERENE | Electronic Technology | Semiconductors | No
+PRESTIGE | Finance | Real Estate Development | No
+RADICO | Consumer Non-Durables | Beverages: Alcoholic | No
+RBLBANK | Finance | Major Banks | No
+RECLTD | Finance | Finance/Rental/Leasing | No
+RELIANCE | Energy Minerals | Oil Refining/Marketing | No
+RVNL | Industrial Services | Engineering & Construction | No
+SAGILITY | Commercial Services | Miscellaneous Commercial Services | No
+SAIL | Non-Energy Minerals | Steel | No
+SBICARD | Finance | Finance/Rental/Leasing | No
+SBILIFE | Finance | Life/Health Insurance | No
+SBIN | Finance | Regional Banks | No
+SHREECEM | Non-Energy Minerals | Construction Materials | No
+SHRIRAMFIN | Finance | Finance/Rental/Leasing | No
+SIEMENS | Producer Manufacturing | Electrical Products | No
+SOLARINDS | Process Industries | Industrial Specialties | No
+SONACOMS | Producer Manufacturing | Auto Parts: OEM | No
+SRF | Process Industries | Industrial Specialties | No
+SUNPHARMA | Health Technology | Pharmaceuticals: Major | No
+SUPREMEIND | Producer Manufacturing | Miscellaneous Manufacturing | No
+SUZLON | Producer Manufacturing | Electrical Products | No
+SWIGGY | Transportation | Air Freight/Couriers | No
+SYRMA | Electronic Technology | Electronic Production Equipment | No
+TATACONSUM | Consumer Non-Durables | Food: Specialty/Candy | No
+TATAELXSI | Technology Services | Information Technology Services | No
+TATAPOWER | Utilities | Electric Utilities | No
+TATASTEEL | Non-Energy Minerals | Steel | No
+TCS | Technology Services | Information Technology Services | No
+TECHM | Technology Services | Information Technology Services | No
+TIINDIA | Non-Energy Minerals | Steel | No
+TITAN | Consumer Durables | Other Consumer Specialties | No
+TMPV | Consumer Durables | Motor Vehicles | No
+TORNTPHARM | Health Technology | Pharmaceuticals: Major | No
+TRENT | Retail Trade | Apparel/Footwear Retail | No
+TVSMOTOR | Consumer Durables | Motor Vehicles | No
+UJJIVANSFB | Finance | Regional Banks | No
+ULTRACEMCO | Non-Energy Minerals | Construction Materials | No
+UNIONBANK | Finance | Major Banks | No
+UNITDSPR | Consumer Non-Durables | Beverages: Alcoholic | No
+UNOMINDA | Producer Manufacturing | Auto Parts: OEM | No
+UPL | Process Industries | Chemicals: Agricultural | No
+VBL | Consumer Non-Durables | Beverages: Non-Alcoholic | No
+VEDL | Non-Energy Minerals | Aluminum | No
+VMM | Retail Trade | Apparel/Footwear Retail | No
+VOLTAS | Producer Manufacturing | Industrial Machinery | No
+WAAREEENER | Electronic Technology | Semiconductors | No
+WIPRO | Technology Services | Information Technology Services | No
+YESBANK | Finance | Major Banks | No
+ZYDUSLIFE | Health Technology | Pharmaceuticals: Major | No

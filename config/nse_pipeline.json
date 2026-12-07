@@ -1,0 +1,34 @@
+{
+  "paths": {
+    "source_daily": "data/nse/daily",
+    "source_reference": "data/nse/reference",
+    "download_log": "data/nse/download_log.csv",
+    "pipeline_log": "runtime/nse_pipeline_log.csv",
+    "schema_sql": "src/market_pulse/nse/eod_schema.sql",
+    "strategy_schema_sql": "src/market_pulse/nse/strategy_schema.sql",
+    "inbox": "data/nse/inbox",
+    "pipeline_state": "runtime/nse",
+    "app_config": "src/market_pulse/web/legacy_reference/config.json",
+    "strategy_config": "config/nse_strategy.json"
+  },
+  "history_start": "2026-09-01",
+  "muhurat_days": [
+    "2026-11-08"
+  ],
+  "nse": {
+    "server": "https://nsearchives.nseindia.com",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+    "timeout_seconds": 60,
+    "retry_waits_seconds": [
+      2,
+      4,
+      6
+    ],
+    "pause_between_files_seconds": 0.4,
+    "evening_passes_ist": [
+      "19:30",
+      "21:30",
+      "23:30"
+    ]
+  }
+}

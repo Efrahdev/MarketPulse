@@ -1,0 +1,4 @@
+# Company results dates, filled by hand until a results feed is added. One row per result.
+# symbol = NSE symbol (e.g. SBIN), result_date = YYYY-MM-DD. Lines starting with # are ignored.
+# The strategy vetoes a trade when a result falls inside its holding window (and BTST when it is the next morning).
+symbol,result_date

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Pulse · Intraday</title>
+  <link rel="stylesheet" href="/chart.css">
+  <script src="/watchlist.js" defer></script>
+  <script src="/vendor/lightweight-charts.js" defer></script>
+  <script src="/chart.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">∿</span> Market Pulse <small>Zerodha</small></a>
+    <div id="feed" role="status">Connecting to local service</div>
+  </header>
+  <main>
+    <div class="toolbar">
+      <label>Instrument <select id="instrument" aria-label="Instrument"></select></label>
+      <div id="timeframes" role="group" aria-label="Chart timeframe"></div>
+      <label class="interval-select">Interval
+        <select id="interval" aria-label="Interval">
+          <option value="1">1 min</option><option value="3" selected>3 min</option>
+          <option value="5">5 min</option><option value="15">15 min</option>
+          <option value="30">30 min</option><option value="75">75 min</option>
+        </select>
+      </label>
+      <label title="Open interest level or candle-to-candle change">OI
+        <select id="oi-mode" aria-label="Open interest view">
+          <option value="main">MAIN · OI additions</option>
+          <option value="oi">Level</option><option value="doi">Change (Screener 2)</option><option value="fpDoi">Change (Footprint)</option>
+        </select>
+      </label>
+      <label title="Shade price gaps until price trades back across them"><input type="checkbox" id="gap-zones" checked> Gaps</label>
+      <label id="reduction-setting" hidden><input type="checkbox" id="reduction-average"> Reduction EMA</label>
+      <button id="side-toggle" type="button" aria-pressed="false">Data window</button>
+      <button id="reset" type="button">Latest bars</button>
+      <a id="go-live" href="/chart" hidden>Go to live chart</a>
+      <a id="pop" target="_blank" rel="noopener" href="/chart">↗ Open full chart</a>
+      <button id="fullscreen" type="button" hidden>⛶ Full screen</button>
+    </div>
+    <div class="chart-body">
+      <aside class="chart-watch panel" id="chart-watchlist" aria-label="Zerodha watchlist"></aside>
+      <section class="chart">
+        <div class="symbol-line"><strong id="chart-symbol"></strong><span id="chart-ohlc"></span></div>
+        <div class="legend"><span class="legend-price">Price</span><span class="legend-vwap">VWAP</span><span class="legend-prev">Previous-day VWAP</span><span class="legend-oi">Open interest</span><span class="legend-add">Average addition</span><span class="legend-oic">OIC price</span></div>
+        <div id="main-status" aria-label="MAIN indicator values" hidden></div>
+
+        <div id="plot" tabindex="0" aria-label="Price candlesticks and open interest columns. Use the arrow keys to inspect candles. Plus and minus zoom."></div>
+        <div id="empty" role="status">Waiting for Kite one-minute candles</div>
+        <div class="chart-footer"><span id="bar-summary">—</span><span id="chart-update" role="status"></span><span>IST · ₹ · <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></span></div>
+      </section>
+      <aside class="metrics">
+        <h2>Candle values</h2>
+        <label>Data window
+          <select id="dataset">
+            <option value="main">MAIN</option>
+            <option value="screener">Screener 2</option>
+            <option value="first">First Candle OI Screener</option>
+            <option value="tracker">OI Addition Tracker</option>
+            <option value="footprint">Footprint Delta OI</option>
+            <option value="footprintTest">Screener 2 footprint test</option>
+            <option value="export">15-minute history</option>
+          </select>
+        </label>
+        <dl id="metrics"></dl>
+      </aside>
+    </div>
+    <footer><span id="contract-context"></span><span id="delivery">20-session delivery average —</span><span id="coverage"></span></footer>
+  </main>
+</body>
+</html>

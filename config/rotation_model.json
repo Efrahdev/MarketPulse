@@ -1,0 +1,75 @@
+{
+  "_note": "Sector rotation engine settings (src/market_pulse/intelligence). Changing a weight, threshold or horizon here changes the model: raise model_version so old and new snapshots are never compared silently.",
+  "model_version": "rotation-1.0",
+  "horizons": {"short": 5, "swing": 20, "structural": 60},
+  "taxonomy": {
+    "_note": "Sector is the main group. An industry is scored only with at least min_industry_members valid stocks; smaller ones are shown, labelled thin, and their peer benchmark falls back to the sector. Sectors and macro sectors need min_group_members.",
+    "min_industry_members": 4,
+    "min_group_members": 3
+  },
+  "benchmarks": {
+    "_market_note": "Relative strength is measured against the tracked-universe equal-weight index (every session and minute). Nifty 500 is the market factor for beta; Nifty 50 and 500 are context.",
+    "relative_strength": "universe_equal_weight",
+    "market_index": "Nifty 500",
+    "large_cap_index": "Nifty 50",
+    "liquidity_weight_cap": 0.20,
+    "liquidity_lookback": 20,
+    "beta_lookback": 60,
+    "beta_min_history": 30,
+    "peer_min_members": 3
+  },
+  "normalisation": {
+    "_note": "Signed features: S = 50 + 50 tanh(z / 2), z = x / max(s, s_min); s = 1.4826 x median|x| over earlier sessions only (point in time). Until calibration_min_sessions earlier sessions exist, today's cross-section is used and labelled.",
+    "calibration_window": 250,
+    "calibration_min_sessions": 20,
+    "tanh_divisor": 2.0
+  },
+  "eligibility": {"min_price": 20, "min_median_turnover_rs": 50000000, "min_history": 6},
+  "weights": {
+    "stock_momentum": {"rs_market": 0.35, "rs_peer": 0.20, "acceleration": 0.20, "persistence": 0.15, "absolute_trend": 0.10},
+    "group_momentum": {"intensity": 0.40, "breadth": 0.25, "acceleration": 0.15, "persistence": 0.10, "diversity": 0.10},
+    "group_emergence": {"acceleration": 0.30, "breadth_expansion": 0.30, "current_strength": 0.15, "participation": 0.15, "improvement_persistence": 0.10},
+    "participation": {"directional_volume": 0.30, "delivery": 0.25, "price_oi": 0.25, "turnover_migration": 0.10, "persistence": 0.10},
+    "entry_quality": {"extension": 0.30, "tightness": 0.25, "invalidation": 0.20, "trend_structure": 0.15, "liquidity": 0.10},
+    "risk": {"volatility": 0.35, "extension": 0.25, "beta": 0.20, "event": 0.20},
+    "opportunity": {"context": 0.30, "leadership": 0.30, "entry_quality": 0.25, "participation": 0.15, "risk_penalty": 0.30}
+  },
+  "critical": {
+    "_note": "A score without one of its critical inputs is not published (no substitute values).",
+    "stock_momentum": ["rs_market"],
+    "group_momentum": ["intensity", "breadth"],
+    "group_emergence": ["acceleration", "breadth_expansion"],
+    "participation": ["directional_volume"]
+  },
+  "states": {
+    "_note": "Provisional research rules, not calibrated. Priority when several qualify: weakening, accelerating, emerging, established, dormant.",
+    "dormant": {"momentum_below": 50, "breadth_below": 0.5, "acceleration_at_most": 0.0},
+    "emerging": {"momentum_below": 70, "emergence_at_least": 70, "breadth_expansion_pp_at_least": 10},
+    "accelerating": {"momentum_at_least": 60, "emergence_at_least": 70, "breadth_at_least": 0.6},
+    "established": {"momentum_at_least": 70, "breadth_at_least": 0.5, "persistence_at_least": 0.55},
+    "weakening": {"acceleration_score_below": 35, "breadth_change_pp_below": -10},
+    "confirm_sessions": 2
+  },
+  "signals": {
+    "watch_emergence": 70,
+    "confirm_sessions": 3,
+    "confirm_breadth": 0.5,
+    "invalidate_momentum_below": 50,
+    "watch_lapse_emergence": 60,
+    "watch_expiry_sessions": 10
+  },
+  "participation": {
+    "oi_move_pct": 1.0,
+    "delivery_surprise_ratio": 1.5,
+    "lookback": 20
+  },
+  "opportunity": {
+    "breakout_lookback": 20,
+    "pullback_max_atr": 1.5,
+    "max_extension_atr": 3.0,
+    "event_days": 5
+  },
+  "research": {"forward_horizons": [5, 10, 20], "adaptive_min_sessions": 120, "round_trip_cost_pct": 0.20,
+               "event_top_quantile": 0.25, "event_horizon": 10, "event_min_breadth": 0.5},
+  "intraday": {"slot_minutes": 15, "rvol_lookback": 20, "retain_every_slots": 4, "start": "09:30", "end": "15:46"}
+}

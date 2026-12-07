@@ -1,0 +1,60 @@
+industry_code,sector,industry
+IN010101,Chemicals,Chemicals & Petrochemicals
+IN010102,Chemicals,Fertilizers & Agrochemicals
+IN010203,Construction Materials,Cement & Cement Products
+IN010204,Construction Materials,Other Construction Materials
+IN010301,Metals & Mining,Ferrous Metals
+IN010302,Metals & Mining,Non - Ferrous Metals
+IN010303,Metals & Mining,Diversified Metals
+IN010304,Metals & Mining,Minerals & Mining
+IN010305,Metals & Mining,Metals & Minerals Trading
+IN010401,Forest Materials,"Paper, Forest & Jute Products"
+IN020101,Automobile and Auto Components,Automobiles
+IN020102,Automobile and Auto Components,Auto Components
+IN020201,Consumer Durables,Consumer Durables
+IN020301,Textiles,Textiles & Apparels
+IN020401,"Media, Entertainment & Publication",Media
+IN020402,"Media, Entertainment & Publication",Entertainment
+IN020403,"Media, Entertainment & Publication",Printing & Publication
+IN020501,Realty,Realty
+IN020601,Consumer Services,Leisure Services
+IN020602,Consumer Services,Other Consumer Services
+IN020603,Consumer Services,Retailing
+IN030101,"Oil, Gas & Consumable Fuels",Gas
+IN030102,"Oil, Gas & Consumable Fuels",Oil
+IN030103,"Oil, Gas & Consumable Fuels",Petroleum Products
+IN030104,"Oil, Gas & Consumable Fuels",Consumable Fuels
+IN040101,Fast Moving Consumer Goods,Agricultural Food & other Products
+IN040102,Fast Moving Consumer Goods,Beverages
+IN040103,Fast Moving Consumer Goods,Cigarettes & Tobacco Products
+IN040104,Fast Moving Consumer Goods,Food Products
+IN040105,Fast Moving Consumer Goods,Personal Products
+IN040106,Fast Moving Consumer Goods,Household Products
+IN040107,Fast Moving Consumer Goods,Diversified FMCG
+IN050101,Financial Services,Finance
+IN050102,Financial Services,Banks
+IN050103,Financial Services,Capital Markets
+IN050104,Financial Services,Insurance
+IN050105,Financial Services,Financial Technology (Fintech)
+IN060101,Healthcare,Pharmaceuticals & Biotechnology
+IN060102,Healthcare,Healthcare Equipment & Supplies
+IN060103,Healthcare,Healthcare Services
+IN070101,Construction,Construction
+IN070201,Capital Goods,Aerospace & Defense
+IN070202,Capital Goods,"Agricultural, Commercial & Construction Vehicles"
+IN070203,Capital Goods,Electrical Equipment
+IN070204,Capital Goods,Industrial Manufacturing
+IN070205,Capital Goods,Industrial Products
+IN080101,Information Technology,IT - Software
+IN080102,Information Technology,IT - Services
+IN080103,Information Technology,IT - Hardware
+IN090101,Services,Engineering Services
+IN090102,Services,Transport Services
+IN090103,Services,Transport Infrastructure
+IN090104,Services,Commercial Services & Supplies
+IN090105,Services,Public Services
+IN100101,Telecommunication,Telecom - Services
+IN100102,Telecommunication,Telecom - Equipment & Accessories
+IN110101,Power,Power
+IN110201,Utilities,Other Utilities
+IN120101,Diversified,Diversified

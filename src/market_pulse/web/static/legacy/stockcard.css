@@ -1,0 +1,155 @@
+/* The stock card (third pass, 30 Nov 2026).
+   Left (about 46%): six tiles, key moments, against its group. Right (about 54%): three charts of one width
+   (price and OI candle by candle; then delivery, and price with futures OI, for the last 20 sessions, sharing one
+   crosshair). At 1536 px wide the left column is about 660 px and the charts about 770 px. One column under 1180 px. */
+/* candles in TradingView's deep green and deep red; delivery in deep slate (cash volume) and muted steel blue
+   (delivered, with white figures) */
+.mp-dark { --volc: #303C4D; --dlvc: #4A73A3; --cup: #089981; --cdn: #F23645; }
+.mp-light { --volc: #C5CEDA; --dlvc: #46699A; --cup: #089981; --cdn: #F23645; }
+
+.sc2 { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); gap: 14px; align-items: start; padding: 16px 22px 20px; }
+.sc2-l, .sc2-r { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sc2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sc2-tiles > .bx, .sc2-l > .bx, .sc2-r > .bx { grid-area: auto; }
+
+/* tiles: label on top, one clear value, one quiet line */
+.sc2 .bx.kpi { min-height: 104px; gap: 7px; padding: 13px 15px 12px; justify-content: flex-start; }
+.sc2 .bx.kpi .bx-l { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: 600 10px/1.2 var(--I); letter-spacing: .07em; }
+.sc2 .bx.kpi .bx-v { font-size: 24px; gap: 4px 10px; align-items: center; }
+.sc2 .bx.kpi .bx-v .of { font-size: 12.5px; }
+.sc2 .bx.kpi .bx-s { margin-top: auto; font-size: 11.5px; line-height: 1.35; }
+.sc2 .k-o .bx-v .pdl { font-size: 12px; }
+.sc2 .k-c .bx-nows { gap: 5px; }
+.sc2 .k-c .bx-now { font-size: 12px; }
+.sc2 .k-c .bx-now b { font-size: 14.5px; }
+.sc2 .k-c .bx-v { font-size: 22px; }
+.sc2 .k-s.on { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--oiadd) 45%, transparent); background: color-mix(in oklab, var(--oiadd) 7%, var(--surface)); }
+.st-yn { font: 600 9.5px/1 var(--I); letter-spacing: .04em; padding: 3px 7px; border-radius: 5px; background: var(--chip); color: var(--ink3); }
+.st-yn.on { background: var(--oiadd); color: var(--onstrong); }
+
+/* key moments: one column */
+.sc2 .k-m .kmoms { display: flex; flex-direction: column; columns: auto; }
+.sc2 .k-m .kmoms li { padding: 6px 0; font-size: 12.5px; box-shadow: inset 0 -1px 0 var(--line); }
+
+/* against its group, fitted to the left column (only while there are two columns; narrower cards keep the
+   group's own layouts from app.css, including the phone one) */
+.sc2-l .sc2-g .dblock-h { flex-wrap: wrap; gap: 6px 12px; }
+@container (min-width: 1181px) {
+  .sc2-l .sc2-g .gb-r { grid-template-columns: 58px 62px 70px 70px 66px minmax(110px, 1fr); gap: 0 8px; padding: 9px 11px; font-size: 12.5px; }
+  .sc2-l .sc2-g .gb-head { font-size: 9.5px; }
+  .sc2-l .sc2-g .gb-r b.r { font-size: 13.5px; }
+  .sc2-l .sc2-g .gb-sh { font-size: 10.5px; }
+  .sc2-l .sc2-g .gb-key { font-size: 11px; gap: 4px 10px; }
+}
+
+/* the charts (polish pass, 30 Nov 2026): one header row (title, knobs, ⓘ), the chart, and for Intraday one footer
+   line. The keys live behind ⓘ. Sized so Intraday, Delivery and Price & futures OI fit one screen at 1536 x 800. */
+.sc2-r { gap: 8px; }
+.sc2-c { gap: 6px; padding: 8px 14px 8px; }
+.sc2-c .bx-h { flex-wrap: nowrap; min-height: 24px; }
+.sc2-c .bx-t { white-space: nowrap; }
+/* the OIC beside the Intraday title (sdash/oic.py): its price at the picked candle and the heaviest pressure zone; the
+   rest reads on hover */
+.sc2-c .bx-chart > svg { display: block; }   /* no gap under an inline svg */
+.sc2-c.k-d { gap: 6px; padding-bottom: 8px; }
+.sc2-c .bx-foot.one { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 22px; padding-top: 7px; white-space: nowrap; overflow: hidden; }
+.sc2-c .bx-foot.one .bx-fs { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.sc2-c .bx-foot.one .bx-fs em { min-width: 0; }
+.sc2-c .bx-fv { color: var(--ink3); }
+.sc2-c .bx-fe { margin-left: auto; font: 400 11px/1 var(--I); color: var(--ink3); cursor: help; }
+
+/* the ⓘ key: a quiet round button; its panel opens under it, right-aligned */
+.ipop { position: relative; display: inline-flex; }
+.ipop-b { appearance: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 7px;
+  background: transparent; color: var(--ink3); cursor: pointer; }
+.ipop-b:hover, .ipop.open .ipop-b { color: var(--ink); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.ipop-b:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ipop-p { position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: 420px; max-width: 86vw; max-height: calc(100vh - 170px); overflow-y: auto; padding: 12px 14px 8px; border-radius: 10px;
+  background: var(--surface); color: var(--ink2); white-space: normal; text-align: left;
+  box-shadow: 0 0 0 1px var(--line2), 0 10px 28px -6px rgba(0, 0, 0, .35), 0 2px 6px rgba(0, 0, 0, .12); }
+.mp-dark .ipop-p { background: #1A222D; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 14px 32px -6px rgba(0, 0, 0, .7); }
+.ipop-p[hidden] { display: none; }
+.ipop-t { margin: 0 0 8px; font: 600 12px/1.3 var(--I); color: var(--ink); }
+.ipop-r { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 7px 0; box-shadow: inset 0 1px 0 var(--line); }
+.ipop-r b { display: block; margin-bottom: 2px; font: 600 11.5px/1.3 var(--I); color: var(--ink); }
+.ipop-r span { font: 400 11.5px/1.45 var(--I); color: var(--ink2); text-wrap: pretty; }
+.ipop-s { display: flex; align-items: flex-start; justify-content: center; padding-top: 3px; }
+.ik { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.ik.ln { width: 16px; height: 0; margin-top: 4px; border-radius: 0; background: none; border-top: 2px solid var(--c); }
+.ik.ln.dotted { border-top-style: dotted; }
+.ik.lv { display: inline-flex; flex-direction: column; gap: 3px; width: auto; height: auto; }
+.ik.lv .ik.ln { margin-top: 0; }
+.ik.rp, .ik.cd { display: inline-flex; gap: 1.5px; width: auto; height: auto; }
+.ik.rp i { width: 5px; height: 11px; border-radius: 1.5px; }
+.ik.cd i { width: 6px; height: 13px; border-radius: 1px; }
+.ik.cd i:last-child { height: 9px; margin-top: 2px; }
+.ik.est { width: 9px; height: 12px; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink3) 60%, transparent); }
+
+/* OI vs RVOL (30 Nov 2026, Arhaan): hidden by default; the crossing-lines button pops out a white card with real depth
+   over the intraday chart's OI pane. The card always carries the light palette (class mp-light), so it is white with a
+   black OI line in both themes. */
+.orv-w { position: relative; }
+.orv-b.on { color: var(--ink); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+.orv-pop { position: absolute; z-index: 30; left: 28px; right: 4px; bottom: 6px; padding: 7px 10px 2px; border-radius: 10px;
+  background: #FFFFFF; color: var(--ink2);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .08), 0 22px 44px -10px rgba(15, 23, 42, .45), 0 6px 14px -4px rgba(15, 23, 42, .22);
+  animation: orv-in .16s ease-out; }
+.mp-dark .orv-pop { box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 24px 48px -8px rgba(0, 0, 0, .85), 0 8px 18px -4px rgba(0, 0, 0, .6); }
+.orv-pop[hidden] { display: none; }
+@keyframes orv-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .orv-pop { animation: none; } }
+.orv-h { display: flex; align-items: center; gap: 14px; min-height: 22px; }
+.orv-t { font: 600 12px/1 var(--I); color: var(--ink); }
+.orv-k { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 var(--I); color: var(--ink2); }
+.orv-k i { width: 14px; height: 0; border-top: 2px solid; }
+.orv-k i.oi { border-color: var(--ink); } .orv-k i.rv { border-color: var(--rvol); }
+.orv-x { margin-left: auto; width: 22px; height: 22px; }
+.orv-c > svg { display: block; }
+
+/* knobs: tiny segmented controls in the chart headers */
+.knobs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.knob { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.knob .kb { appearance: none; border: 0; margin: 0; height: 20px; padding: 0 8px; border-radius: 5px; background: transparent; cursor: pointer;
+  font: 600 10.5px/20px var(--I); color: var(--ink3); white-space: nowrap; }
+.knob .kb:hover:not(:disabled):not(.on) { color: var(--ink); }
+.knob .kb.on { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line2), 0 1px 2px rgba(0, 0, 0, .12); }
+.mp-dark .knob .kb.on { background: #232C38; }
+.knob .kb:disabled { opacity: .4; cursor: not-allowed; }
+.knob .kb:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.knob .kn-l { align-self: center; padding: 0 5px 0 6px; font: 600 9.5px/20px var(--I); font-style: normal; letter-spacing: .04em; color: var(--ink3); }
+
+/* the 20-session readout: one line over each daily chart's top left (the chart leaves 18 px free for it) */
+.d20-c { position: relative; }
+.d20-h { position: absolute; top: 0; left: 50px; right: 46px; display: flex; flex-wrap: nowrap; align-items: baseline; gap: 0 10px; overflow: hidden; white-space: nowrap;
+  pointer-events: none; font: 400 11px/14px var(--I); color: var(--ink3); }
+.d20-date { font: 600 11px/14px var(--I); color: var(--ink2); }
+.d20-date.now { color: var(--ink); }
+.d20-r { display: inline-flex; align-items: baseline; gap: 3px; }
+.d20-r em { font-style: normal; }
+.d20-r b { font: 500 11px/14px var(--M); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* one column on a narrower screen; two tiles a row on a phone */
+@container (max-width: 1180px) {
+  .sc2 { grid-template-columns: minmax(0, 1fr); }
+  .sc2-r { order: 2; }
+}
+@container (max-width: 620px) {
+  .sc2 { padding: 14px 14px 16px; gap: 10px; }
+  .sc2-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sc2-c { padding: 10px 10px 8px; }
+  .sc2-c .bx-h { flex-wrap: wrap; }
+  .knobs { justify-content: flex-start; }
+}
+
+/* the industry capsule opens its industry, as the sector capsule opens its sector */
+.cap.ind { cursor: pointer; transition: box-shadow .15s ease; }
+.cap.ind:hover { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--t) 65%, transparent); }
+.cap.ind:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sx-row.ind.jumped { animation: sc2-jump 2.4s ease-out; }
+@keyframes sc2-jump { 0%, 40% { background: color-mix(in oklab, var(--focus) 22%, transparent); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .sx-row.ind.jumped { animation: none; outline: 2px solid var(--focus); } }
+
+/* the Stocks page heading, tight: the name and (with a card open) the quick filters on one line */
+.page-h.tight { padding: 12px 0 0; align-items: center; gap: 10px 20px; }
+.page-h.tight h1 { font-size: 24px; }
+.view > .page-h.tight + * { margin-top: -6px; }

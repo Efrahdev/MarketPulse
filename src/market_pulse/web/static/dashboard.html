@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Pulse · Zerodha</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/watchlist.js" defer></script>
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Market Pulse home"><span aria-hidden="true">∿</span> Market Pulse</a>
+    <nav aria-label="Main pages">
+      <a href="/">Market Pulse</a>
+      <a href="/scan">Scan</a>
+      <a href="/sectors">Sectors</a>
+      <a href="/stocks">Stocks</a>
+      <a href="/setup">Setup</a>
+    </nav>
+    <span id="connection" role="status">Checking Kite</span>
+  </header>
+  <div class="workspace">
+    <aside class="rail"><div id="watchlist"></div></aside>
+    <main>
+      <div class="pagebar">
+        <h1 id="page-title"></h1>
+        <div id="session-controls">
+          <label>Trading session <select id="day"></select></label>
+          <label id="slot-control">Candle close <select id="slot"><option value="">Latest available</option></select></label>
+        </div>
+      </div>
+      <p id="selection-status" role="status"></p>
+      <section id="view" aria-label="Selected page"></section>
+    </main>
+  </div>
+</body>
+</html>

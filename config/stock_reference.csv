@@ -1,0 +1,221 @@
+symbol,company,industry_code,basic_industry,nse_source
+360ONE,360 ONE WAM LIMITED,IN050103,Stockbroking & Allied,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=360ONE
+ABB,ABB India Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ABB
+ABCAPITAL,Aditya Birla Capital Limited,IN050101,Investment Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ABCAPITAL
+ACUTAAS,Acutaas Chemicals Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ACUTAAS
+ADANIENSOL,Adani Energy Solutions Limited,IN110101,Power Distribution,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ADANIENSOL
+ADANIENT,Adani Enterprises Limited,IN010305,Trading - Minerals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ADANIENT
+ADANIGREEN,Adani Green Energy Limited,IN110101,Power Generation,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ADANIGREEN
+ADANIPORTS,Adani Ports and Special Economic Zone Limited,IN090103,Port & Port services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ADANIPORTS
+ADANIPOWER,Adani Power Limited,IN110101,Power Generation,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ADANIPOWER
+ALKEM,Alkem Laboratories Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ALKEM
+AMBER,Amber Enterprises India Limited,IN020201,Household Appliances,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=AMBER
+AMBUJACEM,Ambuja Cements Limited,IN010203,Cement & Cement Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=AMBUJACEM
+ANANDRATHI,Anand Rathi Wealth Limited,IN050103,Financial Products Distributor,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ANANDRATHI
+ANGELONE,Angel One Limited,IN050103,Stockbroking & Allied,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ANGELONE
+APARINDS,Apar Industries Limited,IN070203,Other Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=APARINDS
+APLAPOLLO,APL Apollo Tubes Limited,IN070205,Iron & Steel Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=APLAPOLLO
+APOLLOHOSP,Apollo Hospitals Enterprise Limited,IN060103,Hospital,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=APOLLOHOSP
+ASHOKLEY,Ashok Leyland Limited,IN070202,Commercial Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ASHOKLEY
+ASIANPAINT,Asian Paints Limited,IN020201,Paints,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ASIANPAINT
+ASTRAL,Astral Limited,IN070205,Plastic Products - Industrial,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ASTRAL
+ATHERENERG,Ather Energy Limited,IN020101,2/3 Wheelers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ATHERENERG
+AUBANK,AU Small Finance Bank Limited,IN050102,Other Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=AUBANK
+AUROPHARMA,Aurobindo Pharma Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=AUROPHARMA
+AXISBANK,Axis Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=AXISBANK
+BAJAJ-AUTO,Bajaj Auto Limited,IN020101,2/3 Wheelers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BAJAJ-AUTO
+BAJAJFINSV,Bajaj Finserv Limited,IN050101,Holding Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BAJAJFINSV
+BAJFINANCE,Bajaj Finance Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BAJFINANCE
+BANDHANBNK,Bandhan Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BANDHANBNK
+BANKBARODA,Bank of Baroda,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BANKBARODA
+BANKINDIA,Bank of India,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BANKINDIA
+BDL,Bharat Dynamics Limited,IN070201,Aerospace & Defense,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BDL
+BEL,Bharat Electronics Limited,IN070201,Aerospace & Defense,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BEL
+BHARATFORG,Bharat Forge Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BHARATFORG
+BHARTIARTL,Bharti Airtel Limited,IN100101,Telecom - Cellular & Fixed line services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BHARTIARTL
+BHEL,Bharat Heavy Electricals Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BHEL
+BIOCON,Biocon Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BIOCON
+BLUESTARCO,Blue Star Limited,IN020201,Household Appliances,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BLUESTARCO
+BOSCHLTD,Bosch Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BOSCHLTD
+BPCL,Bharat Petroleum Corporation Limited,IN030103,Refineries & Marketing,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BPCL
+BRITANNIA,Britannia Industries Limited,IN040104,Packaged Foods,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BRITANNIA
+BSE,BSE Limited,IN050103,Exchange and Data Platform,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=BSE
+CAMS,Computer Age Management Services Limited,IN050103,Depositories Clearing Houses and Other Intermediaries,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CAMS
+CANBK,Canara Bank,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CANBK
+CDSL,Central Depository Services (India) Limited,IN050103,Depositories Clearing Houses and Other Intermediaries,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CDSL
+CGPOWER,CG Power and Industrial Solutions Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CGPOWER
+CHOLAFIN,Cholamandalam Investment and Finance Company Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CHOLAFIN
+CIPLA,Cipla Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CIPLA
+COALINDIA,Coal India Limited,IN030104,Coal,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=COALINDIA
+COCHINSHIP,Cochin Shipyard Limited,IN070204,Ship Building & Allied Services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=COCHINSHIP
+COFORGE,Coforge Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=COFORGE
+COLPAL,Colgate Palmolive (India) Limited,IN040105,Personal Care,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=COLPAL
+CONCOR,Container Corporation of India Limited,IN090102,Logistics Solution Provider,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CONCOR
+COROMANDEL,Coromandel International Limited,IN010102,Fertilizers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=COROMANDEL
+CROMPTON,Crompton Greaves Consumer Electricals Limited,IN020201,Household Appliances,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CROMPTON
+CUB,City Union Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CUB
+CUMMINSIND,Cummins India Limited,IN070205,Compressors Pumps & Diesel Engines,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=CUMMINSIND
+DABUR,Dabur India Limited,IN040105,Personal Care,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DABUR
+DATAPATTNS,Data Patterns (India) Limited,IN070201,Aerospace & Defense,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DATAPATTNS
+DELHIVERY,Delhivery Limited,IN090102,Logistics Solution Provider,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DELHIVERY
+DIVISLAB,Divi's Laboratories Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DIVISLAB
+DIXON,Dixon Technologies (India) Limited,IN020201,Consumer Electronics,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DIXON
+DLF,DLF Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DLF
+DMART,Avenue Supermarts Limited,IN020603,Diversified Retail,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DMART
+DRREDDY,Dr. Reddy's Laboratories Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=DRREDDY
+EICHERMOT,Eicher Motors Limited,IN020101,2/3 Wheelers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=EICHERMOT
+ENRIN,Siemens Energy India Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ENRIN
+ETERNAL,ETERNAL LIMITED,IN020603,E-Retail/ E-Commerce,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ETERNAL
+FEDERALBNK,The Federal Bank  Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=FEDERALBNK
+FORCEMOT,FORCE MOTORS LTD,IN020101,Passenger Cars & Utility Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=FORCEMOT
+FORTIS,Fortis Healthcare Limited,IN060103,Hospital,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=FORTIS
+GAIL,GAIL (India) Limited,IN030101,Gas Transmission/Marketing,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GAIL
+GLENMARK,Glenmark Pharmaceuticals Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GLENMARK
+GMRAIRPORT,GMR AIRPORTS LIMITED,IN090103,Airport & Airport services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GMRAIRPORT
+GODFRYPHLP,Godfrey Phillips India Limited,IN040103,Cigarettes & Tobacco Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GODFRYPHLP
+GODREJCP,Godrej Consumer Products Limited,IN040105,Personal Care,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GODREJCP
+GODREJPROP,Godrej Properties Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GODREJPROP
+GRASIM,Grasim Industries Limited,IN010203,Cement & Cement Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GRASIM
+GVT&D,GE Vernova T&D India Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=GVT%26D
+HAL,Hindustan Aeronautics Limited,IN070201,Aerospace & Defense,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HAL
+HAVELLS,Havells India Limited,IN020201,Consumer Electronics,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HAVELLS
+HCLTECH,HCL Technologies Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HCLTECH
+HDFCAMC,HDFC Asset Management Company Limited,IN050103,Asset Management Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HDFCAMC
+HDFCBANK,HDFC Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HDFCBANK
+HDFCLIFE,HDFC Life Insurance Company Limited,IN050104,Life Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HDFCLIFE
+HEROMOTOCO,Hero MotoCorp Limited,IN020101,2/3 Wheelers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HEROMOTOCO
+HINDALCO,Hindalco Industries Limited,IN010302,Aluminium,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HINDALCO
+HINDPETRO,Hindustan Petroleum Corporation Limited,IN030103,Refineries & Marketing,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HINDPETRO
+HINDUNILVR,Hindustan Unilever Limited,IN040107,Diversified FMCG,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HINDUNILVR
+HINDZINC,Hindustan Zinc Limited,IN010302,Zinc,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HINDZINC
+HYUNDAI,Hyundai Motor India Limited,IN020101,Passenger Cars & Utility Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=HYUNDAI
+ICICIBANK,ICICI Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ICICIBANK
+ICICIGI,ICICI Lombard General Insurance Company Limited,IN050104,General Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ICICIGI
+ICICILIFE,ICICI Life Insurance Limited,IN050104,Life Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ICICILIFE
+IDEA,Vodafone Idea Limited,IN100101,Telecom - Cellular & Fixed line services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IDEA
+IDFCFIRSTB,IDFC First Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IDFCFIRSTB
+IEX,Indian Energy Exchange Limited,IN050103,Exchange and Data Platform,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IEX
+INDHOTEL,The Indian Hotels Company Limited,IN020601,Hotels & Resorts,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INDHOTEL
+INDIANB,Indian Bank,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INDIANB
+INDIGO,InterGlobe Aviation Limited,IN090102,Airline,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INDIGO
+INDUSINDBK,IndusInd Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INDUSINDBK
+INDUSTOWER,Indus Towers Limited,IN100101,Telecom - Infrastructure,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INDUSTOWER
+INFY,Infosys Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INFY
+INOXWIND,Inox Wind Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=INOXWIND
+IOC,Indian Oil Corporation Limited,IN030103,Refineries & Marketing,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IOC
+IREDA,Indian Renewable Energy Development Agency Limited,IN050101,Financial Institution,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IREDA
+IRFC,Indian Railway Finance Corporation Limited,IN050101,Financial Institution,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=IRFC
+ITC,ITC Limited,IN040107,Diversified FMCG,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ITC
+JINDALSTEL,JINDAL STEEL LIMITED,IN010301,Iron & Steel,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=JINDALSTEL
+JIOFIN,Jio Financial Services Limited,IN050101,Investment Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=JIOFIN
+JSWENERGY,JSW Energy Limited,IN110101,Power Generation,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=JSWENERGY
+JSWSTEEL,JSW Steel Limited,IN010301,Iron & Steel,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=JSWSTEEL
+JUBLFOOD,Jubilant Foodworks Limited,IN020601,Restaurants,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=JUBLFOOD
+KALYANKJIL,Kalyan Jewellers India Limited,IN020201,Gems Jewellery And Watches,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KALYANKJIL
+KARURVYSYA,Karur Vysya Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KARURVYSYA
+KAYNES,Kaynes Technology India Limited,IN070204,Industrial Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KAYNES
+KEI,KEI Industries Limited,IN070205,Cables - Electricals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KEI
+KFINTECH,Kfin Technologies Limited,IN050103,Depositories Clearing Houses and Other Intermediaries,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KFINTECH
+KOTAKBANK,Kotak Mahindra Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KOTAKBANK
+KPITTECH,KPIT Technologies Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=KPITTECH
+LAURUSLABS,Laurus Labs Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LAURUSLABS
+LICHSGFIN,LIC Housing Finance Limited,IN050101,Housing Finance Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LICHSGFIN
+LICI,Life Insurance Corporation Of India,IN050104,Life Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LICI
+LODHA,Lodha Developers Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LODHA
+LT,Larsen & Toubro Limited,IN070101,Civil Construction,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LT
+LTF,L&T Finance Limited,IN050101,Investment Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LTF
+LTM,LTM Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LTM
+LUPIN,Lupin Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=LUPIN
+M&M,Mahindra & Mahindra Limited,IN020101,Passenger Cars & Utility Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=M%26M
+MAHABANK,Bank of Maharashtra,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MAHABANK
+MANAPPURAM,Manappuram Finance Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MANAPPURAM
+MANKIND,Mankind Pharma Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MANKIND
+MARICO,Marico Limited,IN040101,Edible Oil,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MARICO
+MARUTI,Maruti Suzuki India Limited,IN020101,Passenger Cars & Utility Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MARUTI
+MAXHEALTH,Max Healthcare Institute Limited,IN060103,Hospital,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MAXHEALTH
+MAZDOCK,Mazagon Dock Shipbuilders Limited,IN070204,Ship Building & Allied Services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MAZDOCK
+MCX,Multi Commodity Exchange of India Limited,IN050103,Exchange and Data Platform,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MCX
+MFSL,Max Financial Services Limited,IN050104,Life Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MFSL
+MOTHERSON,Samvardhana Motherson International Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MOTHERSON
+MOTILALOFS,Motilal Oswal Financial Services Limited,IN050103,Stockbroking & Allied,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MOTILALOFS
+MPHASIS,MphasiS Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MPHASIS
+MUTHOOTFIN,Muthoot Finance Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=MUTHOOTFIN
+NAM-INDIA,Nippon Life India Asset Management Limited,IN050103,Asset Management Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NAM-INDIA
+NATIONALUM,National Aluminium Company Limited,IN010302,Aluminium,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NATIONALUM
+NAUKRI,Info Edge (India) Limited,IN020603,Internet & Catalogue Retail,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NAUKRI
+NAVINFLUOR,Navin Fluorine International Limited,IN010101,Specialty Chemicals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NAVINFLUOR
+NBCC,NBCC (India) Limited,IN070101,Civil Construction,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NBCC
+NESTLEIND,Nestle India Limited,IN040104,Packaged Foods,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NESTLEIND
+NHPC,NHPC Limited,IN110101,Power Generation,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NHPC
+NMDC,NMDC Limited,IN010304,Industrial Minerals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NMDC
+NTPC,NTPC Limited,IN110101,Power Generation,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NTPC
+NYKAA,FSN E-Commerce Ventures Limited,IN020603,E-Retail/ E-Commerce,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=NYKAA
+OBEROIRLTY,Oberoi Realty Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=OBEROIRLTY
+OFSS,Oracle Financial Services Software Limited,IN080101,Software Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=OFSS
+OIL,Oil India Limited,IN030102,Oil Exploration & Production,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=OIL
+ONGC,Oil & Natural Gas Corporation Limited,IN030102,Oil Exploration & Production,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ONGC
+PAGEIND,Page Industries Limited,IN020301,Garments & Apparels,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PAGEIND
+PATANJALI,Patanjali Foods Limited,IN040101,Edible Oil,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PATANJALI
+PAYTM,One 97 Communications Limited,IN050105,Financial Technology (Fintech),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PAYTM
+PERSISTENT,Persistent Systems Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PERSISTENT
+PETRONET,Petronet LNG Limited,IN030101,LPG/CNG/PNG/LNG Supplier,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PETRONET
+PFC,Power Finance Corporation Limited,IN050101,Financial Institution,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PFC
+PGEL,PG Electroplast Limited,IN020201,Consumer Electronics,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PGEL
+PHOENIXLTD,The Phoenix Mills Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PHOENIXLTD
+PIDILITIND,Pidilite Industries Limited,IN010101,Specialty Chemicals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PIDILITIND
+PIIND,PI Industries Limited,IN010102,Pesticides & Agrochemicals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PIIND
+PNB,Punjab National Bank,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PNB
+PNBHOUSING,PNB Housing Finance Limited,IN050101,Housing Finance Company,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PNBHOUSING
+POLICYBZR,PB Fintech Limited,IN050105,Financial Technology (Fintech),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=POLICYBZR
+POLYCAB,Polycab India Limited,IN070205,Cables - Electricals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=POLYCAB
+POWERGRID,Power Grid Corporation of India Limited,IN110101,Power - Transmission,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=POWERGRID
+POWERINDIA,Hitachi Energy India Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=POWERINDIA
+PREMIERENE,Premier Energies Limited,IN070203,Other Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PREMIERENE
+PRESTIGE,Prestige Estates Projects Limited,IN020501,Residential Commercial Projects,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=PRESTIGE
+RADICO,Radico Khaitan Limited,IN040102,Breweries & Distilleries,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=RADICO
+RBLBANK,RBL Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=RBLBANK
+RECLTD,REC Limited,IN050101,Financial Institution,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=RECLTD
+RELIANCE,Reliance Industries Limited,IN030103,Refineries & Marketing,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=RELIANCE
+RVNL,Rail Vikas Nigam Limited,IN070101,Civil Construction,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=RVNL
+SAGILITY,SAGILITY LIMITED,IN080102,IT Enabled Services,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SAGILITY
+SAIL,Steel Authority of India Limited,IN010301,Iron & Steel,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SAIL
+SBICARD,SBI Cards and Payment Services Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SBICARD
+SBILIFE,SBI Life Insurance Company Limited,IN050104,Life Insurance,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SBILIFE
+SBIN,State Bank of India,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SBIN
+SHREECEM,SHREE CEMENT LIMITED,IN010203,Cement & Cement Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SHREECEM
+SHRIRAMFIN,Shriram Finance Limited,IN050101,Non Banking Financial Company (NBFC),https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SHRIRAMFIN
+SIEMENS,Siemens Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SIEMENS
+SOLARINDS,Solar Industries India Limited,IN010101,Explosives,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SOLARINDS
+SONACOMS,Sona BLW Precision Forgings Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SONACOMS
+SRF,SRF Limited,IN010101,Specialty Chemicals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SRF
+SUNPHARMA,Sun Pharmaceutical Industries Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SUNPHARMA
+SUPREMEIND,Supreme Industries Limited,IN070205,Plastic Products - Industrial,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SUPREMEIND
+SUZLON,Suzlon Energy Limited,IN070203,Heavy Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SUZLON
+SWIGGY,Swiggy Limited,IN020603,E-Retail/ E-Commerce,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SWIGGY
+SYRMA,Syrma SGS Technology Limited,IN070204,Industrial Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=SYRMA
+TATACONSUM,TATA CONSUMER PRODUCTS LIMITED,IN040101,Tea & Coffee,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TATACONSUM
+TATAELXSI,Tata Elxsi Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TATAELXSI
+TATAPOWER,Tata Power Company Limited,IN110101,Integrated Power Utilities,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TATAPOWER
+TATASTEEL,Tata Steel Limited,IN010301,Iron & Steel,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TATASTEEL
+TCS,Tata Consultancy Services Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TCS
+TECHM,Tech Mahindra Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TECHM
+TIINDIA,Tube Investments of India Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TIINDIA
+TITAN,Titan Company Limited,IN020201,Gems Jewellery And Watches,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TITAN
+TMPV,Tata Motors Passenger Vehicles Limited,IN020101,Passenger Cars & Utility Vehicles,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TMPV
+TORNTPHARM,Torrent Pharmaceuticals Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TORNTPHARM
+TRENT,Trent Limited,IN020603,Speciality Retail,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TRENT
+TVSMOTOR,TVS Motor Company Limited,IN020101,2/3 Wheelers,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=TVSMOTOR
+UJJIVANSFB,Ujjivan Small Finance Bank Limited,IN050102,Other Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=UJJIVANSFB
+ULTRACEMCO,UltraTech Cement Limited,IN010203,Cement & Cement Products,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ULTRACEMCO
+UNIONBANK,Union Bank of India,IN050102,Public Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=UNIONBANK
+UNITDSPR,United Spirits Limited,IN040102,Breweries & Distilleries,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=UNITDSPR
+UNOMINDA,UNO Minda Limited,IN020102,Auto Components & Equipments,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=UNOMINDA
+UPL,UPL Limited,IN010102,Pesticides & Agrochemicals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=UPL
+VBL,Varun Beverages Limited,IN040102,Other Beverages,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=VBL
+VEDL,Vedanta Limited,IN010303,Diversified Metals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=VEDL
+VMM,Vishal Mega Mart Limited,IN020603,Diversified Retail,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=VMM
+VOLTAS,Voltas Limited,IN020201,Household Appliances,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=VOLTAS
+WAAREEENER,Waaree Energies Limited,IN070203,Other Electrical Equipment,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=WAAREEENER
+WIPRO,Wipro Limited,IN080101,Computers - Software & Consulting,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=WIPRO
+YESBANK,Yes Bank Limited,IN050102,Private Sector Bank,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=YESBANK
+ZYDUSLIFE,Zydus Lifesciences Limited,IN060101,Pharmaceuticals,https://betanseapi.nseindia.com/api/NextApi/apiClient/GetQuoteApi?functionName=getSymbolData&marketType=N&series=EQ&symbol=ZYDUSLIFE

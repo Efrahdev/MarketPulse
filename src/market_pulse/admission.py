@@ -1,0 +1,131 @@
+"""One priority order for all work in the process (latency plan Phase 4).
+
+Everything runs in one Python process, so background work slows the user's clicks even when it uses a
+different database cursor: Python runs one thread at a time. Background work therefore stops at safe
+points and lets more urgent work go first. Highest first:
+
+    ingest      the live collector's database writes (never waits)
+    foreground  a user's request being computed (chart, dashboard, any page)
+    snapshot    a dashboard build started by the server itself (web/prebuild.py)
+    history     Kite minute history writes (connectors/kite/history.py)
+    warm        chart warm-up (web/bar_store.py)
+
+Only work being computed counts. A request that is waiting (for a shared build, a lane slot, or a lock)
+is not counted, so a background build that a request is waiting for is never held up by that request.
+
+A background step waits at a pause point while more urgent work is active, but never longer than its
+budget: per pause and per task in total. So nothing starves, and a busy chart can at most slow, never
+stop, history or a pre-build. Waits over 10 ms are recorded (perf kind "admission").
+"""
+from contextlib import contextmanager
+from threading import Condition, local
+from time import monotonic
+
+from market_pulse.perf import RECORDER
+
+ORDER = ("ingest", "foreground", "snapshot", "history", "warm")
+RANK = {kind: n for n, kind in enumerate(ORDER)}
+# Longest single wait, and longest total wait per background task, in seconds.
+BUDGET = {"snapshot": (0.5, 3.0), "history": (2.0, 30.0), "warm": (5.0, 60.0)}
+
+
+class Admission:
+    def __init__(self):
+        self.cond = Condition()
+        self.active = dict.fromkeys(ORDER, 0)
+        self.local = local()
+        self.waited = dict.fromkeys(ORDER, 0.0)
+
+    # ---- marking work ---------------------------------------------------------------------------
+    @contextmanager
+    def working(self, kind):
+        """Mark this thread as doing `kind` work (nested marks keep the outer one's place)."""
+        with self.cond:
+            self.active[kind] += 1
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.active[kind] -= 1
+                self.cond.notify_all()
+
+    @contextmanager
+    def waiting(self):
+        """This thread is blocked (shared build, lane slot, lock): it does not hold back background work."""
+        kind = getattr(self.local, "kind", None)
+        counted = kind == "foreground"
+        if counted:
+            with self.cond:
+                self.active["foreground"] -= 1
+                self.cond.notify_all()
+        try:
+            yield
+        finally:
+            if counted:
+                with self.cond:
+                    self.active["foreground"] += 1
+
+    @contextmanager
+    def request(self):
+        """A user's request on this thread."""
+        previous = getattr(self.local, "kind", None)
+        self.local.kind = "foreground"
+        try:
+            with self.working("foreground"):
+                yield
+        finally:
+            self.local.kind = previous
+
+    @contextmanager
+    def background(self, kind, mark=True):
+        """A background task on this thread: pause points inside it yield to more urgent work, and its
+        waits count against one total budget. `mark=False` for long tasks (a whole history pass) that mark
+        only their short busy parts with working(), so lower work is not held back between them."""
+        previous = (getattr(self.local, "kind", None), getattr(self.local, "spent", 0.0))
+        self.local.kind, self.local.spent = kind, 0.0
+        try:
+            if mark:
+                with self.working(kind):
+                    yield
+            else:
+                yield
+        finally:
+            self.local.kind, self.local.spent = previous
+
+    # ---- pause points -----------------------------------------------------------------------------
+    def pause(self, kind=None):
+        """Wait while more urgent work is active, within the budget. No-op outside a background task."""
+        kind = kind or getattr(self.local, "kind", None)
+        if kind not in BUDGET:
+            return 0.0
+        single, total = BUDGET[kind]
+        spent = getattr(self.local, "spent", 0.0) if getattr(self.local, "kind", None) == kind else 0.0
+        allowed = min(single, total - spent)
+        if allowed <= 0:
+            return 0.0
+        rank = RANK[kind]
+        started = monotonic()
+        with self.cond:
+            # This task's own mark is not "more urgent" than itself: only kinds ranked above it count.
+            if not any(self.active[k] for k in ORDER[:rank]):
+                return 0.0
+            while any(self.active[k] for k in ORDER[:rank]):
+                left = allowed - (monotonic() - started)
+                if left <= 0:
+                    break
+                self.cond.wait(left)
+        waited = monotonic() - started
+        if getattr(self.local, "kind", None) == kind:
+            self.local.spent = spent + waited
+        if waited > 0.01:
+            with self.cond:
+                self.waited[kind] += waited
+            RECORDER.record("admission", kind, waited)
+        return waited
+
+    def state(self):
+        with self.cond:
+            return {"active": dict(self.active), "waited_s": {k: round(v, 2) for k, v in self.waited.items()}}
+
+
+ADMISSION = Admission()

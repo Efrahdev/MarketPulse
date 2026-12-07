@@ -1,0 +1,2 @@
+fpi_sector,nse_sector,confidence
+# NSDL fortnightly FPI sector -> NSE sector (config/nse_industries.csv). Sectors with the same name map themselves (exact_name); add a row only for a different name. confidence: high | medium | low

@@ -1,0 +1,23 @@
+{
+  "dashboard_refresh_minutes": 5,
+  "_dashboard_refresh_minutes": "During market hours the dashboard reloads its day once every this many minutes of new candles (it used to reload every minute). Lower it for fresher forming scans, raise it for a lighter load. Restart the app after editing.",
+  "rvol_active": 100,
+  "oic": {
+    "_help": "The OIC (open interest control, sdash/oic.py, Arhaan 30 Nov and 1 Dec 2026): the average price at which big players opened new futures positions, the VWAP of every big OI addition weighted by the OI it added. A step line that moves on every big addition. Momentum (score and detail chart) and the stock page's intraday and 20-session charts read it. Edit and restart the app.",
+    "rule": "chunk_or_print",
+    "_rule": "Which OI additions count: chunk_or_print (the default), chunk (chunks only) or print (single big prints only). A chunk: at least chunk_need additions above above_x times the stock's clean average addition within chunk_window back-to-back 15-minute candles of one session. A print: one candle adding at least print_x times it. Reductions never count. The clean average is the strategy's yardstick (rollover sessions left out).",
+    "above_x": 1.0,
+    "print_x": 2.0,
+    "chunk_window": 6,
+    "chunk_need": 4,
+    "_price": "A counted candle's price is its own VWAP, fixed at that candle: with 5-minute scans, the VWAP of each 5-minute candle that added OI, weighted by the OI it added; else the 15-minute candle's VWAP. An end-of-day point: NSE's VWAP for the session.",
+    "join_atr": 0.2,
+    "max_zone_atr": 0.6,
+    "zone_pad_atr": 0.05,
+    "zones": 3,
+    "_zones": "Pressure zones, kept in the data only (not drawn, and not used by the line): counted additions within join_atr ATRs of each other form a zone (one wider than max_zone_atr is split at its widest gap; each band reaches zone_pad_atr past its outermost additions). The heaviest `zones` zones are kept."
+  },
+  "score_breadth_share": 0.6,
+  "score_oi_high_pct": 1.5,
+  "score_oi_rise_pp": 0.25
+}

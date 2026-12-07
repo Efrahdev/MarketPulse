@@ -1,0 +1,337 @@
+{
+  "_help": "Every threshold and weight of the Market Pulse short-term strategy. Each number is a STARTING VALUE to tune, taken from the agreed spec (STRATEGY_SPEC.md). Change a number here, then press 'Run strategy only' on the Setup tab. Keys starting with _ are notes.",
+  "version": "1.1-provisional",
+  "universe": {
+    "_help": "Only F&O stocks are scored. The exclusion rule is the one used since workbook v8.",
+    "score_only_fno": true,
+    "min_close": 50,
+    "min_avg_volume_shares": 100000,
+    "liquidity_window_days": 20
+  },
+  "lookbacks": [
+    5,
+    10,
+    20,
+    40,
+    60
+  ],
+  "percentile": {
+    "_help": "Every reading is a percentile against the stock's own recent past and against its F&O peers. The two are averaged with these weights.",
+    "own_window_days": 60,
+    "own_min_days": 10,
+    "own_weight": 0.5,
+    "peer_weight": 0.5
+  },
+  "signals": {
+    "atr_days": 14,
+    "rsi_days": 14,
+    "dry_up_volume_ratio": 0.7,
+    "dry_up_delivery_ratio": 0.7,
+    "delivery_spike_ratio": 2.0,
+    "delivery_spike_partial_ratio": 1.5,
+    "red_day_nifty_pct": -1.0,
+    "green_day_nifty_pct": 1.0,
+    "evr_min_move_atr": 0.25,
+    "flat_price_atr": 0.3,
+    "rich_premium_rank": 80,
+    "swing_high_days": 10
+  },
+  "tide": {
+    "risk_on_above_sma20_pct": 60,
+    "risk_off_above_sma20_pct": 40,
+    "vix_top_rank": 80,
+    "vix_rank_days": 60,
+    "thresholds": {
+      "risk_on": {
+        "long": 60,
+        "short": 75
+      },
+      "risk_off": {
+        "long": 75,
+        "short": 60
+      },
+      "neutral": {
+        "long": 65,
+        "short": 65
+      }
+    },
+    "_thresholds": "Since 29 Nov 2026 the bars apply to conviction's RANK (0-100) among every F&O stock-day of the last ~60 sessions, not to the raw blended score (whose 90th percentile was only 47)."
+  },
+  "vetoes": {
+    "cooked_volume_ratio": 3.0,
+    "cooked_delivery_ratio": 1.0,
+    "pump_move_atr_5d": 1.5,
+    "pump_thin_turnover_rank": 20,
+    "_pump": "Price up more than 1.5 ATR in 5 days while delivery % keeps falling (5-day average below the 15 days before) in a thin stock (futures turnover in the bottom 20% of F&O stocks).",
+    "min_avg_futures_turnover_cr": 25,
+    "futures_turnover_days": 20,
+    "results_calendar_file": "config/results_calendar.csv",
+    "_results": "NSE results dates are not downloaded yet. Fill results_calendar.csv (symbol,result_date) by hand; until then every card says 'check the results date'."
+  },
+  "ingredients": {
+    "_help": "Weights inside each ingredient. A missing reading's weight is shared among the others. The conviction score blends the five ingredients with these starting weights (to be re-earned monthly).",
+    "energy": {
+      "atr_rank": 40,
+      "range_in_atr": 30,
+      "inside_days_weeks": 15,
+      "iv_rank": 15
+    },
+    "absorption": {
+      "excess_delivery": 30,
+      "delivery_weighted_close": 25,
+      "effort_vs_result": 20,
+      "dry_up_days": 15,
+      "algo_low_impact": 10
+    },
+    "sponsorship": {
+      "algo_trail": 25,
+      "last90_tendency": 20,
+      "buildup_persistence": 15,
+      "relative_strength": 15,
+      "red_day_resilience": 10,
+      "rollover_premium": 10,
+      "oi_carried_to_close": 5,
+      "steady_buildup": 30,
+      "steady_tendency": 10
+    },
+    "fuel": {
+      "trapped_opposite": 40,
+      "days_to_cover": 25,
+      "crowding_when_trapped": 20,
+      "option_wall_giving_way": 15
+    },
+    "ignition": {
+      "breakout_on_rvol": 30,
+      "delivery_spike": 20,
+      "oi_rising_with_price": 20,
+      "last90_same_side": 20,
+      "call_wall_bought_back": 10,
+      "steady_buildup_today": 25
+    },
+    "blend": {
+      "energy": 1,
+      "absorption": 1,
+      "sponsorship": 1,
+      "fuel": 1,
+      "ignition": 1
+    },
+    "inside_days_window": 10,
+    "inside_day_points": 25,
+    "inside_week_points": 50,
+    "dry_up_points_per_day": 25,
+    "dry_up_window": 10,
+    "breakout_rvol": 2.0,
+    "breakout_partial_rvol": 1.5,
+    "oi_rising_strong_pct": 2.0,
+    "option_wall_atr": 1.0,
+    "first_bonus_points": 5,
+    "_first": "Firsts matter: the first long (short) build-up after 10 sessions without one adds this many points to Ignition. Starting value; the spec gives no number.",
+    "_steady": "Added 29 Nov 2026 (Arhaan): steady ΔOI build-up through the day with a decent OV ratio is a STRONG signal. Sponsorship: today's steady build-up score on this side (30) and the share of the last 5 sessions with a strong one on this side (10). Ignition: a strong steady build-up today (25)."
+  },
+  "judgement": {
+    "arbitrage_discount": 0.5,
+    "conflict_both_sides_min": 60,
+    "conflict_absorption_min": 70,
+    "conflict_rs_max_pct": 20,
+    "low_absorption_for_breakout": 40
+  },
+  "phases": {
+    "base_range_atr": 4.0,
+    "base_energy_min": 60,
+    "shakeout_reclaim_days": 3,
+    "ignition_rvol": 2.0,
+    "markup_ignition_lookback": 20,
+    "sma_rising_days": 5,
+    "distribution_near_high_pct": 5.0,
+    "distribution_evr_rank": 80,
+    "distribution_weak_close": 0.4
+  },
+  "playbooks": {
+    "coiled_breakout": {
+      "base_min_sessions": 10,
+      "absorption_min": 60,
+      "sponsorship_min": 60,
+      "stop_atr_buffer": 0.25,
+      "time_stop_sessions": 15,
+      "time_stop_needs_r": 1.0
+    },
+    "shakeout_reclaim": {
+      "absorption_min": 60,
+      "oi_steady_max_pct": 3.0,
+      "stop_atr_buffer": 0.25,
+      "time_stop_sessions": 10,
+      "_time": "The spec gives no time limit for this playbook; 10 sessions is a starting value."
+    },
+    "trapped_short_squeeze": {
+      "min_atr_in_profit": 1.0,
+      "min_oi_still_open": 0.8,
+      "dtc_top_rank": 80,
+      "trigger_rvol": 1.5,
+      "target_atr_low": 2.0,
+      "target_atr_high": 3.0,
+      "time_stop_sessions": 10
+    },
+    "markup_pullback": {
+      "dip_tolerance_pct": 1.0,
+      "dip_lookback": 3,
+      "low_volume_ratio": 1.0,
+      "oi_steady_max_pct": 3.0,
+      "stop_atr_buffer": 0.25,
+      "time_stop_sessions": 10,
+      "_time": "The spec gives no time limit for this playbook; 10 sessions is a starting value."
+    },
+    "steady_buildup": {
+      "_help": "Ride a steady OI build-up (Module 3). Trigger: a STRONG steady build-up today on this side, price above (below) today's VWAP and the previous close, and the weekly picture not against it. Intraday it fires on the scan; at night it is checked on the day's last scan.",
+      "min_score": 70,
+      "stop_atr_buffer": 0.25,
+      "max_stop_atr": 1.5,
+      "target_atr": 1.5,
+      "time_stop_sessions": 5
+    }
+  },
+  "odds": {
+    "prior_strength": 20,
+    "range_z_80": 1.2816,
+    "score_bands": [
+      0,
+      60,
+      70,
+      80,
+      101
+    ],
+    "min_cases_for_proven": 30,
+    "costs_pct_roundtrip": 0.1,
+    "_costs": "Brokerage, taxes and slippage as % of price for a round trip. Starting value: CHECK against your broker's charges.",
+    "min_expected_value_r": 0.25,
+    "same_day_stop_and_target": "loss",
+    "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice)."
+  },
+  "sizing": {
+    "capital_rupees": 200000.0,
+    "_capital": "Your trading capital. Set it on the Setup tab. Until it is set, sizes show as 'set capital'.",
+    "swing_risk_pct": 0.5,
+    "swing_scale_min": 0.5,
+    "swing_scale_max": 1.5,
+    "swing_ev_for_max_scale": 1.0,
+    "swing_risk_cap_pct": 1.0,
+    "btst_risk_pct": 0.5,
+    "btst_max_open": 3,
+    "total_open_risk_cap_pct": 5.0,
+    "max_per_sector": 2
+  },
+  "last90": {
+    "_help": "Module 1. Candle times are capture times (candle END), India time. The 15:15 scan holds five of the six late candles.",
+    "window_start": "14:00",
+    "decision_scan": "15:15",
+    "live_from": "14:15",
+    "live_to": "15:30",
+    "weights": {
+      "late_build": 25,
+      "persistence": 20,
+      "evenness": 10,
+      "close_strength": 20,
+      "direction": 15,
+      "holding": 10
+    },
+    "late_build_min_units": 3,
+    "late_build_top_rank": 80,
+    "late_normal_sessions": 20,
+    "persistence_min_candles": 3,
+    "evenness_max_share": 0.5,
+    "close_top_share": 0.25,
+    "giveback_max_share": 0.5,
+    "context_same_side": 10,
+    "context_against": -15,
+    "qualify_score": 70,
+    "qualify_score_friday_preholiday": 80,
+    "stop_atr_buffer": 0.1,
+    "max_stop_atr": 0.8,
+    "target_atr": 0.8,
+    "time_exit": "10:30",
+    "known_holidays": [
+      "2026-11-24"
+    ],
+    "_holidays": "Used to spot pre-holiday days. Add NSE's 2026 and 2027 trading holidays here (from the NSE circular); only 24 Nov 2026 is verified so far.",
+    "veto_in_roll_window": true
+  },
+  "algo_trail": {
+    "slice_min_pct": 100,
+    "slice_max_pct": 200,
+    "algo_day_min_slice_share": 0.3,
+    "algo_day_max_spikes": 2,
+    "algo_day_min_net_units": 2,
+    "low_impact_calm_share": 0.3,
+    "low_impact_days": 20,
+    "side_min_share": 0.6,
+    "confirm_min_days": 4,
+    "confirm_window": 10,
+    "confirm_same_side_share": 0.75,
+    "size_top_rank": 80,
+    "size_window": 60,
+    "weights": {
+      "trail_days": 30,
+      "side_consistency": 20,
+      "low_impact": 20,
+      "evenness": 15,
+      "size": 15
+    }
+  },
+  "alerts": {
+    "windows_popup": true,
+    "evidence_flip_opposite_last90": true,
+    "evidence_flip_conviction": 80
+  },
+  "steady_buildup": {
+    "_help": "Module 3, steady build-up (STRATEGY_SPEC.md section 12b). Any interval: shares of the day's own candles against Screener 2's own yardsticks.",
+    "above_pct": 100,
+    "min_candles": 3,
+    "min_share": 0.3,
+    "share_full": 0.5,
+    "count_full": 6,
+    "side_min_share": 0.6,
+    "ov_good_ratio": 1.0,
+    "ov_full_ratio": 1.5,
+    "evenness_max_share": 0.5,
+    "strong_score": 70,
+    "tendency_sessions": 5,
+    "weights": {
+      "share": 35,
+      "count": 15,
+      "ov": 25,
+      "evenness": 10,
+      "price": 15
+    },
+    "roll_sessions_before_expiry": 5,
+    "yardstick_sessions": 19,
+    "_roll": "Rollover sessions: the 6 sessions up to and including a stock expiry, and the first session after it. TradingView's intraday OI then shows next-month additions while the near-month unwinding appears only after 15:00 or overnight, so: no strong steady build-up, no algo day, no Last 90 trade, and the session stays out of the yardstick. The yardstick is our own: the mean OI addition per adding candle over the last 19 clean sessions (Screener 2's own Avg OI added (k) until 2 clean sessions exist)."
+  },
+  "weekly": {
+    "_help": "The weekly picture (rolling, last 5 sessions): every stock gets a score from -100 to +100 and one of five categories. Re-built every night and shown in the stock tray.",
+    "sessions": 5,
+    "weights": {
+      "trend": 20,
+      "vwap": 10,
+      "levels": 15,
+      "run_up": 20,
+      "delivery": 15,
+      "oi": 20
+    },
+    "run_up_full_atr": 2.0,
+    "bands": {
+      "strong_bullish": 45,
+      "bullish": 15,
+      "bearish": -15,
+      "strong_bearish": -45
+    },
+    "_bands": "score >= 45 Strong bullish; 15 to 45 Bullish; -15 to 15 Range; -45 to -15 Bearish; <= -45 Strong bearish. Starting values."
+  },
+  "intraday_engine": {
+    "_help": "The strategy run on every intraday upload (run_intraday.py). Today's row is built from the newest scan: price, high, low, open, OI and volume so far; delivery is unknown until EOD, so its weight is shared out.",
+    "volume_curve_min_days": 5,
+    "unconfirmed_note": "Intraday trigger: confirm it holds into the close",
+    "weekly_against_veto_playbooks": [
+      "steady_buildup",
+      "markup_pullback"
+    ]
+  }
+}

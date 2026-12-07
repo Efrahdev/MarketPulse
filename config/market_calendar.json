@@ -1,0 +1,22 @@
+{
+  "about": "NSE trading holidays and regular closing times. Edit this file, not the code, when NSE publishes a new holiday circular or changes session times. Dates are IST.",
+  "source": "NSE trading holiday circulars, https://www.nseindia.com/resources/exchange-communication-holidays",
+  "years": {
+    "2026": {
+      "status": "official",
+      "holidays": ["2026-01-15", "2026-01-26", "2026-03-03", "2026-03-26", "2026-03-31", "2026-04-03",
+                   "2026-04-14", "2026-05-01", "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02",
+                   "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25"]
+    },
+    "2027": {
+      "status": "provisional",
+      "note": "NSE had not published its 2027 holiday circular on 7 December 2026. Only Republic Day is listed. Replace this list with the circular and set status to official.",
+      "holidays": ["2027-01-26"]
+    }
+  },
+  "closing_times": [
+    {"from": "2026-12-07", "cash": "15:30", "futures": "15:45", "index_futures_on_expiry": "15:30"},
+    {"from": "2026-08-03", "cash": "15:15", "futures": "15:40", "index_futures_on_expiry": "15:40"},
+    {"from": "2000-01-01", "cash": "15:30", "futures": "15:30", "index_futures_on_expiry": "15:30"}
+  ]
+}
