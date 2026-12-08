@@ -11,6 +11,7 @@ import { dataParts } from './data.js';
 const GROUPS = [['su-feed', 'Futures coverage'], ['su-run', 'Daily run'], ['su-data', 'Scans and data'], ['su-display', 'Display'], ['su-quality', 'Data quality'], ['su-datasets', 'Datasets'], ['su-registry', 'Metric registry'], ['su-glossary', 'Glossary']];
 
 let pollT = null;
+let activeGroup = 'su-feed';
 export function renderSetup(el) {
   const c = cache.setup || {};
   load('setup', '/api/setup', 8000);
@@ -20,8 +21,13 @@ export function renderSetup(el) {
     h('div', { class: 'su-kicker', text: 'System architecture & instrument registry' }),
     h('h1', { text: 'Setup' }), h('p', { text: 'The nightly run, scans, data, display and reference definitions.' })), coverageKpis(coverage, d)));
 
-  el.append(h('nav', { class: 'su-nav', 'aria-label': 'On this page' }, h('span', { class: 'su-nav-k', text: 'On this page' }),
-    ...GROUPS.map(([id, t]) => h('a', { href: '#' + id, text: t, onclick: (ev) => { ev.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }))));
+  const nav = h('nav', { class: 'su-nav', 'aria-label': 'On this page' }, h('span', { class: 'su-nav-k', text: 'On this page' }),
+    ...GROUPS.map(([id, t]) => h('a', { href: '#' + id, 'aria-current': activeGroup === id ? 'location' : null, text: t, onclick: (ev) => {
+      ev.preventDefault(); const target = document.getElementById(id); if (!target) return;
+      activeGroup = id; nav.querySelectorAll('a').forEach(a => a.removeAttribute('aria-current')); ev.currentTarget.setAttribute('aria-current', 'location');
+      target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    } })));
+  el.append(nav);
   el.append(groupHead('su-feed', 'Futures coverage', 'Cash, near and next contracts from the Kite instrument list.'),
     feedCoverage(d, coverage));
 
@@ -98,14 +104,14 @@ function coverageData(setup) {
   const roster = cache.feedRoster || {};
   if (!Array.isArray(roster.data)) return { error: roster.error, stocks: null };
   // Retain the existing calendar-month contract mapping; never manufacture a symbol or token.
-  const months = roster.data.flatMap(row => row.instruments.map(monthOf)).filter(Boolean).sort();
+  const months = roster.data.filter(row => row.resolved).flatMap(row => (row.instruments || []).map(monthOf)).filter(Boolean).sort();
   const nearMonth = months[0];
   const [year, month] = nearMonth?.split('-').map(Number) || [];
   const nextMonth = nearMonth ? new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7) : null;
   const stocks = roster.data.filter(row => !row.benchmark).map(row => ({
-    ...row, cashLeg: row.instruments.find(leg => leg.id === row.cash),
-    nearLeg: nearMonth ? row.instruments.find(leg => monthOf(leg) === nearMonth) : null,
-    nextLeg: nextMonth ? row.instruments.find(leg => monthOf(leg) === nextMonth) : null,
+    ...row, cashLeg: row.resolved ? (row.instruments || []).find(leg => leg.id === row.cash) : null,
+    nearLeg: row.resolved && nearMonth ? (row.instruments || []).find(leg => monthOf(leg) === nearMonth) : null,
+    nextLeg: row.resolved && nextMonth ? (row.instruments || []).find(leg => monthOf(leg) === nextMonth) : null,
   }));
   const missing = (setup?.collector?.missing_mappings || []).filter(x => x.startsWith('no current future for '))
     .map(x => x.slice('no current future for '.length));
@@ -114,7 +120,7 @@ function coverageData(setup) {
 function coverageKpis(c, setup) {
   const count = key => c.stocks == null ? null : c.stocks.filter(row => row[key]).length;
   const cells = [
-    ['Configured stocks', c.stocks?.length], ['Cash mapped', count('cashLeg')],
+    ['Registry stocks', c.stocks?.length], ['Cash mapped', count('cashLeg')],
     ['Near mapped', count('nearLeg')], ['Next mapped', count('nextLeg')],
     ['Kite request windows', setup?.requests], ['Failed requests', setup?.failed_requests],
   ];
@@ -160,12 +166,14 @@ function recordedSpark(row) {
   box.append(h('div', { class: 'muted small', text: 'Change from previous close · recorded scans through the selected time' }));
   if (actual.length < 2) { box.append(h('p', { class: 'muted small', text: 'Not enough intraday readings for a line.' })); return box; }
   const lo = Math.min(...actual), hi = Math.max(...actual), range = hi - lo;
-  const X = i => 8 + i / Math.max(1, vals.length - 1) * 344;
+  const first = d.scans[0].start, last = d.scans[a].start;
+  const X = i => 8 + (d.scans[i].start - first) / Math.max(1, last - first) * 344;
   const Y = v => range ? 8 + (hi - v) / range * 54 : 35;
   const svg = s('svg', { viewBox: '0 0 360 70', width: '100%', role: 'img', 'aria-label': 'Recorded percentage change; missing readings break the line' });
   let path = '', previous = false;
   vals.forEach((v, i) => { if (!isNum(v)) { previous = false; return; }
-    path += (previous ? ' L ' : ' M ') + X(i) + ' ' + Y(v); previous = true;
+    const contiguous = i > 0 && d.scans[i].start - d.scans[i - 1].start === d.scans[i - 1].tf;
+    path += (previous && contiguous ? ' L ' : ' M ') + X(i) + ' ' + Y(v); previous = true;
     s('circle', { cx: X(i), cy: Y(v), r: 1.6, fill: 'var(--su-accent)' }, svg);
   });
   s('path', { d: path, fill: 'none', stroke: 'var(--su-accent)', 'stroke-width': 1.5 }, svg);
@@ -189,7 +197,10 @@ function feedCoverage(setup, c) {
   if (c.stocks == null) return h('div', { class: 'card pad muted', text: c.error ? 'Could not load Kite contracts: ' + c.error : 'Loading Kite contracts…' });
   const stocks = c.stocks, body = h('tbody'), count = h('span', { class: 'su-count', role: 'status' });
   const dock = h('div'), sectorBar = h('div', { class: 'su-filters' });
-  const search = h('input', { class: 'input', type: 'search', value: ledger.query, placeholder: 'Filter stock, sector or contract…', 'aria-label': 'Filter instrument registry', oninput: e => { ledger.query = e.target.value; draw(); } });
+  const oldSearch = document.activeElement?.id === 'su-ledger-search' ? document.activeElement : null;
+  const selection = oldSearch ? [oldSearch.selectionStart, oldSearch.selectionEnd] : null;
+  const search = h('input', { id: 'su-ledger-search', class: 'input', type: 'search', value: ledger.query, placeholder: 'Filter stock, sector or contract…', 'aria-label': 'Filter instrument registry', oninput: e => { ledger.query = e.target.value; draw(); } });
+  if (selection) queueMicrotask(() => { if (search.isConnected && document.activeElement === document.body) { search.focus({ preventScroll: true }); if (selection[0] != null) search.setSelectionRange(...selection); } });
   const density = h('button', { class: 'btn ghost', type: 'button', text: ledger.compact ? 'Compact' : 'Comfortable', 'aria-pressed': String(ledger.compact), onclick: () => {
     ledger.compact = !ledger.compact; density.textContent = ledger.compact ? 'Compact' : 'Comfortable';
     density.setAttribute('aria-pressed', String(ledger.compact)); frame.classList.toggle('su-compact', ledger.compact);
@@ -216,7 +227,7 @@ function feedCoverage(setup, c) {
   function showInspector(symbol, focus = false) {
     ledger.selected = symbol;
     const row = stocks.find(x => x.symbol === symbol);
-    dock.replaceChildren(row ? inspector(row, () => { ledger.selected = null; dock.replaceChildren(); }) : null);
+    dock.replaceChildren(...(row ? [inspector(row, () => { ledger.selected = null; dock.replaceChildren(); })] : []));
     if (focus && row) dock.firstElementChild.focus();
   }
   function draw() {
