@@ -1,5 +1,5 @@
 "use strict";
-// Market Pulse chart: 3- and 15-minute bars from the local service, drawn with Lightweight Charts.
+// Market Pulse chart: 3-, 15- and 75-minute bars from the local service, drawn with Lightweight Charts.
 // The service keeps the bars pre-built (web/bar_store.py). This page loads one page of bars once,
 // then receives only the bars that changed and updates those points in place: pushed by the service
 // (/api/stream, Server-Sent Events) on the full chart page, or asked for about once a second (polling,
@@ -871,7 +871,7 @@ $("symbol-button").addEventListener("click", () => openSearch());
 function resetView() {
   const n = state.bars.length;
   if (!n) return;
-  const span = state.interval === "3" ? (full ? 180 : 110) : (full ? 120 : 80);
+  const span = state.interval === "3" ? (full ? 180 : 110) : state.interval === "75" ? (full ? 100 : 60) : (full ? 120 : 80);
   chart.timeScale().setVisibleLogicalRange({from: Math.max(-2, n - span), to: n + 6});
   chart.priceScale("right").applyOptions({autoScale: true});
 }
@@ -903,6 +903,7 @@ document.addEventListener("keydown", event => {
   } else if (key === "End") { event.preventDefault(); resetView(); }
   else if (key === "3") setTimeframe("3");
   else if (key === "1") setTimeframe("15");
+  else if (key === "7") setTimeframe("75");
   else if (key === "g" || key === "G") $("gap-toggle").click();
   else if (key === "s" || key === "S") { event.preventDefault(); openSettings(); }
   else if (key === "f" || key === "F") $("fullscreen").click();
@@ -924,9 +925,9 @@ async function feed() {
 }
 
 // ------------------------------------------------------------------ start
-// Old links may ask for 1, 5, 30 or 75 minutes: the chart now offers 3 and 15.
+// Preserve direct 75-minute links; legacy 1/5 open 3m and 30 opens 15m.
 const asked = Number(params.get("interval"));
-state.interval = asked >= 15 ? "15" : "3";
+state.interval = asked === 75 ? "75" : asked >= 15 ? "15" : "3";
 for (const b of $("timeframes").children) b.setAttribute("aria-pressed", String(b.value === state.interval));
 if (params.get("gaps") === "0") style.gaps.visible = false;
 syncGapButton();

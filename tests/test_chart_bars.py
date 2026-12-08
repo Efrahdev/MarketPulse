@@ -1,4 +1,4 @@
-"""The pre-built 3- and 15-minute chart bars match the reference aggregation and update in place."""
+"""The pre-built 3-, 15- and 75-minute chart bars match the reference aggregation and update in place."""
 from datetime import date, datetime, time, timedelta
 import json
 from pathlib import Path
@@ -93,7 +93,7 @@ class ChartBarTests(TestCase):
 
     def test_bars_match_the_reference_aggregation(self):
         for key, futures in ((CASH, False), (NEAR, True)):
-            for interval in (3, 15):
+            for interval in (3, 15, 75):
                 expected = reference(self.db, key, interval, NOW, futures)
                 got = self.read(key, interval)["bars"]
                 self.assertEqual(len(got), len(expected), (key, interval))
@@ -166,12 +166,39 @@ class ChartBarTests(TestCase):
         self.assertEqual(bars[-1][0], until - 180)
         self.assertEqual(datetime.fromtimestamp(bars[0][0], history.IST).date(), DAYS[0])
 
-    def test_older_pages_and_only_two_timeframes(self):
+    def test_older_pages_and_only_supported_timeframes(self):
         full = self.read(CASH, 3)
         older = self.read(CASH, 3, before=full["bars"][0][0])
         self.assertTrue(all(b[0] < full["bars"][0][0] for b in older["bars"]))
+        self.assertEqual(self.read(CASH, 75)["interval"], 75)
         with self.assertRaises(ValueError):
             self.store.bars(CASH, 5)
+
+    def test_75_minute_session_boundaries_and_historical_cutoff(self):
+        bars = self.read(CASH, 75)["bars"]
+        day = DAYS[1]
+        stamps = [datetime.fromtimestamp(b[0], history.IST).time() for b in bars
+                  if datetime.fromtimestamp(b[0], history.IST).date() == day]
+        self.assertEqual(stamps, [time(9, 15), time(10, 30), time(11, 45), time(13), time(14, 15)])
+        cut = cutoff(day, 1)  # 09:45, first 75-minute candle is not yet complete
+        early = self.read(CASH, 75, until=cut)["bars"]
+        self.assertTrue(all(b[0] < int(history.session_time(day, history.OPEN).timestamp()) for b in early))
+        complete = self.read(CASH, 75, until=cutoff(day, 4))["bars"]  # 10:30
+        self.assertEqual(complete[-1][0], int(history.session_time(day, history.OPEN).timestamp()))
+        self.assertTrue(complete[-1][8] & 1)
+
+    def test_75_minute_live_changes_are_incremental(self):
+        full = self.read(CASH, 75)
+        minute = history.session_time(DAYS[-1], time(11, 7))
+        self.db.execute("""UPDATE market.bars_1m SET close=120.5, high=121, last_observed_at=now()
+            WHERE instrument_id=? AND bar_start=? AND source='kite_websocket'""", [CASH, minute])
+        REVISIONS.saved_live()
+        self.now = NOW + timedelta(seconds=20)
+        update = self.read(CASH, 75, version=full["version"], revision=full["revision"])
+        self.assertEqual(update["kind"], "changes")
+        self.assertEqual([b[0] for b in update["bars"]],
+                         [int(history.session_time(DAYS[-1], time(10, 30)).timestamp())])
+        self.assertEqual(update["bars"][0][4], 120.5)
 
     def test_open_interest_change_follows_each_leg_through_the_session(self):
         rows = {}
@@ -194,7 +221,7 @@ class ChartBarTests(TestCase):
 
         spec = self.store.spec(CASH)
         for key in (NEAR, CASH):
-            for interval in (3, 15):
+            for interval in (3, 15, 75):
                 bars = self.read(key, interval)["bars"]
                 self.assertTrue(any(b[9] for b in bars))
                 for bar in bars:
@@ -233,7 +260,7 @@ class ChartBarTests(TestCase):
 
     def test_ov_ratio_average_is_the_mean_of_completed_sessions(self):
         for key in (NEAR, CASH):
-            for interval in (3, 15):
+            for interval in (3, 15, 75):
                 bars = self.read(key, interval)["bars"]
                 samples = []
                 for day in DAYS:

@@ -721,7 +721,7 @@ def serve(db, port):
                 self.json(500, {"error": "Market data could not be loaded."})
 
         def chart_bars(self, args):
-            """Pre-built 3- and 15-minute bars; see web/bar_store.py for the reply format."""
+            """Pre-built 3-, 15- and 75-minute bars; see web/bar_store.py for the reply format."""
             try:
                 interval = int(args.get("interval", ["3"])[0])
                 instrument = args.get("instrument", [""])[0]
