@@ -1,6 +1,4 @@
-// Pulse: vital signs (Location shows what the last candle changed), OI by sector (unusual OI in the selected candle
-// and the strongest steady OI build-up from the Short-term strategy, on one fixed grid of sectors) and the top
-// sectors up and down (ranked as the Sector scorecard ranks them).
+// Pulse: vital signs and unusual OI in the selected candle(s), on the original fixed sector grid.
 import {
   state, D, A, RD, RA, winPicks, realOf, isMulti, gNow, evCount, evRead, windowLabel, cfg, st, val, mkt, candleLabel, idxs, series, xsNow, present, sectorRows, thinN, code, pill, intervalStreak, vitals,
   section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
@@ -9,9 +7,7 @@ import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } f
 import { LOCB, LOC_BAND } from './util.js';
 import { convictionCard } from './stocks.js';
 import { liveRun } from './strategy.js';
-import { sortSectors } from './sectors.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
-import { pulsePatterns } from './oi.js';
 
 export function renderPulse(el, later) {
   const a = A();
@@ -20,14 +16,8 @@ export function renderPulse(el, later) {
       // the scan log link lived on the Key changes card, removed 2 Dec 2026 (Arhaan)
       D().scans[a].i > 0 ? h('a', { class: 'pc-link pk-end', href: '#', onclick: (e) => { e.preventDefault(); hooks.openLog(); } }, 'Earlier scans', icon(ICON.arrowR, 13)) : null),
     vitalsStrip(a, later),
-    // 2 Dec 2026 (Arhaan): the Unusual OI and Steady build-up lists and the old OI by sector chart became two
-    // sector charts: Unusual OI by sector (the candle in view) and Steady OI by sector (the whole day so far)
-    kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · Steady: the whole day, newest Short-term run · largest next to the strip` })),
-    h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
-    // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
-    kick(3, 'Top sectors'),
-    h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a)),
-    pulsePatterns(later),
+    kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · largest next to the strip` })),
+    h('div', { class: 'osc-wrap' }, unusualBySector(a, later)),
   );
 }
 
@@ -36,16 +26,9 @@ function kick(n, title, ...extra) {
   return h('div', { class: 'pk' }, h('h2', { class: 'mhead-k', text: `${String(n).padStart(2, '0')} / ${title}` }), ...extra.filter(Boolean));
 }
 // ---------------------------------------------------------------- OI by sector (2 Dec 2026, Arhaan)
-/* Two charts on one fixed grid of sectors. Every sector of the day keeps its own column, always in the same place:
- * the map order (largest sector first, as the server's map_layout fixes it), never re-sorted by the data. Both
- * charts use the same columns, so a sector sits in the same spot in each. Columns that do not fit one row wrap into
- * rows of equal size, decided by the width alone. Every name is shown: a column grows as tall as it needs.
- *   Unusual OI by sector: additions stack up from the sector strip, reductions stack down from it, the largest
- *     reading next to the strip. The rule is the old Unusual OI cards' rule (add_new / red_new above 0 in the
- *     candle(s) in view), so it matches the Vital signs 'Unusual' figure and the Stocks 'this candle' filters.
- *   Steady OI by sector: steady build-up is OI being added, so one axis: every name stacks up from the strip, in a
- *     neutral colour, highest score next to the strip. The rule is the old Steady build-up cards' rule (strong,
- *     score at or above pulse_steady_min_score) on the newest Short-term run; it does not follow the time window. */
+/* Original fixed sector grid, additions above the strip and reductions below it. Only names with
+ * add_new / red_new above zero in the candle(s) in view appear. All qualifying names are retained,
+ * largest reading nearest the strip. The sector map order and wrap behaviour remain unchanged. */
 const OSC_GUTTER = 84;       // the left column with the row labels, px
 const OSC_COLW = 120;        // the narrowest a sector column may be, px (fits a capsule with its score)
 
@@ -166,101 +149,6 @@ function unusualBySector(a, later) {
   });
 }
 
-function steadyBySector(later) {
-  const MIN = cfg().pulse_steady_min_score ?? 80;
-  const R = liveRun(), live = R.live, d = D();
-  const day = String(state.dayKey || '').split('|')[1] || '';
-  const other = live && live.as_of && day && live.as_of !== day;
-  const runTxt = live ? `${live.scan_time} run${other ? ` of ${live.as_of}` : ''}` : '';
-  const list = (live && live.steady ? live.steady : []).filter((x) => x.strong && isNum(x.score) && x.score >= MIN);
-  const groups = {};
-  for (const x of list) {
-    // the strategy names a stock by its NSE and TradingView symbols; its sector is the one in the day's scan
-    const m = d.stockBy[x.tv_symbol] || d.stockBy[x.symbol];
-    const sec = m ? m.sector : 'Unmapped';
-    (groups[sec] = groups[sec] || { up: [], dn: [] }).up.push(x);
-  }
-  for (const g of Object.values(groups)) g.up.sort((p, q) => q.score - p.score || String(p.symbol).localeCompare(String(q.symbol)));
-  const empty = !R.ready ? (R.error ? `Could not load the strategy run: ${R.error}` : 'Loading the strategy run…')
-    : !live ? 'Steady OI needs Zerodha intraday candles.'
-      : `No name scores ${MIN} or more on the ${runTxt}.`;
-  return oscCard({
-    cls: 'sd', later, ready: R.ready && !!live, single: true, cols: oscColumns(groups),
-    title: 'Steady OI by sector', when: live ? `Score ${MIN}+ · ${runTxt}` : `Score ${MIN}+`,
-    whenTitle: 'Strong steady OI build-up from the newest Short-term strategy run. It covers the whole day and does not follow the time window.',
-    upLabel: 'Build-up', upHue: 'linear-gradient(180deg, var(--violet), var(--k-ind))', upLong: `Steady OI build-up, score ${MIN}+`, empty,
-    warn: live && live.roll_window ? h('p', { class: 'oin-warn', text: 'Rollover session: TradingView shows next-month OI additions before the near-month unwinding, so steady build-up is not trusted today.' }) : null,
-    chip: (x) => {
-      const long = x.side === 'long', word = long ? 'long' : 'short';
-      const c = h('a', { class: 'osc-chip nt', href: '#', 'aria-label': `${x.symbol}: steady ${word} build-up, ${x.added_candles ?? 'unknown'} above-average OI candles today, score ${Math.round(x.score)}. Open the stock in a new tab.`, onclick: (ev) => { ev.preventDefault(); tip.hide(); openStock(x.tv_symbol || x.symbol); } },
-        // the badge: candles today with OI added above the stock's own average (2 Dec 2026, Arhaan)
-        h('span', { class: 'osc-sym', text: x.symbol }), isNum(x.added_candles) ? h('b', { class: 'osc-k', title: `${x.added_candles} above-average OI candles today`, text: String(x.added_candles) }) : null);
-      hover(c, () => [`${x.symbol} · steady ${word} build-up`, [
-        { label: 'Above-average OI candles today', value: `${x.added_candles ?? '–'} of ${x.usable_candles ?? '–'}` },
-        { label: 'Steady score', value: `${Math.round(x.score)} of 100` },
-        { label: 'Side', value: long ? 'Long (price above VWAP and prev. close)' : 'Short (price below VWAP and prev. close)' },
-        { label: 'OV against its usual', value: isNum(x.ov_vs_usual) ? `${x.ov_vs_usual.toFixed(2)}×` : '–' },
-        { label: 'Net OI (average candles)', value: isNum(x.net_units) ? x.net_units.toFixed(1) : '–' },
-        { label: 'Price condition met', value: x.price_ok ? 'yes' : 'no' },
-      ], `From the ${runTxt}. Click to open the stock in a new tab.`]);
-      return c;
-    },
-  });
-}
-
-/** Top five sectors up and top five down, in the Sector scorecard's own order: breadth (the share of names up),
- * then the median price %. Up = more names up than down; Down = the mirror. Thin and unmapped groups are left out,
- * as they are from the scorecard's main list. */
-function sectorMovers(a) {
-  const d = D(), rows = sectorRows(a);
-  const all = rows.filter((r) => !r.thin && !r.unmapped && r.x.n);
-  const ups = sortSectors(all, 'breadth', -1).filter((r) => r.x.up > r.x.down);
-  const downs = sortSectors(all, 'breadth', 1).filter((r) => r.x.down > r.x.up);
-  const shown = [ups.slice(0, 5), downs.slice(0, 5)];
-  const time = d.scans[a].label;
-  const panel = (dir, list, total) => {
-    const up = dir > 0, word = up ? 'up' : 'down';
-    const body = list.length
-      ? h('ol', { class: 'mv-list' }, h('li', { class: 'mv-hd v3', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Sector' }), h('span', { text: 'Breadth' }), h('span', { text: 'Median' }), h('span', { text: 'OI rising' })), ...list.map((r, i) => {
-        const x = r.x, pu = x.n ? (100 * x.up) / x.n : 0, pd = x.n ? (100 * x.down) / x.n : 0;
-        const ou = x.oi_up ?? null, on = x.oi_n ?? 0;
-        const li = h('li', {}, h('a', {
-          class: 'mv-row v3', href: '#', 'aria-label': `${i + 1}. ${r.label}: ${Math.round(pu)}% of names up (${x.up} up, ${x.down} down), median ${fmtPx(x.med)}, ${ou ?? '–'} of ${on} with OI rising. Open the sector.`,
-          onclick: (ev) => { ev.preventDefault(); goSector(r.key); },
-        },
-        h('span', { class: 'mv-rk', text: String(i + 1) }),
-        h('span', { class: 'mv-name', text: r.label }),
-        ocChip(x.oc_med, 'sm mv-oc'),
-        h('span', { class: 'mv-br' }, h('b', { text: `${Math.round(pu)}%` }), h('span', { text: `${x.up}/${x.n}` })),
-        h('span', { class: 'mv-px ' + (!isNum(x.med) || x.med === 0 ? '' : x.med > 0 ? 'up' : 'down'), text: fmtPx(x.med) }),
-        h('span', { class: 'mv-ov' }, h('b', { text: isNum(ou) ? `${ou}/${on}` : '–' })),
-        h('span', { class: 'mv-split', 'aria-hidden': 'true' }, h('i', { class: 'u', style: { width: `${pu}%` } }), h('i', { class: 'd', style: { width: `${pd}%` } })),
-        h('span', { class: 'mv-obar', 'aria-hidden': 'true' }, isNum(ou) && on ? h('i', { style: { width: `${Math.max(3, (100 * ou) / on)}%` } }) : null)));
-        const lead = (up ? x.top_up : x.top_down) || [];
-        hover(li, () => [r.label, [
-          { label: 'Names up · down', value: `${x.up} · ${x.down}${x.flat ? ` · ${x.flat} flat` : ''} (${Math.round(pu)}% up)`, color: v(word) },
-          { label: 'Median price %', value: fmtPx(x.med) },
-          { label: 'Median open → close', value: fmtPx(x.oc_med) },
-          { label: 'OI rising since yesterday', value: `${x.oi_up ?? '–'} of ${x.oi_n ?? '–'} · median OI ${fmtSigned(x.oi_med, 2, '%')}`, color: v('oiadd') },
-          ...lead.map(([sym, p], j) => ({ label: `${j ? 'Next' : 'Top'} mover · ${sym}`, value: `${fmtPx(p)} · O→C ${fmtPx(ocPct(D().stockBy[sym], A()))}` })),
-        ], 'Click to open this sector.']);
-        return li;
-      }))
-      : h('p', { class: 'mv-empty', text: `No sector has more names ${word} than ${up ? 'down' : 'up'} at ${time}.` });
-    if (list.length && list.length < 5) body.append(h('li', { class: 'mv-more', text: `Only ${list.length} sector${list.length === 1 ? ' has' : 's have'} more names ${word} than ${up ? 'down' : 'up'}.` }));
-    return h('section', { class: `card mv ${word}`, 'aria-label': `Top sectors ${word}` },
-      h('div', { class: 'mv-h' },
-        h('span', { class: 'mv-ic', 'aria-hidden': 'true', text: up ? '▲' : '▼' }),
-        h('div', { class: 'mv-t' }, h('h2', { text: `Top 5 sectors ${word}` }), h('p', { text: up ? 'Most names up first' : 'Most names down first' })),
-        h('span', { class: 'mv-n', title: `${total} of the ${all.length} sectors have more names ${word} than ${up ? 'down' : 'up'}` }, h('b', { text: String(total) }), ` of ${all.length} ${word}`)),
-      body);
-  };
-  return h('div', { class: 'movers' },
-    panel(1, shown[0], ups.length), panel(-1, shown[1], downs.length),
-    h('p', { class: 'mv-f' }, 'Ranked as the Sector scorecard ranks them: by breadth (the share of names up), then the median price %. ',
-      h('a', { href: '#sectors', onclick: (ev) => { ev.preventDefault(); go('sectors'); } }, 'Sector scorecard')));
-}
-
 function vitalsHow() {
   return h('button', { type: 'button', class: 'linkbtn', 'aria-expanded': String(state.howOpen), onclick: () => { state.howOpen = !state.howOpen; hooks.render(); } }, icon(ICON.info), 'How these are read');
 }
@@ -300,8 +188,8 @@ function vitalsStrip(a, later) {
       'aria-label': `${val0} ${lab}: open ${n === 1 ? 'this stock' : `these ${n} stocks`} on Stocks in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital(vf); } },
     h('b', { text: val0 }), h('span', { text: lab }));
   };
-  // steady OI build-up: the same rule as the Steady OI by sector chart (strong, score at or above pulse_steady_min_score,
-  // newest Short-term run); it covers the whole day and does not follow the time window
+  // Steady OI count: strong, score at or above pulse_steady_min_score on the newest Short-term run;
+  // it covers the whole day and does not follow the time window.
   const steady = () => {
     const MIN = cfg().pulse_steady_min_score ?? 80, R = liveRun(), live = R.live;
     const n = live && live.steady ? live.steady.filter((q) => q.strong && isNum(q.score) && q.score >= MIN).length : null;
@@ -379,7 +267,7 @@ function vitalsStrip(a, later) {
   }
   return h('section', { class: 'vwrap', 'aria-label': 'Vital signs' },
     state.howOpen ? h('div', { class: 'how card' }, ...vs.map((r) => h('div', {}, h('b', { text: r.label + ': ' }), r.rule)),
-      h('div', {}, h('b', { text: 'Steady OI: ' }), `stocks with a strong steady OI build-up (score ${cfg().pulse_steady_min_score ?? 80}+) on the newest Short-term run, as in Steady OI by sector; it covers the whole day.`),
+      h('div', {}, h('b', { text: 'Steady OI: ' }), `stocks with a strong steady OI build-up (score ${cfg().pulse_steady_min_score ?? 80}+) on the newest Short-term run; it covers the whole day.`),
       h('div', {}, h('b', { text: 'Participation line: ' }), `median RVOL (violet, dashed at ${thr} = usual volume) and median net OI % since yesterday (black), each on its own scale.`),
       h('div', {}, h('b', { text: 'ROI (hover Unusual + in Participation): ' }), 'stocks with an unusual OI addition in the candle in view, against the median candle of the day so far. 100 = a typical candle today.'),
       h('div', {}, h('b', { text: 'Snapshot: ' }), 'the figures use the picked candles only; the lines show the day to the scan in view in grey, with the picked scans in colour.'),
