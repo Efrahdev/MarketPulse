@@ -1,6 +1,6 @@
 # CLAUDE.md: Market Pulse Zerodha
 
-Last checked against the code: 8 December 2026 (Home vital signs: Participation and Positioning merged into one Participation card, four cards; tiny chart mark after every stock name opens its chart; every explanatory caption moved behind a tiny (i) info icon; RVOL fixed for the forming candle and the 15:15–15:30 slot; Stocks table: rotation score columns, full screen width, whole-day OI build-up strip instead of the long/short Build-up column; Control Centre and numbered launchers added; sector rotation intelligence added, then rebuilt as the dashboard's Rotation tab with candidate buckets, live shortlist and Rotation Impulse; latency plan Phases 5 and 6: live candle from memory, chart push, history by priority; storage decision; chart OI change averages, strength shading and OV ratio EMA, trade dots removed; dashboard fixes: earlier days from the date menu, NSE import while today is unpublished). Keep this file current (see "Keeping this file current" at the end).
+Last checked against the code: 9 December 2026 (Setup editorial UI, Home vital signs: Participation and Positioning merged into one Participation card, four cards; tiny chart mark after every stock name opens its chart; every explanatory caption moved behind a tiny (i) info icon; RVOL fixed for the forming candle and the 15:15–15:30 slot; Stocks table: rotation score columns, full screen width, whole-day OI build-up strip instead of the long/short Build-up column; Control Centre and numbered launchers added; sector rotation intelligence added, then rebuilt as the dashboard's Rotation tab with candidate buckets, live shortlist and Rotation Impulse; latency plan Phases 5 and 6: live candle from memory, chart push, history by priority; storage decision; chart OI change averages, strength shading and OV ratio EMA, trade dots removed; dashboard fixes: earlier days from the date menu, NSE import while today is unpublished). Keep this file current (see "Keeping this file current" at the end).
 
 ## What this is
 
@@ -152,6 +152,10 @@ Ported legacy front end in `web/static/legacy/` (`index.html`, ~24 JS modules in
 - Old paste-a-scan actions (`/api/ingest`, `delete-snapshot`, `reset-all`, demo) return 409 on purpose.
 - Sector/industry: `config/stock_reference.csv` + `config/nse_industries.csv`; refresh with `scripts/refresh_nse_classifications.py`.
 - `web/static/dashboard.html/js/css` are not served by `server.py` (leftovers).
+
+## Setup tab (editorial UI)
+
+`web/static/legacy/js/setup.js` renders the existing eight sections. The visual design is scoped to Setup in `strategy.css`; the shared timeline in `app.js` shows recorded scan row counts, not an estimated volume/activity curve. The registry, coverage counts, contract links and filtered CSV use `/api/watchlist`; unresolved fallback instrument identifiers are never shown as verified mappings. This is the current registry, independent of the selected historical scan. The inspector uses recorded `price_pct` observations from the selected day through the selected scan, with gaps left unconnected. Daily run, data quality, display, datasets and glossary retain their existing API bindings and actions. No new backend requests, numerical models or external font dependencies. Browser rendering and performance on the operating laptop still need verification.
 
 ## How to run
 
