@@ -657,23 +657,23 @@ function patchRotationCells(){
 /** Does this scan carry previous-day level prices, so the location can show points? */
 function colDefs(a, side) {
   const sc = (m, lvl) => (m.klass === 'unmapped' ? null : st(groupOf(m, lvl), a).score ?? null);
-  // Fixed instrument and OI widths; all remaining columns share spare width. Legacy diagnostics stay in CSV.
+  // Compact numeric tracks are fixed; categorical/score tracks have bounded growth. OI owns remaining width.
   const cols = [
     { key: 'sym', label: 'Symbol', w: 154, fixed: true, get: (m) => m.sym },
-    { key: 'ssc', label: 'Sector', w: 82, get: (m) => sc(m, 'sector') },
-    { key: 'isc', label: 'Industry', w: 84, get: (m) => sc(m, 'industry') },
-    { key: 'price', label: 'Price %', r: true, w: 70, get: (m) => val(m, 'price_pct', a) },
-    { key: 'oc', label: 'O→C %', r: true, w: 68, get: (m) => ocPct(m, a) },
-    { key: 'oi', label: 'Net OI %', r: true, w: 72, get: (m) => val(m, 'oi_pct', a) },
-    { key: 'gem', label: 'Emergence', r: true, w: 82, get: (m) => rot(m, 'group_emergence') },
-    { key: 'mom', label: 'Momentum', r: true, w: 82, get: (m) => rot(m, 'momentum') },
-    { key: 'rs5', label: 'RS5 %', r: true, w: 62, get: (m) => rot(m, 'rs5_pct') },
-    { key: 'rs20', label: 'RS20 %', r: true, w: 66, get: (m) => rot(m, 'rs20_pct') },
-    { key: 'loc', label: 'Location', w: 110, get: (m) => m.d.loc[a] },
+    { key: 'ssc', label: 'Sector', w: 82, max: 100, get: (m) => sc(m, 'sector') },
+    { key: 'isc', label: 'Industry', w: 84, max: 104, get: (m) => sc(m, 'industry') },
+    { key: 'price', label: 'Price %', short: 'Price', r: true, w: 60, fixed: true, get: (m) => val(m, 'price_pct', a) },
+    { key: 'oc', label: 'O→C %', short: 'O→C', r: true, w: 60, fixed: true, get: (m) => ocPct(m, a) },
+    { key: 'oi', label: 'Net OI %', short: 'Net OI', r: true, w: 66, fixed: true, get: (m) => val(m, 'oi_pct', a) },
+    { key: 'gem', label: 'Emergence', r: true, w: 82, max: 104, get: (m) => rot(m, 'group_emergence') },
+    { key: 'mom', label: 'Momentum', r: true, w: 82, max: 104, get: (m) => rot(m, 'momentum') },
+    { key: 'rs5', label: 'RS5 %', short: 'RS5', r: true, w: 64, fixed: true, get: (m) => rot(m, 'rs5_pct') },
+    { key: 'rs20', label: 'RS20 %', short: 'RS20', r: true, w: 68, fixed: true, get: (m) => rot(m, 'rs20_pct') },
+    { key: 'loc', label: 'Location', w: 76, max: 90, get: (m) => m.d.loc[a] },
     // 8 Dec 2026 (Arhaan): the long/short Build-up column gave way to the day's OI strip, sorted by unusual adds minus cuts
-    { key: 'oid', label: 'OI pulse', w: 144, fixed: true, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
+    { key: 'oid', label: 'OI pulse', w: 184, fr: 1, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
   ].filter(Boolean);
-  if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
+  if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, max: 96, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   return cols;
 }
 /** Points from a previous-day level: the candle's close minus the level, when the scan carries both. */
@@ -697,7 +697,8 @@ export function pdLoc(m, a, o = {}) {
           : inR ? pdTag('PDL–PDH', 'IN RANGE', null, 'mid', 'Closed inside the previous day’s range: above its low, at or below its high') : null;
   return t ? h('span', { class: 'pdl' }, t) : h('span', { class: 'muted', text: '–' });
 }
-const locCell = pdLoc;
+// Compact ledger only; preserve full detail-card location diagnostics elsewhere.
+const locCell = (m,a)=>pdLoc(m,a,{compact:true});
 /** The day's OI, candle by candle, drawn like the Recent build-up card's squares but from the open to the close:
  * green = OI added above its own average (a qualifying build-up), red = OI reduced above its own average (a
  * qualifying reduction), grey = a smaller move, dashed = not read, faint = still to come. Under it: the counts of
@@ -777,13 +778,13 @@ function filterColumns(cols,a) {
 }
 function tableCard(rows, a, side, thr, bar, universeCount) {
   const d = D(), f = state.stocks, cols = colDefs(a, side);
-  const TBL = cols.map(c=>c.fixed?c.w+'px':`minmax(${c.w}px, ${c.fr||1}fr)`).join(' ');
+  const TBL = cols.map(c=>c.fixed?c.w+'px':`minmax(${c.w}px, ${c.max?c.max+'px':(c.fr||1)+'fr'})`).join(' ');
   const srt = f.sort;
   const head = h('div', { class: 'st-head', role:'row', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
     const on = srt ? srt.key === c.key : (side !== 'all' && c.key === 'tier') || (side === 'all' && c.key === 'price');
     const dir = srt ? srt.dir : -1;
-    return h('div',{class:'mp-colhead',role:'columnheader','aria-sort':on?(dir<0?'descending':'ascending'):'none'},h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: on ? -dir : c.key === 'sym' ? 1 : -1 }; redrawStocks(); } },
-      c.r ? (on ? (dir < 0 ? '↓ ' : '↑ ') : '') + c.label : c.label + (on ? (dir < 0 ? ' ↓' : ' ↑') : '')),
+    return h('div',{class:'mp-colhead '+(c.r?'mp-num-head':c.key==='sym'?'mp-symbol-head':'mp-cat-head'),'data-column':c.key,role:'columnheader','aria-sort':on?(dir<0?'descending':'ascending'):'none'},h('button', { type:'button', class:'th'+(c.r?' r':'')+(on?' on':''),title:c.label,'aria-label':'Sort '+c.label,onclick:()=>{f.sort={key:c.key,dir:on?-dir:c.key==='sym'?1:-1};redrawStocks();}},
+      h('span',{class:'mp-head-label',text:c.short||c.label}),on?h('span',{class:'mp-sort-mark','aria-hidden':'true',text:dir<0?'↓':'↑'}):null),
       h('button',{type:'button',class:'mp-colfilter'+(f.ranges?.[c.key==='loc'?'location':c.key]?' active':''),title:'Filter '+c.label,'aria-label':'Filter '+c.label,onclick:()=>{const sel=document.querySelector('.mp-filter-builder select[aria-label="Filter metric"]');if(sel){const panel=sel.closest('details');if(panel)panel.open=true;f.filterOpen=true;sel.value=c.key==='loc'?'location':c.key;sel.dispatchEvent(new Event('change'));sel.focus();}}},icon('M2 3h12L9 8v5l-2 1V8z',12)));
   }));
   const rowNode = (m,index) => {
@@ -801,7 +802,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'industry'), a), `${m.industry} (industry)`, { sm: true })),
       h('span', { class: 'r b ' + (!isNum(p) || p === 0 ? '' : p > 0 ? 'c-up' : 'c-dn'), title: mNow(m, 'dprice', a) == null ? '' : `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${isMulti() ? 'over the picked candles' : 'in the last candle'}`, text: fmtPx(p) }),
       (() => { const q = ocPct(m, a); return h('span', { class: 'r', title: 'Open → close: today’s open to this scan’s close' }, isNum(q) ? h('span', { class: 'ocv ' + (q > 0.05 ? 'up' : q < -0.05 ? 'down' : ''), text: fmtPx(q) }) : '–'); })(),
-      h('span', { class: 'r b', text: fmtSigned(oi, 2, '%') }),
+      h('span', {class:'r b mp-net-oi '+(!isNum(oi)||oi===0?'muted':oi>0?'c-up':'c-dn'),title:'Net OI change: positive = additions, negative = reductions; not a price-direction signal',text:rawSigned(oi,2,'%')}),
       ...rotationCells(m),
       locCell(m, a),
       oiDayCell(m, a),
@@ -823,7 +824,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
     ...groups.map(([label,n])=>h('span',{style:{gridColumn:'span '+n},text:label})));
   const sticky=h('div',{class:'mp-ledger-head'},groupHead,head);
   const layer=h('div',{class:'mp-virtual-layer',style:{height:rows.length*ROW+'px'}});
-  const inner=h('div',{class:'st',style:{minWidth:(cols.reduce((q,c)=>q+c.w,0)+6*(cols.length-1)+20)+'px'},role:'table','aria-rowcount':rows.length+2},
+  const inner=h('div',{class:'st',style:{minWidth:(cols.reduce((q,c)=>q+c.w,0)+5*(cols.length-1)+16)+'px'},role:'table','aria-rowcount':rows.length+2},
     sticky,layer,rows.length?null:h('div',{class:'empty-row',text:'No stocks match this view.'}));
   const scroll=h('div',{class:'st-scroll mp-ledger-scroll',tabindex:0,'aria-label':'Stock ledger'},inner);
   let range={first:-1,end:-1}, nodes=new Map(), raf=0;
