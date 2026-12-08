@@ -5,7 +5,7 @@ import {
   section, pageHead, seg, arrow, rvBar,
   h, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, icon, ICON, clamp, hhmm, tip, hover,
 } from './core.js';
-import { treemap, candleBars, divergenceChart } from './charts.js';
+import { treemap, candleBars, divergenceChart, sessionPriceChart } from './charts.js';
 import { pdLoc } from './stocks.js';
 import { nowCell, oiLegend, deltaWindow } from './sectors.js';
 import { tint, downloadCSV } from './util.js';
@@ -69,7 +69,7 @@ const OC_LAYOUT = {
   shock: ['stk', 'ch', 'peak', 'pkoi', 'oc', 'loc', 'net', 'rvol', 'ov'],
   steady: ['stk', 'ch', 'peak', 'oc', 'loc', 'net', 'rvol', 'ov'],
   div: ['stk', 'dv', 'oc', 'net', 'loc', 'rvol', 'ov'],
-  conv: ['stk', 'ch', 'last', 'ev', 'lat', 'oc', 'net', 'doi', 'rvol', 'ov'],
+  conv: ['stk', 'ch', 'ev', 'lat', 'oc', 'net', 'doi', 'rvol', 'ov'],
   unw: ['stk', 'ch', 'last', 'ev', 'lat', 'oc', 'net', 'doi', 'rvol', 'ov'],
 };
 
@@ -107,7 +107,7 @@ function patternCards(later, order, onPulse = false) {
       }
     }
   }
-  const width = (key, id) => key === 'last' && id === 'conv' && recentW > 4 ? '264px' : OC_COL[key].w;
+  const width = (key, id) => onPulse && key === 'stk' ? 'minmax(190px, 0.85fr)' : onPulse && key === 'ch' ? 'minmax(200px, 2.6fr)' : OC_COL[key].w;
   const candles = (id) => id === 'conv' ? recentW : W;
   const hasOpen = d.stocks.some((m) => m.m.day_open && m.m.day_open.some(isNum));
   const since = (c) => isNum(c) ? (c === 0 ? 'the open' : hhmm(d.open + c * tf)) : '–';
@@ -172,7 +172,21 @@ function patternCards(later, order, onPulse = false) {
       h('span', { class: 'oc-nm', text: r.m.desc || r.m.industry || '' })),
     ch: (r) => {
       const el = h('div', { class: 'oc-ch' });
-      later.push(() => candleBars(el, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: 32, big: P.shock_min }));
+      const bars = onPulse ? h('div', { class: 'oc-oi-track' }) : el;
+      const price = onPulse ? h('div', { class: 'oc-price-track' }) : null;
+      if (onPulse) el.append(bars, price);
+      later.push(() => {
+        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: 32, big: P.shock_min });
+        if (price) {
+          const prices = new Array(r.ev.K).fill(null);
+          for (let t = 0; t <= a; t++) {
+            const scan = d.scans[t], close = val(r.m, 'close', t);
+            if (r.m.pres[t] && scan.tf === tf && scan.candles >= 1 && scan.candles <= prices.length && isNum(close) && close > 0)
+              prices[scan.candles - 1] = close;
+          }
+          sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf });
+        }
+      });
       return el;
     },
     dv: (r) => {
@@ -219,7 +233,7 @@ function patternCards(later, order, onPulse = false) {
   const sorts = state.oi.sort || (state.oi.sort = {});
   const sortRows = (rows, id) => {
     const s = sorts[id];
-    if (!s || !OC_COL[s.k]) return rows;
+    if (!s || !OC_LAYOUT[id].includes(s.k)) return rows;
     const c = OC_COL[s.k], bad = (x) => x == null || (typeof x === 'number' && !Number.isFinite(x));
     return [...rows].sort((p, q) => {
       const x = c.s(p), y = c.s(q);
@@ -229,7 +243,7 @@ function patternCards(later, order, onPulse = false) {
   };
   const head = (id) => OC_LAYOUT[id].map((k) => {
     const c = OC_COL[k], s = sorts[id], on = s && s.k === k, first = c.alpha ? 1 : -1;
-    const t = k === 'ch' ? (picked ? `Picked · ${d.T} candle${d.T === 1 ? '' : 's'}` : `Session · ${K} candle${K === 1 ? '' : 's'}`) : k === 'dv' ? 'Price against OI, through the day' : k === 'last' ? `Last ${candles(id)} candles` : k === 'ov' && !oik ? 'OV futures' : c.t;
+    const t = k === 'ch' ? ((picked ? `Picked · ${d.T} candle${d.T === 1 ? '' : 's'}` : `Session · ${K} candle${K === 1 ? '' : 's'}`) + (onPulse ? ' / Price' : '')) : k === 'dv' ? 'Price against OI, through the day' : k === 'last' ? `Last ${candles(id)} candles` : k === 'ov' && !oik ? 'OV futures' : c.t;
     return h('button', { type: 'button', class: `oc-sh oc-${k}${c.r ? ' r' : ''}${on ? ' on' : ''}`, 'aria-sort': on ? (s.dir > 0 ? 'ascending' : 'descending') : 'none',
       title: `Sort by ${t}`, onclick: () => {
         sorts[id] = !on ? { k, dir: first } : s.dir === first ? { k, dir: -first } : null;
@@ -260,7 +274,7 @@ function patternCards(later, order, onPulse = false) {
         open[id] = !all; hooks.render();
         if (all) requestAnimationFrame(() => document.getElementById('oc-' + id)?.scrollIntoView({ block: 'nearest' }));
       } }, all ? 'Show fewer' : `Show all ${L.length}`, h('span', { class: 'oc-mi' + (all ? ' up' : '') }, icon(ICON.chevD, 13))) : null;
-    return h('section', { class: `oc w${wb} m${mb}${M.kind === 'red' ? ' red' : ''}${id === 'div' ? ' dvg' : ''}${closed ? ' shut' : ''}`, id: 'oc-' + id, 'aria-label': PAT_NAME[id], style: vars },
+    return h('section', { class: `oc w${wb} m${mb}${onPulse ? ' oc-pulse' : ''}${M.kind === 'red' ? ' red' : ''}${id === 'div' ? ' dvg' : ''}${closed ? ' shut' : ''}`, id: 'oc-' + id, 'aria-label': PAT_NAME[id], style: vars },
       h('header', { class: 'oc-h', onclick: (e) => { if (!e.target.closest('.oc-sh')) toggle(); } },
         h('div', { class: 'oc-t' }, h('h2', { text: PAT_NAME[id] }),
           h('span', { class: 'oc-n', title: `${L.length} stock${L.length === 1 ? '' : 's'} show this pattern at this scan`, text: String(L.length) }),
