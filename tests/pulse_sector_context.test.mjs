@@ -90,7 +90,7 @@ test('all three buildup panels have four published Rotation columns and retain e
     const keys=layouts(id);
     const net = keys.indexOf('net');
     assert.deepEqual(keys.slice(net+1,net+5),['mom','stage','rs5','rs20']);
-    assert.deepEqual(keys.slice(net+5),id==='conv'?['doi','rvol']:id==='shock'?['pkoi','rvol']:['rvol']);
+    assert.deepEqual(keys.slice(net+5),id==='conv'?['doi','rvol']:id==='shock'?['loc','pkoi','rvol']:['loc','rvol']);
     assert.ok(!keys.includes('ov')&&!keys.includes('lat')&&!keys.includes('price')&&!keys.includes('last'));
     assert.ok(keys.includes('ch')&&keys.includes('rvol')&&keys.includes('net'));
   }
@@ -98,7 +98,7 @@ test('all three buildup panels have four published Rotation columns and retain e
   assert.ok(layouts('shock').includes('pkoi'));
   const classification=new Function(
     slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
-    slice(oi,'function rotationStage','// Physical slots')+';return rotationStage;')();
+    slice(oi,'function rotationStage','// Shared physical slots')+';return rotationStage;')();
   assert.equal(classification(stockReading),'Emerging recovery');
   assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
   assert.equal(classification({bucket:'fading'}),'Fading');
@@ -169,13 +169,15 @@ test('all desktop buildup grids share exact physical slots and numeric header al
   for(const id of ['conv','steady','shock']){
     const a=areas[id];
     assert.equal(a.length,13);
-    assert.deepEqual(a.slice(5,10),['net','mom','stage','rs5','rs20']);
+    assert.deepEqual(a.slice(4,9),['net','mom','stage','rs5','rs20']);
     assert.equal(a[11],'rvol');
     assert.equal(a[12],'chev');
   }
   assert.equal(areas.conv[10],'doi');
   assert.equal(areas.shock[10],'pkoi');
-  assert.equal(areas.steady[10],'.');
+  assert.equal(areas.steady[10],'loc');
+  assert.equal(areas.conv[9],'doi');
+  assert.equal(areas.shock[9],'loc');
   assert.match(oi,/onPulse \? PULSE_PATTERN_AREAS\[id\]/);
   assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:/);
   assert.match(css,/\.oc-pulse \.oc-sh\.r \{ justify-self:stretch; justify-content:flex-end; text-align:right/);
