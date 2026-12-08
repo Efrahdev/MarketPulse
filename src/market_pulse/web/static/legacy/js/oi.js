@@ -92,11 +92,11 @@ export const PULSE_PATTERN_AREAS = {
   shock:  ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','pkoi','rvol','chev'],
 };
 export const PULSE_TRACKS = {
-  stk:'minmax(165px,1.25fr)', ch:'324px', ev:'minmax(82px,.72fr)', peak:'minmax(82px,.72fr)',
-  oc:'minmax(74px,.68fr)', net:'minmax(80px,.72fr)', mom:'minmax(88px,.80fr)',
-  stage:'minmax(142px,1.16fr)', rs5:'minmax(78px,.72fr)', rs20:'minmax(82px,.74fr)',
-  loc:'minmax(96px,.8fr)', doi:'minmax(108px,.92fr)', pkoi:'minmax(108px,.92fr)',
-  rvol:'minmax(94px,.8fr)', chev:'14px',
+  stk:'minmax(165px,1.25fr)', ch:'272px', ev:'minmax(78px,.72fr)', peak:'minmax(78px,.72fr)',
+  oc:'minmax(70px,.68fr)', net:'minmax(76px,.72fr)', mom:'minmax(84px,.80fr)',
+  stage:'minmax(136px,1.16fr)', rs5:'minmax(74px,.72fr)', rs20:'minmax(78px,.74fr)',
+  loc:'minmax(92px,.8fr)', doi:'minmax(102px,.92fr)', pkoi:'minmax(102px,.92fr)',
+  rvol:'minmax(90px,.8fr)', chev:'14px',
 };
 function pulsePatternTracks(id) {
   return PULSE_PATTERN_AREAS[id].map(k=>PULSE_TRACKS[k]).join(' ');
