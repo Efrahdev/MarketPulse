@@ -719,10 +719,10 @@ function oiDayCell(m,a){
       const value=cls.startsWith('add')?x:cls.startsWith('red')?y:null;
       tips.push(candleLabel(c+1,tf)+' · '+PULSE_LABELS[cls]+(isNum(value)?' · '+fmt(value,1)+'% of average':''));
     }
-    cached={a,total,paths:oiPulsePaths(states),tips,thr,nAdd:m.d.add_k[a],nRed:m.d.red_k[a],steady:!!m.d.pat_steady?.[a]};
+    cached={a,total,paths:oiPulsePaths(states),tips,thr};
     oiCache.set(m,cached);
   }
-  const {total,paths,tips,thr,nAdd,nRed,steady}=cached;
+  const {total,paths,tips,thr}=cached;
   const svg=s('svg',{class:'mp-oi-plot',width:total*10,height:10,viewBox:'0 0 '+total*10+' 10',preserveAspectRatio:'xMinYMid meet',
     role:'img','aria-label':tips.join('; ')});
   for(const [cls,path] of Object.entries(paths))if(path)s('path',{d:path,class:'mp-oi-'+cls},svg);
@@ -733,12 +733,7 @@ function oiDayCell(m,a){
     const i=Math.min(total-1,Math.max(0,Math.floor(point.x/10)));
     title.textContent=tips[i];
   });
-  const count=(x,prefix)=>isNum(x)?prefix+x:'–';
-  return h('span',{class:'oid',title:'Brighter squares exceed the configured average threshold. Green adds OI; red reduces OI. Counts are the published qualifying counts.'},
-    svg,h('span',{class:'oid-s'},
-      h('b',{class:'oid-n add','aria-label':'Qualifying additions: '+count(nAdd,''),text:count(nAdd,'+')}),
-      h('b',{class:'oid-n red','aria-label':'Qualifying reductions: '+count(nRed,''),text:count(nRed,'−')}),
-      steady?h('span',{class:'oid-tag',text:'Steady',title:'Existing steady build-up indicator'}):null));
+  return h('span',{class:'oid',title:'Brighter squares exceed the configured average threshold. Green adds OI; maroon reduces OI.'},svg);
 }
 function pulseLegend(){
   return h('div',{class:'mp-pulse-legend','aria-label':'OI pulse legend'},
