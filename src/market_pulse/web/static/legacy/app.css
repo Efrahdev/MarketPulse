@@ -3650,9 +3650,9 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-cols > *, .oc-pulse .oc-row > * { min-width:0; max-width:100%; }
 .oc-pulse .oc-sh, .oc-pulse .oc-sh.r {
   position:relative; justify-self:stretch; text-align:center;
-  justify-content:center; padding:2px 7px; gap:0;
+  justify-content:center; padding:2px 4px; gap:0;
 }
-.oc-pulse .oc-sh .oc-ar, .oc-pulse .oc-sh.r .oc-ar { position:absolute; right:0; left:auto; }
+.oc-pulse .oc-sh .oc-ar, .oc-pulse .oc-sh.r .oc-ar { position:absolute; right:0; left:auto; top:-5px; }
 .oc-pulse .oc-sh > span { width:100%; min-width:0; overflow-wrap:normal; }
 .oc-pulse .oc-row > *, .oc-pulse .oc-row > .r { justify-self:stretch; text-align:center; }
 .oc-pulse .oc-row .oc-doi .oc-v,.oc-pulse .oc-row .oc-pkoi .oc-v {
@@ -3678,10 +3678,10 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-caps .cap { height:18px; line-height:18px; padding:0 6px; }
 .oc-pulse .oc-caps .cap.sec { flex:0 0 auto; }
 .oc-pulse .oc-caps .cap.ind { flex:0 1 auto; min-width:0; max-width:100%; }
-.oc-pulse .oc-row .oc-v,.oc-pulse .oc-rvol .rvb b { font-size:14px; }
+.oc-pulse .oc-row .oc-v,.oc-pulse .oc-rvol .rvb b { font-size:13.5px; }
 .oc-pulse .oc-row .oc-v small { font-size:clamp(10.5px,.68cqw,12px); margin-left:3px; }
 .oc-pulse .oc-sym { font-size:clamp(13.5px,.9cqw,16px); }
-.oc-pulse .oc-sh { font-size:10px; letter-spacing:.025em; }
+.oc-pulse .oc-sh { font-size:10px; letter-spacing:0; text-transform:none; }
 .oc-pulse .oc-sh > span { white-space:normal; overflow:visible; line-height:1.25; }
 .oc-pulse .oc-row .oc-loc .pdl { gap:4px; justify-content:center; }
 .oc-pulse .oc-loc .pdt { align-items:center; }
@@ -3712,7 +3712,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 @container oc (max-width:1279px) {
   .oc-pulse .oc-cols { display:flex; flex-wrap:wrap; gap:5px 10px; padding:0 0 8px; }
   .oc-pulse .oc-cols .oc-sh { padding:5px 14px 5px 8px; background:var(--raised); border-radius:5px; }
-  .oc-pulse .oc-cols .oc-sh .oc-ar { left:auto; right:4px; }
+  .oc-pulse .oc-cols .oc-sh .oc-ar { left:auto; right:4px; top:auto; }
   .oc-pulse .oc-row { grid-template-columns:repeat(6,minmax(0,1fr)); grid-template-areas:none; gap:6px 12px; padding:7px 12px; }
   .oc-pulse .oc-row > * { grid-area:auto; min-width:0; }
   .oc-pulse .oc-row > .oc-stk { grid-column:span 2; }
