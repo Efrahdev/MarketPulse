@@ -82,17 +82,19 @@ function datasets(a){
   // High Red is a labelled mapping to the existing OI Unwinding ranker. It is not a symmetric steady score.
   // Only real net reductions, with observed unusual reductions and a score >=88, qualify for this visual filter.
   const highReady=available&&rt>=0;
+  const redSeen=new Set();
   if(highReady){
     const ranks=buildupScores(rt,'unwind',raw);
     for(const m of raw.stocks||[]){
       if(!inScope(m)||!m.pres[rt])continue;
       const score=ranks.get(m.sym)?.score,net=val(m,'oi_pct',rt),k=m.d.red_k[rt],n=(m.d.ev_den||m.d.ev_obs)?.[rt];
+      if(isNum(score)&&isNum(net)&&isNum(k)&&isNum(n)&&n>0)redSeen.add(m.sym);
       if(!isNum(score)||score<HI_RED||!isNum(net)||net>=0||!isNum(k)||k<=0)continue;
       steady.push({sym:m.sym,sector:m.sector,dir:'reduced',c:k,n,score,netPct:net,sev:isNum(m.d.red_pk?.[rt])?m.d.red_pk[rt]/100:null,isCrown:score>=90});
     }
   }
   // When High Red is unavailable a non-qualifying stock cannot be certified silent for both sides.
-  if(!highReady)steadySeen.clear();
+  for(const sym of steadySeen)if(!redSeen.has(sym))steadySeen.delete(sym);
   return {unusual:sectorize(day,'unusual',signals,seen),steady:sectorize(raw,'steady',steady,steadySeen),
     unusualScope:windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'),
     steadyScope:live?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · Score '+min+'+',
@@ -112,6 +114,8 @@ function stockRows(st,sec,mode){
  return [['Unusual reduction candles',number(st.c)+' of '+number(st.n)],['Existing unwind percentile score',number(st.score)+' / 100'],['Peak reduction / own average',isNum(st.sev)?number(st.sev,1)+'×':'—'],['Session net OI %',signed(st.netPct,1)+'%'],['Sector',sec.name]];
 }
 export function participationRuler(a){
+ const previous=document.activeElement?.shadowRoot?.activeElement;
+ const restoreSearch=previous?.classList.contains('search-input')?{start:previous.selectionStart,end:previous.selectionEnd}:null;
  const model=datasets(a),host=h('section',{class:'participation-ruler','aria-label':'OI by sector Participation Ruler'});
  if(UI.day!==state.dayKey){UI.day=state.dayKey;UI.expanded.unusual.clear();UI.expanded.steady.clear();}
  const shadow=host.attachShadow({mode:'open'});
@@ -120,7 +124,7 @@ export function participationRuler(a){
  const tooltip=h('div',{class:'tooltip',role:'tooltip'});shell.append(tooltip);
  const hide=()=>tooltip.classList.remove('visible');
  const position=e=>{const w=tooltip.offsetWidth||250;const x=Math.max(w/2+6,Math.min(window.innerWidth-w/2-6,e.clientX));const above=e.clientY>tooltip.offsetHeight+22;tooltip.style.left=x+'px';tooltip.style.top=(above?e.clientY-12:e.clientY+18)+'px';tooltip.style.transform=above?'translate(-50%,-100%)':'translateX(-50%)'};
- function show(title,dir,rows,e,note){tooltip.replaceChildren(h('div',{class:'tip-head'},span('tip-sym',title),span('tip-dir',dir)),h('div',{class:'tip-rows'},...rows.map(([l,v])=>h('div',{class:'tip-r'},span('',l),h('b',{text:v})))),note?h('div',{class:'tip-foot',text:note}):null);tooltip.classList.add('visible');position(e);}
+ function show(title,dir,rows,e,note,color){tooltip.replaceChildren(h('div',{class:'tip-head'},span('tip-sym',title),h('span',{class:'tip-dir',text:dir,style:{color:color||'var(--tip-muted)'}})),h('div',{class:'tip-rows'},...rows.map(([l,v])=>h('div',{class:'tip-r'},span('',l),h('b',{text:v})))),note?h('div',{class:'tip-foot',text:note}):null);tooltip.classList.add('visible');position(e);}
  let ledger,expand,searchInput,matchPill,modeButtons,orderButtons,filterGroup,title,scope,counter,axisLeft,axisRight,crown,legAdd,legRed,legCrown,notice;
  const button=(cls,txt,fn,extra)=>btn(cls,txt,fn,extra);
  const setMode=m=>{if(UI.mode!==m){UI.mode=m;hide();render();}};
@@ -138,7 +142,7 @@ export function participationRuler(a){
  orderButtons={};const order=h('div',{class:'seg',role:'group','aria-label':'Sector ordering'});
  for(const [k,t] of [['behavior','Behavioral'],['map','Fixed Map Order']]){const b=button('seg-btn',t,()=>{UI.order=k;render()});orderButtons[k]=b;order.append(b);}
  filterGroup=h('div',{class:'filter-group',role:'group','aria-label':'Conviction filter'});
- searchInput=h('input',{class:'search-input',type:'search',placeholder:'Search ticker or sector...',autocomplete:'off','aria-label':'Search ticker or sector',value:UI.search,oninput:e=>{UI.search=e.target.value;renderLedger();}});
+ searchInput=h('input',{class:'search-input',type:'text',placeholder:'Search ticker or sector...',autocomplete:'off','aria-label':'Search ticker or sector',value:UI.search,oninput:e=>{UI.search=e.target.value;renderLedger();}});
  matchPill=span('match-pill','');expand=button('expand-btn','Expand all',()=>{const list=filtered();const set=UI.expanded[UI.mode];const allOpen=list.length&&list.every(s=>set.has(s.key));list.forEach(s=>allOpen?set.delete(s.key):set.add(s.key));renderLedger();});
  const toolbar=h('div',{class:'cmd-bar'},h('div',{class:'cmd-left'},order,filterGroup),h('div',{class:'cmd-right'},h('div',{class:'search-wrap'},searchInput,span('search-kbd','/')),matchPill,expand));
  axisLeft=span('sh-add','');axisRight=span('sh-red','');crown=span('crown-key','');
@@ -163,7 +167,7 @@ export function participationRuler(a){
   const ticks=new Map(),chips=new Map(),caps=new Map(),bar=h('div',{class:'ruler-bar','aria-label':'Each slot is one constituent; split slot means both directions'});
   const gridlines=h('div',{class:'ruler-gridlines','aria-hidden':'true'},...[25,50,75].map(n=>h('span',{class:'r-line',style:{left:n+'%'}})));
   const ruler=h('div',{class:'col-ruler'},gridlines,bar),leaders=h('div',{class:'col-leaders'});
-  function link(st,el,map){const k=keyOf(st);map.set(k,el);const on=e=>{for(const m of [ticks,chips,caps])m.get(k)?.classList.add('is-linked');show(st.sym,labelDir(st,mode),stockRows(st,sec,mode),e,'Click to open the stock in a new tab');};const off=()=>{for(const m of [ticks,chips,caps])m.get(k)?.classList.remove('is-linked');hide();};el.addEventListener('pointerenter',on);el.addEventListener('pointermove',position);el.addEventListener('pointerleave',off);el.addEventListener('focus',()=>{const r=el.getBoundingClientRect();on({clientX:r.left+r.width/2,clientY:r.top});});el.addEventListener('blur',off);el.addEventListener('click',e=>{e.stopPropagation();hide();openStock(st.sym);});}
+  function link(st,el,map){const k=keyOf(st);map.set(k,el);const on=e=>{for(const m of [ticks,chips,caps])m.get(k)?.classList.add('is-linked');show(st.sym,labelDir(st,mode),stockRows(st,sec,mode),e,'Click to open the stock in a new tab','var(--'+side(st)+'-ink)');};const off=()=>{for(const m of [ticks,chips,caps])m.get(k)?.classList.remove('is-linked');hide();};el.addEventListener('pointerenter',on);el.addEventListener('pointermove',position);el.addEventListener('pointerleave',off);el.addEventListener('focus',()=>{const r=el.getBoundingClientRect();on({clientX:r.left+r.width/2,clientY:r.top});});el.addEventListener('blur',off);el.addEventListener('click',e=>{e.stopPropagation();hide();openStock(st.sym);});}
   function tick(st){const dim=(q&&!matches(st,q))||!pass(st,mode,f);const t=h('button',{type:'button',class:'tick active'+(st.isCrown?' has-crown':'')+(q&&matches(st,q)?' is-matched':'')+(dim?' is-dimmed':''),style:{background:tier(st,mode)?'var(--'+side(st)+'-'+tier(st,mode)+')':'var(--silent)'},'aria-label':st.sym+' '+labelDir(st,mode)+' '+number(metric(st,mode))});link(st,t,ticks);return t;}
   const reductions=new Map(sec.reduced.map(s=>[s.sym,s])),dual=new Set();
   for(const st of sec.added){const red=reductions.get(st.sym);if(red){dual.add(st.sym);bar.append(h('div',{class:'split-slot',title:'Both addition and reduction in the selected readings'},tick(st),tick(red)));}else bar.append(tick(st));}
@@ -193,7 +197,7 @@ export function participationRuler(a){
   if(UI.order==='map')ledger.replaceChildren(...list.map(buildRow));
   else{
    const groups=[['01 · INSTITUTIONAL SWEEPS',mode==='unusual'?'High sector participation · overwhelming OI addition':'Consistent whole-day OI addition across sector constituents','sweep',(a,b)=>(b.pct??0)-(a.pct??0)||b.addN-a.addN],['02 · '+(mode==='unusual'?'ACTIVE CLASHES':'ACTIVE CLASHES & HIGH REDUCTIONS'),mode==='unusual'?'Two-sided OI addition vs OI reduction inside the same sector':'Sectors flagged with high existing unwind score','clash',(a,b)=>b.redN-a.redN||(b.pct??0)-(a.pct??0)],['03 · BROAD BREADTH & POCKETS','Large-universe breadth, selective single-name activity, and quiet sectors','breadth',(a,b)=>b.activeN-a.activeN||(b.pct??0)-(a.pct??0)]];
-   ledger.replaceChildren(...groups.flatMap(([title,desc,reg,sort])=>{const items=list.filter(s=>s.regime===reg).sort(sort);return items.length?[h('div',{class:'group-bar'},h('div',{class:'group-title'},title,span('group-cnt','('+items.length+')')),span('group-desc',desc)),...items.map(buildRow)]:[];}));
+   ledger.replaceChildren(...groups.flatMap(([title,desc,reg,sort])=>{const items=list.filter(s=>s.regime===reg).sort(sort);return items.length?[h('div',{class:'group-bar',title:reg==='sweep'?'Participation pattern only; OI does not identify institutional ownership.':null},h('div',{class:'group-title'},title,span('group-cnt','('+items.length+')')),span('group-desc',desc)),...items.map(buildRow)]:[];}));
   }syncExpand();
  }
  function render(){
@@ -205,11 +209,13 @@ export function participationRuler(a){
   notice.textContent=un?'':model.steadyMessage||'High Red: existing unwind percentile score ≥88, net session OI below zero and at least one unusual reduction. Not a steady-reduction severity score.';
   notice.hidden=un;for(const [k,b] of Object.entries(modeButtons)){b.classList.toggle('active',k===m);b.setAttribute('aria-selected',String(k===m));}
   for(const [k,b] of Object.entries(orderButtons))b.classList.toggle('active',k===UI.order);
-  filterGroup.replaceChildren(...filters[m].map(([k,t])=>{const b=button('f-btn'+(k===UI.filter[m]?' active':'')+(k==='highred'?' is-red-filter':''),t,()=>{UI.filter[m]=k;render()});b.disabled=k==='highred'&&!model.highReady;b.setAttribute('aria-pressed',String(k===UI.filter[m]));return b;}));
   if(!model.highReady&&m==='steady'&&UI.filter[m]==='highred')UI.filter[m]='all';
+  filterGroup.replaceChildren(...filters[m].map(([k,t])=>{const b=button('f-btn'+(k===UI.filter[m]?' active':'')+(k==='highred'?' is-red-filter':''),t,()=>{UI.filter[m]=k;render()});b.disabled=k==='highred'&&!model.highReady;b.setAttribute('aria-pressed',String(k===UI.filter[m]));return b;}));
   renderLedger();
  }
  // Local shortcuts: cannot steal the application's global search, timeline or modal controls.
  shadow.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey)return;const typing=e.target===searchInput;if(e.key==='Escape'){e.stopPropagation();if(UI.search){UI.search='';searchInput.value='';searchInput.blur();}else UI.expanded[UI.mode].clear();render();}else if(!typing&&['/','u','U','s','S'].includes(e.key)){e.preventDefault();e.stopPropagation();if(e.key==='/')searchInput.focus();else setMode(e.key.toLowerCase()==='u'?'unusual':'steady');}else if(typing)e.stopPropagation();});
- render();return host;
+ render();
+ if(restoreSearch)queueMicrotask(()=>{if(host.isConnected){searchInput.focus({preventScroll:true});searchInput.setSelectionRange(restoreSearch.start,restoreSearch.end);}});
+ return host;
 }
