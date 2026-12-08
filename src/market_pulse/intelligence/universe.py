@@ -16,7 +16,7 @@ import numpy as np
 
 from .settings import model
 
-REASONS = ("eligible", "no_valid_close", "price_below_minimum", "turnover_below_minimum", "short_history")
+REASONS = ("eligible", "no_valid_close", "price_below_minimum", "turnover_below_minimum", "short_history", "outside_universe", "membership_unknown")
 
 
 def trailing_median(values, window, *, include_current=False, min_count=None):
@@ -30,7 +30,9 @@ def trailing_median(values, window, *, include_current=False, min_count=None):
         if end - start <= 0:
             continue
         block = values[start:end]
-        enough = np.sum(~np.isnan(block), axis=0) >= min_count
+        finite = np.isfinite(block)
+        enough = finite.sum(axis=0) >= min_count
+        block = np.where(finite, block, np.nan)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             med = np.nanmedian(block, axis=0)
@@ -38,12 +40,14 @@ def trailing_median(values, window, *, include_current=False, min_count=None):
     return out
 
 
-def membership(panel, valid, settings=None):
+def membership(panel, valid, settings=None, *, tracked=None):
     """(eligible [T, N] bool, reason [T, N] index into REASONS, median turnover [T, N])."""
     settings = settings or model()
     rules = settings["eligibility"]
     lookback = settings["benchmarks"]["liquidity_lookback"]
-    turnover = panel.turnover.copy()
+    valid = np.asarray(valid, dtype=bool) & np.isfinite(panel.close) & (panel.close > 0)
+    turnover = np.asarray(panel.turnover, dtype=float).copy()
+    turnover[~np.isfinite(turnover) | (turnover < 0)] = np.nan
     if panel.provisional:
         turnover[-1] = np.nan  # a part-day turnover never enters a full-day median
     # median of up to `lookback` previous sessions, at least `min_history` of them
@@ -58,6 +62,12 @@ def membership(panel, valid, settings=None):
     reason[~liquid] = 3
     reason[~price_ok] = 2
     reason[~valid] = 1
+    if tracked is not None:
+        tracked = np.asarray(tracked)
+        if tracked.shape != valid.shape or not np.isin(tracked, (-1, 0, 1)).all():
+            raise ValueError("Invalid historical membership matrix")
+        reason[tracked == 0] = 5
+        reason[tracked == -1] = 6
     eligible = reason == 0
     return eligible, reason, median_turnover
 
@@ -83,4 +93,132 @@ def store(conn, panel, eligible, reason, sessions=None):
     conn.execute("""INSERT INTO intel.universe_membership
         SELECT unnest(?::DATE[]), unnest(?::VARCHAR[]), unnest(?::BOOLEAN[]), unnest(?::BOOLEAN[]),
                unnest(?::BOOLEAN[]), unnest(?::BOOLEAN[]), unnest(?::VARCHAR[])""", cols)
+    return len(rows)
+
+def store_temporal(conn, panel, eligible, reason, timeline, *, sessions=None):
+    """Replace a derived temporal membership projection atomically.
+
+    This is not the immutable reference observation history.
+    Unknown membership remains SQL NULL.
+    This function owns its database transaction.
+    """
+    from .availability import IST
+
+    if panel.provisional:
+        raise ValueError("Temporal persistence requires completed sessions")
+
+    if tuple(panel.symbols) != timeline.symbols:
+        raise ValueError("Temporal membership symbol axis mismatch")
+
+    if tuple(panel.sessions) != tuple(
+        d.astimezone(IST).date() for d in timeline.decisions
+    ):
+        raise ValueError("Temporal membership session axis mismatch")
+
+    shape = (panel.T,panel.N)
+
+    if (
+        timeline.membership.shape != shape
+        or eligible.shape != shape
+        or reason.shape != shape
+    ):
+        raise ValueError("Temporal membership shape mismatch")
+
+    if not np.isin(timeline.membership,[-1,0,1]).all():
+        raise ValueError("Invalid temporal membership state")
+
+    if np.any(eligible & (timeline.membership != 1)):
+        raise ValueError("Non-member cannot be eligible")
+
+    rows = []
+
+    for t,day in enumerate(panel.sessions):
+        if sessions is not None and day not in sessions:
+            continue
+
+        obs = timeline.observations[t]
+
+        for j,symbol in enumerate(panel.symbols):
+            member = int(timeline.membership[t,j])
+            code = int(reason[t,j])
+
+            if not 0 <= code < len(REASONS):
+                raise ValueError("Invalid eligibility reason")
+
+            if member == -1 and code != 6:
+                raise ValueError("Unknown membership reason mismatch")
+
+            if member == 0 and code != 5:
+                raise ValueError("Excluded membership reason mismatch")
+
+            rows.append((
+                day,
+                symbol,
+                None if member == -1 else member == 1,
+                timeline.provenance[t],
+                timeline.decisions[t],
+                obs.observed_at if obs else None,
+                obs.content_sha256 if obs else None,
+                bool(np.isfinite(panel.close[t,j]) and panel.close[t,j] > 0),
+                bool(panel.fno[t,j]),
+                bool(eligible[t,j]),
+                REASONS[code]
+            ))
+
+    if not rows:
+        return 0
+
+    days = sorted({r[0] for r in rows})
+
+    conn.execute("BEGIN TRANSACTION")
+
+    try:
+        conn.execute("""
+            CREATE SCHEMA IF NOT EXISTS intel;
+
+            CREATE TABLE IF NOT EXISTS intel.temporal_universe_membership (
+                trade_date DATE NOT NULL,
+                symbol VARCHAR NOT NULL,
+                configured BOOLEAN,
+                provenance VARCHAR NOT NULL,
+                reference_cutoff TIMESTAMPTZ NOT NULL,
+                observed_at TIMESTAMPTZ,
+                reference_sha256 VARCHAR,
+                listed BOOLEAN NOT NULL,
+                fno BOOLEAN NOT NULL,
+                eligible BOOLEAN NOT NULL,
+                reason VARCHAR NOT NULL,
+                PRIMARY KEY (trade_date,symbol)
+            )
+        """)
+
+        conn.execute("""
+            DELETE FROM intel.temporal_universe_membership
+            WHERE trade_date IN (SELECT unnest(?::DATE[]))
+        """,[days])
+
+        cols = [list(c) for c in zip(*rows)]
+
+        conn.execute("""
+            INSERT INTO intel.temporal_universe_membership
+            SELECT
+                unnest(?::DATE[]),
+                unnest(?::VARCHAR[]),
+                unnest(?::BOOLEAN[]),
+                unnest(?::VARCHAR[]),
+                unnest(?::TIMESTAMPTZ[]),
+                unnest(?::TIMESTAMPTZ[]),
+                unnest(?::VARCHAR[]),
+                unnest(?::BOOLEAN[]),
+                unnest(?::BOOLEAN[]),
+                unnest(?::BOOLEAN[]),
+                unnest(?::VARCHAR[])
+        """,cols)
+
+        conn.execute("COMMIT")
+
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
     return len(rows)

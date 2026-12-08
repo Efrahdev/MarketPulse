@@ -110,14 +110,36 @@ def equal_weight(ret, members, matrix=None):
         n = members.sum(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(n > 0, r.sum(axis=1) / n, np.nan)
-    m = matrix.T.astype(float)
-    n = members.astype(float) @ m
+    n = counts(members, matrix)
+    total = counts(r, matrix)
+
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(n > 0, (r @ m) / n, np.nan)
+        return np.where(n > 0, total / n, np.nan)
 
 
 def counts(members, matrix):
-    return members.astype(float) @ matrix.T.astype(float)
+    """Group reduction for [G,N] or interval-aligned [T,G,N]."""
+    values = np.asarray(members, dtype=float)
+    matrix = np.asarray(matrix)
+
+    if values.ndim != 2:
+        raise ValueError("Expected [T,N] values")
+
+    if matrix.ndim == 2:
+        if matrix.shape[1] != values.shape[1]:
+            raise ValueError("Group symbol axis mismatch")
+        return values @ matrix.T.astype(float)
+
+    if matrix.ndim == 3:
+        if (matrix.shape[0], matrix.shape[2]) != values.shape:
+            raise ValueError("Temporal group axes mismatch")
+
+        return np.einsum(
+            "tn,tgn->tg", values, matrix,
+            dtype=float, optimize=True
+        )
+
+    raise ValueError("Expected static or temporal group matrix")
 
 
 def level(returns, base=100.0):
@@ -195,7 +217,18 @@ def liquidity_weighted(sessions, ret, eligible, median_turnover, matrix, cap):
     The cap applies at allocation, not subsequent drift.
     """
     T, N = ret.shape
-    G = matrix.shape[0]
+    matrix = np.asarray(matrix)
+
+    if matrix.ndim == 2:
+        if matrix.shape[1] != N:
+            raise ValueError("Group symbol axis mismatch")
+        G = matrix.shape[0]
+    elif matrix.ndim == 3:
+        if (matrix.shape[0], matrix.shape[2]) != (T, N):
+            raise ValueError("Temporal group axes mismatch")
+        G = matrix.shape[1]
+    else:
+        raise ValueError("Invalid group matrix")
 
     out = np.full((T, G), np.nan)
     coverage = np.full((T, G), np.nan)
@@ -221,7 +254,12 @@ def liquidity_weighted(sessions, ret, eligible, median_turnover, matrix, cap):
                 fallback[g] = False
 
             if not broken[g] and weights[g].sum() == 0:
-                members = matrix[g] & eligible[t - 1] & valid_liquidity
+                allocation_group = (
+                    matrix[g] if matrix.ndim == 2
+                    else matrix[t, g]
+                )
+
+                members = allocation_group & eligible[t - 1] & valid_liquidity
                 n = int(members.sum())
                 fallback[g] = n > 0 and n * cap < 1.0 - 1e-12
 
@@ -268,9 +306,36 @@ def leave_one_out(ret, members, industry, sector, min_peers):
     universe_sum, universe_n = r.sum(axis=1, keepdims=True), m.sum(axis=1, keepdims=True)
     candidates = []
     for k, matrix in enumerate((industry, sector)):
-        group_of = np.argmax(matrix, axis=0)  # every stock is in exactly one group per level
-        sums = (r @ matrix.T.astype(float))[:, group_of]
-        ns = (m @ matrix.T.astype(float))[:, group_of]
+        matrix = np.asarray(matrix, dtype=bool)
+
+        totals = counts(r, matrix)
+        numbers = counts(m, matrix)
+
+        if totals.shape[1] == 0:
+            continue
+
+        if matrix.ndim == 2:
+            assigned = matrix.any(axis=0)[None, :]
+
+            if (matrix.sum(axis=0) > 1).any():
+                raise ValueError("Ambiguous peer classification")
+
+            group_of = np.argmax(matrix, axis=0)
+            sums = totals[:, group_of]
+            ns = numbers[:, group_of]
+        else:
+            assigned = matrix.any(axis=1)
+
+            if (matrix.sum(axis=1) > 1).any():
+                raise ValueError("Ambiguous temporal peer classification")
+
+            group_of = np.argmax(matrix, axis=1)
+            sums = np.take_along_axis(totals, group_of, axis=1)
+            ns = np.take_along_axis(numbers, group_of, axis=1)
+
+        sums = np.where(assigned, sums, np.nan)
+        ns = np.where(assigned, ns, np.nan)
+
         candidates.append((k, sums, ns))
     candidates.append((2, np.repeat(universe_sum, N, axis=1), np.repeat(universe_n, N, axis=1)))
     for k, sums, ns in reversed(candidates):  # finest level that qualifies wins: written last
@@ -421,18 +486,33 @@ def compute(panel, eligible, median_turnover, groups, settings=None):
     factor = nifty500
     group_ew, group_n, group_lw, uncappable = {}, {}, {}, {}
     ew_coverage, lw_coverage = {}, {}
+    interval_groups = {}
+
     for name, g in groups.items():
-        group_ew[name] = equal_weight(ret, members, g.matrix)
-        group_n[name] = counts(members, g.matrix)
-        ew_coverage[name] = membership_coverage(
-            expected, members, g.matrix
+        matrix = (
+            g.interval_matrix if g.matrix.ndim == 3
+            else g.matrix
         )
-        group_lw[name], uncappable[name], lw_coverage[name] = liquidity_weighted(panel.sessions, ret, eligible, median_turnover,
-                                                              g.matrix, b["liquidity_weight_cap"])
+
+        interval_groups[name] = matrix
+
+        group_ew[name] = equal_weight(ret, members, matrix)
+        group_n[name] = counts(members, matrix)
+
+        ew_coverage[name] = membership_coverage(
+            expected, members, matrix
+        )
+
+        group_lw[name], uncappable[name], lw_coverage[name] = liquidity_weighted(
+            panel.sessions, ret, eligible, median_turnover,
+            matrix, b["liquidity_weight_cap"]
+        )
     universe_lw, universe_flags, universe_coverage = liquidity_weighted(panel.sessions, ret, eligible, median_turnover,
                                         np.ones((1, panel.N), dtype=bool), b["liquidity_weight_cap"])
-    peer, peer_level = leave_one_out(ret, members, groups["industry"].matrix, groups["sector"].matrix,
-                                     b["peer_min_members"])
+    peer, peer_level = leave_one_out(
+        ret, members, interval_groups["industry"],
+        interval_groups["sector"], b["peer_min_members"]
+    )
     beta, factor_source = beta_with_source(
         ret, factor, market,
         b["beta_lookback"], b["beta_min_history"],

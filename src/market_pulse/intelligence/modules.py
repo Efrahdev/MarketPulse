@@ -27,11 +27,24 @@ def propagation(ev, feats, eligible, t, child=None):
     rs = feats.values["rs_market_20"]
     out = []
     for g in range(len(ev.ids)):
-        cols = np.flatnonzero(ev.matrix[g] & eligible[t])
+        current = ev.matrix_at(t)[g] & eligible[t]
+
+        if ev.matrix.ndim == 3 and t >= 5:
+            current = (
+                current
+                & ev.matrix_at(t - 5)[g]
+                & eligible[t - 5]
+            )
+
+        cols = np.flatnonzero(current)
         row = {"new_entrants_5": None, "leavers_5": None, "leaders_persisting": None, "cohort": 0}
         if t >= 5 and cols.size:
             now, then = rs[t, cols], rs[t - 5, cols]
-            ok = ~np.isnan(now) & ~np.isnan(then)
+            ok = (
+                np.isfinite(now) & np.isfinite(then)
+                if ev.matrix.ndim == 3
+                else ~np.isnan(now) & ~np.isnan(then)
+            )
             row["cohort"] = int(ok.sum())
             row["new_entrants_5"] = int(((now > 0) & (then <= 0) & ok).sum())
             row["leavers_5"] = int(((now <= 0) & (then > 0) & ok).sum())
@@ -41,7 +54,7 @@ def propagation(ev, feats, eligible, t, child=None):
             if row["cohort"]:
                 row["spread_rate"] = round(row["new_entrants_5"] / row["cohort"], 3)
         if child is not None:
-            kids = [k for k, gid in enumerate(child.ids) if child.parent.get(gid) == ev.ids[g]]
+            kids = [k for k, gid in enumerate(child.ids) if child.parent_at(t).get(gid) == ev.ids[g]]
             b = [child.values["breadth_20"][t, k] for k in kids if not np.isnan(child.values["breadth_20"][t, k])]
             if b:
                 row["industries_participating"] = f"{sum(x > 0.5 for x in b)} of {len(b)}"

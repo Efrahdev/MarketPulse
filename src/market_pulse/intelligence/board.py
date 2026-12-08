@@ -63,7 +63,7 @@ def _group_rows(result, level, t, cfg):
         def at(arr, k, d=1):
             return None if k is None else _f(arr[k, g], d)
         rows.append({
-            "id": gid, "name": ev.names[g], "parent_id": ev.parent.get(gid), "level": level,
+            "id": gid, "name": ev.names[g], "parent_id": ev.parent_at(t).get(gid), "level": level,
             "x": pct(v["rs_20"][t, g]), "y": pct(v["acceleration"][t, g]), "rs5": pct(v["rs_5"][t, g]),
             "x_pre": None if pre is None else pct(v["rs_20"][pre, g]),
             "y_pre": None if pre is None else pct(v["acceleration"][pre, g]),
@@ -256,13 +256,13 @@ def group(result, t, gid, extras=None):
         child = "industry" if level == "sector" else "sector"
         cev, csc = result.evidence[child], result.group[child]
         for c, cid in enumerate(cev.ids):
-            if cev.parent.get(cid) == gid:
+            if cev.parent_at(t).get(cid) == gid:
                 children.append({"id": cid, "name": cev.names[c], "M": _f(csc["momentum"][t, c]),
                                  "E": _f(csc["emergence"][t, c]), "rs20": pct(cev.values["rs_20"][t, c]),
                                  "rs5": pct(cev.values["rs_5"][t, c]), "breadth": pct(cev.values["breadth_20"][t, c], 1),
                                  "valid": int(cev.values["valid_members"][t, c]), "thin": bool(csc["thin"][t, c]),
                                  "state": result.states[child][0][t][c]})
-    cols = np.flatnonzero(ev.matrix[g])
+    cols = np.flatnonzero(ev.matrix_at(t)[g])
     rs = result.feats.values["rs_market_20"][t]
     n = ev.values["valid_members"][t, g]
     members = []

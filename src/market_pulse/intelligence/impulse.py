@@ -156,7 +156,7 @@ def _history(result, history, k, n_acc):
                 hist_stock.setdefault(name, []).append(np.where(valid_d, x, np.nan))
             for level in ("sector", "industry"):
                 ev = result.evidence[level]
-                for name, x in group_atoms(a, ev.matrix, valid_d).items():
+                for name, x in group_atoms(a, ev.matrix_at(i), valid_d).items():
                     hist_group[level].setdefault(name, []).append(x)
             days_used += 1
     return hist_stock, hist_group, days_used
@@ -212,7 +212,7 @@ def compute(result, history, cfg=None):
     groups_out = {}
     for level in ("sector", "industry"):
         ev = result.evidence[level]
-        g_today = group_atoms(today, ev.matrix, valid)
+        g_today = group_atoms(today, ev.matrix_at(t), valid)
         g_scales = scales(hist_group[level])
         g_scales["price_oi"] = cross(g_today["price_oi"])
         thin = result.group[level]["thin"][t]

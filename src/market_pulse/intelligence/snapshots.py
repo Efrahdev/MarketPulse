@@ -63,8 +63,98 @@ def pct(x, digits=2):
     return None if x is None else round(100 * x, digits)
 
 
+def _reference_identity(timeline, t):
+    """Only observations selected through the requested row."""
+    return [
+        {
+            "decision": timeline.decisions[k].isoformat(),
+            "provenance": timeline.provenance[k],
+            "observed_at": (
+                obs.observed_at.isoformat() if obs else None
+            ),
+            "sha256": obs.content_sha256 if obs else None
+        }
+        for k, obs in enumerate(timeline.observations[:t + 1])
+    ]
+
+
+
+def _temporal_fingerprint(result, t, timeline):
+    from .panel import ARRAYS
+
+    p = result.inputs.panel
+
+    cols = np.flatnonzero(
+        timeline.included[:t + 1].any(axis=0)
+    )
+
+    symbols = [p.symbols[j] for j in cols]
+    symbol_set = set(symbols)
+
+    h = hashlib.sha256()
+
+    def add_json(value):
+        payload = json.dumps(
+            value, sort_keys=True,
+            separators=(",",":"), ensure_ascii=False
+        ).encode("utf-8")
+
+        h.update(len(payload).to_bytes(8,"big"))
+        h.update(payload)
+
+    def add_array(name, value):
+        array = np.ascontiguousarray(value)
+
+        add_json([
+            name,list(array.shape),array.dtype.str
+        ])
+
+        h.update(array.tobytes())
+
+    add_json({
+        "format": "temporal-reference-v2",
+        "model_version": result.model_version,
+        "sessions": [
+            day.isoformat()
+            for day in p.sessions[:t + 1]
+        ],
+        "symbols": symbols,
+        "reference": _reference_identity(timeline,t),
+        "adjustments": sorted(
+            (s,d.isoformat())
+            for s,d in result.inputs.adjustments
+            if s in symbol_set and d <= p.sessions[t]
+        )
+    })
+
+    add_array(
+        "membership",
+        timeline.membership[:t + 1,cols]
+    )
+
+    for name in sorted(
+        set(ARRAYS) | {"ret","fno","in_ban"}
+    ):
+        add_array(
+            name,
+            getattr(p,name)[:t + 1,cols]
+        )
+
+    add_array("expiry",p.expiry[:t + 1])
+
+    for name,series in sorted(p.index_close.items()):
+        add_array("index:"+name,series[:t + 1])
+
+    return h.hexdigest()[:24]
+
+
 def fingerprint(result, t):
     """Hash of every input of row t (all rows <= t of the panel, classification, adjustments, model)."""
+    timeline = getattr(result.inputs, "reference_timeline", None)
+
+    if timeline is not None:
+        return _temporal_fingerprint(result,t,timeline)
+
     p = result.inputs.panel
     h = hashlib.sha256()
     h.update(version().encode())
@@ -76,7 +166,10 @@ def fingerprint(result, t):
     for name, series in sorted(p.index_close.items()):
         h.update(name.encode())
         h.update(np.ascontiguousarray(np.round(series[: t + 1], 6)).tobytes())
-    h.update(repr(sorted((s, c.industry_code) for s, c in result.inputs.classification.items())).encode())
+    h.update(repr(sorted(
+        (s, c.industry_code)
+        for s, c in result.inputs.classification.items()
+    )).encode())
     h.update(repr(sorted((s, str(d)) for s, d in result.inputs.adjustments)).encode())
     if p.provisional and t == p.T - 1 and p.rvol_time_adjusted is not None:
         h.update(np.ascontiguousarray(np.round(p.rvol_time_adjusted, 6)).tobytes())
@@ -132,7 +225,40 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         as_of = p.as_of_time
         decision = p.as_of_time
     w = settings["weights"]
-    cls = inp.classification
+    timeline = getattr(inp, "reference_timeline", None)
+
+    cls = (
+        timeline.classifications[t]
+        if timeline is not None
+        else inp.classification
+    )
+
+    tracked = (
+        timeline.included[t]
+        if timeline is not None
+        else np.ones(p.N, dtype=bool)
+    )
+
+    memberships = {}
+
+    if timeline is not None:
+        for level in ("macro", "sector", "industry"):
+            ev = result.evidence[level]
+            assigned = {}
+            for g, gid in enumerate(ev.ids):
+                for j in np.flatnonzero(ev.matrix_at(t)[g]):
+                    if j in assigned:
+                        raise ValueError("Ambiguous historical group")
+                    assigned[j] = (g, gid, ev.names[g])
+            memberships[level] = assigned
+
+    def stock_group(level, j):
+        return memberships[level].get(j, (None, None, None))
+
+    def group_parent(ev, gid):
+        if timeline is not None and ev.level == "macro":
+            return result.evidence["market"].ids[0]
+        return ev.parent_at(t).get(gid)
     entities, ev_rows = [], {}
     ss, feats = result.stock, result.feats
     # ---- groups -----------------------------------------------------------------------------------
@@ -152,8 +278,15 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         if level not in cache:
             cache[level] = modules.resilience(ev, result.bench)
         res_raw, res_adj, gbeta = cache[level]
-        tops = _top_at(ev, feats, result.eligible, t)
+        tops = _top_at(ev, feats, result.eligible, t, p.symbols)
         for g, gid in enumerate(ev.ids):
+            if (
+                timeline is not None
+                and level != "market"
+                and not ev.matrix_at(t)[g].any()
+            ):
+                continue
+
             if g and g % 10 == 0:
                 ADMISSION.pause()
             def gv(name, digits=4):
@@ -166,9 +299,20 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
                 if confirmed[k][g] != confirmed[t][g]:
                     prev_state = confirmed[k][g]
                     break
-            children = [cid for cid, par in (child.parent.items() if child else []) if par == gid]
+            if timeline is None:
+                children = [
+                    cid for cid, par in (
+                        child.parent_at(t).items() if child else []
+                    ) if par == gid
+                ]
+            else:
+                children = [
+                    cid for k, cid in enumerate(child.ids)
+                    if child.matrix_at(t)[k].any()
+                    and group_parent(child, cid) == gid
+                ] if child else []
             payload = {
-                "id": gid, "name": ev.names[g], "level": level, "parent_id": ev.parent.get(gid), "children": children,
+                "id": gid, "name": ev.names[g], "level": level, "parent_id": group_parent(ev, gid), "children": children,
                 "thin": bool(sc["thin"][t, g]),
                 "scores": {"momentum": num(sc["momentum"][t, g], 1), "emergence": num(sc["emergence"][t, g], 1),
                            "participation": num(sc["participation"][t, g], 1),
@@ -225,7 +369,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
             if level == "sector":
                 payload["intensity"]["equal_industry"] = gv("intensity_equal_industry", 1)
                 rs20_by_sector[ev.names[g]] = num(vals["rs_20"][t, g], 6)
-            entities.append({"type": level, "id": gid, "parent": ev.parent.get(gid),
+            entities.append({"type": level, "id": gid, "parent": group_parent(ev, gid),
                              "momentum": payload["scores"]["momentum"], "emergence": payload["scores"]["emergence"],
                              "participation": payload["scores"]["participation"], "entry_quality": None,
                              "risk": None, "confidence": payload["scores"]["confidence"], "opportunity": None,
@@ -247,15 +391,22 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
     ctx_e = np.full(p.N, np.nan)
     ctx_from = []
     for j, symbol in enumerate(p.symbols):
-        c = cls[symbol]
-        gi = ind_ev.ids.index(_gid("industry", c.industry))
-        gs = sec_ev.ids.index(_gid("sector", c.sector))
-        if not np.isnan(ind_sc["momentum"][t, gi]):
+        if timeline is None:
+            c = cls[symbol]
+            gi = ind_ev.ids.index(_gid("industry", c.industry))
+            gs = sec_ev.ids.index(_gid("sector", c.sector))
+        else:
+            gi = stock_group("industry", j)[0]
+            gs = stock_group("sector", j)[0]
+
+        if gi is not None and not np.isnan(ind_sc["momentum"][t, gi]):
             ctx_m[j], ctx_e[j] = ind_sc["momentum"][t, gi], ind_sc["emergence"][t, gi]
             ctx_from.append("industry")
-        else:
+        elif gs is not None:
             ctx_m[j], ctx_e[j] = sec_sc["momentum"][t, gs], sec_sc["emergence"][t, gs]
             ctx_from.append("sector")
+        else:
+            ctx_from.append(None)
     ranked = opportunities.rank(p, result.eligible, result.valid, feats, ss, ctx_m, ctx_e, t, settings)
     pct_rows = {}
     if full_stocks:
@@ -263,23 +414,39 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
                     "directional_volume_10", "oi_change_5", "delivery_surprise", "volatility_20", "beta"):
             pct_rows[fid] = percentile_rank(feats.values[fid][t:t + 1], result.eligible[t:t + 1])[0]
     parts = ss["_parts"]
-    reasons = ("eligible", "no_valid_close", "price_below_minimum", "turnover_below_minimum", "short_history")
+    from .universe import REASONS
+    reasons = REASONS
     for j, symbol in enumerate(p.symbols):
         if j % 20 == 0:
             ADMISSION.pause()
-        c = cls[symbol]
+        if not tracked[j]:
+            continue
+
+        c = cls.get(symbol)
+
+        if timeline is None:
+            sector_id = _gid("sector", c.sector)
+            industry_id = _gid("industry", c.industry)
+            macro_id = _gid("macro", c.macro_sector)
+            sector_name = c.sector
+            industry_name = c.industry
+        else:
+            _, sector_id, sector_name = stock_group("sector", j)
+            _, industry_id, industry_name = stock_group("industry", j)
+            _, macro_id, _ = stock_group("macro", j)
+
         opp = ranked[j]
         columns = {"momentum": num(ss["momentum"][t, j], 1), "participation": num(ss["participation"][t, j], 1),
                    "entry_quality": num(ss["entry_quality"][t, j], 1), "risk": num(ss["risk"][t, j], 1),
                    "confidence": num(ss["confidence"][t, j], 1), "opportunity": num(opp["opportunity"], 1)}
-        payload = {"id": symbol, "name": c.company, "scores": columns}
+        payload = {"id": symbol, "name": c.company if c else symbol, "scores": columns}
         if full_stocks:
             q = feats.quadrant[t, j]
             dc = feats.delivery_class[t, j]
             payload.update({
-                "sector_id": _gid("sector", c.sector), "industry_id": _gid("industry", c.industry),
-                "macro_id": _gid("macro", c.macro_sector), "sector": c.sector, "industry": c.industry,
-                "basic_industry": c.basic_industry,
+                "sector_id": sector_id, "industry_id": industry_id,
+                "macro_id": macro_id, "sector": sector_name, "industry": industry_name,
+                "basic_industry": c.basic_industry if c and industry_id else None,
                 "eligible": bool(result.eligible[t, j]), "eligibility": reasons[int(result.reason[t, j])],
                 "fno": bool(p.fno[t, j]), "in_ban": bool(p.in_ban[t, j]),
                 "price": num(p.close[t, j], 2), "return_1d_pct": pct(p.ret[t, j]),
@@ -299,7 +466,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
                 "setups": opp["setups"], "gate": opp["gate"], "levels": opp["levels"],
                 "opportunity_components": opp["components"],
             })
-        entities.append({"type": "stock", "id": symbol, "parent": _gid("industry", c.industry), **columns,
+        entities.append({"type": "stock", "id": symbol, "parent": industry_id, **columns,
                          "emergence": None, "state": None, "payload": payload})
     # ---- summary ---------------------------------------------------------------------------------
     cov = result.coverage[t]
@@ -313,6 +480,45 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
     for i in issues_today:
         by_check[f"{i[3]} ({i[4]})"] = by_check.get(f"{i[3]} ({i[4]})", 0) + 1
     fp = fingerprint(result, t)
+
+    classification_summary = {
+        "source": "config/stock_reference.csv + nse_industries.csv + nse_macro_sectors.csv",
+        "assumed_for": len(inp.assumed)
+    }
+
+    thematic_eligible = result.eligible
+    thematic_sectors = []
+
+    if timeline is None:
+        thematic_sectors = [cls[s].sector for s in p.symbols]
+    else:
+        obs = timeline.observations[t]
+
+        classification_summary = {
+            "source": "immutable reference observations",
+            "provenance": timeline.provenance[t],
+            "reference_cutoff": timeline.decisions[t].isoformat(),
+            "observed_at": obs.observed_at.isoformat() if obs else None,
+            "reference_sha256": obs.content_sha256 if obs else None,
+            "assumed_for": int(tracked.sum()) if timeline.provenance[t] == "assumed" else 0,
+            "unknown_membership": int((timeline.membership[t] == -1).sum()),
+            "missing_sector": int(tracked.sum()) - len(memberships["sector"]),
+            "historical_provenance": {
+                status: timeline.provenance[:t + 1].count(status)
+                for status in ("verified", "assumed", "unknown")
+            }
+        }
+
+        thematic_sectors = [
+            stock_group("sector", j)[2] or "Unclassified"
+            for j in range(p.N)
+        ]
+
+        thematic_eligible = result.eligible.copy()
+        thematic_eligible[t] &= np.array([
+            j in memberships["sector"] for j in range(p.N)
+        ], dtype=bool)
+
     summary = {
         "model_version": result.model_version, "clock": clock, "session": session.isoformat(),
         "as_of_time": as_of.isoformat(), "decision_time": decision.isoformat(), "provisional": provisional,
@@ -321,20 +527,21 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         "data": {"coverage": {k: (num(v, 4) if not isinstance(v, (bool, type(None))) and k != "session" else v)
                               for k, v in cov.items() if k != "session"},
                  "issues": by_check, "eligible_stocks": int(result.eligible[t].sum()),
-                 "tracked_stocks": p.N, "intraday": inp.intraday_coverage if provisional else None,
+                 "tracked_stocks": int(tracked.sum()), "intraday": inp.intraday_coverage if provisional else None,
                  "notes": list(p.notes) + list(result.bench.notes)},
         "calibration": {m: len(f) for m, f in methods.items()},
         "calibration_features": {m: sorted(f) for m, f in methods.items() if m != "history"},
-        "classification": {"source": "config/stock_reference.csv + nse_industries.csv + nse_macro_sectors.csv",
-                           "assumed_for": len(inp.assumed)},
+        "classification": classification_summary,
         "availability_rules": availability.RULES,
         "unavailable": {"capitalisation_weighted_index": "no point-in-time market capitalisation in this app",
                         "earnings_calendar": "event risk uses F&O ban, expiry and opening gaps only",
                         "structural_60_session": None if not np.isnan(result.feats.values["rs_market_60"][t]).all()
                         else "needs 61 sessions of eligible returns"},
         "institutional": {k: v for k, v in fpi_view.items() if k != "sectors"},
-        "thematic": modules.thematic(feats, result.bench, result.eligible,
-                                     [cls[s].sector for s in p.symbols], p.symbols, t) if full_stocks else None,
+        "thematic": modules.thematic(
+            feats, result.bench, thematic_eligible,
+            thematic_sectors, p.symbols, t
+        ) if full_stocks else None,
         "preliminary_signals": result.preliminary if provisional else [],
         "timings_ms": result.timings,
     }
@@ -348,15 +555,15 @@ def _gid(level, name):
     return f"{level}:{slug(name)}"
 
 
-def _top_at(ev, feats, eligible, t):
+def _top_at(ev, feats, eligible, t, symbols):
     rs = feats.values["rs_market_20"][t]
     valid = eligible[t] & ~np.isnan(rs)
     n = ev.values["valid_members"][t]
     from .aggregation import top_contributors
-    from .reference import configured_universe
-    symbols = list(configured_universe())
+    if len(symbols) != rs.size:
+        raise ValueError("Contributor symbol axis mismatch")
     out = []
-    for items in top_contributors(ev.matrix, rs, valid, n):
+    for items in top_contributors(ev.matrix_at(t), rs, valid, n):
         out.append([{"symbol": symbols[j], "contribution_pct": pct(c, 3)} for j, c in items])
     return out
 

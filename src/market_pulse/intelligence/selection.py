@@ -79,6 +79,54 @@ def primary_groups(result, t, cfg=None, settings=None):
     cls = result.inputs.classification
     p = result.inputs.panel
     min_ind = settings["taxonomy"]["min_industry_members"]
+
+    timeline = getattr(result.inputs, "reference_timeline", None)
+
+    if timeline is not None:
+        im = ind.matrix_at(t)
+        sm = sec.matrix_at(t)
+        out = []
+
+        for j in range(p.N):
+            if not timeline.included[t, j]:
+                out.append((None, None, None, "not tracked"))
+                continue
+
+            ii = np.flatnonzero(im[:, j])
+            si = np.flatnonzero(sm[:, j])
+
+            if ii.size > 1 or si.size > 1:
+                raise ValueError("Ambiguous primary group")
+
+            gi = int(ii[0]) if ii.size else None
+            gs = int(si[0]) if si.size else None
+
+            if gs is None:
+                out.append((
+                    None, None, None,
+                    "sector classification unavailable"
+                ))
+                continue
+
+            if gi is None:
+                out.append((
+                    "sector", gs, None,
+                    "industry classification unavailable: sector used"
+                ))
+                continue
+
+            members = ind.values["eligible_members"][t, gi]
+
+            if members >= min_ind:
+                out.append(("industry", gi, gs, None))
+            else:
+                out.append((
+                    "sector", gs, gi,
+                    f"industry has {int(members or 0)} eligible stocks (< {min_ind}): sector used"
+                ))
+
+        return out
+
     ind_pos = {gid: g for g, gid in enumerate(ind.ids)}
     sec_pos = {gid: g for g, gid in enumerate(sec.ids)}
     from .snapshots import _gid
@@ -108,7 +156,19 @@ def evaluate(result, t, cfg=None, settings=None):
     peer5, peer20 = fv["rs_peer_5"][t], fv["rs_peer_20"][t]
     acc, abs5, abs20 = fv["acceleration"][t], fv["abs_ret_5"][t], fv["abs_ret_20"][t]
     dvol, ext = fv["directional_volume_10"][t], fv["extension_atr"][t]
+    timeline = getattr(result.inputs, "reference_timeline", None)
     groups = primary_groups(result, t, cfg, settings)
+
+    tracked_count = (
+        int(timeline.included[t].sum())
+        if timeline is not None else N
+    )
+
+    row_cls = (
+        timeline.classifications[t]
+        if timeline is not None
+        else result.inputs.classification
+    )
 
     def gval(level, key, source="group"):
         arr = (result.group[level] if source == "group" else result.evidence[level].values)[key][t]
@@ -119,13 +179,23 @@ def evaluate(result, t, cfg=None, settings=None):
     sector_state = [None] * N
     sec_ev = result.evidence["sector"]
     for j, (level, g, other, _) in enumerate(groups):
+        if level is None:
+            continue
         gE[j], gM[j], gP[j] = gval(level, "emergence")[g], gval(level, "momentum")[g], gval(level, "participation")[g]
         gAcc[j], gBc[j], gB[j] = (gval(level, k, "ev")[g] for k in ("acceleration", "breadth_change_5", "breadth_20"))
         gState[j] = result.states[level][0][t][g]
         gName[j], gId[j] = result.evidence[level].names[g], result.evidence[level].ids[g]
         gs = g if level == "sector" else other
         sector_state[j] = result.states["sector"][0][t][gs]
-    sector_ok = np.array([s not in com["sector_veto_states"] for s in sector_state])
+    sector_ok = np.array([
+        s not in com["sector_veto_states"]
+        for s in sector_state
+    ])
+
+    if timeline is not None:
+        sector_ok &= np.array([
+            group[0] is not None for group in groups
+        ], dtype=bool)
 
     # setups and the engine's own gates, with the primary group's emergence as context
     ranked = opportunities.rank(p, result.eligible, result.valid, result.feats, ss, gM, gE, t, settings)
@@ -180,8 +250,23 @@ def evaluate(result, t, cfg=None, settings=None):
 
     rows = []
     for j, symbol in enumerate(p.symbols):
-        c = result.inputs.classification[symbol]
+        c = row_cls.get(symbol)
         level, g, other, fallback = groups[j]
+
+        if timeline is None:
+            sector_name, industry_name = c.sector, c.industry
+        else:
+            gs = g if level == "sector" else other
+            gi = g if level == "industry" else other
+
+            sector_name = (
+                sec_ev.names[gs] if gs is not None else None
+            )
+
+            industry_name = (
+                result.evidence["industry"].names[gi]
+                if gi is not None else None
+            )
         tags = []
         if bucket[j] in ("leadership", "emerging", "extended", "fading"):
             if bucket[j] != "leadership" and leadership[j]:
@@ -199,7 +284,7 @@ def evaluate(result, t, cfg=None, settings=None):
             label = leadership_code(gState[j], gAcc[j])
         rows.append({
             "symbol": symbol, "bucket": bucket[j], "label": label, "tags": tags,
-            "sector": c.sector, "industry": c.industry, "group_level": level, "group_id": gId[j],
+            "sector": sector_name, "industry": industry_name, "group_level": level, "group_id": gId[j],
             "group_name": gName[j], "group_fallback": fallback, "group_state": gState[j],
             "group_emergence": _num(gE[j]), "group_momentum": _num(gM[j]),
             "momentum": _num(M[j]), "participation": _num(P[j]), "entry_quality": _num(Q[j]), "risk": _num(R[j]),
@@ -209,7 +294,7 @@ def evaluate(result, t, cfg=None, settings=None):
             "reasons": reasons(j, locals()),
         })
     shortlist, capped = build_shortlist(rows, sel["shortlist"], acc, ss, t)
-    funnel = funnel_counts(p.N, result.eligible[t], eligible, valid, sector_ok, g_em, g_ld, s_em, s_ld, p_ok,
+    funnel = funnel_counts(tracked_count, result.eligible[t], eligible, valid, sector_ok, g_em, g_ld, s_em, s_ld, p_ok,
                            entry_risk, setup_ok, emerging | leadership, rows, shortlist)
     return {"rows": rows, "shortlist": shortlist, "capped": capped, "funnel": funnel,
             "counts": {b: int(sum(1 for r in rows if r["bucket"] == b)) for b in BUCKETS},
@@ -241,7 +326,10 @@ def reasons(j, scope):
     if s["extended"][j]:
         out.append("extended_over_%.1f_atr" % s["ex"]["max_extension_atr"])
     if s["groups"][j][3]:
-        out.append("sector_fallback")
+        if s["groups"][j][0] == "sector":
+            out.append("sector_fallback")
+        else:
+            out.append("group_context_unavailable")
     return out
 
 

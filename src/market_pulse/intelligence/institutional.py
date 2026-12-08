@@ -126,3 +126,37 @@ def overlay(conn, decision_time, nse_sectors, rs20_by_sector=None):
     return {"status": "available", "periods": len(periods), "latest_period": periods[-1].isoformat(),
             "sectors": out, "unmapped": sorted(unmapped),
             "note": "Sector-level flows; never assigned to individual stocks"}
+
+def daily_overlay(conn, result, t, rs20_by_sector=None):
+    """Bind institutional data availability to the requested row."""
+    from . import availability
+
+    p = result.inputs.panel
+
+    if not 0 <= t < p.T:
+        raise IndexError("Institutional overlay row out of range")
+
+    if p.provisional and t == p.T - 1:
+        raise ValueError("Daily overlay requires a completed session")
+
+    decision = availability.daily_decision_time(p.sessions[t])
+
+    timeline = getattr(result.inputs,"reference_timeline",None)
+
+    if timeline is None:
+        sectors = sorted({
+            c.sector
+            for c in result.inputs.classification.values()
+        })
+    else:
+        ev = result.evidence["sector"]
+
+        sectors = sorted({
+            ev.names[g]
+            for g in range(len(ev.ids))
+            if ev.matrix_at(t)[g].any()
+        })
+
+    return overlay(
+        conn,decision,sectors,rs20_by_sector
+    )

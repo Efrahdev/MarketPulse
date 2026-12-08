@@ -41,34 +41,55 @@ class Evidence:
     matrix: np.ndarray        # [G, N]
     values: dict              # measure -> [T, G]
     stats: dict               # feature -> {"n", "sum", "sumsq"} each [T, G]
-    top: list = field(default_factory=list)  # per row: per group [(stock index, contribution)] (last row only)
+    top: list = field(default_factory=list)
+    parents: tuple | None = None
+
+    def matrix_at(self, t):
+        return self.matrix[t] if self.matrix.ndim == 3 else self.matrix
+
+    def parent_at(self, t):
+        return self.parents[t] if self.parents is not None else self.parent
+
+
+def _reduce(x, m):
+    """Reduce [T,N] through static [N,G] or temporal [T,N,G]."""
+    if m.ndim == 2:
+        return x @ m
+
+    if m.ndim == 3:
+        return np.einsum(
+            "tn,tng->tg", x, m,
+            dtype=float, optimize=True
+        )
+
+    raise ValueError("Invalid aggregation membership matrix")
 
 
 def _group_sum(x, valid, m):
-    return np.where(valid, x, 0.0) @ m
+    return _reduce(np.where(valid, x, 0.0), m)
 
 
 def effective_contributors(c, valid, m):
     """N_eff = 1 / sum(q^2), q_i = max(c_i, 0) / sum max(c_j, 0), per row and group ([T, N] @ [N, G]).
     Equal to (sum c+)^2 / sum (c+)^2; zero when no member contributes positively (10.4)."""
     pos = np.where(valid, np.maximum(c, 0.0), 0.0)
-    s1 = pos @ m
-    s2 = (pos * pos) @ m
+    s1 = _reduce(pos, m)
+    s2 = _reduce(pos * pos, m)
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(s2 > 0, s1 * s1 / s2, 0.0)
 
 
 def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *, top_rows=(-1,)):
     """Evidence for one level. `groups` may be the one-group market level."""
-    m = groups.matrix.T.astype(float)            # [N, G]
+    m = np.swapaxes(groups.matrix, -1, -2).astype(float)
     T, G = panel.T, len(groups.ids)
     fv = feats.values
     out = {}
-    n_eligible = eligible.astype(float) @ m
+    n_eligible = _reduce(eligible.astype(float), m)
     out["eligible_members"] = n_eligible
     rs20 = fv["rs_market_20"]
     valid20 = eligible & ~np.isnan(rs20)
-    n_valid = valid20.astype(float) @ m
+    n_valid = _reduce(valid20.astype(float), m)
     out["valid_members"] = n_valid
     with np.errstate(invalid="ignore", divide="ignore"):
         out["coverage"] = np.where(n_eligible > 0, n_valid / n_eligible, np.nan)
@@ -76,17 +97,17 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
     for name in ADDITIVE:
         x = fv[name]
         ok = eligible & ~np.isnan(x)
-        stats[name] = {"n": ok.astype(float) @ m, "sum": _group_sum(x, ok, m), "sumsq": _group_sum(x * x, ok, m)}
+        stats[name] = {"n": _reduce(ok.astype(float), m), "sum": _group_sum(x, ok, m), "sumsq": _group_sum(x * x, ok, m)}
 
     def share(mask_true, base):
-        cnt = (base & mask_true).astype(float) @ m
-        den = base.astype(float) @ m
+        cnt = _reduce((base & mask_true).astype(float), m)
+        den = _reduce(base.astype(float), m)
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(den > 0, cnt / den, np.nan), cnt
 
     def mean_of(x, base):
         ok = base & ~np.isnan(x)
-        den = ok.astype(float) @ m
+        den = _reduce(ok.astype(float), m)
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(den > 0, _group_sum(x, ok, m) / den, np.nan)
 
@@ -108,10 +129,40 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
     # breadth change on a fixed cohort (members valid today and 5 sessions ago)
     for k in (5,):
         before = lag(rs20, k)
-        cohort = valid20 & ~np.isnan(before)
-        now_share, _ = share(rs20 > 0, cohort)
-        then_share, _ = share(before > 0, cohort)
-        out[f"breadth_change_{k}"] = (now_share - then_share) * 100.0  # percentage points
+        if groups.matrix.ndim == 2:
+            # Preserve the existing legacy calculation during migration.
+            cohort = valid20 & ~np.isnan(before)
+            now_share, _ = share(rs20 > 0, cohort)
+            then_share, _ = share(before > 0, cohort)
+        else:
+            previous_valid = np.zeros_like(eligible, dtype=bool)
+            previous_valid[k:] = eligible[:-k] & np.isfinite(rs20[:-k])
+
+            previous_matrix = np.zeros_like(groups.matrix)
+            previous_matrix[k:] = groups.matrix[:-k]
+
+            common_matrix = groups.matrix & previous_matrix
+            common_m = np.swapaxes(common_matrix, -1, -2)
+
+            cohort = (
+                eligible & np.isfinite(rs20) & previous_valid
+            )
+
+            den = _reduce(cohort.astype(float), common_m)
+            now = _reduce(
+                (cohort & (rs20 > 0)).astype(float), common_m
+            )
+            then = _reduce(
+                (cohort & (before > 0)).astype(float), common_m
+            )
+
+            now_share = np.full(den.shape, np.nan)
+            then_share = np.full(den.shape, np.nan)
+
+            np.divide(now, den, out=now_share, where=den > 0)
+            np.divide(then, den, out=then_share, where=den > 0)
+
+        out[f"breadth_change_{k}"] = (now_share - then_share) * 100.0
     # concentration
     neff = effective_contributors(rs20, valid20, m)
     out["n_eff"] = np.where(n_valid > 0, neff, np.nan)
@@ -120,8 +171,14 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
     # members' median 20-session relative return (non-additive: from the members themselves)
     med = np.full((T, G), np.nan)
     for g in range(G):
-        cols = groups.matrix[g]
-        block = np.where(valid20[:, cols], rs20[:, cols], np.nan)
+        if groups.matrix.ndim == 2:
+            cols = groups.matrix[g]
+            block = np.where(valid20[:, cols], rs20[:, cols], np.nan)
+        else:
+            block = np.where(
+                valid20 & groups.matrix[:, g, :],
+                rs20, np.nan
+            )
         has = (~np.isnan(block)).any(axis=1)
         if has.any():
             med[has, g] = np.nanmedian(block[has], axis=1)
@@ -157,7 +214,7 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
         out[f"p_{name}"] = mean_of(stock_scores[f"p_{name}"], eligible)
     turnover = feats.turnover_effective
     tot = np.where(eligible & ~np.isnan(turnover), turnover, 0.0)
-    group_turnover = tot @ m
+    group_turnover = _reduce(tot, m)
     universe = tot.sum(axis=1, keepdims=True)
     with np.errstate(invalid="ignore", divide="ignore"):
         share_t = np.where(universe > 0, group_turnover / universe, np.nan)
@@ -165,22 +222,36 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
         out["turnover_migration"] = np.log(window_mean(share_t, 5, 4) / window_mean(share_t, 20, 15))
     out["total_turnover"] = group_turnover
     delivered = panel.delivery_qty * panel.vwap
-    out["delivered_value"] = np.where(eligible & ~np.isnan(delivered), delivered, 0.0) @ m
+    out["delivered_value"] = _reduce(np.where(eligible & ~np.isnan(delivered), delivered, 0.0), m)
     notional = panel.fut_oi * panel.close
-    out["oi_notional"] = np.where(eligible & ~np.isnan(notional), notional, 0.0) @ m
+    out["oi_notional"] = _reduce(np.where(eligible & ~np.isnan(notional), notional, 0.0), m)
     has = eligible & ~np.isnan(panel.fut_oi_change) & ~np.isnan(panel.fut_oi)
     oi = np.where(has, panel.fut_oi, 0.0)
     chg = np.where(has, panel.fut_oi_change, 0.0)
-    reporting = has.astype(float) @ m
-    daily_change = np.where(reporting > 0, chg @ m, np.nan)  # a session with no futures data stays missing
+    reporting = _reduce(has.astype(float), m)
+    daily_change = np.where(reporting > 0, _reduce(chg, m), np.nan)  # a session with no futures data stays missing
     with np.errstate(invalid="ignore", divide="ignore"):
-        base = lag(np.where(reporting > 0, oi @ m, np.nan), 5)
+        base = lag(np.where(reporting > 0, _reduce(oi, m), np.nan), 5)
         out["oi_change_5"] = window_sum(daily_change, 5) / base
     out["long_buildup_share"], _ = share(feats.quadrant == 1.0, eligible & ~np.isnan(feats.quadrant))
     out["short_buildup_share"], _ = share(feats.quadrant == -1.0, eligible & ~np.isnan(feats.quadrant))
-    ev = Evidence(level, list(groups.ids), list(groups.names), dict(groups.parent), groups.matrix, out, stats)
+    temporal = groups.matrix.ndim == 3
+
+    parent = (
+        dict(groups.parent_at(-1)) if T else {}
+    ) if temporal else dict(groups.parent)
+
+    ev = Evidence(
+        level, list(groups.ids), list(groups.names),
+        parent, groups.matrix, out, stats,
+        parents=groups.parents if temporal else None
+    )
+
     for row in top_rows:
-        ev.top.append(top_contributors(groups.matrix, rs20[row], valid20[row], n_valid[row]))
+        ev.top.append(top_contributors(
+            ev.matrix_at(row), rs20[row],
+            valid20[row], n_valid[row]
+        ))
     return ev
 
 

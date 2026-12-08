@@ -74,6 +74,7 @@ class Inputs:
     clock: str                  # daily | intraday
     decision_time: datetime
     intraday_coverage: dict | None = None
+    reference_timeline: object | None = None
 
 
 @dataclass
@@ -100,12 +101,114 @@ class Result:
     model_version: str = ""
 
 
-def load_inputs(conn, session: date, clock="daily", as_of: datetime | None = None, intraday_row=None, base=None):
+
+def _load_temporal_daily(conn, session, assumed_reference=None):
+    """Research-only completed daily inputs.
+
+    Reference membership is resolved at each standard session close.
+    EOD price reports retain the existing next-open availability rule.
+    No implicit reconstruction from today's configuration.
+    """
+    from . import membership_history as history
+    from . import reference_timeline
+
+    decision = availability.daily_decision_time(session)
+
+    sessions = tuple(availability.usable_eod_sessions(
+        panel_mod.sessions_through(conn, session), decision
+    ))
+
+    if not sessions:
+        raise LookupError("No completed daily sessions")
+
+    session_types = dict(conn.execute(
+        "SELECT trade_date, session_type FROM ref.trading_day"
+    ).fetchall())
+
+    for day in sessions:
+        kind = str(session_types.get(day, "")).strip().lower()
+
+        if kind not in ("regular", "normal"):
+            raise ValueError(
+                f"Unsupported reference session clock: {day} ({kind})"
+            )
+
+    decisions = tuple(
+        availability.at(day, availability.time(15, 30))
+        for day in sessions
+    )
+
+    observations = (
+        history.load(conn)
+        if reference.has_table(
+            conn, "intel", "reference_observation"
+        )
+        else ()
+    )
+
+    timeline = reference_timeline.build(
+        decisions, observations, assumed=assumed_reference
+    )
+
+    if not timeline.symbols:
+        raise LookupError(
+            "No reference members known at the selected cut-offs"
+        )
+
+    panel = panel_mod.load_daily(
+        conn, list(timeline.symbols), session, decision
+    )
+
+    if tuple(panel.sessions) != sessions:
+        raise ValueError("Temporal loader session axis mismatch")
+
+    if tuple(panel.symbols) != timeline.symbols:
+        raise ValueError("Temporal loader stock axis mismatch")
+
+    classification = dict(timeline.classifications[-1])
+
+    assumed = (
+        list(classification)
+        if timeline.provenance[-1] == "assumed"
+        else []
+    )
+
+    adjustments = []
+
+    if reference.has_table(conn, "intel", "price_adjustment"):
+        adjustments = conn.execute(
+            "SELECT symbol, ex_date FROM intel.price_adjustment "
+            "WHERE ex_date <= ?", [session]
+        ).fetchall()
+
+    return Inputs(
+        panel, classification, assumed, adjustments,
+        session, "daily", decision, None, timeline
+    )
+
+
+def load_inputs(conn, session: date, clock="daily", as_of: datetime | None = None, intraday_row=None, base=None, *, reference_mode="legacy", assumed_reference=None):
     """Point-in-time inputs for a daily snapshot of `session` (decided at the next open), or an intraday
     reading during `session` at `as_of` (completed sessions before it, plus the provisional row).
     `intraday_row(conn, panel, session, as_of)` -> (values, rvol, coverage) | None (intraday.provisional_row).
     `base`: the daily panel of the previous session, already in memory (the engine's); used for an intraday
     reading instead of reading the same completed sessions again (it is never changed: rows are copied)."""
+    if reference_mode not in ("legacy", "temporal"):
+        raise ValueError("Unknown reference mode")
+
+    if reference_mode == "temporal":
+        if clock != "daily" or as_of is not None or base is not None or intraday_row is not None:
+            raise ValueError(
+                "Temporal reference loader supports completed daily replay only"
+            )
+
+        return _load_temporal_daily(
+            conn, session, assumed_reference
+        )
+
+    if assumed_reference is not None:
+        raise ValueError("Explicit assumption requires temporal mode")
+
     symbols = list(reference.configured_universe())
     if clock == "daily":
         decision = availability.daily_decision_time(session)
@@ -157,7 +260,14 @@ def run(inputs: Inputs, settings=None, rows=None, reuse=None):
     `reuse`: the daily Result of the previous session. For an intraday reading only the provisional row is
     scored and the earlier rows are taken from it (incremental; tests compare it with a full run)."""
     settings = settings or model()
-    incremental = _reusable(reuse, inputs.panel, settings) and inputs.classification == reuse.inputs.classification
+    timeline = inputs.reference_timeline
+
+    incremental = (
+        timeline is None
+        and (reuse is None or reuse.inputs.reference_timeline is None)
+        and _reusable(reuse, inputs.panel, settings)
+        and inputs.classification == reuse.inputs.classification
+    )
     if incremental:
         rows = [inputs.panel.T - 1]
     check_graph()
@@ -171,11 +281,63 @@ def run(inputs: Inputs, settings=None, rows=None, reuse=None):
         ADMISSION.pause()  # inside the engine: let a user's request run first (no-op elsewhere)
         t0 = time.perf_counter()
     p = inputs.panel
-    valid, coverage, issues = quality.panel_checks(p, inputs.adjustments)
-    eligible, reason, median_turnover = universe.membership(p, valid, settings)
+    valid, coverage, issues = (
+        quality.panel_checks(p, inputs.adjustments)
+        if timeline is None
+        else quality.panel_checks(
+            p, inputs.adjustments, tracked=timeline.included
+        )
+    )
+    if timeline is None:
+        eligible, reason, median_turnover = universe.membership(
+            p, valid, settings
+        )
+    else:
+        if p.provisional or inputs.clock != "daily":
+            raise ValueError(
+                "Temporal reference integration currently supports completed daily replay only"
+            )
+
+        if rows is not None or reuse is not None:
+            raise ValueError(
+                "Temporal reference integration requires a full calculation"
+            )
+
+        if tuple(p.symbols) != timeline.symbols:
+            raise ValueError("Historical reference symbol axis mismatch")
+
+        if timeline.membership.shape != (p.T, p.N):
+            raise ValueError("Historical reference session axis mismatch")
+
+        # This isolated experiment uses standard NSE closing observations.
+        # Daily decision-time and intraday clocks are migrated separately.
+        from datetime import time as session_time, timedelta, timezone
+
+        ist = timezone(timedelta(hours=5, minutes=30))
+
+        expected_decisions = tuple(
+            datetime.combine(day, session_time(15, 30), tzinfo=ist)
+            for day in p.sessions
+        )
+
+        if timeline.decisions != expected_decisions:
+            raise ValueError("Expected session-close reference observations")
+
+        eligible, reason, median_turnover = universe.membership(
+            p, valid, settings, tracked=timeline.membership
+        )
+
     lap("quality_universe")
-    groups = benchmarks.build_groups(p.symbols, inputs.classification)
-    bench = benchmarks.compute(p, eligible, median_turnover, groups, settings)
+
+    if timeline is None:
+        groups = benchmarks.build_groups(p.symbols, inputs.classification)
+    else:
+        from . import temporal_groups
+        groups = temporal_groups.build(timeline)
+
+    bench = benchmarks.compute(
+        p, eligible, median_turnover, groups, settings
+    )
     lap("benchmarks")
     feats = features.compute(p, bench, eligible, median_turnover, settings)
     lap("features")
@@ -185,18 +347,48 @@ def run(inputs: Inputs, settings=None, rows=None, reuse=None):
         for fid, cals in reuse.stock_cals.items():
             stock_cals[fid] = {**cals, **stock_cals.get(fid, {})}
     lap("stock_scores")
-    levels = {"market": aggregation.market_groups(p.N), **groups}
+    if timeline is None:
+        market_groups = aggregation.market_groups(p.N)
+    else:
+        market_matrix = timeline.included[:, None, :]
+        market_matrix.setflags(write=False)
+
+        market_groups = temporal_groups.TemporalGroups(
+            "market",
+            ("market:universe",),
+            ("Tracked universe",),
+            market_matrix,
+            tuple({} for _ in range(p.T))
+        )
+
+    levels = {"market": market_groups, **groups}
     evidence = {name: aggregation.build(name, g, p, bench, feats, stock, eligible) for name, g in levels.items()}
     # sector intensity on an equal-industry basis, reported beside the equal-stock one (worked example 12)
     ind, sec = evidence["industry"], evidence["sector"]
     eq_ind = np.full(sec.values["intensity"].shape, np.nan)
-    for g, gid in enumerate(sec.ids):
-        kids = [k for k, i in enumerate(ind.ids) if ind.parent.get(i) == gid]
-        if kids:
-            with np.errstate(invalid="ignore"):
-                block = ind.values["intensity"][:, kids]
-                has = (~np.isnan(block)).any(axis=1)
-                eq_ind[has, g] = np.nanmean(block[has], axis=1)
+    if timeline is None:
+        for g, gid in enumerate(sec.ids):
+            kids = [
+                k for k, i in enumerate(ind.ids)
+                if ind.parent.get(i) == gid
+            ]
+            if kids:
+                with np.errstate(invalid="ignore"):
+                    block = ind.values["intensity"][:, kids]
+                    has = (~np.isnan(block)).any(axis=1)
+                    eq_ind[has, g] = np.nanmean(block[has], axis=1)
+    else:
+        for t in range(p.T):
+            parents = ind.parent_at(t)
+            for g, gid in enumerate(sec.ids):
+                kids = [
+                    k for k, i in enumerate(ind.ids)
+                    if parents.get(i) == gid
+                ]
+                values = ind.values["intensity"][t, kids]
+                values = values[np.isfinite(values)]
+                if values.size:
+                    eq_ind[t, g] = values.mean()
     sec.values["intensity_equal_industry"] = eq_ind
     lap("group_evidence")
     group, group_cals, states, sigs, prelim = {}, {}, {}, {}, []
