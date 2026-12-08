@@ -85,8 +85,7 @@ test('Pulse uses one context with stock and sector readings from the same publis
 });
 test('all three buildup panels have four published Rotation columns and retain existing evidence',()=>{
   const oi=js('oi.js'), rot=js('rotation.js');
-  const layouts=new Function(slice(oi,'const OC_LAYOUT =','// Only the engine')+
-    slice(oi,'export function pulsePatternLayout','export function pulsePatterns')+';return pulsePatternLayout;')();
+  const layouts=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatterns').replace('export const','const')+';return pulsePatternLayout;')();
   for(const id of ['conv','steady','shock']){
     const keys=layouts(id);
     const net = keys.indexOf('net');
@@ -99,7 +98,7 @@ test('all three buildup panels have four published Rotation columns and retain e
   assert.ok(layouts('shock').includes('pkoi'));
   const classification=new Function(
     slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
-    slice(oi,'function rotationStage','export function pulsePatternLayout')+';return rotationStage;')();
+    slice(oi,'function rotationStage','// Physical slots')+';return rotationStage;')();
   assert.equal(classification(stockReading),'Emerging recovery');
   assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
   assert.equal(classification({bucket:'fading'}),'Fading');
@@ -112,7 +111,7 @@ test('Pulse price and OI share one stacked session column and candle cursor',()=
   const oi=js('oi.js'), css=read('app.css');
   assert.match(oi,/class: 'oc-session-pair' \}, bars, price/);
   assert.match(oi,/pair\.style\.setProperty\('--candle-x'/);
-  assert.match(oi,/ch:'clamp\(170px,13cqw,240px\)'/);
+  assert.match(css,/grid-template-columns:minmax\(155px,1\.45fr\) minmax\(170px,220px\)/);
   assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
   assert.match(css,/grid-template-rows:25px 27px/);
   assert.match(css,/\.oc-session-pair\.tracking::after/);
@@ -162,4 +161,31 @@ test('compact Pulse rows keep capsules on one line and preserve aligned chart he
   assert.match(oi,/tf, height: 27 \}\)/);
   assert.match(charts,/tf, height = 36 \}\)/);
   assert.match(charts,/W = widthOf\(el, 160\), H = height/);
+});
+
+test('all desktop buildup grids share exact physical slots and numeric header alignment',()=>{
+  const oi=js('oi.js'), css=read('app.css');
+  const areas=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replace('export const','const')+';return PULSE_PATTERN_AREAS;')();
+  for(const id of ['conv','steady','shock']){
+    const a=areas[id];
+    assert.equal(a.length,13);
+    assert.deepEqual(a.slice(5,10),['net','mom','stage','rs5','rs20']);
+    assert.equal(a[11],'rvol');
+    assert.equal(a[12],'chev');
+  }
+  assert.equal(areas.conv[10],'doi');
+  assert.equal(areas.shock[10],'pkoi');
+  assert.equal(areas.steady[10],'.');
+  assert.match(oi,/onPulse \? PULSE_PATTERN_AREAS\[id\]/);
+  assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:/);
+  assert.match(css,/\.oc-pulse \.oc-sh\.r \{ justify-self:stretch; justify-content:flex-end; text-align:right/);
+});
+test('verbose Pulse notes are accessible in click popovers rather than dashboard rows',()=>{
+  const pulse=js('pulse.js'), oi=js('oi.js'), util=js('util.js');
+  assert.doesNotMatch(pulse,/class: 'mv-rt-clock'|class: 'mv-f'/);
+  assert.doesNotMatch(oi,/class: 'oc-rotation-clock'/);
+  assert.match(pulse,/pulseInfo\('pulse-sector-info'/);
+  assert.match(oi,/pulseInfo\('pulse-buildup-info'/);
+  assert.match(util,/popovertarget: id/);
+  assert.match(util,/popover: 'auto'/);
 });
