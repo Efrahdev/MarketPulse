@@ -13,9 +13,9 @@ const yes = (b, t, f) => (b === null || b === undefined ? h('span', { class: 'mu
 const BUILD = { long_buildup: ['Long BU', 'up', 'Long build-up: price up, OI up'], short_buildup: ['Short BU', 'down', 'Short build-up: price down, OI up'], short_covering: ['Covering', 'up', 'Short covering: price up, OI down'], long_unwinding: ['Unwinding', 'down', 'Long unwinding: price down, OI down'] };
 
 let current = null, currentTv = null;
-export async function renderTray(sym, el, head) {
+export async function renderTray(sym, el, head, {standalone=false}={}) {
   current = sym; currentTv = sym;
-  if (window.__mpTrayReady) window.__mpTrayReady(sym);
+  if (!standalone && window.__mpTrayReady) window.__mpTrayReady(sym);
   head.replaceChildren(h('div', { class: 'sheet-t', text: sym }), h('div', { class: 'sheet-s', text: 'Loading the weekly picture…' }));
   el.replaceChildren();
   let d;
@@ -25,7 +25,7 @@ export async function renderTray(sym, el, head) {
   }
   if (current !== sym) return;
   currentTv = d.tv_symbol || sym;
-  if (window.__mpTrayReady) window.__mpTrayReady(currentTv);
+  if (!standalone && window.__mpTrayReady) window.__mpTrayReady(currentTv);
   const w = d.weekly;
   head.replaceChildren(
     h('div', { class: 'mpt-h' }, h('div', { class: 'sheet-t', text: d.symbol }),
