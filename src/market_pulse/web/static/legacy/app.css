@@ -3530,3 +3530,10 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-industry-members a { color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:4px 8px;text-decoration:none;font-size:12px; }
 .mp-industry-members a:hover { color:var(--focus);border-color:var(--focus); }
 @media(max-width:800px){.mp-terminal-title{padding:10px;}.mp-terminal .mp-ledger-scroll{max-height:60dvh;}.mp-filter-pop{left:0;right:auto;}.mp-terminal .mp-terminal-tools>.btn{margin-left:0;}}
+
+/* Keep the market monitor wide, without inflating instrument or OI widths. */
+.main:has(.mp-terminal) { max-width:none; padding-inline:clamp(10px,1.2vw,22px); }
+.mp-terminal .st-row .pill { overflow:hidden; text-overflow:ellipsis; }
+.mp-terminal .st-row .pill .g { flex:none; }
+.mp-terminal .mp-oi-plot .mp-oi-add,.mp-terminal .mp-oi-plot .mp-oi-red { stroke-width:2.4; }
+.mp-terminal .mp-clock { overflow-wrap:anywhere; }
