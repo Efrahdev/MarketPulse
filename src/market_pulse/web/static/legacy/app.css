@@ -3672,7 +3672,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-stage small { font:400 10.5px/1.2 var(--I); color:var(--ink3); overflow-wrap:anywhere; }
 .oc-pulse .oc-mom-meter { display:block; width:100%; min-width:35px; height:3px; border-radius:2px; background:var(--line2); overflow:hidden; }
 .oc-pulse .oc-mom-meter i { display:block; height:100%; border-radius:2px; }
-.oc-pulse .oc-rotation-clock { margin:0 12px 9px; font:400 10.5px/1.35 var(--I); color:var(--ink3); }
+.view-pulse .oc-stack > .oc-rotation-clock { margin:0 2px -8px; font:400 10.5px/1.35 var(--I); color:var(--ink3); }
 @container oc (max-width:1279px) {
   .oc-pulse .oc-cols { display:flex; flex-wrap:wrap; gap:5px 10px; padding:0 0 8px; }
   .oc-pulse .oc-cols .oc-sh { padding:5px 8px; background:var(--raised); border-radius:5px; }
