@@ -221,18 +221,13 @@ function topSectorSwitch(a) {
   const { rows, filtered } = topSectorPool(a);
   return majorSwitch(filtered.length, rows.length);
 }
-function sectorMoverRotation(g) {
-  const label = GROUP_STATE[g?.state];
-  const metric = (name, key) => {
-    const now = g?.[key], pre = g?.[key + '_pre'];
-    const delta = isNum(now) && isNum(pre) ? now - pre : null;
-    return h('span', { class: 'mv-rt-score', title: name + ' · pre-market ' + nf(pre) + ' · change ' + sg(delta, 0) + ' points' },
-      name + ' ', h('b', { text: nf(now) }), ' ',
-      h('span', { class: delta > 0 ? 'up' : delta < 0 ? 'down' : '', text: isNum(delta) ? '(' + sg(delta, 0) + ')' : '(–)' }));
-  };
-  return h('span', { class: 'mv-rt' },
-    h('b', { style: { color: v(label?.c || 'ink3') }, text: label?.t || 'Rotation –' }),
-    metric('Emergence', 'E'), metric('Momentum', 'M'));
+function sectorMoverScore(g, key, label) {
+  const now = g?.[key], pre = g?.[key + '_pre'];
+  const delta = isNum(now) && isNum(pre) ? now - pre : null;
+  return h('span', { class: 'mv-rt-metric mv-rt-' + key.toLowerCase(), 'data-l': label,
+    title: label + ' · pre-market ' + nf(pre) + ' · change ' + sg(delta, 0) + ' points' },
+    h('b', { text: nf(now) }),
+    h('small', { class: delta > 0 ? 'up' : delta < 0 ? 'down' : '', text: isNum(delta) ? sg(delta, 0) : '–' }));
 }
 function sectorMovers(a) {
   const d = D(), { filtered: all } = topSectorPool(a);
@@ -244,22 +239,24 @@ function sectorMovers(a) {
   const panel = (dir, list, total) => {
     const up = dir > 0, word = up ? 'up' : 'down';
     const body = list.length
-      ? h('ol', { class: 'mv-list' }, h('li', { class: 'mv-hd v3', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Sector' }), h('span', { text: 'Breadth' }), h('span', { text: 'Median' }), h('span', { text: 'OI rising' })), ...list.map((r, i) => {
+      ? h('ol', { class: 'mv-list' }, h('li', { class: 'mv-hd v3', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Sector' }), h('span', { text: 'Breadth' }), h('span', { text: 'Median' }), h('span', { text: 'OI rising' }), h('span', { text: 'Emergence' }), h('span', { text: 'Momentum' })), ...list.map((r, i) => {
         const x = r.x, pu = x.n ? (100 * x.up) / x.n : 0, pd = x.n ? (100 * x.down) / x.n : 0;
         const ou = x.oi_up ?? null, on = x.oi_n ?? 0;
+        const g = rt.sector(r.key), rotationState = GROUP_STATE[g?.state];
         const li = h('li', {}, h('a', {
-          class: 'mv-row v3', href: '#', 'aria-label': `${i + 1}. ${r.label}: ${Math.round(pu)}% of names up (${x.up} up, ${x.down} down), median ${fmtPx(x.med)}, ${ou ?? '–'} of ${on} with OI rising. Open the sector.`,
+          class: 'mv-row v3', href: '#', 'aria-label': `${i + 1}. ${r.label}: ${Math.round(pu)}% of names up (${x.up} up, ${x.down} down), median ${fmtPx(x.med)}, ${ou ?? '–'} of ${on} with OI rising. Rotation ${rotationState?.t || 'unavailable'}, emergence ${nf(g?.E)}, momentum ${nf(g?.M)}. Open the sector.`,
           onclick: (ev) => { ev.preventDefault(); goSector(r.key); },
         },
         h('span', { class: 'mv-rk', text: String(i + 1) }),
-        h('span', { class: 'mv-name', text: r.label }),
+        h('span', { class: 'mv-name mv-sector-name' }, h('b', { text: r.label }),
+          h('small', { style: { color: v(rotationState?.c || 'ink3') }, text: rotationState?.t || 'Rotation unavailable' })),
         ocChip(x.oc_med, 'sm mv-oc'),
-        h('span', { class: 'mv-br' }, h('b', { text: `${Math.round(pu)}%` }), h('span', { text: `${x.up}/${x.n}` })),
-        h('span', { class: 'mv-px ' + (!isNum(x.med) || x.med === 0 ? '' : x.med > 0 ? 'up' : 'down'), text: fmtPx(x.med) }),
-        h('span', { class: 'mv-ov' }, h('b', { text: isNum(ou) ? `${ou}/${on}` : '–' })),
+        h('span', { class: 'mv-br', 'data-l': 'Breadth' }, h('b', { text: `${Math.round(pu)}%` }), h('span', { text: `${x.up}/${x.n}` })),
+        h('span', { 'data-l': 'Median', class: 'mv-px ' + (!isNum(x.med) || x.med === 0 ? '' : x.med > 0 ? 'up' : 'down'), text: fmtPx(x.med) }),
+        h('span', { class: 'mv-ov', 'data-l': 'OI rising' }, h('b', { text: isNum(ou) ? `${ou}/${on}` : '–' })),
         h('span', { class: 'mv-split', 'aria-hidden': 'true' }, h('i', { class: 'u', style: { width: `${pu}%` } }), h('i', { class: 'd', style: { width: `${pd}%` } })),
         h('span', { class: 'mv-obar', 'aria-hidden': 'true' }, isNum(ou) && on ? h('i', { style: { width: `${Math.max(3, (100 * ou) / on)}%` } }) : null),
-        sectorMoverRotation(rt.sector(r.key))));
+        sectorMoverScore(g, 'E', 'Emergence'), sectorMoverScore(g, 'M', 'Momentum')));
         const lead = (up ? x.top_up : x.top_down) || [];
         hover(li, () => [r.label, [
           { label: 'Names up · down', value: `${x.up} · ${x.down}${x.flat ? ` · ${x.flat} flat` : ''} (${Math.round(pu)}% up)`, color: v(word) },
