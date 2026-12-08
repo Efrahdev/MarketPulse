@@ -61,8 +61,7 @@ test('Pulse renders price tracks on all three panels, no redundant Recent column
   assert.match(oi,/conv: \['stk', 'ch', 'ev',/);
   assert.match(oi,/\['conv', 'steady', 'shock'\], true/);
   assert.match(oi,/sessionPriceSlots\(d\.scans, r\.m\.m\.close, r\.m\.pres, a, tf, r\.ev\.K\)/);
-  assert.match(pulse,/text: 'Emergence' \}\), h\('span', \{ text: 'Momentum'/);
-  assert.match(css,/\.view-pulse \.ptop\.solo \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\)/);
+  assert.doesNotMatch(slice(pulse,'export function renderPulse','/** One heading style'),/Top sectors up and down/);
 });
 
 test('Pulse uses one context with stock and sector readings from the same published payload',()=>{
@@ -79,7 +78,10 @@ test('Pulse uses one context with stock and sector readings from the same publis
   assert.equal(context({first:payload('2026-12-09',true),fallback:payload('2026-12-07',false,[group],{})}).stock('ICICIBANK'),null);
   const pulse=js('pulse.js'), oi=js('oi.js');
   assert.equal((pulse.match(/sectorRotationContext\(\)/g)||[]).length,1);
-  assert.match(pulse,/sectorMovers\(a, rt\)\),\s*pulsePatterns\(later, rt\)/);
+  const render = slice(pulse,'export function renderPulse','/** One heading style');
+  assert.match(render,/pulsePatterns\(later, rt\)/);
+  assert.doesNotMatch(render,/sectorMovers\(|topSectorSwitch\(|Top sectors|pulse-sector-info/);
+  assert.match(render,/unusualBySector\(a, later\), steadyBySector\(later\)/);
   assert.match(oi,/rotation\?\.stock\(m\.sym\)/);
   assert.doesNotMatch(oi,/\/api\/rotation\//);
 });
@@ -187,7 +189,7 @@ test('verbose Pulse notes are accessible in click popovers rather than dashboard
   const pulse=js('pulse.js'), oi=js('oi.js'), util=js('util.js');
   assert.doesNotMatch(pulse,/class: 'mv-rt-clock'|class: 'mv-f'/);
   assert.doesNotMatch(oi,/class: 'oc-rotation-clock'/);
-  assert.match(pulse,/pulseInfo\('pulse-sector-info'/);
+  assert.doesNotMatch(pulse,/pulseInfo\('pulse-sector-info'/);
   assert.match(oi,/pulseInfo\(id === order\[0\] \? 'pulse-buildup-info'/);
   assert.match(util,/popovertarget: id/);
   assert.match(util,/popover: 'auto'/);
