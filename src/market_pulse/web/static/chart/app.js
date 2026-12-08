@@ -19,19 +19,19 @@ const IST = 19800;
 document.body.classList.toggle("preview", !full);
 
 // ------------------------------------------------------------------ formatting
-const price2 = new Intl.NumberFormat("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const compact = new Intl.NumberFormat("en-IN", {notation: "compact", maximumFractionDigits: 2});
+const price1 = new Intl.NumberFormat("en-IN", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+const compact = new Intl.NumberFormat("en-IN", {notation: "compact", maximumFractionDigits: 1});
 const whole = new Intl.NumberFormat("en-IN", {maximumFractionDigits: 0});
 const clock = new Intl.DateTimeFormat("en-IN", {timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 const dayMonth = new Intl.DateTimeFormat("en-IN", {timeZone: "UTC", day: "numeric", month: "short"});
 const monthYear = new Intl.DateTimeFormat("en-IN", {timeZone: "UTC", month: "short", year: "numeric"});
 const fullTime = new Intl.DateTimeFormat("en-IN", {timeZone: "UTC", weekday: "short", day: "2-digit",
   month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
-const fmtPrice = v => v == null ? "—" : price2.format(v);
-const PRICE_FORMAT = {type: "custom", minMove: 0.01, formatter: p => price2.format(p)};
+const fmtPrice = v => v == null ? "—" : price1.format(v);
+const PRICE_FORMAT = {type: "custom", minMove: 0.01, formatter: p => price1.format(p)};
 const fmtBig = v => v == null ? "—" : Math.abs(v) >= 1e5 ? compact.format(v) : whole.format(v);
 const BIG_FORMAT = {type: "custom", minMove: 1, formatter: v => fmtBig(Math.round(v))};
-const fmtPct = v => v == null ? "—" : v.toFixed(2) + "%";
+const fmtPct = v => v == null ? "—" : v.toFixed(1) + "%";
 const OV_FORMAT = {type: "custom", minMove: 0.001, formatter: fmtPct};
 const dayOf = t => Math.floor((t + IST) / 86400);
 // The library places ticks and day breaks in UTC, so the chart's clock is IST written as UTC.
@@ -601,7 +601,7 @@ function paintLegend() {
     }
     if (prev?.[4] != null) {
       const change = bar[4] - prev[4], sign = change >= 0 ? "+" : "";
-      ohlc.append(el("span", change >= 0 ? "up" : "down", `${sign}${fmtPrice(change)} (${sign}${(change / prev[4] * 100).toFixed(2)}%)`));
+      ohlc.append(el("span", change >= 0 ? "up" : "down", `${sign}${fmtPrice(change)} (${sign}${(change / prev[4] * 100).toFixed(1)}%)`));
     }
     head.append(ohlc);
   }
@@ -748,6 +748,7 @@ $("settings-reset").addEventListener("click", () => { style = clone(DEFAULTS); s
 // ------------------------------------------------------------------ symbols, contracts, timeframes
 const watch = window.PulseWatchlist($("chart-watchlist"), item => chooseGroup(item),
   item => prefetch(item.instrument, state.interval));  // hovering a row prepares its bars
+if (full) watch.startQuotes();
 function chooseGroup(item, instrument = item.instrument) {
   state.group = item;
   watch.set(state.items, item.symbol);
