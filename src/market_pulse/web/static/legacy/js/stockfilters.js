@@ -29,7 +29,7 @@ export function rangeChips({h,f,cols,render}) {
   });
   return chips.length ? h('div',{class:'fchips'},...chips) : null;
 }
-export function rangeControls({h,f,cols,store,render,rotationAvailable}) {
+export function rangeControls({h,f,cols,store,render}) {
   const saved=store.get('stockScreens',{}) || {}, options=cols.filter(c=>c.key!=='loc');
   const select=h('select',{class:'select','aria-label':'Filter metric'},...options.map(c=>h('option',{value:c.key,text:c.label})));
   const lo=h('input',{type:'number',step:'any',placeholder:'Min','aria-label':'Minimum'});
@@ -52,12 +52,49 @@ export function rangeControls({h,f,cols,store,render,rotationAvailable}) {
     } else field.replaceChildren(...(key==='sym'?[txt]:[lo,hi]));
     error.textContent='';
   };
-  select.addEventListener('change',update);select.value=options.some(c=>c.key==='mom')?'mom':options[0]?.key;update();
-  const apply=()=>{const key=select.value;const chosen=key==='location'?loc:key==='ssc'||key==='isc'||key==='steady'?categorical:null;const values=chosen?Array.from(chosen.selectedOptions,o=>o.value):null;const rule=chosen?(values.length?{values}:null):key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};render();};
+  select.addEventListener('change',()=>{f.filterMetric=select.value;update();});select.value=options.some(c=>c.key===f.filterMetric)?f.filterMetric:(options.some(c=>c.key==='mom')?'mom':options[0]?.key);update();
+  const apply=()=>{const key=select.value;const chosen=key==='location'?loc:key==='ssc'||key==='isc'||key==='steady'?categorical:null;const values=chosen?Array.from(chosen.selectedOptions,o=>o.value):null;const rule=chosen?(values.length?{values}:null):key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};f.filterOpen=false;render();};
   const screen=h('select',{class:'select','aria-label':'Saved screen'},h('option',{value:'',text:'Quick screens'}),...Object.keys(PRESETS).map(k=>h('option',{value:'p:'+k,text:k})),...Object.keys(saved).map(k=>h('option',{value:'s:'+k,text:k})));
   screen.addEventListener('change',()=>{const k=screen.value.slice(2);if(!k)return;const r=screen.value.startsWith('p:')?PRESETS[k]:saved[k];if(r){f.ranges=JSON.parse(JSON.stringify(r));render();}});
   const name=h('input',{type:'text',placeholder:'Screen name','aria-label':'Screen name',maxLength:60});
   const save=()=>{const k=name.value.trim();if(!k){error.textContent='Enter a screen name.';return;}store.set('stockScreens',{...saved,[k]:f.ranges||{}});render();};
-  return h('div',{class:'mp-filter-builder'},screen,select,field,h('button',{type:'button',class:'btn ghost sm',onclick:apply},'Apply'),name,h('button',{type:'button',class:'btn ghost sm',onclick:save},'Save screen'),h('button',{type:'button',class:'btn ghost sm',onclick:()=>{f.ranges={};render();}},'Clear ranges'),error,
-    !rotationAvailable?h('small',{class:'muted',text:'Rotation readings unavailable or loading; active filters exclude missing values.'}):null);
+  const panel=h('details',{class:'mp-filter-panel',open:!!f.filterOpen},
+    h('summary',{class:'mp-tool-btn'},'+ Add filter'),
+    h('div',{class:'mp-filter-pop'},h('label',{class:'mp-field-label'},'Metric',select),field,
+      h('button',{type:'button',class:'btn primary sm',onclick:apply},'Apply'),
+      h('button',{type:'button',class:'btn ghost sm',onclick:()=>{delete f.ranges[select.value];f.filterOpen=false;render();}},'Remove condition'),
+      h('div',{class:'mp-save-line'},name,h('button',{type:'button',class:'btn ghost sm',onclick:save},'Save screen')),
+      h('button',{type:'button',class:'btn ghost sm',onclick:()=>{f.ranges={};f.filterOpen=false;render();}},'Clear ranges'),error));
+  panel.addEventListener('toggle',()=>{f.filterOpen=panel.open;});
+  return h('div',{class:'mp-filter-builder'},screen,panel);
+
+}
+
+
+// A fixed historical candle may not use its own session's completed close.
+// Calendar-day subtraction is sufficient: the API resolves to a stored session on/before the cutoff.
+export function rotationQuery({date,today,complete,liveLatest,demo}) {
+  if (!date || demo) return null;
+  const previous = new Date(date+'T00:00:00Z');
+  previous.setUTCDate(previous.getUTCDate()-1);
+  const cutoff = complete || liveLatest ? date : previous.toISOString().slice(0,10);
+  return {date,cutoff,clock:liveLatest&&!complete?'auto':'daily',
+    url:'/api/rotation/workspace?clock='+(liveLatest&&!complete?'auto':'daily')+'&date='+encodeURIComponent(cutoff)};
+}
+export function readRotation(payload, request) {
+  const session=payload?.workspace?.row?.session, stocks=payload?.workspace?.stocks;
+  if (typeof session!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(session)||session>request.cutoff) throw Error('Rotation snapshot is missing a valid point-in-time session.');
+  if (!stocks || typeof stocks!=='object'||Array.isArray(stocks)) throw Error('Rotation stock map unavailable.');
+  if (request.clock==='daily' && payload.workspace.row.provisional) throw Error('Provisional snapshot returned for a completed-session request.');
+  // The published stock map is authoritative. Do not traverse unrelated group structures.
+  const map=Object.create(null);
+  for(const [symbol,reading] of Object.entries(stocks)){
+    if(reading && typeof reading==='object') map[symbol.trim().toUpperCase()]=reading;
+  }
+  return {map,session,provisional:!!payload.workspace.row.provisional,clock:payload.clock?.served||null,reason:payload.clock?.reason||null};
+}
+export function virtualRange(count,scrollTop,viewport,rowHeight=40,overscan=6){
+  const first=Math.min(count,Math.max(0,Math.floor(scrollTop/rowHeight)-overscan));
+  const end=Math.min(count,Math.max(first,Math.ceil((scrollTop+viewport)/rowHeight)+overscan));
+  return {first,end};
 }
