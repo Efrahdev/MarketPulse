@@ -39,11 +39,11 @@
     "tanh_divisor": 2
   },
   "radar": {
-    "version": "radar-1.0",
+    "version": "radar-1.1",
     "range_sessions": 60,
     "range_quantile": 0.95,
     "range_padding": 1.15,
     "min_half_range_pct": {"x": 2.0, "y": 1.0},
-    "trail_sessions": 8
+    "trail_sessions": 20
   }
 }
