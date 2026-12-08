@@ -1,7 +1,7 @@
-"""Chart bars for the 3- and 15-minute charts, built once and then updated in place.
+"""Chart bars for the 3-, 15- and 75-minute charts, built once and then updated in place.
 
 The chart used to rebuild weeks of one-minute data, plus every indicator, on each request.
-This store reads the minutes once per instrument, keeps the finished 3- and 15-minute bars in
+This store reads the minutes once per instrument, keeps the finished 3-, 15- and 75-minute bars in
 memory as ready-to-send JSON, and on each poll re-reads only today's minutes for that
 instrument. A browser that already has the bars receives only the bars that changed.
 
@@ -16,7 +16,7 @@ of the previous session's OI is a bad print and blanks the bar).
 doi_avg and ov_avg are the MAIN pane's averages as they stood when the bar's session opened (a step line):
 EMA of the positive bar OI changes, and EMA of their OV ratio (100 x change / futures volume, kept when
 0 < ratio <= 100), each updated once per completed session (main_oi.finish_session), length 750 bars at
-3 minutes and 150 at 15 minutes (the same span of time); until that many samples exist it is their mean.
+3 minutes, 150 at 15 minutes and 30 at 75 minutes (the same span of time); until that many samples exist it is their mean.
 ov is the bar's own OV ratio. Chart builds read WARM_DAYS of extra history first so the averages are warm.
 """
 from array import array
@@ -35,9 +35,9 @@ from market_pulse.live_minutes import LIVE
 from market_pulse.perf import RECORDER, note, stage
 from market_pulse.revisions import REVISIONS
 
-INTERVALS = (3, 15)
-# Sessions sent on first load and per page when scrolling back (about 1,000 and 625 bars).
-PAGE_SESSIONS = {3: 8, 15: 25}
+INTERVALS = (3, 15, 75)
+# Sessions sent on first load and per page when scrolling back (about 1,000, 625 and 125 bars).
+PAGE_SESSIONS = {3: 8, 15: 25, 75: 25}
 # Calendar days of minutes read per chunk from DuckDB.
 CHUNK_DAYS = 45
 OLDEST_DAYS = 400
@@ -51,7 +51,7 @@ MAX_CURSORS = 3  # chart SQL can run on up to this many cursors at once; how man
 CLOSED, PROVISIONAL = 1, 2
 INDEX = ("NIFTY", "BANKNIFTY")
 
-# One-minute rows -> 3- and 15-minute bars inside DuckDB, with the same rules as
+# One-minute rows -> 3-, 15- and 75-minute bars inside DuckDB, with the same rules as
 # pine_indicators.aggregate (tested against it): only regular sessions, buckets from 09:15,
 # a bar ends at the session close, Kite history preferred over WebSocket minutes.
 # `mem` holds the live collector's minutes that are not on disk yet (live_minutes.py; empty for older
@@ -603,7 +603,7 @@ class BarStore:
     def bars(self, instrument, interval, *, version=None, revision=None, before=None, until=None):
         """JSON bytes for the chart. See the module docstring for the bar format."""
         if interval not in INTERVALS:
-            raise ValueError("The chart offers 3- and 15-minute bars.")
+            raise ValueError("The chart offers 3-, 15- and 75-minute bars.")
         now = self.clock()
         entry = self.entry(instrument)
         FOCUS.seen(entry.spec.ids)  # a person is looking: Kite history repairs it first
@@ -625,6 +625,17 @@ class BarStore:
             texts, more = self._page(entry, interval, now, end=before)
             return self._reply(head | {"kind": "older", "more": more}, texts)
         if until is not None:
+            if interval == 75:
+                # A dashboard replay can end between 75-minute boundaries. Never return a
+                # cached full candle containing prices or OI after that point. Show completed
+                # buckets only until the relevant regular session(s) have ended.
+                cut = datetime.fromtimestamp(until, history.IST)
+                opening = history.session_time(cut.date(), history.OPEN)
+                _, _, closes = sessions(entry.spec, entry.spec.ids, cut.date(), cut.date())
+                if closes and opening <= cut and until < max(closes):
+                    span = interval * 60
+                    start = int(opening.timestamp())
+                    until = start + (until - start) // span * span
             texts, more = self._page(entry, interval, now, end=until)
             return self._reply(head | {"kind": "full", "more": more, "live": False}, texts)
         if version is not None and revision == entry.revision:
