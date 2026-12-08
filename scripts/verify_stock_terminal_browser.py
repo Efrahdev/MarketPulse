@@ -26,7 +26,7 @@ def contrast(a,b):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--base",default="http://127.0.0.1:8766")
-    p.add_argument("--out",default="runtime/performance/all_stocks_v5")
+    p.add_argument("--out",default="runtime/performance/all_stocks_v6")
     p.add_argument("--channel",default="chrome")
     args=p.parse_args()
     out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
@@ -103,7 +103,9 @@ def main():
                         categoricalAlignment:[1,2,10].every(i=>getComputedStyle(row.children[i]).textAlign==="center"),
                         locationDistances:t.querySelectorAll(".st-row .pdt-p").length,
                         horizontalOverflow:Math.max(0,sc.scrollWidth-sc.clientWidth),
-                        clippedCounts:Array.from(t.querySelectorAll('.oid-s')).filter(x=>x.scrollWidth>x.clientWidth+1).length,
+                        pulseBadges:t.querySelectorAll('.oid-s,.oid-n,.oid-tag').length,
+                        rowBackgrounds:Array.from(t.querySelectorAll('.st-row')).map(x=>getComputedStyle(x).backgroundColor),
+                        rowShadow:getComputedStyle(row).boxShadow,
                         palette:Object.fromEntries(['--mp-row','--mp-row-alt','--mp-label','--mp-positive','--mp-negative','--mp-active'].map(k=>[k,css.getPropertyValue(k).trim()])),
                         api:performance.getEntriesByType('resource').filter(x=>x.name.includes('/api/')).map(x=>({url:x.name,ms:Math.round(x.duration),status:x.responseStatus}))};
                 }""")
@@ -132,7 +134,10 @@ def main():
                 check(info["locationDistances"]==0,f"{mode} {width}: location has no point distances")
                 check(info["rows"]<=45 and info["rows"]<info["total"],f"{mode} {width}: virtualised rows")
                 check(info["dom"]<4500,f"{mode} {width}: bounded DOM")
-                check(info["clippedCounts"]==0,f"{mode} {width}: OI counts not clipped")
+                check(info["pulseBadges"]==0,f"{mode} {width}: OI pulse is squares only")
+                if mode=="light":
+                    check(all(x=="rgb(255, 255, 255)" for x in info["rowBackgrounds"]),f"{mode} {width}: pure white rows")
+                    check("inset" in info["rowShadow"],f"{mode} {width}: subtle inset depth")
                 check(info["horizontalOverflow"]<=5,f"{mode} {width}: no horizontal overflow")
                 for fg in ["--mp-label","--mp-positive","--mp-negative","--mp-active"]:
                     for bg in ["--mp-row","--mp-row-alt"]:
