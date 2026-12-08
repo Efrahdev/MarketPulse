@@ -159,3 +159,11 @@ test('final refinements preserve numeric and sector typography and place clocks 
   assert.match(css,/\.mp-terminal \.sym-cell \.sub \{[^}]*font:450 var\(--mp-secondary-size\)/);
   assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
 });
+test('OI pulse contains only squares and day rows use white inset depth',()=>{
+  const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');
+  const pulse=s.split('function oiDayCell(')[1].split('function pulseLegend(')[0];
+  assert.doesNotMatch(pulse,/oid-s|oid-n|oid-tag|pat_steady|add_k|red_k/);
+  assert.match(pulse,/return h\('span',\{class:'oid',title:[^}]+\},svg\)/);
+  assert.match(css,/\.mp-light \.mp-terminal \{ --mp-row:#ffffff; --mp-row-alt:#ffffff;/);
+  assert.match(css,/\.mp-light \.mp-terminal \.st-row \{ background:#ffffff; box-shadow:inset/);
+});
