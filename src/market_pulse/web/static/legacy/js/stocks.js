@@ -1,6 +1,6 @@
 // Stocks: the conviction map (Price % against RVOL), the stock detail, and the signal tables.
 import {
-  state, D, A, cfg, st, val, realOf, isMulti, winPicks, mNow, evCount, idxs, xsNow, present, pill, groupOf, signal, eventCells, evText, evThr, buildType, TYPE_COLOR, hasOV, hasOIK, fmtK, capsule, ocPct,
+  state, D, A, cfg, st, val, realOf, isMulti, winPicks, mNow, evCount, idxs, xsNow, present, pill, groupOf, signal, eventCells, evText, evThr, candleLabel, buildType, TYPE_COLOR, hasOV, hasOIK, fmtK, capsule, ocPct,
   section, pageHead, seg, code, arrow, ladder, rvBar, goSector, go, openStock, hooks, store, api,
   h, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hhmm, hover, icon, ICON,
 } from './core.js';
@@ -604,7 +604,7 @@ function colDefs(a, side) {
   const N = D().scans[a].candles;
   const sc = (m, lvl) => (m.klass === 'unmapped' ? null : st(groupOf(m, lvl), a).score ?? null);
   // Ledger order: Symbol · Sector score · Industry score · Price % · O→C % · RVOL % · OI % · Emergence (group) ·
-  // Momentum · RS20 · RS5 · OV % fut / cash (old scans only) · Last location · Build-up. Widths are minimums; spare
+  // Momentum · RS20 · RS5 · OV % fut / cash (old scans only) · Last location · OI build-up through the day. Widths are minimums; spare
   // width is shared out. Unusual adds / cuts, Avg OI add, Actual ΔOI and OV % of avg left the table on 8 Dec 2026
   // (Arhaan); they stay in the CSV.
   const cols = [
@@ -621,8 +621,9 @@ function colDefs(a, side) {
     { key: 'rs5', label: 'RS5 %', r: true, w: 62, get: (m) => rot(m, 'rs5_pct') },
     hasOV(a) && { key: 'ovf', label: 'OV % fut', r: true, w: 64, get: (m) => val(m, 'ov_fut_pct', a) },
     hasOV(a) && { key: 'ovc', label: 'OV % cash', r: true, w: 66, get: (m) => val(m, 'ov_cash_pct', a) },
-    { key: 'loc', label: 'Last location', w: hasPts(a) ? 172 : 112, get: (m) => m.d.loc[a] },
-    { key: 'ty', label: 'Build-up · since', w: 208, fr: 1.2, get: (m) => buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) },
+    { key: 'loc', label: 'Last location', w: hasPts(a) ? 128 : 112, get: (m) => m.d.loc[a] },
+    // 8 Dec 2026 (Arhaan): the long/short Build-up column gave way to the day's OI strip, sorted by unusual adds minus cuts
+    { key: 'oid', label: 'OI build-up · through the day', w: 280, fr: 2, get: (m) => (m.d.add_k[a] ?? 0) - (m.d.red_k[a] ?? 0) },
   ].filter(Boolean);
   if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   cols.N = N;
@@ -650,17 +651,34 @@ export function pdLoc(m, a, o = {}) {
   return t ? h('span', { class: 'pdl' }, t) : h('span', { class: 'muted', text: '–' });
 }
 const locCell = pdLoc;
-/** Build-up type now on a soft tint of its colour, since when, and the last few scans as squares (oldest left). */
-function tyCell(m, a) {
-  const r = typeRun(m, a);
-  if (!r.now) return h('span', { class: 'tyc none', title: 'Price or OI is flat, so there is no build-up type.', text: '–' });
-  // 8 Dec 2026 (Arhaan): one tidy two-line cell that never spills: the type and since-when on top, the day's run of
-  // scans as one strip underneath (every scan so far up to 25, oldest left), so the whole morning reads at a glance.
-  const last = r.hist.slice(-25);
-  const since = r.n === a + 1 && a > 0 ? (winPicks() ? 'all picked' : 'all day') : `since ${r.since}`;
-  return h('span', { class: 'tyc', style: { '--ty': TYPE_COLOR[r.now], background: TYPE_TINT[r.now] }, title: `${r.now} since the ${r.since} candle, ${r.n} scan${r.n === 1 ? '' : 's'}${r.before ? `. Before that: ${r.before}` : ''}. Strip: the last ${last.length} scans, oldest left.` },
-    h('span', { class: 'tyc-t' }, h('i', { style: { background: TYPE_COLOR[r.now] } }), h('span', { class: 'tyc-n', text: r.now }), h('span', { class: 'tyc-w', text: since })),
-    h('span', { class: 'tyc-run' }, ...last.map((x) => h('i', { class: x ? '' : 'nil', style: x ? { background: TYPE_COLOR[x] } : {} }))));
+/** The day's OI, candle by candle, drawn like the Recent build-up card's squares but from the open to the close:
+ * green = OI added above its own average (a qualifying build-up), red = OI reduced above its own average (a
+ * qualifying reduction), grey = a smaller move, dashed = not read, faint = still to come. Under it: the counts of
+ * qualifying candles and a Steady tag when the stock is in the Steady build-up card (net OI is the OI % column). */
+function oiDayCell(m, a) {
+  const d = D(), tf = d.scans[a].tf, ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), thr = ea.thr;
+  const total = Math.max(ea.K, Math.round((d.close - d.open) / tf) || 0);
+  const nAdd = m.d.add_k[a] ?? 0, nRed = m.d.red_k[a] ?? 0, steady = !!(m.d.pat_steady && m.d.pat_steady[a]);
+  const cells = [];
+  for (let c = 0; c < total; c++) {
+    const x = ea.cells[c], y = er.cells[c];
+    let cls = 'later', what = 'still to come';
+    if (c < ea.K) {
+      if (x == null && y == null) { cls = 'miss'; what = 'not read'; }
+      else if (isNum(x) && x > thr) { cls = 'add'; what = `OI added ${Math.round(x)}% of its average`; }
+      else if (isNum(y) && y > thr) { cls = 'red'; what = `OI reduced ${Math.round(y)}% of its average`; }
+      else if (isNum(x) && x > 0) { cls = 'off'; what = `OI added ${Math.round(x)}% of its average (below average)`; }
+      else if (isNum(y) && y > 0) { cls = 'off'; what = `OI reduced ${Math.round(y)}% of its average (below average)`; }
+      else { cls = 'off'; what = 'OI flat'; }
+    }
+    cells.push(h('i', { class: cls, title: `${candleLabel(c + 1, tf)}: ${what}` }));
+  }
+  return h('span', { class: 'oid', title: `One square per ${tf}-minute candle from the open, oldest on the left. Green: OI added above its own average. Red: OI reduced above its own average (${thr} = average).` },
+    h('span', { class: 'oid-run', style: { gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` } }, ...cells),
+    h('span', { class: 'oid-s' },
+      h('b', { class: 'oid-n add', text: `+${nAdd}` }), h('span', { text: ' build-ups' }), h('span', { class: 'oid-dot', text: '·' }),
+      h('b', { class: 'oid-n red', text: String(nRed) }), h('span', { text: ' reductions' }),
+      steady ? h('span', { class: 'oid-tag', title: 'Also in the Steady build-up card: repeated qualifying additions through the day' , text: 'Steady' }) : null));
 }
 /** A Pulse figure opened here: the list must hold exactly the names the figure counted. While the view (day, scan,
  * window) is the one the link was opened on and no other filter narrows the list, the count is checked against the
@@ -722,7 +740,7 @@ function tableCard(rows, a, side, thr, bar) {
       ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_fut_pct', a), 1, '%') }) : null,
       ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_cash_pct', a), 1, '%') }) : null,
       locCell(m, a),
-      tyCell(m, a),
+      oiDayCell(m, a),
       tier);
   });
   const rules = {
