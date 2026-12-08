@@ -6,7 +6,7 @@ import {
   section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
 } from './core.js';
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
-import { LOCB, LOC_BAND } from './util.js';
+import { LOCB, LOC_BAND, s } from './util.js';
 import { convictionCard } from './stocks.js';
 import { liveRun } from './strategy.js';
 import { sortSectors } from './sectors.js';
@@ -22,8 +22,8 @@ export function renderPulse(el, later) {
     vitalsStrip(a, later),
     // 2 Dec 2026 (Arhaan): the Unusual OI and Steady build-up lists and the old OI by sector chart became two
     // sector charts: Unusual OI by sector (the candle in view) and Steady OI by sector (the whole day so far)
-    kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · Steady: the whole day, newest Short-term run · largest next to the strip` })),
-    h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
+    kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Fixed sector order · Steady: newest Short-term run · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'}` })),
+    h('div', { class: 'osc-wrap' }, steadyBySector(later), unusualBySector(a, later)),
     // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
     kick(3, 'Top sectors'),
     h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a)),
@@ -35,20 +35,8 @@ export function renderPulse(el, later) {
 function kick(n, title, ...extra) {
   return h('div', { class: 'pk' }, h('h2', { class: 'mhead-k', text: `${String(n).padStart(2, '0')} / ${title}` }), ...extra.filter(Boolean));
 }
-// ---------------------------------------------------------------- OI by sector (2 Dec 2026, Arhaan)
-/* Two charts on one fixed grid of sectors. Every sector of the day keeps its own column, always in the same place:
- * the map order (largest sector first, as the server's map_layout fixes it), never re-sorted by the data. Both
- * charts use the same columns, so a sector sits in the same spot in each. Columns that do not fit one row wrap into
- * rows of equal size, decided by the width alone. Every name is shown: a column grows as tall as it needs.
- *   Unusual OI by sector: additions stack up from the sector strip, reductions stack down from it, the largest
- *     reading next to the strip. The rule is the old Unusual OI cards' rule (add_new / red_new above 0 in the
- *     candle(s) in view), so it matches the Vital signs 'Unusual' figure and the Stocks 'this candle' filters.
- *   Steady OI by sector: steady build-up is OI being added, so one axis: every name stacks up from the strip, in a
- *     neutral colour, highest score next to the strip. The rule is the old Steady build-up cards' rule (strong,
- *     score at or above pulse_steady_min_score) on the newest Short-term run; it does not follow the time window. */
-const OSC_GUTTER = 84;       // the left column with the row labels, px
-const OSC_COLW = 120;        // the narrowest a sector column may be, px (fits a capsule with its score)
-
+// ---------------------------------------------------------------- OI intelligence: persistence spine and anomaly compass
+// Qualification and data clocks remain with the existing Pulse and Short-term engines.
 /** The fixed sector columns of the day, each with the names this chart puts in it. */
 function oscColumns(groups) {
   const d = D(), cols = [], seen = new Set();
@@ -66,69 +54,187 @@ function oscColumns(groups) {
   return cols;
 }
 
-/** The chart body: rows of sector columns that fit the width, each row with its own strip. */
-function oscBody(el, o) {
-  const W = el.clientWidth || 1200, room = W - OSC_GUTTER;
-  const fit = Math.max(1, Math.floor(room / OSC_COLW)), nb = Math.ceil(o.cols.length / fit);
-  const per = Math.ceil(o.cols.length / nb), colPx = Math.floor(room / per), bands = [];
-  for (let i = 0; i < o.cols.length; i += per) bands.push(o.cols.slice(i, i + per));
-  const stack = (c, dir) => {
-    const list = dir > 0 ? c.up : c.dn;
-    return h('div', { class: `osc-cell ${dir > 0 ? 'u' : 'd'}${list.length ? '' : ' empty'}` }, ...list.map((it) => o.chip(it, dir, c)));
-  };
-  const label = (cls, text, hue) => h('div', { class: 'osc-gl ' + cls }, hue ? h('i', { style: { background: hue } }) : null, h('span', { text }));
-  const out = bands.map((cols) => {
-    const g = h('div', { class: 'osc-grid' + (o.single ? ' single' : ''), style: { gridTemplateColumns: `${OSC_GUTTER}px repeat(${cols.length}, ${colPx}px)` } });
-    g.append(label('u', o.upLabel, o.upHue));
-    cols.forEach((c) => g.append(stack(c, 1)));
-    g.append(label('m', 'Sector'));
-    cols.forEach((c, i) => {
-      const nu = c.up.length, nd = c.dn.length, tot = nu + nd;
-      const ax = h('a', { class: 'osc-ax' + (i === 0 ? ' first' : '') + (i === cols.length - 1 ? ' last' : '') + (tot ? ' on' : ' quiet'), href: '#',
-        'aria-label': `${c.label}: ${o.single ? `${nu} names` : `${nu} ${o.upWord}, ${nd} ${o.dnWord}`}. Open the sector's stocks in a new tab.`,
-        onclick: (ev) => { ev.preventDefault(); tip.hide(); goSector(c.key); } },
-      h('span', { class: 'osc-ax-t' }, h('b', { class: 'osc-code', text: c.code }),
-        tot ? (o.single
-          ? h('span', { class: 'osc-n', text: String(nu) })
-          : h('span', { class: 'osc-ud' }, nu ? h('em', { class: 'p', text: `+${nu}` }) : null, nd ? h('em', { class: 'm', text: `−${nd}` }) : null)) : null),
-      h('span', { class: 'osc-nm', title: c.map_n ? `${c.map_n} names in the sector map` : null }, c.label, c.map_n ? h('span', { class: 'osc-mn', text: ` · ${c.map_n}` }) : null));
-      hover(ax, () => [c.label, [
-        ...(o.single ? [{ label: o.upLong, value: String(nu) }]
-          : [{ color: v(o.upKey), label: o.upLong, value: String(nu) }, { color: v(o.dnKey), label: o.dnLong, value: String(nd) }]),
-        { label: 'Names in the sector map', value: c.map_n == null ? '–' : String(c.map_n) },
-        { label: 'Names in this scan', value: c.n == null ? '–' : String(c.n) },
-      ], 'Click to open the sector’s stocks in a new tab.']);
-      g.append(ax);
-    });
-    if (!o.single) {
-      g.append(label('d', o.dnLabel, o.dnHue));
-      cols.forEach((c) => g.append(stack(c, -1)));
-    }
-    return g;
-  });
-  el.replaceChildren(...out);
+// Visual encodings only: all membership is decided upstream.
+const OI_TIERS = {
+  up: ['#E3F3EC', '#9FDCC6', '#1A9E75', '#066347'],
+  dn: ['#FBE6E5', '#F2ABA7', '#D93838', '#9E1919'],
+};
+function frequencyTier(n) {
+  return !isNum(n) ? -1 : n >= 15 ? 3 : n >= 10 ? 2 : n >= 5 ? 1 : 0;
 }
-
-/** The card around a chart: title, the window it reads, the totals, then the body. */
-function oscCard(o) {
-  const nu = o.cols.reduce((p, c) => p + c.up.length, 0), nd = o.cols.reduce((p, c) => p + c.dn.length, 0);
-  const act = o.cols.filter((c) => c.up.length || c.dn.length).length;
-  const tot = (cls, n, word, title) => h('span', { class: 'osc-tot ' + cls, title }, h('i'), h('b', { text: String(n) }), word);
-  const head = h('div', { class: 'osc-h' },
-    h('div', { class: 'osc-t' }, h('h3', { text: o.title }), h('span', { class: 'osc-when', title: o.whenTitle || null, text: o.when })),
-    o.ready ? h('div', { class: 'osc-tots' },
-      ...(o.single ? [tot('nt', nu, nu === 1 ? 'name' : 'names', o.upLong)]
-        : [tot('p', nu, o.upWord, o.upLong), tot('m', nd, o.dnWord, o.dnLong)]),
-      h('span', { class: 'osc-sec', text: `in ${act} of ${o.cols.length} sectors` })) : null);
-  const card = h('section', { class: `card osc ${o.cls}`, 'aria-label': o.title }, head, o.warn || null);
-  if (!o.ready) card.append(h('p', { class: 'osc-empty', text: o.empty }));
-  else {
-    if (!nu && !nd) card.append(h('p', { class: 'osc-empty', text: o.empty }));
-    const body = h('div', { class: 'osc-body' });
-    card.append(body);
-    o.later.push(() => oscBody(body, o));
+function scoreTier(n) { return n >= 95 ? 3 : n >= 90 ? 2 : n >= 85 ? 1 : 0; }
+function signalCount(cols, key) { return cols.reduce((n, c) => n + c[key].length, 0); }
+function tint(el, dir, tier) {
+  el.classList.add(dir > 0 ? 'oi-plus' : 'oi-minus', 'oi-tier-' + tier);
+  if (tier >= 0) el.style.setProperty('--signal', OI_TIERS[dir > 0 ? 'up' : 'dn'][tier]);
+  return el;
+}
+function sectorLink(c) {
+  return h('a', { class: 'oi-sector-link', href: '#', title: c.label, onclick: e => { e.preventDefault(); tip.hide(); goSector(c.key); } }, 'Open sector ↗');
+}
+function spineBody(o) {
+  const cols = o.cols;
+  const head = h('div', {class: 'oi-spine-row oi-spine-head'},
+    h('span', {text:'SECTOR / BREADTH'}), h('span',{class:'oi-short-label',text:'← SHORT'}),
+    h('span',{class:'oi-long-label',text:'LONG →'}), h('span',{class:'oi-peak-label',text:'PEAK'}));
+  const list = h('div', {class:'oi-spine-list'}, head);
+  const chip = (x, dir) => {
+    const el = tint(o.chip(x, dir), dir, scoreTier(x.score));
+    el.classList.add('oi-slab');
+    // Linear score-proportional target width, bounded by the available lane.
+    el.style.setProperty('--slab-width', (64 + 0.64 * x.score).toFixed(1) + 'px');
+    return el;
+  };
+  for (const c of cols) {
+    const all = [...c.up, ...c.dn].sort((a,b) => b.score-a.score || String(a.symbol).localeCompare(String(b.symbol)));
+    const peak = all[0];
+    const details = h('details',{class:'oi-spine-sector'});
+    const btn = h('button',{type:'button',class:'oi-sector-id','aria-expanded':'false',title:c.label,
+      onclick: () => { details.open = !details.open; }},
+      h('strong',{text:c.code}), h('small',{text:c.label}), h('span',{class:'oi-sector-count'}, 
+        h('b',{class:'oi-short-label',text:String(c.dn.length)}), ' / ', h('b',{class:'oi-long-label',text:String(c.up.length)})));
+    details.addEventListener('toggle', () => btn.setAttribute('aria-expanded',String(details.open)));
+    const wing = (items, dir) => h('div',{class:'oi-wing '+(dir>0?'oi-wing-up':'oi-wing-down')},
+      ...items.slice(0,2).map(x=>chip(x,dir)),
+      items.length>2?h('button',{type:'button',class:'oi-more',text:'+'+(items.length-2),
+        title:'Show all '+items.length+' names',onclick:()=>{details.open=!details.open;}}):null,
+      !items.length?h('span',{class:'oi-quiet',text:'·'}):null);
+    // The row is outside <details>: stock links never toggle the drawer.
+    const row = h('div',{class:'oi-spine-row'},btn,wing(c.dn,-1),wing(c.up,1),
+      peak?h('div',{class:'oi-peak',title:peak.symbol+' · '+peak.score+'/100'},
+        h('strong',{text:Math.round(peak.score)}),h('small',{text:peak.symbol})):h('span',{class:'oi-peak',text:'—'}));
+    const drawer = h('div',{class:'oi-drawer'},
+      h('div',{class:'oi-drawer-head'}, h('strong',{text:c.label}),sectorLink(c)),
+      ...[[-1,c.dn],[1,c.up]].map(([dir,items])=>h('div',{class:'oi-drawer-side'},
+        h('strong',{class:dir>0?'oi-long-label':'oi-short-label',text:(dir>0?'LONG':'SHORT')+' · '+items.length}),
+        h('div',{class:'oi-drawer-tickers'},...items.map(x=>chip(x,dir)),!items.length?h('span',{text:'No qualifying names'}):null))));
+    // A hidden native summary keeps details semantics; the visible row button controls it.
+    details.append(h('summary',{class:'oi-native-summary',text:'Details for '+c.label}),drawer);
+    list.append(row,details);
   }
-  if (o.foot) card.append(h('div', { class: 'osc-f' }, o.foot));
+  return list;
+}
+function polar(r, deg) {
+  const a=(deg-90)*Math.PI/180;
+  return [280+r*Math.cos(a),280+r*Math.sin(a)];
+}
+function arcBrick(r1,r2,a,b) {
+  const p=polar(r2,a),q=polar(r2,b),u=polar(r1,b),v=polar(r1,a),large=b-a>180?1:0;
+  return ['M',...p,'A',r2,r2,0,large,1,...q,'L',...u,'A',r1,r1,0,large,0,...v,'Z'].join(' ');
+}
+// A common radial pitch for every sector on each side. No per-sector rescaling
+// or clamped/overlapping radii; radius encodes count, colour encodes frequency.
+function radialLayout(cols) {
+  const maxUp=Math.max(1,...cols.map(c=>c.up.length)), maxDn=Math.max(1,...cols.map(c=>c.dn.length));
+  return {zero:143,outer:225,inner:79,up:Math.min(11,79/maxUp),dn:Math.min(11,61/maxDn)};
+}
+function compassBody(o) {
+  const cols=o.cols, nu=signalCount(cols,'up'), nd=signalCount(cols,'dn');
+  const svg=s('svg',{class:'oi-compass-svg',viewBox:'0 0 560 560',role:'group','aria-label':'Unusual OI compass, sector positions fixed; additions outside, reductions inside'});
+  const {zero,outer,inner,up,dn}=radialLayout(cols);
+  const step=360/Math.max(1,cols.length), gap=Math.min(1.2,step*.09);
+  for(const r of [inner,111,zero,183,outer]) s('circle',{cx:280,cy:280,r,class:r===zero?'oi-ring-zero':'oi-ring-grid'},svg);
+  const hud=s('g',{class:'oi-hud','pointer-events':'none'},svg);
+  s('circle',{cx:280,cy:280,r:73,class:'oi-hud-disc'},hud);
+  const hudTitle=s('text',{x:280,y:253,class:'oi-hud-label','text-anchor':'middle'},hud);
+  const hudValue=s('text',{x:280,y:282,class:'oi-hud-value','text-anchor':'middle'},hud);
+  const hudSub=s('text',{x:280,y:300,class:'oi-hud-label','text-anchor':'middle'},hud);
+  const hudExtra=s('text',{x:280,y:315,class:'oi-hud-small','text-anchor':'middle'},hud);
+  const showMarket=()=>{
+    hudTitle.textContent='QUALIFYING NAMES';
+    hudValue.textContent='+'+nu+' / −'+nd;
+    hudSub.textContent=nu+nd?Math.round(100*nu/(nu+nd))+'% ADDITIONS':'NO SIGNALS';
+    hudExtra.textContent='OI EVENTS · NOT PRICE';
+  };
+  const showSignal=(q,dir)=>{
+    hudTitle.textContent=dir>0?'OI ADDITION':'OI REDUCTION';
+    hudValue.textContent=q.sym;
+    hudValue.setAttribute('font-size',q.sym.length>10?'12':'16');
+    hudSub.textContent=(isNum(q.k)?q.k:'—')+' EVENTS TODAY';
+    hudExtra.textContent=isNum(q.x)?(q.x/100).toFixed(1)+'× USUAL IN WINDOW':'WINDOW READING N/A';
+  };
+  function resetHUD(){hudValue.removeAttribute('font-size');showMarket();}
+  showMarket();
+  const select=h('select',{class:'oi-select','aria-label':'Inspect unusual OI sector'},
+    h('option',{value:'',text:'All sectors · top window readings'}),
+    ...cols.map(c=>h('option',{value:c.key,text:c.label+'  +'+c.up.length+' / −'+c.dn.length})));
+  const ledger=h('div',{class:'oi-ledger','aria-live':'polite'});
+  const marks=new Map(), labels=new Map();
+  const signals=cols.flatMap(c=>[...c.up.map(q=>({q,dir:1,c})),...c.dn.map(q=>({q,dir:-1,c}))]);
+  const compare=(a,b)=>(b.q.x??-Infinity)-(a.q.x??-Infinity)||a.q.sym.localeCompare(b.q.sym)||b.dir-a.dir;
+  const keyOf=(q,dir)=>q.sym+'|'+dir;
+  const markActive=(q,dir,on)=>marks.get(keyOf(q,dir))?.classList.toggle('oi-active',on);
+  const inspect=(key)=>{
+    select.value=key;
+    const c=cols.find(x=>x.key===key);
+    for(const [k,l] of labels)l.classList.toggle('oi-selected',!!c&&k===c.key);
+    const data=signals.filter(x=>!c||x.c.key===c.key).sort(compare);
+    const visible=c?data:data.slice(0,8);
+    ledger.replaceChildren(h('div',{class:'oi-ledger-head'},h('strong',{text:c?c.label:'Top window readings'}),
+      c?sectorLink(c):h('span',{text:data.length+' signals · select sector for all'})),
+      ...visible.map(({q,dir,c:sector})=>{
+        const chip=tint(o.chip(q,dir),dir,frequencyTier(q.k));
+        chip.addEventListener('pointerenter',()=>{showSignal(q,dir);markActive(q,dir,true);});
+        chip.addEventListener('pointerleave',()=>{resetHUD();markActive(q,dir,false);});
+        chip.addEventListener('focus',()=>{showSignal(q,dir);markActive(q,dir,true);});
+        chip.addEventListener('blur',()=>{resetHUD();markActive(q,dir,false);});
+        return h('div',{class:'oi-ledger-row'},chip,h('span',{text:sector.code}),h('span',{text:isNum(q.x)?(q.x/100).toFixed(1)+'×':'—',title:'Selected-window OI reading / own average'}));
+      }),!visible.length?h('p',{class:'osc-empty',text:'No qualifying signals in this selection.'}):null);
+  };
+  select.addEventListener('change',()=>inspect(select.value));
+  for(const [i,c] of cols.entries()){
+    const a=i*step,b=a+step,mid=(a+b)/2;
+    const p=polar(inner,a),q=polar(outer,a);
+    s('line',{x1:p[0],y1:p[1],x2:q[0],y2:q[1],class:'oi-radial-line'},svg);
+    for(const [dir,items,pitch] of [[1,c.up,up],[-1,c.dn,dn]]){
+      items.forEach((q,j)=>{
+        const edge=zero+dir*(2+j*pitch), thickness=pitch*.82;
+        const r1=dir>0?edge:edge-thickness,r2=dir>0?edge+thickness:edge;
+        const mark=s('path',{d:arcBrick(r1,r2,a+gap,b-gap),class:'oi-arc',
+          tabindex:0,role:'button','aria-label':q.sym+' '+(dir>0?'addition':'reduction')+', '+(q.k??'unknown')+' events today; open stock',
+          onclick:()=>{tip.hide();openStock(q.sym);},
+          onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tip.hide();openStock(q.sym);}}},svg);
+        tint(mark,dir,frequencyTier(q.k));
+        s('title',{text:q.sym+' · '+(q.k??'—')+' events today · '+(isNum(q.x)?(q.x/100).toFixed(1)+'× usual':'window reading n/a')},mark);
+        mark.addEventListener('pointerenter',()=>showSignal(q,dir));
+        mark.addEventListener('pointerleave',resetHUD);
+        mark.addEventListener('focus',()=>showSignal(q,dir));
+        mark.addEventListener('blur',resetHUD);
+        marks.set(keyOf(q,dir),mark);
+      });
+    }
+    const pos=polar(250,mid), label=s('g',{class:'oi-compass-label',transform:'translate('+pos.join(' ')+')',
+      tabindex:0,role:'button','aria-label':c.label+', '+c.up.length+' added, '+c.dn.length+' reduced; inspect sector',
+      onclick:()=>inspect(c.key),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inspect(c.key);}}},svg);
+    s('rect',{x:-19,y:-10,width:38,height:23,rx:2,class:'oi-label-target'},label);
+    s('text',{x:0,y:0,'text-anchor':'middle',class:'oi-sector-code',text:c.code},label);
+    s('text',{x:0,y:10,'text-anchor':'middle',class:'oi-sector-stat',text:'+'+c.up.length+'/−'+c.dn.length},label);
+    s('title',{text:c.label},label);
+    labels.set(c.key,label);
+  }
+  // Keep the HUD above the sector hairlines.
+  svg.append(hud);
+  inspect('');
+  const legend=h('div',{class:'oi-compass-legend'},
+    h('span',{text:'EVENTS TODAY'}), ...[0,1,2,3].map((tier)=>h('span',{class:'oi-legend-pair'},
+      h('i',{style:{background:OI_TIERS.up[tier]}}),h('i',{style:{background:OI_TIERS.dn[tier]}}),['1–4','5–9','10–14','15+'][tier])),
+    h('span',{text:'Grey = unavailable'}));
+  return h('div',{class:'oi-compass-body'},svg,legend,select,ledger);
+}
+function oscCard(o) {
+  const nu=signalCount(o.cols,'up'),nd=signalCount(o.cols,'dn'),act=o.cols.filter(c=>c.up.length||c.dn.length).length;
+  const steady=o.cls==='sd';
+  const title=h('div',{class:'oi-instrument-head'},
+    h('div',{class:'oi-instrument-id'},h('span',{class:'oi-overline',text:steady?'01 / PERSISTENCE':'02 / ANOMALY'}),
+      h('h3',{text:o.title}),h('span',{class:'oi-clock',title:o.whenTitle,text:o.when})),
+    o.ready?h('div',{class:'oi-summary'},h('div',{class:'oi-summary-pair'},
+      h('strong',{class:'oi-long-label',text:nu}),h('small',{text:steady?'LONG':'ADDED'}),
+      h('strong',{class:'oi-short-label',text:nd}),h('small',{text:steady?'SHORT':'REDUCED'})),
+      h('span',{text:act+' / '+o.cols.length+' sectors'})):null);
+  const card=h('section',{class:'oi-instrument '+(steady?'oi-spine':'oi-compass'),'aria-label':o.title},title,o.warn||null);
+  if(!o.ready||!nu&&!nd)card.append(h('p',{class:'osc-empty oi-state',text:o.empty}));
+  if(o.ready&&o.cols.length)card.append(steady?spineBody(o):compassBody(o));
+  if(steady&&o.ready)card.append(h('div',{class:'oi-spine-footer',text:'Width & shade = steady score /100 · badge = above-average addition candles · select sector to expand'}));
   return card;
 }
 
@@ -139,14 +245,14 @@ function unusualBySector(a, later) {
     for (const kind of ['add', 'red']) {
       if (!((evCount(m, kind, a) ?? 0) > 0)) continue;
       const g = (groups[m.sector] = groups[m.sector] || { up: [], dn: [] });
-      (kind === 'add' ? g.up : g.dn).push({ sym: m.sym, x: evRead(m, kind, a), k: m.d[kind === 'add' ? 'add_k' : 'red_k'][a] });
+      (kind === 'add' ? g.up : g.dn).push({ sym: m.sym, x: evRead(m, kind, a), k: RD().stockBy[m.sym]?.d[kind === 'add' ? 'add_k' : 'red_k']?.[realOf(a)] ?? null });
     }
   }
   // inside a column the largest reading sits next to the strip; the sectors themselves never move
   for (const g of Object.values(groups)) for (const l of [g.up, g.dn]) l.sort((p, q) => (q.x ?? 0) - (p.x ?? 0) || p.sym.localeCompare(q.sym));
   return oscCard({
     cls: 'un', later, ready: true, cols: oscColumns(groups),
-    title: 'Unusual OI by sector', when: windowLabel(), whenTitle: `${many ? 'The picked candles' : 'The selected candle'}: OI added (or reduced) % above ${thr}, each stock against its own average`,
+    title: 'Unusual OI compass', when: windowLabel(), whenTitle: `${many ? 'The picked candles' : 'The selected candle'}: OI added (or reduced) % above ${thr}, each stock against its own average`,
     upKey: 'oiadd', dnKey: 'oired', upHue: v('oiadd'), dnHue: v('oired'), upLabel: 'Added', dnLabel: 'Reduced', upWord: 'added', dnWord: 'reduced',
     upLong: 'Unusual OI additions (names)', dnLong: 'Unusual OI reductions (names)',
     empty: a === 0 && !sc.candles ? 'No candle has closed yet.' : `No name had an unusual OI addition or reduction in ${many ? 'the picked candles' : 'this candle'}.`,
@@ -178,15 +284,16 @@ function steadyBySector(later) {
     // the strategy names a stock by its NSE and TradingView symbols; its sector is the one in the day's scan
     const m = d.stockBy[x.tv_symbol] || d.stockBy[x.symbol];
     const sec = m ? m.sector : 'Unmapped';
-    (groups[sec] = groups[sec] || { up: [], dn: [] }).up.push(x);
+    const g = (groups[sec] = groups[sec] || { up: [], dn: [] });
+    (x.side === 'short' ? g.dn : g.up).push(x);
   }
-  for (const g of Object.values(groups)) g.up.sort((p, q) => q.score - p.score || String(p.symbol).localeCompare(String(q.symbol)));
+  for (const g of Object.values(groups)) for (const l of [g.up, g.dn]) l.sort((p, q) => q.score - p.score || String(p.symbol).localeCompare(String(q.symbol)));
   const empty = !R.ready ? (R.error ? `Could not load the strategy run: ${R.error}` : 'Loading the strategy run…')
     : !live ? 'Steady OI needs Zerodha intraday candles.'
       : `No name scores ${MIN} or more on the ${runTxt}.`;
   return oscCard({
-    cls: 'sd', later, ready: R.ready && !!live, single: true, cols: oscColumns(groups),
-    title: 'Steady OI by sector', when: live ? `Score ${MIN}+ · ${runTxt}` : `Score ${MIN}+`,
+    cls: 'sd', later, ready: R.ready && !!live, cols: oscColumns(groups),
+    title: 'Steady OI build-up', when: live ? `Score ${MIN}+ · ${runTxt}` : `Score ${MIN}+`,
     whenTitle: 'Strong steady OI build-up from the newest Short-term strategy run. It covers the whole day and does not follow the time window.',
     upLabel: 'Build-up', upHue: 'linear-gradient(180deg, var(--violet), var(--k-ind))', upLong: `Steady OI build-up, score ${MIN}+`, empty,
     warn: live && live.roll_window ? h('p', { class: 'oin-warn', text: 'Rollover session: TradingView shows next-month OI additions before the near-month unwinding, so steady build-up is not trusted today.' }) : null,
@@ -198,7 +305,7 @@ function steadyBySector(later) {
       hover(c, () => [`${x.symbol} · steady ${word} build-up`, [
         { label: 'Above-average OI candles today', value: `${x.added_candles ?? '–'} of ${x.usable_candles ?? '–'}` },
         { label: 'Steady score', value: `${Math.round(x.score)} of 100` },
-        { label: 'Side', value: long ? 'Long (price above VWAP and prev. close)' : 'Short (price below VWAP and prev. close)' },
+        { label: 'Side', value: long ? 'Long-side price direction' : 'Short-side price direction' },
         { label: 'OV against its usual', value: isNum(x.ov_vs_usual) ? `${x.ov_vs_usual.toFixed(2)}×` : '–' },
         { label: 'Net OI (average candles)', value: isNum(x.net_units) ? x.net_units.toFixed(1) : '–' },
         { label: 'Price condition met', value: x.price_ok ? 'yes' : 'no' },
