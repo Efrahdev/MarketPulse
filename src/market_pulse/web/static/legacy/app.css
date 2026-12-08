@@ -3639,22 +3639,29 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 /* Pulse buildup: one time-aligned visual column, four published Rotation columns. */
 .oc-pulse { --pulse-price-ink:#7543a5; --pulse-price-fill:#7543a528; }
 .mp-dark .oc-pulse { --pulse-price-ink:#c7a3ff; --pulse-price-fill:#c7a3ff30; }
-/* Shared physical grid: identity, charts, evidence, O→C, Net OI,
-   Momentum, Rotation, RS5, RS20, Location, ΔOI, RVOL, navigation.
-   Both header and body use the same tracks and span unused evidence slots. */
+/* Header and rows use the identical per-panel grid. The session is its only
+   flexible track; every numerical column stays compact at wide viewports. */
 .oc-pulse .oc-cols, .oc-pulse .oc-row {
-  grid-template-columns:minmax(155px,1.45fr) minmax(170px,220px) minmax(76px,.65fr) minmax(64px,.55fr) minmax(65px,.55fr) minmax(70px,.6fr) minmax(112px,1fr) minmax(70px,.6fr) minmax(76px,.65fr) minmax(86px,.7fr) minmax(112px,.95fr) minmax(82px,.7fr) 14px;
+  grid-template-columns:var(--occ);
   column-gap:8px;
+  justify-items:stretch;
+  align-items:center;
 }
 .oc-pulse .oc-cols > *, .oc-pulse .oc-row > * { min-width:0; max-width:100%; }
-.oc-pulse .oc-sh { position:relative; justify-self:stretch; text-align:left; justify-content:flex-start; padding-right:9px; }
-.oc-pulse .oc-sh.r { justify-self:stretch; justify-content:flex-end; text-align:right; padding-right:0; padding-left:9px; }
-.oc-pulse .oc-sh .oc-ar { position:absolute; right:0; }
-.oc-pulse .oc-sh.r .oc-ar { right:auto; left:0; }
-.oc-pulse .oc-row .oc-doi .oc-v,.oc-pulse .oc-row .oc-pkoi .oc-v { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:2px 3px; max-width:100%; }
+.oc-pulse .oc-sh, .oc-pulse .oc-sh.r {
+  position:relative; justify-self:stretch; text-align:center;
+  justify-content:center; padding:2px 7px; gap:0;
+}
+.oc-pulse .oc-sh .oc-ar, .oc-pulse .oc-sh.r .oc-ar { position:absolute; right:0; left:auto; }
+.oc-pulse .oc-sh > span { width:100%; min-width:0; overflow-wrap:normal; }
+.oc-pulse .oc-row > *, .oc-pulse .oc-row > .r { justify-self:stretch; text-align:center; }
+.oc-pulse .oc-row .oc-doi .oc-v,.oc-pulse .oc-row .oc-pkoi .oc-v {
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; max-width:100%;
+}
 .oc-pulse .oc-row .oc-doi .oc-v small,.oc-pulse .oc-row .oc-pkoi .oc-v small { margin-left:0; }
-.oc-pulse .oc-row .oc-rvol .rvb { gap:4px; max-width:100%; }
-.oc-pulse .oc-row .oc-rvol .rvb .trk { flex:0 1 30px; min-width:0; }
+.oc-pulse .oc-row .oc-rvol .rvb { display:inline-flex; gap:4px; max-width:100%; justify-content:center; }
+.oc-pulse .oc-row .oc-rvol .rvb b { text-align:center; min-width:0; }
+.oc-pulse .oc-row .oc-rvol .rvb .trk { flex:0 1 24px; min-width:0; }
 .oc-pulse .oc-cols { padding:0 12px 8px; }
 .oc-pulse .oc-row { min-height:64px; padding:5px 12px; border-radius:7px; }
 .oc-pulse .oc-list { gap:4px; }
@@ -3664,29 +3671,31 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-price-track { height:27px; }
 .oc-pulse .oc-ch svg { display:block; width:100%; height:100%; }
 .oc-pulse .oc-session-pair.tracking::after { content:''; position:absolute; top:0; bottom:0; left:var(--candle-x); border-left:1px dashed var(--pulse-price-ink); pointer-events:none; opacity:.8; }
-.oc-pulse .oc-row .oc-l1 { flex-wrap:nowrap; gap:5px; }
+.oc-pulse .oc-row .oc-l1 { flex-wrap:nowrap; gap:5px; justify-content:center; }
 .oc-pulse .oc-row .oc-stk { align-self:center; gap:4px; }
-.oc-pulse .oc-identity .oc-nm { flex:1 1 0; }
-.oc-pulse .oc-caps { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; min-width:0; }
+.oc-pulse .oc-identity .oc-nm { flex:0 1 auto; }
+.oc-pulse .oc-caps { display:flex; flex-wrap:nowrap; align-items:center; justify-content:center; gap:4px; min-width:0; }
 .oc-pulse .oc-caps .cap { height:18px; line-height:18px; padding:0 6px; }
 .oc-pulse .oc-caps .cap.sec { flex:0 0 auto; }
 .oc-pulse .oc-caps .cap.ind { flex:0 1 auto; min-width:0; max-width:100%; }
-.oc-pulse .oc-row .oc-v,.oc-pulse .oc-rvol .rvb b { font-size:clamp(13.5px,.94cqw,16.5px); }
+.oc-pulse .oc-row .oc-v,.oc-pulse .oc-rvol .rvb b { font-size:14px; }
 .oc-pulse .oc-row .oc-v small { font-size:clamp(10.5px,.68cqw,12px); margin-left:3px; }
 .oc-pulse .oc-sym { font-size:clamp(13.5px,.9cqw,16px); }
 .oc-pulse .oc-sh { font-size:10px; letter-spacing:.025em; }
-.oc-pulse .oc-sh > span { white-space:normal; overflow:visible; }
-.oc-pulse .oc-row .oc-loc .pdl { gap:5px; }
+.oc-pulse .oc-sh > span { white-space:normal; overflow:visible; line-height:1.25; }
+.oc-pulse .oc-row .oc-loc .pdl { gap:4px; justify-content:center; }
+.oc-pulse .oc-loc .pdt { align-items:center; }
+.oc-pulse .oc-loc .pdt-a { flex-wrap:wrap; justify-content:center; gap:2px 4px; }
 .oc-pulse .oc-row:hover { transform:none; }
 .oc-pulse .oc-mom { grid-area:mom; }
 .oc-pulse .oc-stage { grid-area:stage; }
 .oc-pulse .oc-rs5 { grid-area:rs5; }
 .oc-pulse .oc-rs20 { grid-area:rs20; }
 .oc-pulse .oc-rot { display:flex; flex-direction:column; gap:3px; min-width:0; }
-.oc-pulse .oc-rot.r { align-items:flex-end; }
+.oc-pulse .oc-rot, .oc-pulse .oc-rot.r, .oc-pulse .oc-row .oc-peak { align-items:center; justify-content:center; }
 .oc-pulse .oc-stage b { font:650 12px/1.2 var(--I); overflow-wrap:anywhere; }
 .oc-pulse .oc-stage small { font:400 10.5px/1.2 var(--I); color:var(--ink3); overflow-wrap:anywhere; }
-.oc-pulse .oc-mom-meter { display:block; width:100%; min-width:35px; height:3px; border-radius:2px; background:var(--line2); overflow:hidden; }
+.oc-pulse .oc-mom-meter { display:block; width:42px; min-width:0; height:3px; border-radius:2px; background:var(--line2); overflow:hidden; }
 .oc-pulse .oc-mom-meter i { display:block; height:100%; border-radius:2px; }
 /* The explanatory text stays available without occupying a dashboard row. */
 .pulse-info { display:inline-flex; align-items:center; flex:none; }
@@ -3709,8 +3718,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   .oc-pulse .oc-row > .oc-stk { grid-column:span 2; }
   .oc-pulse .oc-row > .oc-ch { grid-column:span 4; align-self:start; }
   .oc-pulse .oc-row > .oc-chev { position:absolute; top:10px; right:5px; }
-  .oc-pulse .oc-row .r { justify-self:start; text-align:left; }
-  .oc-pulse .oc-row .oc-rot.r { align-items:flex-start; }
+  .oc-pulse .oc-row .r { justify-self:stretch; text-align:center; }
+  .oc-pulse .oc-row .oc-rot.r { align-items:center; }
   .oc-pulse .oc-row [data-l]::before { content:attr(data-l); display:block; margin-bottom:4px; font:600 9px/1.2 var(--I); letter-spacing:.04em; text-transform:uppercase; color:var(--ink3); }
   .oc-pulse .oc-row .oc-v { white-space:normal; }
   .oc-pulse .oc-row .oc-v small { display:inline-block; }
