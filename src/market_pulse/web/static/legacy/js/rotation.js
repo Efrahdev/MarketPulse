@@ -118,7 +118,55 @@ export function pickedDate() {
   const key = state.dayKey || '', date = key.split('|')[1] || null;
   return !date || (state.meta && date >= state.meta.today_ist) ? null : date;
 }
-const q = (clk) => { const d = pickedDate(); return `clock=${clk}${d ? '&date=' + d : ''}`; };
+// Replay requests a complete point-in-time workspace, never interpolated values.
+const replay = { key: null, dates: [], index: null, playing: false, speed: 1, timer: null };
+function stopReplay() { clearTimeout(replay.timer); replay.timer = null; replay.playing = false; }
+function syncReplay() {
+  const key = [pickedDate() || 'today', rvState().clk].join('|');
+  if (key !== replay.key) { stopReplay(); Object.assign(replay, { key, dates: [], index: null }); }
+}
+function replayDate() {
+  return state.tab === 'rotation' && replay.index !== null ? replay.dates[replay.index] : null;
+}
+const q = (clk) => { const date = replayDate(), d = date || pickedDate(); return `clock=${date ? 'daily' : clk}${d ? '&date=' + d : ''}`; };
+function replayMove(i, keepPlaying = false) {
+  clearTimeout(replay.timer); replay.timer = null;
+  if (!keepPlaying) stopReplay();
+  replay.index = i >= replay.dates.length - 1 ? null : Math.max(0, i);
+  hooks.render();
+}
+function replaySchedule(w) {
+  clearTimeout(replay.timer); replay.timer = null;
+  if (!replay.playing || rvState().view !== 'radar' || replay.index === null || w.row.session !== replayDate()) {
+    if (replay.playing) stopReplay(); return;
+  }
+  const key = replay.key;
+  replay.timer = setTimeout(() => {
+    if (state.tab !== 'rotation' || rvState().view !== 'radar' || key !== replay.key) { stopReplay(); return; }
+    replayMove(replay.index + 1, true);
+  }, 650 / replay.speed);
+}
+function replayControls(w) {
+  const dates = replay.dates, i = replay.index ?? dates.length - 1, on = replay.index !== null;
+  const disabled = dates.length < 2;
+  const btn = (text, label, action, off = false) => h('button', { type: 'button', title: label, 'aria-label': label, disabled: off, onclick: action }, text);
+  return h('div', { class: 'orb-replay', role: 'group', 'aria-label': 'Session replay' },
+    h('div', { class: 'orb-replay-date' }, h('span', { class: 'orb-kicker', text: on ? 'HISTORICAL REPLAY' : 'SELECTED CLOCK' }), h('strong', { text: dShort(w.row.session) + ' ' + w.row.session.slice(0,4) + (w.row.provisional ? ' · provisional' : '') })),
+    h('div', { class: 'orb-replay-buttons' },
+      btn('│‹', 'Previous completed session', () => replayMove(i - 1), disabled || i <= 0),
+      btn(replay.playing ? 'Ⅱ' : '▶', replay.playing ? 'Pause replay' : 'Play replay', () => {
+        if (replay.playing) { stopReplay(); hooks.render(); return; }
+        replay.playing = true; replayMove(on ? i : 0, true);
+      }, disabled || rvState().view !== 'radar'),
+      btn('›│', 'Next session', () => replayMove(i + 1), disabled || !on)),
+    h('div', { class: 'orb-range' }, h('input', { type: 'range', min: 0, max: Math.max(0, dates.length - 1), step: 1, value: Math.max(0, i), disabled, 'aria-label': 'Historical trading session', 'aria-valuetext': dates[i] || w.row.session,
+      oninput: (e) => { e.target.setAttribute('aria-valuetext', dates[Number(e.target.value)] || ''); e.target.nextElementSibling.textContent = dShort(dates[Number(e.target.value)]); },
+      onchange: (e) => replayMove(Number(e.target.value)) }),
+      h('output', { text: dShort(dates[i]) }), h('small', { text: `${dates.length} observed sessions` })),
+    btn(replay.speed + '×', 'Cycle playback speed', () => { replay.speed = replay.speed === 0.5 ? 1 : replay.speed === 1 ? 2 : 0.5; hooks.render(); }),
+    btn('Latest', 'Return to the dashboard selected date and clock', () => replayMove(dates.length - 1), !on));
+}
+
 
 const cache = new Map();   // url -> { data } | { error } | { loading: Promise }
 let generation = null, source = null, retryTimer = null, sectorRetryTimer = null;
@@ -256,6 +304,7 @@ export function plotSeries(series, { min = 0, max = 100, w = 540, h: hh = 150, l
 // ---------------------------------------------------------------- the tab
 export function renderRotation(el) {
   const r = rvState();
+  syncReplay();
   listen();
   const wsUrl = `/api/rotation/workspace?${q(r.clk)}`;
   const ws = load(wsUrl);
@@ -265,26 +314,32 @@ export function renderRotation(el) {
   const demo = h('div', { class: 'panel pz-demo' });
   page.append(demo);
   if (ws.error) {
+    stopReplay();
     // not published yet (start-up, or waiting for the morning's data): ask again every 5 seconds until it is
     if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; if (cache.get(wsUrl)?.error) cache.delete(wsUrl); if (state.tab === 'rotation') hooks.render(); }, 5000);
-    demo.append(topRow(null), h('h3', { text: ws.error.status === 503 ? 'The rotation engine has not published yet' : 'Rotation could not be loaded' }),
+    demo.append(topRow(null), replay.dates.length ? h('button', {type:'button', onclick: () => replayMove(replay.dates.length - 1)}, 'Return to selected clock') : null, h('h3', { text: ws.error.status === 503 ? 'The rotation engine has not published yet' : 'Rotation could not be loaded' }),
       h('p', { class: 'muted', text: ws.error.status === 503 ? 'It publishes a few seconds after start-up, once NSE end-of-day data is loaded (and, on a market day, after the Kite sign-in). This page updates by itself.' : ws.error.message }),
       ws.error.data?.status?.detail ? h('p', { class: 'small muted', text: ws.error.data.status.detail }) : null,
       h('div', { class: 'controls' }, h('button', { type: 'button', onclick: () => { cache.delete(wsUrl); hooks.render(); } }, 'Try again')));
     return;
   }
-  if (!ws.data) { demo.append(topRow(null), h('p', { class: 'muted', role: 'status', text: 'Loading the rotation workspace…' })); return; }
+  if (!ws.data) { demo.append(topRow(null), h('p', { class: 'orb-loading', role: 'status', text: replayDate() ? `Loading completed session ${dShort(replayDate())}…` : 'Loading the rotation workspace…' }), replay.dates.length ? h('button', {type:'button', onclick: () => replayMove(replay.dates.length - 1)}, 'Return to selected clock') : null); return; }
   const d = ws.data, w = d.workspace;
-  demo.append(topRow(w), tabsRow(w), infoRow(d, w), ...warnings(d, w));
+  if (replay.index === null) {
+    const observed = w.radar.sessions || [...(w.breadth_strip?.days || []), ...w.groups.sector.flatMap(g => (g.trail || []).filter(Boolean).map(p => p[0]))];
+    replay.dates = [...new Set([...observed, w.row.session])].filter(x => x <= w.row.session).sort();
+  }
+  demo.append(topRow(w), tabsRow(w), infoRow(d, w), ...warnings(d, w), replayControls(w));
   if (r.drawer) demo.append(drawer(d, w));
   if (r.view === 'radar') marketView(demo, d, w);
   else if (r.view === 'explorer') sectorsView(demo, d, w);
   else candidatesView(demo, d, w);
+  replaySchedule(w);
 }
 
 function topRow(w) {
   const prov = w && w.row.provisional;
-  return h('div', { class: 'row' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Rotation' })),
+  return h('div', { class: 'row orb-brand' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Rotation' })),
     w ? h('span', { class: 'tag' + (prov ? '' : ' done'), text: prov ? 'PROVISIONAL · INTRADAY' : 'COMPLETED SESSION' }) : null);
 }
 const shortlistNow = (w) => {
@@ -294,9 +349,9 @@ const shortlistNow = (w) => {
 function tabsRow(w) {
   const r = rvState();
   const n = shortlistNow(w).length;
-  const names = { radar: '1. Market & radar', explorer: '2. Sector & industry', candidates: '3. Candidates' };
+  const names = { radar: 'Radar', explorer: 'Sectors & industries', candidates: 'Candidates' };
   return h('div', { class: 'tabs pz-tabs', role: 'group', 'aria-label': 'Rotation views' },
-    ...VIEWS.map((x) => h('button', { type: 'button', 'aria-pressed': String(r.view === x.v), onclick: () => set({ view: x.v }) }, names[x.v], x.v === 'candidates' ? h('span', { text: ' ' + n }) : null)),
+    ...VIEWS.map((x) => h('button', { type: 'button', 'aria-pressed': String(r.view === x.v), onclick: () => { stopReplay(); set({ view: x.v }); } }, names[x.v], x.v === 'candidates' ? h('span', { text: ' ' + n }) : null)),
     h('span', { class: 'grow' }),
     h('select', { 'aria-label': 'Clock', title: CLOCKS.find((x) => x.v === r.clk)?.title, onchange: (e) => set({ clk: e.target.value }) },
       ...CLOCKS.map((x) => h('option', { value: x.v, selected: x.v === r.clk, text: `Clock: ${x.t}` }))),
@@ -324,68 +379,104 @@ function marketView(el, d, w) {
   const r = rvState(), m = w.market, rg = m.regime || {}, pre = m.regime_pre || {}, ret = rg.return_20_pct || {};
   const groups = w.groups[r.lvl];
   let sel = groups.find((g) => g.id === r.sel);
-  if (!sel) sel = [...groups].filter((g) => !g.thin && isNum(g.E)).sort((a, b) => b.E - a.E)[0] || groups[0];
+  if (!sel && r.sel) sel = null;
   const metric = (label, val, c, sub, big) => h('div', { class: 'metric' }, h('span', { class: 'label', text: label }), h('b', { style: { color: c || null, fontSize: big ? '24px' : null }, text: val }), h('small', { text: sub }));
-  el.append(h('div', { class: 'pz-view' }, h('h3', { text: 'Where is leadership moving?' }),
-    h('div', { class: 'grid' },
+  el.append(h('div', { class: 'pz-view' }, h('div', {class:'orb-title'}, h('span',{class:'orb-kicker',text:'MARKET INTELLIGENCE / ROTATION'}), h('h3', { text: 'Orbital Capital Radar' }), h('span',{class:'orb-count',text:`${groups.length} ${r.lvl === 'sector' ? 'sectors' : 'industries'}`})),
+    h('div', { class: 'grid orb-telemetry' },
       metric('Market regime', rg.label || '–', REGIME_C[rg.label] || M, pre.label && pre.label !== rg.label ? `Was ${pre.label} at the previous close` : '20-session context · same as pre-market', true),
       metric('Absolute breadth', nf(rg.breadth_absolute_20_pct, 0, '%'), null, `Stocks with positive 20-session returns · pre-market ${nf(pre.breadth_absolute_20_pct, 0, '%')}`),
       metric('Equal-weight return · 20D', pct(ret.universe_equal_weight), toneC(ret.universe_equal_weight), `Absolute, not relative · Nifty 50 ${pct(ret.nifty_50)}`),
       metric('India VIX', nf(rg.india_vix, 1), null, `Volatility context only · 20D ${pct(rg.india_vix_change_20_pct)}`)),
-    h('div', { class: 'two' }, radarPanel(groups, sel, w), migrationPanel(groups, sel, w)),
-    rankingPanel(groups, sel, w),
+    h('div', { class: 'two orb-workspace' }, radarPanel(groups, sel, w), migrationPanel(groups, sel, w)),
+    h('details', {class:'orb-diagnostics'}, h('summary',{text:'Full sector / industry ranking'}), rankingPanel(groups, sel, w)),
     h('div', { class: 'callout' }, h('strong', { text: 'Read the market in one sentence. ' }), marketSentence(w)),
     breadthStrip(w)));
 }
 
+const ORB_QUADS = [
+  ['improving','Improving',B], ['leading','Leading',G], ['weakening','Weakening',A], ['lagging','Lagging',R]
+];
+function orbitalQuadrant(g) {
+  if (g.thin || !isNum(g.x) || !isNum(g.y)) return 'unmeasured';
+  return g.x >= 0 ? (g.y >= 0 ? 'leading' : 'weakening') : (g.y >= 0 ? 'improving' : 'lagging');
+}
+function orbitalColour(g) { return ORB_QUADS.find(x => x[0] === orbitalQuadrant(g))?.[2] || M; }
 function radarPanel(groups, sel, w) {
-  const r = rvState(), range = w.radar.ranges[r.lvl];
-  const box = h('div', { class: 'pz-radar' });
+  const r = rvState(), range = w.radar.ranges[r.lvl], filter = r.orbFilter || 'all';
+  const box = h('div', { class: 'pz-radar orb-chart' });
   const svg = radarSvg(groups, sel, range);
   box.innerHTML = svg.html;
   box.querySelectorAll('[data-group]').forEach((g) => {
-    const pick = () => set({ sel: g.dataset.group });
+    const pick = () => set({ sel: r.sel === g.dataset.group ? null : g.dataset.group });
     g.addEventListener('click', pick);
     g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    const hover = (on) => {
+      g.classList.toggle('orb-hover',on);
+      for (const item of box.closest('.orb-workspace')?.querySelectorAll('[data-rail-group]') || []) if (item.dataset.railGroup === g.dataset.group) item.classList.toggle('orb-hover',on);
+    };
+    g.addEventListener('pointerenter',()=>hover(true)); g.addEventListener('pointerleave',()=>hover(false));
   });
+  const togg = (text, pressed, action) => h('button', {type:'button','aria-pressed':String(pressed),onclick:action}, text);
   const notes = [];
-  if (svg.hidden) notes.push(`${svg.hidden} thin or unmeasured group${svg.hidden === 1 ? ' is' : 's are'} not plotted.`);
-  if (svg.pinned) notes.push(`${svg.pinned} outside the axes ${svg.pinned === 1 ? 'is' : 'are'} pinned to the edge (triangle).`);
-  return h('div', { class: 'panel' },
-    h('div', { class: 'row' }, h('h3', { style: 'margin:0', text: r.lvl === 'sector' ? 'Sector phase space' : 'Industry phase space' }),
-      h('select', { 'aria-label': 'Radar level', onchange: (e) => set({ lvl: e.target.value, sel: null }) },
-        h('option', { value: 'sector', selected: r.lvl === 'sector', text: 'Sectors' }), h('option', { value: 'industry', selected: r.lvl === 'industry', text: 'Industries' }))),
-    h('p', { class: 'small muted', text: 'X = RS 20D · Y = recent relative acceleration (A = RS5 − RS20 / 4) · circle area = effective positive contributors · arrows = latest movement' }),
+  if (svg.hidden) notes.push(`${svg.hidden} thin or unmeasured · not plotted`);
+  if (svg.pinned) notes.push(`${svg.pinned} beyond scale · pinned to edge`);
+  return h('div', { class: 'panel orb-radar-panel' },
+    h('div', { class: 'row orb-panel-heading' }, h('h3', { style: 'margin:0', text: r.lvl === 'sector' ? 'Sector phase space' : 'Industry phase space' }),
+      h('select', { 'aria-label': 'Radar level', onchange: (e) => set({ lvl: e.target.value, sel: null, orbFilter:'all', orbSearch:'' }) },
+        h('option', { value: 'sector', selected: r.lvl === 'sector', text: 'Sectors' }),
+        h('option', { value: 'industry', selected: r.lvl === 'industry', text: 'Industries' }))),
+    h('div', {class:'orb-controls'}, togg('All trails', !!r.orbTrails, ()=>set({orbTrails:!r.orbTrails})),
+      togg('Grid rings', r.orbRings !== false, ()=>set({orbRings:r.orbRings === false})),
+      sel ? h('button',{type:'button',onclick:()=>set({sel:null})},'Reset focus') : null,
+      h('div',{class:'orb-filters',role:'group','aria-label':'Quadrant filter'}, ...[['all','All',M],...ORB_QUADS].map(([id,label,c]) =>
+        h('button',{type:'button','aria-pressed':String(filter===id),style:{'--orb-q':c},onclick:()=>set({orbFilter:id,sel:null})},h('i',{}), label)))),
+    h('p', {class:'small muted',text:'X = RS20; Y = RS5 − RS20 / 4 in percentage points; marker area = effective positive contributors. Rings are visual guides only. Trails join consecutive observed sessions; missing observations break the line. Quadrant is geometric, separate from confirmed engine state.'}),
     box,
-    h('p', { class: 'small muted', text: `Select a marker or ${r.lvl}. The same entity is highlighted in the ranked companion view. Axes fixed from the ${range.sessions} completed sessions ${dShort(range.from)} – ${dShort(range.to)}; they do not move while the session trades. ${notes.join(' ')}` }));
+    h('div',{class:'orb-chart-caption'},h('span',{text:`Scale: ${dShort(range.from)} – ${dShort(range.to)} · ${range.sessions} completed sessions`}),h('span',{text:notes.join(' · ')})),
+    sel ? h('div',{class:'orb-readout',style:{'--orb-q':orbitalColour(sel)}},h('strong',{text:sel.name}),h('span',{text:orbitalQuadrant(sel)}),h('span',{text:`RS5 ${pct(sel.rs5)}`}),h('span',{text:`RS20 ${pct(sel.x)}`}),h('span',{text:`Accel. ${sg(sel.y,1)} pp`}),h('span',{text:`Breadth ${nf(sel.breadth,0,'%')}`}),h('span',{text:stT(sel.state)})) : null);
 }
+
 
 /** The phase-space map, drawn exactly as the prototype draws it, on the engine's fixed axes. */
 function radarSvg(list, selG, range) {
-  const rx = range.x, ry = range.y;
+  const r = rvState(), rx = isNum(range.x) && range.x > 0 ? range.x : 2, ry = isNum(range.y) && range.y > 0 ? range.y : 1;
   const X = (x) => 55 + ((x + rx) / (2 * rx)) * 490, Y = (y) => 25 + ((ry - y) / (2 * ry)) * 286;
   const clampXY = (x, y) => { const px = X(x), py = Y(y); return [Math.min(Math.max(px, 61), 539), Math.min(Math.max(py, 31), 305), px < 55 || px > 545 || py < 25 || py > 311]; };
   const tk = (v0) => (Math.abs(v0) >= 10 || Number.isInteger(v0) ? String(Math.round(v0)) : v0.toFixed(1)).replace('-', '−');
   let s0 = '<svg viewBox="0 0 600 365" role="group" aria-label="Rotation phase space"><defs><marker id="pzarr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" style="fill:var(--pz-arrow)"/></marker></defs>';
   [[55, 25, B], [300, 25, G], [55, 168, R], [300, 168, A]].forEach(([x, y, c]) => { s0 += `<rect x="${x}" y="${y}" width="245" height="143" style="fill:${c}" opacity=".07"/>`; });
+  if (r.orbRings !== false) for (const f of [.23,.46,.69,.92]) s0 += `<ellipse cx="300" cy="168" rx="${245*f}" ry="${143*f}" fill="none" style="stroke:var(--pz-grid)" stroke-opacity=".24" stroke-dasharray="2 4"/>`;
   // gridlines at round values inside the fixed range (about two each side of zero), as in the prototype
   const nice = (span) => { const raw = span / 2.2, p10 = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((m0) => m0 * p10).find((st) => st >= raw) || 10 * p10; };
   const tks = (lim) => { const st = nice(lim), out = []; for (let k = -Math.floor(lim / st + 1e-9); k <= Math.floor(lim / st + 1e-9); k++) out.push(+(k * st).toFixed(4)); return out; };
   tks(rx).forEach((v0) => { s0 += `<path d="M${X(v0)} 25V311" style="stroke:var(--pz-grid)" opacity="${v0 === 0 ? 0.8 : 0.35}" stroke-dasharray="3 4"/><text x="${X(v0)}" y="328" style="fill:${M}" font-size="11" text-anchor="middle">${tk(v0)}</text>`; });
   tks(ry).forEach((v0) => { s0 += `<path d="M55 ${Y(v0)}H545" style="stroke:var(--pz-grid)" opacity="${v0 === 0 ? 0.8 : 0.35}" stroke-dasharray="3 4"/><text x="46" y="${Y(v0) + 4}" style="fill:${M}" font-size="11" text-anchor="end">${tk(v0)}</text>`; });
   [[64, 41, 'IMPROVING', B], [535, 41, 'LEADING', G], [64, 301, 'LAGGING', R], [535, 301, 'WEAKENING', A]].forEach(([x, y, t, c]) => { s0 += `<text x="${x}" y="${y}" style="fill:${c}" font-size="11" font-weight="700" text-anchor="${x > 300 ? 'end' : 'start'}">${t}</text>`; });
-  const vis = list.filter((g) => !g.thin && isNum(g.x) && isNum(g.y));
-  const hidden = list.length - vis.length;
+  const measured = list.filter(g => orbitalQuadrant(g) !== 'unmeasured');
+  const vis = measured.filter(g => !r.orbFilter || r.orbFilter === 'all' || orbitalQuadrant(g) === r.orbFilter);
+  const hidden = list.length - measured.length;
   let pinned = 0;
-  // selected group's trail: previous completed sessions, then now
-  if (selG && vis.includes(selG)) {
-    const c = stC(selG.state);
-    const pts = [...(selG.trail || []).filter(Boolean).map((p) => clampXY(p[1], p[2])), clampXY(selG.x, selG.y)];
-    if (pts.length > 1) {
-      s0 += `<polyline points="${pts.map((p) => `${p[0]},${p[1]}`).join(' ')}" style="stroke:${c}" stroke-width="1.7" stroke-dasharray="4 3" fill="none" opacity=".8" marker-end="url(#pzarr)"/>`;
-      pts.slice(0, -1).forEach((p) => { s0 += `<circle cx="${p[0]}" cy="${p[1]}" r="2.4" style="fill:${c}" opacity=".5"/>`; });
+  // Only genuine, date-stamped observations. No spline-generated samples and no bridges across nulls.
+  const distance = g => isNum(g.x_pre) && isNum(g.y_pre) ? Math.hypot((g.x-g.x_pre)/rx,(g.y-g.y_pre)/ry) : -1;
+  const top = new Set([...vis].sort((a,b)=>distance(b)-distance(a)||a.id.localeCompare(b.id)).filter(g=>distance(g)>=0).slice(0,4).map(g=>g.id));
+  for (const g of vis) {
+    if (!(g===selG || r.orbTrails || (!selG && top.has(g.id)))) continue;
+    const c = orbitalColour(g), trail = [...(g.trail || []), ['now',g.x,g.y]];
+    for (let i=1;i<trail.length;i++) {
+      const a=trail[i-1],b=trail[i];
+      if (!a || !b || !isNum(a[1]) || !isNum(a[2]) || !isNum(b[1]) || !isNum(b[2])) continue;
+      const p=clampXY(a[1],a[2]),q=clampXY(b[1],b[2]);
+      if (p[2] || q[2]) continue; // do not represent clipped history as measured movement
+      const f=i/Math.max(1,trail.length-1), focus=g===selG;
+      s0 += `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke-width="${.8+f*(focus?2.6:1.7)}" stroke-linecap="round" style="stroke:${c}" opacity="${(.15+.75*f)*(selG&&!focus?.35:1)}"/>`;
+      if (focus) s0 += `<circle cx="${p[0]}" cy="${p[1]}" r="2" style="fill:${c}" opacity=".65"><title>${esc(a[0])}</title></circle>`;
     }
   }
+  if (selG && vis.includes(selG)) {
+    const [x,y,out]=clampXY(selG.x,selG.y);
+    if (!out) s0 += `<path d="M55 ${y}H545 M${x} 25V311" style="stroke:${orbitalColour(selG)}" stroke-dasharray="3 4" fill="none" opacity=".45"/>`;
+  }
+
   // bigger circles first, so small ones stay clickable; the selected one last
   const order = [...vis].sort((a, b) => (a === selG) - (b === selG) || (b.n_eff ?? 0) - (a.n_eff ?? 0));
   const placed = [];
@@ -410,14 +501,15 @@ function radarSvg(list, selG, range) {
     labels.set(g.id, labelAt(x, y, rad, g.name, g === selG));
   }
   for (const g of order) {
-    const c = stC(g.state), on = g === selG;
+    const c = orbitalColour(g), on = g === selG;
     const [x, y, out] = clampXY(g.x, g.y);
     const zero = !isNum(g.n_eff) || g.n_eff <= 0, rad = zero ? 3 : 3.4 * Math.sqrt(g.n_eff);
     if (out) pinned += 1;
     const tip0 = `${g.name} · ${stT(g.state)} · RS20 ${pct(g.x)} · RS5 ${pct(g.rs5)} · acceleration ${sg(g.y, 1)} pp · E ${nf(g.E)} · breadth ${nf(g.breadth, 0, '%')} · ${zero ? 'no' : nf(g.n_eff, 1)} effective positive contributors${out ? ' · outside the axes, pinned to the edge' : ''}`;
-    s0 += `<g data-group="${esc(g.id)}" tabindex="0" role="button" aria-label="Select ${esc(g.name)}" style="cursor:pointer"><title>${esc(tip0)}</title><circle cx="${x}" cy="${y}" r="${Math.max(13, rad)}" fill="transparent"/>`;
+    s0 += `<g data-group="${esc(g.id)}" tabindex="0" role="button" aria-label="Select ${esc(g.name)}" class="orb-node${selG && !on ? ' orb-dim' : ''}" style="cursor:pointer"><title>${esc(tip0)}</title><circle cx="${x}" cy="${y}" r="${Math.max(13, rad)}" fill="transparent"/>`;
+    if (isNum(g.breadth_change_5) && g.breadth_change_5 > 15) s0 += `<circle cx="${x}" cy="${y}" r="${rad+5}" fill="none" style="stroke:${c}" stroke-dasharray="2 3" opacity=".55"/>`;
     if (on) s0 += `<circle cx="${x}" cy="${y}" r="${rad + 4}" style="stroke:${c}" fill="none" stroke-width="1.5"/>`;
-    s0 += zero ? `<circle cx="${x}" cy="${y}" r="3" fill="none" style="stroke:${c}" stroke-width="1.5"/>` : `<circle cx="${x}" cy="${y}" r="${rad}" style="fill:${c}" opacity=".87"/>`;
+    s0 += zero ? `<circle cx="${x}" cy="${y}" r="3" fill="none" style="stroke:${c}" stroke-width="1.5"/>` : `<circle cx="${x}" cy="${y}" r="${rad}" style="fill:${c};stroke:var(--pz-chart)" stroke-width="1.2" opacity=".94"/>`;
     if (out) {
       const ox = X(g.x) < 55 ? -1 : X(g.x) > 545 ? 1 : 0, oy = Y(g.y) < 25 ? -1 : Y(g.y) > 311 ? 1 : 0, a = Math.atan2(oy, ox), k = 6, bx = x + Math.cos(a) * (rad + 5), by = y + Math.sin(a) * (rad + 5);
       s0 += `<path d="M${bx + Math.cos(a) * k} ${by + Math.sin(a) * k}L${bx + Math.cos(a + 2.2) * k} ${by + Math.sin(a + 2.2) * k}L${bx + Math.cos(a - 2.2) * k} ${by + Math.sin(a - 2.2) * k}Z" style="fill:${c}"/>`;
@@ -453,7 +545,7 @@ function rankingPanel(groups, sel, w) {
   const head = h('tr', {}, h('th', { class: 'l', text: '#' }), h('th', { class: 'l', text: r.lvl === 'sector' ? 'Sector' : 'Industry' }), h('th', { class: 'l', text: 'State' }),
     ...RANK_COLS.map((c) => h('th', { title: c.title, 'aria-sort': c.k === sort.k ? (sort.d > 0 ? 'ascending' : 'descending') : null },
       h('button', { type: 'button', onclick: () => set({ rsort: { k: c.k, d: c.k === sort.k ? -sort.d : -1 } }) }, c.t, c.k === sort.k ? (sort.d > 0 ? ' ↑' : ' ↓') : ''))));
-  const body = h('tbody', {}, ...rows.map((g, i) => h('tr', { class: g === sel ? 'on' : '', tabindex: 0, onclick: () => set({ sel: g.id }), onkeydown: (e) => { if (e.key === 'Enter') set({ sel: g.id }); } },
+  const body = h('tbody', {}, ...rows.map((g, i) => h('tr', { class: g === sel ? 'on' : '', tabindex: 0, onclick: () => set({ sel: g.id, view:'radar' }), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();set({ sel: g.id, view:'radar' });} } },
     h('td', { class: 'l muted', text: g.thin ? '–' : String(i + 1) }),
     h('td', { class: 'l pz-nm' }, g.name, g.thin ? h('span', { class: 'pz-thin', text: ' thin' }) : null),
     h('td', { class: 'l' }, h('span', { class: 'pz-st', style: { color: stC(g.state) } }, h('i', { style: { background: stC(g.state) } }), stT(g.state))),
@@ -475,20 +567,48 @@ function groupRow(g) {
     bar(g.breadth, c)];
 }
 function migrationPanel(groups, sel, w) {
-  const r = rvState();
-  const ranked = [...groups].sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
-  const list = h('div', { class: 'pz-ranked' }, ...ranked.map((g) => h('button', { type: 'button', class: 'pz-grow', 'aria-pressed': String(g === sel), onclick: () => set({ sel: g.id }) }, ...groupRow(g))));
-  const g = sel;
-  const insight = g ? h('div', {},
-    h('h4', { text: `${g.name} · ${stT(g.state)}` }),
-    h('div', { class: 'grid', style: 'grid-template-columns:repeat(2,1fr)' },
-      h('div', { class: 'metric' }, h('small', { text: 'Emergence' }), h('b', { style: { color: stC(g.state) }, text: nf(g.E) }), h('small', { text: `pre-market ${nf(g.E_pre)}` })),
-      h('div', { class: 'metric' }, h('small', { text: 'Acceleration' }), h('b', { style: { color: toneC(g.y) }, text: `${sg(g.y, 1)} pp` }), h('small', { text: `pre-market ${sg(g.y_pre, 1)} pp` }))),
-    h('p', { class: 'small', text: `${nf(g.breadth, 0, '%')} of ${g.valid} valid constituents outperform · ${sg(g.breadth_change_5, 0)} pp breadth change · ${isNum(g.n_eff) ? (g.n_eff <= 0 ? 'no' : nf(g.n_eff, 1)) : '–'} effective positive contributors.${g.impulse && isNum(g.impulse.score) ? ` Rotation Impulse today ${nf(g.impulse.score)} (50 = neutral).` : ''}` }),
-    h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => explore(g, w) }, 'Explore group →'))) : null;
-  return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0', text: 'Leadership migration' }),
-    h('p', { class: 'small muted', text: `Emergence ranked · raw RS and breadth visible · ${ranked.length} ${r.lvl === 'sector' ? 'sectors' : 'industries'}` }), list, h('div', { class: 'line' }), insight);
+  const r = rvState(), filter = r.orbFilter || 'all';
+  const ranked = [...groups].filter(g => filter==='all' || orbitalQuadrant(g)===filter).sort((a,b)=>(a.thin-b.thin)||((b.E??-1)-(a.E??-1))||a.name.localeCompare(b.name));
+  const states = [['emerging','Emerging / igniting'],['accelerating','Accelerating'],['established','Established leadership'],['neutral','Neutral'],['weakening','Weakening'],['dormant','Dormant'],['insufficient_data','Insufficient data']];
+  const list = h('div',{class:'pz-ranked orb-rail-list'});
+  const count = h('span',{class:'orb-kicker',text:`${ranked.length} groups`});
+  const eq = g => h('div',{class:'orb-eq'}, ...[['M',g.M,B,'Momentum'],['E',g.E,G,'Emergence'],['P',g.P,'#785a96','Participation']].map(([k,n,c,label]) =>
+    h('span',{title:label},h('i',{class:'orb-eq-track'},isNum(n)?h('i',{style:{height:`${Math.min(100,Math.max(0,n))}%`,background:c}}):null),h('small',{text:k}),h('b',{text:nf(n)}))));
+  const expanded = g => {
+    const entry=load(`/api/rotation/group/${encodeURIComponent(g.id)}?${q(r.clk)}`);
+    const leaders=entry.data?.group?.members?.filter(m=>m.valid && isNum(m.contribution) && m.contribution>0).slice().sort((a,b)=>b.contribution-a.contribution).slice(0,3);
+    return h('div',{class:'orb-drivers'},
+      h('div',{class:'row'},h('strong',{text:'Positive constituent drivers'}),h('small',{text:'Contribution · pp'})),
+      ...(leaders ? (leaders.length ? leaders.map(m=>h('div',{class:'row orb-driver'},h('button',{type:'button',onclick:()=>openStock(m.symbol),title:`Open ${m.symbol} stock card`},m.symbol),h('b',{text:sg(m.contribution,3)}))) : [h('small',{text:'No measured positive contributor.'})]) : [h('small',{role:'status',text:entry.error?'Constituents unavailable':'Loading constituents…'})]),
+      h('button',{type:'button',onclick:()=>explore(g,w)},'Explore group →'));
+  };
+  const fill = query => {
+    const matches=ranked.filter(g=>g.name.toLowerCase().includes(query));
+    count.textContent=`${matches.length} groups`;
+    const known=new Set(states.map(x=>x[0]));
+    const bins=[...states,['other','Other / unmeasured']];
+    list.replaceChildren(...bins.flatMap(([id,label])=>{
+      const items=matches.filter(g=>id==='other'?!known.has(g.state):g.state===id);
+      if (!items.length) return [];
+      return [h('section',{class:'orb-rail-section'},h('div',{class:'orb-group-label'},h('span',{text:label}),h('span',{text:String(items.length)})),...items.map(g=>{
+        const c=orbitalColour(g), selected=g===sel;
+        const button=h('button',{type:'button',class:'orb-sector', 'data-rail-group':g.id,'aria-pressed':String(selected),style:{'--orb-q':c},onclick:()=>set({sel:selected?null:g.id})},
+          h('div',{class:'row'},h('strong',{},h('i',{class:'orb-dot'}),g.name),h('small',{class:'orb-state',text:stT(g.state)})),
+          h('div',{class:'orb-sector-metrics'},eq(g),h('span',{},h('small',{text:'RS5'}),h('b',{style:{color:toneC(g.rs5)},text:pct(g.rs5)})),h('span',{},h('small',{text:'RS20'}),h('b',{style:{color:toneC(g.x)},text:pct(g.x)}))),
+          h('div',{class:'row orb-breadth'},h('span',{text:`Breadth ${nf(g.breadth,0,'%')}`}),h('b',{style:{color:toneC(g.breadth_change_5)},text:isNum(g.breadth_change_5)?sg(g.breadth_change_5,0,' pp / 5D'):'–'})),
+          bar(g.breadth,c));
+        const hover=on=>{button.classList.toggle('orb-hover',on);for(const mark of button.closest('.orb-workspace')?.querySelectorAll('[data-group]')||[])if(mark.dataset.group===g.id)mark.classList.toggle('orb-hover',on);};
+        button.addEventListener('pointerenter',()=>hover(true));button.addEventListener('pointerleave',()=>hover(false));
+        return h('div',{class:'orb-sector-wrap'},button,selected?expanded(g):null);
+      }))];
+    }));
+    if(!matches.length) list.append(h('p',{role:'status',text:'No matching groups.'}));
+  };
+  const search=h('input',{type:'search',placeholder:'Find a group…','aria-label':'Search sectors or industries',value:r.orbSearch||'',oninput:e=>{r.orbSearch=e.target.value;fill(r.orbSearch.trim().toLowerCase());}});
+  fill((r.orbSearch||'').trim().toLowerCase());
+  return h('aside',{class:'panel orb-rail'},h('div',{class:'row orb-panel-heading'},h('h3',{style:'margin:0',text:'Leadership migration'}),count),search,list);
 }
+
 function explore(g, w) {
   if (g.level === 'industry') set({ view: 'explorer', sec: g.parent_id, ind: g.id });
   else set({ view: 'explorer', sec: g.id, ind: '' });
@@ -514,9 +634,10 @@ function sectorsView(el, d, w) {
   const r = rvState();
   const sectors = [...w.groups.sector].sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
   const sec = sectors.find((g) => g.id === r.sec) || sectors[0];
+  if (!sec) { el.append(h('p',{role:'status',text:'No sectors available for this reading.'})); return; }
   const inds = w.groups.industry.filter((g) => g.parent_id === sec.id).sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
   const ind = inds.find((g) => g.id === r.ind) || null;
-  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'Follow the strongest evidence down the hierarchy' }),
+  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'Sector & industry intelligence' }),
     h('p', { class: 'muted', text: 'Select a sector, then an industry. Keep raw returns and breadth alongside the scores.' }),
     h('div', { class: 'controls' },
       h('select', { 'aria-label': 'Sector', onchange: (e) => set({ sec: e.target.value, ind: '' }) }, ...sectors.map((g) => h('option', { value: g.id, selected: g === sec, text: g.name }))),
@@ -533,7 +654,7 @@ function sectorsView(el, d, w) {
     const members = [...e.data.group.members].sort((a, b) => (b.M ?? -1) - (a.M ?? -1));
     list.append(...(members.length ? members.map((m) => stockButton(m.symbol, w, rows, m)) : [h('p', { class: 'muted', text: 'No member for this group.' })]));
   }
-  view.append(list);
+  view.append(rankingPanel(w.groups[r.lvl], w.groups[r.lvl].find(g=>g.id===r.sel),w),list);
   el.append(view);
 }
 
@@ -551,7 +672,7 @@ function stockButton(sym, w, rows, member = null) {
   if (x.shortlisted) tags.push(h('span', { class: 'pz-sl', text: `Shortlist #${x.shortlisted}` }));
   else if (x.cap) tags.push(h('span', { class: 'pz-cap', text: x.cap }));
   if (member && member.valid === false) tags.push(h('span', { class: 'pz-cap', text: 'not valid today' }));
-  const nums = [`RS20 ${pct(rs20)}`, isNum(P0) ? `P ${nf(P0)}` : null, isNum(Q0) ? `Q ${nf(Q0)}` : null, isNum(R0) ? `R ${nf(R0)}` : null].filter(Boolean).join(' · ');
+  const nums = [`RS5 ${pct(x.rs5_pct ?? ix.rs5_pct)}`, `RS20 ${pct(rs20)}`, isNum(P0) ? `P ${nf(P0)}` : null, isNum(Q0) ? `Q ${nf(Q0)}` : null, isNum(R0) ? `R ${nf(R0)}` : null].filter(Boolean).join(' · ');
   return h('button', { type: 'button', class: 'pz-stock', 'data-sym': sym, 'aria-label': `Open ${sym} stock card`, onclick: () => openStock(sym) },
     h('div', { class: 'row' }, h('strong', { text: sym }), h('b', { style: { color: isNum(M0) && M0 >= 65 ? G : M }, text: nf(M0) })),
     h('span', { class: 'small muted', text: `${ix.industry || x.group_name || ''} · ${setups || what}` }),
@@ -562,8 +683,9 @@ function stockButton(sym, w, rows, member = null) {
 function candidatesView(el, d, w) {
   const r = rvState(), c = w.candidates, rows = bucketRows(w);
   const sl = shortlistNow(w), max = w.policy.selection.shortlist.max_total;
-  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'From the market to a focused watchlist' }),
+  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'Candidate intelligence' }),
     h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'Two qualifying lists; two monitoring buckets. No forced quota.' }), h('span', { class: 'green', text: `${sl.length} / ${max} shortlisted` })));
+  view.append(h('section',{class:'orb-shortlist'},h('div',{class:'row'},h('h3',{text:'Qualified shortlist'}),h('small',{text:`${sl.length} of ${max} maximum`})),sl.length?h('div',{class:'stocklist'},...sl.map(sym=>stockButton(sym,w,rows))):h('p',{role:'status',text:'No stock qualifies at this reading.'})));
   const exp = new Set(r.exp || []);
   const col = (b) => {
     const items = c.buckets[b] || [], short = b === 'emerging' || b === 'leadership', open = exp.has(b), LIM = 6;
