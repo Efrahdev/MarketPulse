@@ -65,7 +65,7 @@ export function rangeControls({h,f,cols,store,render}) {
       h('button',{type:'button',class:'btn ghost sm',onclick:()=>{delete f.ranges[select.value];f.filterOpen=false;render();}},'Remove condition'),
       h('div',{class:'mp-save-line'},name,h('button',{type:'button',class:'btn ghost sm',onclick:save},'Save screen')),
       h('button',{type:'button',class:'btn ghost sm',onclick:()=>{f.ranges={};f.filterOpen=false;render();}},'Clear ranges'),error));
-  panel.addEventListener('toggle',()=>{f.filterOpen=panel.open;});
+  panel.addEventListener('toggle',()=>{if(panel.isConnected)f.filterOpen=panel.open;});
   return h('div',{class:'mp-filter-builder'},screen,panel);
 
 }
@@ -73,12 +73,12 @@ export function rangeControls({h,f,cols,store,render}) {
 
 // A fixed historical candle may not use its own session's completed close.
 // Calendar-day subtraction is sufficient: the API resolves to a stored session on/before the cutoff.
-export function rotationQuery({date,today,complete,liveLatest,demo}) {
-  if (!date || demo) return null;
+export function rotationQuery({date,complete,liveLatest,atClose=true,demo}) {
+  if (!date || demo || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   const previous = new Date(date+'T00:00:00Z');
   previous.setUTCDate(previous.getUTCDate()-1);
   const cutoff = complete || liveLatest ? date : previous.toISOString().slice(0,10);
-  return {date,cutoff,clock:liveLatest&&!complete?'auto':'daily',
+  return {date,cutoff,atClose,clock:liveLatest&&!complete?'auto':'daily',
     url:'/api/rotation/workspace?clock='+(liveLatest&&!complete?'auto':'daily')+'&date='+encodeURIComponent(cutoff)};
 }
 export function readRotation(payload, request) {
@@ -86,11 +86,13 @@ export function readRotation(payload, request) {
   if (typeof session!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(session)||session>request.cutoff) throw Error('Rotation snapshot is missing a valid point-in-time session.');
   if (!stocks || typeof stocks!=='object'||Array.isArray(stocks)) throw Error('Rotation stock map unavailable.');
   if (request.clock==='daily' && payload.workspace.row.provisional) throw Error('Provisional snapshot returned for a completed-session request.');
+  if(request.clock==='auto'&&request.atClose===false&&session===request.date&&!payload.workspace.row.provisional)throw Error('Completed-session reading is later than the selected intraday time.');
   // The published stock map is authoritative. Do not traverse unrelated group structures.
   const map=Object.create(null);
   for(const [symbol,reading] of Object.entries(stocks)){
     if(reading && typeof reading==='object') map[symbol.trim().toUpperCase()]=reading;
   }
+  if(!Object.keys(map).length)throw Error('Rotation snapshot contains no stock readings.');
   return {map,session,provisional:!!payload.workspace.row.provisional,clock:payload.clock?.served||null,reason:payload.clock?.reason||null};
 }
 export function virtualRange(count,scrollTop,viewport,rowHeight=40,overscan=6){
