@@ -42,6 +42,7 @@ def main():
             if "/static/js/" in response.url and not response.ok:assets.append([response.status,response.url])
         page.on("response",capture)
         page.on("pageerror",lambda error:errors.append(str(error)))
+        page.on("console",lambda msg:errors.append(msg.text) if msg.type=="error" else None)
         page.on("requestfailed",lambda req:assets.append([req.failure,req.url]) if "/static/js/" in req.url else None)
         started=time.perf_counter()
         page.goto(args.base+"/#stocks",wait_until="domcontentloaded")
@@ -86,6 +87,7 @@ def main():
                         palette:Object.fromEntries(['--mp-row','--mp-row-alt','--mp-label','--mp-positive','--mp-negative','--mp-active'].map(k=>[k,css.getPropertyValue(k).trim()])),
                         api:performance.getEntriesByType('resource').filter(x=>x.name.includes('/api/')).map(x=>({url:x.name,ms:Math.round(x.duration),status:x.responseStatus}))};
                 }""")
+                page.screenshot(path=str(out/f"stocks_{width}_{mode}.png"),full_page=True)
                 check(145<=info["symbol"]<=165,f"{mode} {width}: bounded symbol column")
                 check(info["oi"]<=155,f"{mode} {width}: compact OI column")
                 check(info["rowHeight"]==40,f"{mode} {width}: consistent row height")
@@ -96,7 +98,6 @@ def main():
                 for fg in ["--mp-label","--mp-positive","--mp-negative","--mp-active"]:
                     for bg in ["--mp-row","--mp-row-alt"]:
                         check(contrast(info["palette"][fg],info["palette"][bg])>=4.5,f"{mode}: {fg} contrast against {bg}")
-                page.screenshot(path=str(out/f"stocks_{width}_{mode}.png"),full_page=True)
                 evidence.append({"viewport":width,"theme":mode,**info})
         sc=page.locator(".mp-terminal .st-scroll")
         sc.evaluate("(e)=>e.scrollTop=e.scrollHeight")
@@ -122,7 +123,7 @@ def main():
             page.locator(".st-row[data-symbol='"+sym+"'] .sym").click()
         detail=popup.value
         detail.wait_for_url("**/#stock?**",timeout=30000)
-        detail.locator(".view-stock").wait_for(timeout=60000)
+        detail.locator(".view-stock .detail").wait_for(timeout=60000)
         check(not detail.locator(".mp-terminal").count(),"stock opens independent workspace")
         detail.close()
         with page.expect_popup() as popup:
@@ -131,9 +132,43 @@ def main():
         chart.wait_for_url("**/chart?**",timeout=30000)
         check(True,"chart opens separately")
         chart.close()
-        check(not errors,"no uncaught JavaScript exceptions")
+        page.locator("#nav a[href='#sectors']").click()
+        sector=page.locator(".sx-row[data-k]").first
+        sector.wait_for(timeout=60000)
+        sector.click()
+        industry=page.locator(".sx-sub .sx-row.ind").first
+        industry.wait_for()
+        industry.click()
+        member=page.locator(".mp-industry-members a").first
+        member.wait_for()
+        with page.expect_popup() as popup:
+            member.click()
+        member_detail=popup.value
+        member_detail.wait_for_url("**/#stock?**",timeout=30000)
+        member_detail.locator(".view-stock").wait_for(timeout=60000)
+        member_detail.close()
+        check(True,"sector to industry to independent stock navigation")
+        page.locator("#nav a[href='#stocks']").click()
+        page.locator(".mp-terminal").wait_for()
+        page.locator(".mp-terminal input[type=search]").fill("")
+        page.wait_for_function("()=>document.querySelectorAll('.mp-terminal .st-row').length>5")
+        # Browser-side wall clock, through two animation frames, not Playwright round-trip time.
+        timings=page.evaluate("""async () => {
+            const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const run=async(sel)=>{const start=performance.now();document.querySelector(sel).click();await frame();return Math.round((performance.now()-start)*10)/10;};
+            const nav=[],sort=[],theme=[];
+            for(let i=0;i<5;i++){
+                document.querySelector('#nav a[href="#sectors"]').click();await frame();
+                nav.push(await run('#nav a[href="#stocks"]'));
+                sort.push(await run('.mp-terminal .st-head .mp-colhead:nth-child(8) .th'));
+                theme.push(await run('#themeBtn'));
+            }
+            return {warmNavigation:nav,sort,theme};
+        }""")
+        print("Browser interaction timings (ms):",json.dumps(timings),flush=True)
+        check(not errors,"no uncaught JavaScript exceptions or console errors")
         check(not assets,"no failed JavaScript asset requests")
-        report={"coldNavigationToRowsMs":round(cold,1),"snapshot":snapshot["row"],"metricsMatched":matched,"views":evidence,"pageErrors":errors,"assetErrors":assets}
+        report={"coldNavigationToRowsMs":round(cold,1),"snapshot":snapshot["row"],"metricsMatched":matched,"interactionMs":timings,"views":evidence,"pageErrors":errors,"assetErrors":assets}
         (out/"report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
         print("Browser report:",out/"report.json",flush=True)
         browser.close()
