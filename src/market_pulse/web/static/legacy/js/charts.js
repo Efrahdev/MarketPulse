@@ -784,32 +784,47 @@ export function sessionPriceSlots(scans, closes, present, cutoff, tf, count) {
   }
   return result;
 }
-/** Pure cash-price trace, on the same candle centres as the OI strip.
- * Missing candles break the line. No OI, invented interpolation, or future samples. */
+/** Pure cash-price trace: compact shaded area, with one pointer surface and candle cursor.
+ * Missing candles break both the line and its fill. No OI or future samples. */
 export function sessionPriceChart(el, { prices, openPrice, open, close, tf }) {
-  const K = Math.max(1, prices.length), W = widthOf(el, 260), H = 30;
+  const K = Math.max(1, prices.length), W = widthOf(el, 160), H = 36;
   const valid = prices.filter(x => isNum(x) && x > 0);
-  const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices, through the selected scan' });
-  if (!valid.length) { text(svg, W / 2, 17, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
+  const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices through the selected scan' });
+  if (!valid.length) { text(svg, W / 2, 20, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
   const base = isNum(openPrice) && openPrice > 0 ? openPrice : null;
   const bounds = base == null ? valid : [...valid, base];
   const lo = Math.min(...bounds), hi = Math.max(...bounds), pad = Math.max((hi - lo) * .08, hi * .0002);
   const y = x => 3 + (hi + pad - x) / (hi - lo + 2 * pad) * (H - 6);
-  const slot = W / K, X = i => slot * (i + .5);
+  const slot = W / K, X = i => slot * (i + .5), ink = v('pulse-price-ink');
   const pts = prices.map((x,i) => isNum(x) && x > 0 ? [X(i), y(x)] : null);
-  if (base != null) s('line',{x1:0,x2:W,y1:y(base),y2:y(base),style:`stroke:${v('line2')};stroke-width:1;stroke-dasharray:3 3`},svg);
-  lineOf(svg, pts, v('ink2'), 1.6);
-  pts.forEach((p,i) => { if (p && !pts[i-1] && !pts[i+1]) s('circle',{cx:p[0],cy:p[1],r:1.7,style:`fill:${v('ink2')}`},svg); });
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) s('path', { d: areaPath(run, H - 1), style:`fill:${v('pulse-price-fill')};stroke:none` }, svg);
+    run = [];
+  };
+  for (const pt of pts) { if (pt) run.push(pt); else flush(); }
+  flush();
+  if (base != null) s('line',{x1:0,x2:W,y1:y(base),y2:y(base),style:`stroke:${v('ink3')};stroke-width:.8;stroke-dasharray:3 3;opacity:.6`},svg);
+  lineOf(svg, pts, ink, 1.7);
+  pts.forEach((p,i) => { if (p && !pts[i-1] && !pts[i+1]) s('circle',{cx:p[0],cy:p[1],r:1.7,style:`fill:${ink}`},svg); });
   const last = lastPt(pts);
-  if (last) s('circle',{cx:last[0],cy:last[1],r:2.2,style:`fill:${v('ink')}`},svg);
-  prices.forEach((price,i) => {
-    const hit=s('rect',{x:i*slot,y:0,width:slot,height:H,style:'fill:transparent'},svg);
-    hit.addEventListener('pointermove',e=>tip.show(e,`${hhmm(open+i*tf)}–${hhmm(Math.min(close,open+(i+1)*tf))}`,[
-      {label:'Cash close',value:isNum(price)&&price>0?price.toFixed(2):'Unavailable'},
+  if (last) s('circle',{cx:last[0],cy:last[1],r:2.1,style:`fill:${ink}`},svg);
+  const cursor = s('line', { y1:0, y2:H, visibility:'hidden', style:`stroke:${ink};stroke-width:.8;stroke-dasharray:2 2;pointer-events:none` },svg);
+  const dot = s('circle', { r:3, visibility:'hidden', style:`fill:${ink};stroke:${v('surface')};stroke-width:1.2;pointer-events:none` },svg);
+  const hit = s('rect',{x:0,y:0,width:W,height:H,style:'fill:transparent;cursor:crosshair'},svg);
+  hit.addEventListener('pointermove',e=>{
+    const rect=svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const i=clamp(Math.floor((e.clientX-rect.left)/rect.width*K),0,K-1), price=prices[i], pt=pts[i];
+    cursor.setAttribute('x1',X(i)); cursor.setAttribute('x2',X(i)); cursor.setAttribute('visibility','visible');
+    dot.setAttribute('visibility',pt?'visible':'hidden');
+    if (pt) { dot.setAttribute('cx',pt[0]); dot.setAttribute('cy',pt[1]); }
+    tip.show(e,`${hhmm(open+i*tf)}–${hhmm(Math.min(close,open+(i+1)*tf))}`,[
+      {color:ink,label:'Cash close',value:isNum(price)&&price>0?price.toFixed(2):'Unavailable'},
       {label:'From session open',value:base!=null&&isNum(price)&&price>0?fmtPx(100*(price/base-1)):'–'}
-    ],'Price only · no interpolation across missing candles.'));
-    hit.addEventListener('pointerleave',()=>tip.hide());
+    ],'Price only · dashed line = session open when available.');
   });
+  hit.addEventListener('pointerleave',()=>{cursor.setAttribute('visibility','hidden');dot.setAttribute('visibility','hidden');tip.hide();});
   el.replaceChildren(svg);
 }
 /** OI–price divergence through the day: the price move (from the open) and net OI on one % scale, scan by scan.
