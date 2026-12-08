@@ -943,6 +943,10 @@ def serve(db, port):
 
     class Server(ThreadingHTTPServer):
         daemon_threads = False
+        # The listen backlog. The standard library's 5 overflows on Windows when start-up work keeps the accept loop
+        # busy and a page asks for its style sheets and modules at once: the browser then gets 'connection refused'
+        # and the dashboard shows unstyled (8 Dec 2026).
+        request_queue_size = 128
 
         def server_close(self):
             streams_closing.set()  # open chart streams end within STREAM_WAIT, so closing never waits on them

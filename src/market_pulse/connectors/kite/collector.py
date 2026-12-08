@@ -34,11 +34,23 @@ STATUS = ROOT / "runtime" / "collector_status.json"
 DB = ROOT / "data" / "database" / "market_pulse.duckdb"
 
 def status(stage, **details):
+    """Write the status file. Never raises: on Windows the rename fails while another process (the Control Centre,
+    antivirus, indexing) has the file open, and a status file must not stop the collector (8 Dec 2026). Retries
+    3 times 50 ms apart, then skips this write; the next one comes 10 s later."""
     payload = {"stage": stage, "updated_ist": datetime.now(IST).isoformat(timespec="seconds"), **details}
-    STATUS.parent.mkdir(parents=True, exist_ok=True)
     temporary = STATUS.with_suffix(".tmp")
-    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    temporary.replace(STATUS)
+    for attempt in range(3):
+        try:
+            STATUS.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            temporary.replace(STATUS)
+            return
+        except OSError as exc:  # PermissionError is an OSError
+            if attempt == 2:
+                print(f"Collector status file not written this time ({type(exc).__name__}: {exc}); "
+                      "the next write is in 10 s.", file=sys.stderr, flush=True)
+                return
+            time.sleep(0.05)
 
 def instruments(session):
     universe = json.loads((ROOT / "config" / "universe.json").read_text(encoding="utf-8-sig"))

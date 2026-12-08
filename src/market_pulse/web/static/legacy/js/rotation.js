@@ -11,6 +11,21 @@
 import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON } from './core.js';
 import { linkTo } from './links.js';
 
+// ---------------------------------------------------------------- style sheets that failed to load
+// When the server is busy (start-up work holding the process), a burst of page requests can be refused and a style
+// sheet arrives empty, leaving the whole dashboard unstyled. After the page loads, any sheet that did not load is
+// fetched again every 2 seconds (up to 30 tries) until it does.
+function healStyles(tries = 0) {
+  const bad = [...document.querySelectorAll('link[rel=stylesheet]')].filter((l) => { try { return !l.sheet || !l.sheet.cssRules.length; } catch (e) { return false; } });
+  if (!bad.length || tries > 30) return;
+  for (const l of bad) { const n = l.cloneNode(); n.href = l.href.split('?')[0] + '?r=' + Date.now(); l.replaceWith(n); }
+  setTimeout(() => healStyles(tries + 1), 2000);
+}
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'complete') setTimeout(healStyles, 500);
+  else window.addEventListener('load', () => setTimeout(healStyles, 500), { once: true });
+}
+
 // ---------------------------------------------------------------- vocabulary (semantic colours: never series hues)
 // green = strength / confirmed, blue = emerging / improving, amber = extension / caution / weakening,
 // red = deterioration / invalidation, grey = neutral / unavailable. Shapes and words always go with the colour.
@@ -73,14 +88,14 @@ export const bucketChip = (b, label) => (b ? h('span', { class: 'rt-chip', style
   h('i', { class: 'rt-dot solid' }), label && LABEL[label] && LABEL[label] !== BUCKET[b].t ? LABEL[label] : BUCKET[b].t) : h('span', { class: 'rt-chip na', text: 'Not classified' }));
 
 // ---------------------------------------------------------------- state, address and data
-const RV0 = { view: 'radar', lvl: 'sector', sel: null, sec: null, ind: '', clk: 'auto', exp: [], showAll: false, sym: null, drawer: false };
+const RV0 = { view: 'radar', lvl: 'sector', sel: null, sec: null, ind: '', clk: 'auto', rsort: { k: 'E', d: -1 }, exp: [], showAll: false, sym: null, drawer: false };
 export function rvState() {
   if (!state.rv) state.rv = { ...RV0, ...store.get('rv', {}), drawer: false, sym: null };
   return state.rv;
 }
 function save() {
   const r = rvState();
-  store.set('rv', { view: r.view, lvl: r.lvl, sel: r.sel, sec: r.sec, ind: r.ind, clk: r.clk });
+  store.set('rv', { view: r.view, lvl: r.lvl, sel: r.sel, sec: r.sec, ind: r.ind, clk: r.clk, rsort: r.rsort });
   // the address carries the view, so reload, Back and a copied link land on the same place
   try { history.replaceState(null, '', linkTo('rotation', { v: r.view, lvl: r.lvl, g: r.sel || '', sec: r.view === 'explorer' ? r.sec || '' : '', ind: r.view === 'explorer' ? r.ind || '' : '', clk: r.clk !== 'auto' ? r.clk : '', sym: r.sym || '' })); } catch (e) { /* sandboxed */ }
 }
@@ -105,7 +120,7 @@ export function pickedDate() {
 const q = (clk) => { const d = pickedDate(); return `clock=${clk}${d ? '&date=' + d : ''}`; };
 
 const cache = new Map();   // url -> { data } | { error } | { loading: Promise }
-let generation = null, source = null;
+let generation = null, source = null, retryTimer = null;
 function load(url) {
   const hit = cache.get(url);
   if (hit) return hit;
@@ -123,7 +138,9 @@ function listen() {
     let d = null;
     try { d = JSON.parse(e.data); } catch { return; }
     if (state.tab !== 'rotation') { source.close(); source = null; return; }
-    if (generation !== null && d.generation !== generation) { cache.clear(); hooks.render(); }
+    // a new generation, or the first one after an unpublished start: every view reloads once (a failed load is never kept)
+    const failed = [...cache.values()].some((x) => x.error);
+    if ((generation !== null && d.generation !== generation) || failed) { cache.clear(); hooks.render(); }
     generation = d.generation;
   });
   source.onerror = () => { source.close(); source = null; setTimeout(() => { if (state.tab === 'rotation') listen(); }, 15000); };
@@ -173,6 +190,8 @@ export function renderRotation(el) {
   const demo = h('div', { class: 'panel pz-demo' });
   page.append(demo);
   if (ws.error) {
+    // not published yet (start-up, or waiting for the morning's data): ask again every 5 seconds until it is
+    if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; if (cache.get(wsUrl)?.error) cache.delete(wsUrl); if (state.tab === 'rotation') hooks.render(); }, 5000);
     demo.append(topRow(null), h('h3', { text: ws.error.status === 503 ? 'The rotation engine has not published yet' : 'Rotation could not be loaded' }),
       h('p', { class: 'muted', text: ws.error.status === 503 ? 'It publishes a few seconds after start-up, once NSE end-of-day data is loaded (and, on a market day, after the Kite sign-in). This page updates by itself.' : ws.error.message }),
       ws.error.data?.status?.detail ? h('p', { class: 'small muted', text: ws.error.data.status.detail }) : null,
@@ -239,6 +258,7 @@ function marketView(el, d, w) {
       metric('Equal-weight return · 20D', pct(ret.universe_equal_weight), toneC(ret.universe_equal_weight), `Absolute, not relative · Nifty 50 ${pct(ret.nifty_50)}`),
       metric('India VIX', nf(rg.india_vix, 1), null, `Volatility context only · 20D ${pct(rg.india_vix_change_20_pct)}`)),
     h('div', { class: 'two' }, radarPanel(groups, sel, w), migrationPanel(groups, sel, w)),
+    rankingPanel(groups, sel, w),
     h('div', { class: 'callout' }, h('strong', { text: 'Read the market in one sentence. ' }), marketSentence(w)),
     breadthStrip(w)));
 }
@@ -331,6 +351,45 @@ function radarSvg(list, selG, range) {
   }
   s0 += `<text x="300" y="350" style="fill:${M}" font-size="12" text-anchor="middle">20-session relative log return (%) →</text><text transform="translate(13 168) rotate(-90)" style="fill:${M}" font-size="11" text-anchor="middle">Relative acceleration (pp) →</text></svg>`;
   return { html: s0, hidden, pinned };
+}
+
+/** The full ranking (sectors or industries, as the radar): every measure in one sortable table. */
+const RANK_COLS = [
+  { k: 'E', t: 'E', title: 'Emergence, 0–100 (change since the pre-market reading)', get: (g) => g.E },
+  { k: 'M', t: 'M', title: 'Momentum, 0–100 (change since pre-market)', get: (g) => g.M },
+  { k: 'P', t: 'P', title: 'Participation, 0–100', get: (g) => g.P },
+  { k: 'rs5', t: 'RS 5D', title: 'Relative strength over 5 sessions, %', get: (g) => g.rs5 },
+  { k: 'x', t: 'RS 20D', title: 'Relative strength over 20 sessions, %', get: (g) => g.x },
+  { k: 'y', t: 'Accel.', title: 'Relative acceleration A = RS5 − RS20 / 4, pp', get: (g) => g.y },
+  { k: 'breadth', t: 'Breadth', title: 'Share of valid members beating the universe over 20 sessions (5-session change, pp)', get: (g) => g.breadth },
+  { k: 'n_eff', t: 'N eff', title: 'Effective number of positive contributors', get: (g) => g.n_eff },
+  { k: 'valid', t: 'Valid', title: 'Valid / eligible members today', get: (g) => g.valid },
+];
+function rankingPanel(groups, sel, w) {
+  const r = rvState(), sort = r.rsort || { k: 'E', d: -1 }, col = RANK_COLS.find((c) => c.k === sort.k) || RANK_COLS[0];
+  const rows = [...groups].sort((a, b) => {
+    if (a.thin !== b.thin) return a.thin - b.thin;
+    const x = col.get(a), y = col.get(b);
+    if (!isNum(x) && !isNum(y)) return a.name.localeCompare(b.name);
+    if (!isNum(x)) return 1; if (!isNum(y)) return -1;
+    return (x - y) * sort.d;
+  });
+  const dl = (now, pre) => (isNum(now) && isNum(pre) && Math.round(now - pre) !== 0 ? h('span', { class: 'pz-d', style: { color: toneC(now - pre) }, text: sg(now - pre, 0) }) : null);
+  const head = h('tr', {}, h('th', { class: 'l', text: '#' }), h('th', { class: 'l', text: r.lvl === 'sector' ? 'Sector' : 'Industry' }), h('th', { class: 'l', text: 'State' }),
+    ...RANK_COLS.map((c) => h('th', { title: c.title, 'aria-sort': c.k === sort.k ? (sort.d > 0 ? 'ascending' : 'descending') : null },
+      h('button', { type: 'button', onclick: () => set({ rsort: { k: c.k, d: c.k === sort.k ? -sort.d : -1 } }) }, c.t, c.k === sort.k ? (sort.d > 0 ? ' ↑' : ' ↓') : ''))));
+  const body = h('tbody', {}, ...rows.map((g, i) => h('tr', { class: g === sel ? 'on' : '', tabindex: 0, onclick: () => set({ sel: g.id }), onkeydown: (e) => { if (e.key === 'Enter') set({ sel: g.id }); } },
+    h('td', { class: 'l muted', text: g.thin ? '–' : String(i + 1) }),
+    h('td', { class: 'l pz-nm' }, g.name, g.thin ? h('span', { class: 'pz-thin', text: ' thin' }) : null),
+    h('td', { class: 'l' }, h('span', { class: 'pz-st', style: { color: stC(g.state) } }, h('i', { style: { background: stC(g.state) } }), stT(g.state))),
+    h('td', {}, h('b', { text: nf(g.E) }), dl(g.E, g.E_pre)), h('td', {}, nf(g.M), dl(g.M, g.M_pre)), h('td', { text: nf(g.P) }),
+    h('td', { style: { color: toneC(g.rs5) }, text: pct(g.rs5) }), h('td', { style: { color: toneC(g.x) }, text: pct(g.x) }), h('td', { style: { color: toneC(g.y) }, text: sg(g.y, 1) }),
+    h('td', { class: 'pz-br' }, h('span', { text: nf(g.breadth, 0, '%') }), h('span', { class: 'pz-mini' }, h('i', { style: { width: `${isNum(g.breadth) ? g.breadth : 0}%`, background: stC(g.state) } })), h('span', { class: 'pz-d', style: { color: toneC(g.breadth_change_5) }, text: sg(g.breadth_change_5, 0) })),
+    h('td', { text: isNum(g.n_eff) ? nf(g.n_eff, 1) : '–' }), h('td', { class: 'muted', text: `${g.valid}/${g.eligible}` }))));
+  return h('div', { class: 'panel pz-rank' },
+    h('div', { class: 'row' }, h('h3', { style: 'margin:0', text: r.lvl === 'sector' ? 'Sector ranking' : 'Industry ranking' }),
+      h('span', { class: 'small muted', text: `Sorted by ${col.t}${sort.d > 0 ? ' (low first)' : ''} · small figures = change since the pre-market reading · select a row to focus it` })),
+    h('div', { class: 'pz-tw' }, h('table', {}, h('thead', {}, head), body)));
 }
 
 /** The prototype's group row: name, state, the raw numbers in one line, and a breadth bar. */

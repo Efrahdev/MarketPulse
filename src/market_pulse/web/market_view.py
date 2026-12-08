@@ -273,6 +273,38 @@ def combined_oi(levels):
     return sum(levels) if all(level is not None and level > 0 for level in levels) else None
 
 
+CLOSE_KEY = "close"  # volumes[CLOSE_KEY]: each finished session's whole-day cash volume
+
+
+def expected_slots(day):
+    """15-minute cash slots in the session (25 from 7 Dec 2026, 24 while cash closed at 15:15)."""
+    return (clock_minutes(history.regular_close(day)) - 555) // INTERVAL
+
+
+def rvol_reference(volumes, slot, minutes, last):
+    """The usual cumulative cash volume by this minute of the session: the mean of up to 20 earlier sessions.
+
+    volumes[slot] holds each earlier session's volume from 09:15 to the end of that slot (whole buckets
+    only). A bucket with `minutes` of its 15 so far is compared with the volume through the previous slot
+    plus that share of the slot's usual volume (linear within the slot). The last slot of the day falls
+    back to whole-day volumes (volumes[CLOSE_KEY]) while fewer than 5 sessions have it: the 15:15-15:30
+    slot did not exist before the 7 Dec 2026 closing-time change. None when fewer than 5 sessions."""
+    end = volumes.get(slot, [])[-20:]
+    if len(end) < 5 and last:
+        end = volumes.get(CLOSE_KEY, [])[-20:]
+    if len(end) < 5:
+        return None
+    usual_end = fmean(end)
+    if minutes >= INTERVAL:
+        return usual_end or None
+    before = volumes.get(slot - 1, [])[-20:] if slot > 0 else []
+    if slot > 0 and len(before) < 5:
+        return None
+    usual_before = fmean(before) if before else 0
+    usual = usual_before + max(0.0, usual_end - usual_before) * minutes / INTERVAL
+    return usual or None
+
+
 def covered_volume(bars, last_slot):
     coverage = {b.slot for b in bars}
     if last_slot >= 0 and coverage.issuperset(range(last_slot + 1)) and all(b.volume is not None for b in bars):
@@ -586,10 +618,17 @@ class DashboardData:
             full_metrics = not self.compact_history or day == self.day
             prev_bar = None
             previd = None
+            last_slot = expected_slots(day) - 1
             for bar in bars:
                 start = previd is None
-                complete_so_far &= bar.minutes == INTERVAL and bar.volume is not None and (
-                    bar.slot == (0 if start else previd + 1))
+                # RVOL (8 Dec 2026): the newest bucket of a day may be short (the forming candle while the
+                # market is open, or a final candle missing its last minutes). Its volume still counts,
+                # against the usual volume by the same minute (rvol_reference); only whole buckets join
+                # the reference and keep complete_so_far.
+                contiguous = bar.slot == (0 if start else previd + 1)
+                counted = complete_so_far and contiguous and bar.volume is not None and (
+                    bar.minutes == INTERVAL or bar is bars[-1])
+                complete_so_far &= bar.minutes == INTERVAL and bar.volume is not None and contiguous
                 cumulative += bar.volume or 0
                 weighted += bar.weighted or 0
                 levels = tuple(leg[bar.slot].oi if bar.slot in leg else None for leg in legs)
@@ -608,16 +647,16 @@ class DashboardData:
                 if delta is not None and delta < 0:
                     day_reductions.append(-delta)
                 if full_metrics:
-                    ref = volumes[bar.slot][-20:]
-                    rvol = (100 * cumulative / fmean(ref) if complete_so_far and len(ref) >= 5 and fmean(ref) else None)
+                    reference = rvol_reference(volumes, bar.slot, min(bar.minutes, INTERVAL), bar.slot == last_slot)
+                    rvol = 100 * cumulative / reference if counted and reference else None
                     sessions = ([*closes, bar.close]) if closes else [bar.close]
                     sma20 = fmean(sessions[-20:]) if len(sessions) >= 20 else None
                     sma50 = fmean(sessions[-50:]) if len(sessions) >= 50 else None
                     snapshots[bar.slot] = {
-                        "price": bar.close, "change": pct(bar.close, last_close), "volume": cumulative if complete_so_far else None,
+                        "price": bar.close, "change": pct(bar.close, last_close), "volume": cumulative if counted else None,
                         "intervalChange": pct(bar.close, prev_bar.close) if prev_bar else None,
                         "oi": total, "oiPct": pct(total, last_oi) if not rolled else None, "doi": delta,
-                        "vwap": weighted / cumulative if cumulative and complete_so_far else None,
+                        "vwap": weighted / cumulative if cumulative and counted else None,
                         "pdVwap": last_vwap, "rvol": rvol, "sma20": sma20, "sma50": sma50,
                         "open": bar.open, "high": bar.high, "low": bar.low,
                         "dayOpen": bars[0].open if bars[0].slot == 0 else None,
@@ -644,7 +683,7 @@ class DashboardData:
             self.candles[stamp][sym] = candles
             self.points[sym][stamp] = points
             self.intraday[sym, day] = snapshots
-            expected = (clock_minutes(history.regular_close(day)) - 555) // INTERVAL
+            expected = expected_slots(day)
             cash_closed = cap is None and self.now >= history.session_time(day, history.regular_close(day))
             future_closed = self.now >= history.session_time(day, history.regular_close(day, True))
             if cash_closed and bars[-1].slot == expected - 1:
@@ -655,6 +694,10 @@ class DashboardData:
                 if day_ov and stamp not in self.rolls:
                     prior_ov.append(day_ov)
                 cash_volume = covered_volume(bars, expected - 1) if complete_so_far else None
+                # the whole session's volume, whatever the closing time was that day (RVOL of the last slot)
+                day_volume = cash_volume if cash_volume is not None else (official or {}).get("v")
+                if day_volume:
+                    volumes[CLOSE_KEY].append(day_volume)
                 cash_vwap = weighted / cash_volume if cash_volume else None
                 recent_futures = tuple(rows[-1].oi if rows and rows[-1].slot ==
                                        (clock_minutes(history.regular_close(day, True)) - 556) // INTERVAL else None

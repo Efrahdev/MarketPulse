@@ -14,6 +14,7 @@ from datetime import datetime
 import json
 from threading import Event, RLock, Thread
 from time import monotonic
+import traceback
 
 from market_pulse import perf
 from market_pulse.admission import ADMISSION
@@ -162,6 +163,7 @@ class Services:
                                   LiveConnection(cursor), until, halt=halt)
             self.note("Live collector stopped; its minutes are saved.")
         except Exception as exc:
+            print("[Control Centre] Collector stopped; full traceback:\n" + traceback.format_exc(), flush=True)
             message = str(exc) if isinstance(exc, collector.login.CheckError) else f"Collector stopped ({type(exc).__name__})."
             collector.status("error", error=message, subscribed=len(kite["selected"]))
             self.note(message)

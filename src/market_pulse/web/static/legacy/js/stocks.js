@@ -8,6 +8,7 @@ import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
 import { bucketCapsule, intelModule } from './stockintel.js';
+import { pickedDate } from './rotation.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey } from './links.js';
@@ -556,52 +557,80 @@ function detailCard(m, later) {
 
 
 // ---------------------------------------------------------------- the signal table
+/** Rotation scores for every stock (8 Dec 2026, Arhaan): /api/rotation/workspace for the day in the date picker
+ * (Auto clock: today's intraday reading, else the last completed session). One request per day and two minutes;
+ * the table paints without them and repaints once they arrive. Nothing here computes a score. */
+const ROT = { url: null, at: 0, map: null, busy: false, clock: null };
+function rotScores() {
+  const d = pickedDate(), url = `/api/rotation/workspace?clock=auto${d ? '&date=' + d : ''}`;
+  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.at = 0; ROT.clock = null; }
+  if (!ROT.busy && Date.now() - ROT.at > 120000) {
+    ROT.busy = true;
+    api(url).then((j) => {
+      if (ROT.url !== url) return;
+      const map = j.workspace?.stocks || {}, groups = {};
+      for (const rows of Object.values(j.workspace?.groups || {})) for (const g of rows) groups[g.id] = g;
+      // a server started before 8 Dec 2026 sends no group_emergence: take it from the group's own row
+      for (const r of Object.values(map)) {
+        const g = groups[r.group_id];
+        if (g && !isNum(r.group_emergence)) Object.assign(r, { group_emergence: g.E, group_name: g.name, group_state: g.state });
+      }
+      ROT.map = map; ROT.clock = j.clock || null; ROT.at = Date.now(); hooks.render();
+      // ... nor RS 5 / RS 20: /api/rotation/opportunities has them for every stock of the newest snapshot
+      const anyRs = Object.values(map).some((r) => isNum(r.rs20_pct));
+      if (!anyRs) api('/api/rotation/opportunities').then((o) => {
+        // only when it is the same session as the table's reading (it serves the newest snapshot)
+        if (ROT.url !== url || (o.meta?.session && o.meta.session !== (j.workspace?.row?.session || o.meta.session))) return;
+        for (const x of o.stocks || []) { const r = map[x.id]; if (r) { r.rs20_pct = x.rs_20_pct; r.rs5_pct = x.rs_5_pct; } }
+        hooks.render();
+      }).catch(() => {});
+    })
+      .catch(() => { if (ROT.url === url) { ROT.map = ROT.map || {}; ROT.at = Date.now(); } })
+      .finally(() => { ROT.busy = false; });
+  }
+  return ROT.map;
+}
+const rot = (m, k) => { const r = ROT.map && ROT.map[m.sym]; return r && isNum(r[k]) ? r[k] : null; };
+/** A 0-100 score: the number over a thin meter, green from 60, red under 40. */
+function scoreCell(x, title) {
+  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map ? 'No rotation reading for this stock' : 'Loading the rotation reading…', text: ROT.map ? '–' : '…' });
+  const tone = x >= 60 ? 'up' : x < 40 ? 'dn' : 'mid';
+  return h('span', { class: 'rsc ' + tone, title },
+    h('b', { text: fmt(x, 0) }), h('span', { class: 'rsc-m' }, h('i', { style: { width: Math.max(2, Math.min(100, x)) + '%' } })));
+}
+function rsCell(x, n) {
+  return h('span', { class: 'r b ' + (!isNum(x) || x === 0 ? 'muted' : x > 0 ? 'c-up' : 'c-dn'),
+    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? fmtSigned(x, 1, '%') : (ROT.map ? '–' : '…') });
+}
 /** Does this scan carry previous-day level prices, so the location can show points? */
 const hasPts = (a) => present(a).some((m) => isNum(val(m, 'close', a)) && isNum(val(m, 'pd_high', a)));
 function colDefs(a, side) {
   const N = D().scans[a].candles;
   const sc = (m, lvl) => (m.klass === 'unmapped' ? null : st(groupOf(m, lvl), a).score ?? null);
-  // Ledger order: Symbol · Sector score · Industry score · Price % · RVOL % · OI % · Unusual adds · Unusual cuts ·
-  // Avg OI add · Actual ΔOI · OV % · Last location · Build-up. Widths are minimums; spare width is shared out.
+  // Ledger order: Symbol · Sector score · Industry score · Price % · O→C % · RVOL % · OI % · Emergence (group) ·
+  // Momentum · RS20 · RS5 · OV % fut / cash (old scans only) · Last location · Build-up. Widths are minimums; spare
+  // width is shared out. Unusual adds / cuts, Avg OI add, Actual ΔOI and OV % of avg left the table on 8 Dec 2026
+  // (Arhaan); they stay in the CSV.
   const cols = [
     { key: 'sym', label: 'Symbol · sector', w: 132, fr: 1.4, get: (m) => m.sym },
-    { key: 'ssc', label: 'Sector score', w: 106, get: (m) => sc(m, 'sector') },
-    { key: 'isc', label: 'Industry score', w: 106, get: (m) => sc(m, 'industry') },
+    { key: 'ssc', label: 'Sector score', w: 112, get: (m) => sc(m, 'sector') },
+    { key: 'isc', label: 'Industry score', w: 112, get: (m) => sc(m, 'industry') },
     { key: 'price', label: 'Price %', r: true, w: 72, get: (m) => val(m, 'price_pct', a) },
     { key: 'oc', label: 'O→C %', r: true, w: 64, get: (m) => ocPct(m, a) },
     { key: 'rvol', label: 'RVOL %', r: true, w: 62, get: (m) => val(m, 'rvol_pct', a) },
     { key: 'oi', label: 'OI %', r: true, w: 72, get: (m) => val(m, 'oi_pct', a) },
-    { key: 'add', label: 'Unusual adds', r: true, w: 74, get: (m) => m.d.add_k[a] },
-    { key: 'red', label: 'Unusual cuts', r: true, w: 74, get: (m) => m.d.red_k[a] },
-    hasOIK(a) && { key: 'avgk', label: 'Avg OI add (k)', r: true, w: 80, get: (m) => val(m, 'avg_oi_added_k', a) },
-    hasOIK(a) && { key: 'doik', label: 'Actual ΔOI (k)', r: true, w: 84, get: (m) => val(m, 'doi_k', a) },
-    hasOIK(a) && { key: 'ovr', label: 'OV % of avg', r: true, w: 66, get: (m) => val(m, 'ov_pct_avg', a) },
+    { key: 'gem', label: 'Emergence (group)', r: true, w: 92, get: (m) => rot(m, 'group_emergence') },
+    { key: 'mom', label: 'Momentum', r: true, w: 84, get: (m) => rot(m, 'momentum') },
+    { key: 'rs20', label: 'RS20 %', r: true, w: 66, get: (m) => rot(m, 'rs20_pct') },
+    { key: 'rs5', label: 'RS5 %', r: true, w: 62, get: (m) => rot(m, 'rs5_pct') },
     hasOV(a) && { key: 'ovf', label: 'OV % fut', r: true, w: 64, get: (m) => val(m, 'ov_fut_pct', a) },
     hasOV(a) && { key: 'ovc', label: 'OV % cash', r: true, w: 66, get: (m) => val(m, 'ov_cash_pct', a) },
     { key: 'loc', label: 'Last location', w: hasPts(a) ? 172 : 112, get: (m) => m.d.loc[a] },
-    { key: 'ty', label: 'Build-up · since', w: 148, fr: 1, get: (m) => buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) },
+    { key: 'ty', label: 'Build-up · since', w: 208, fr: 1.2, get: (m) => buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) },
   ].filter(Boolean);
   if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   cols.N = N;
   return cols;
-}
-/** Unusual events / candles read, with this candle's reading underneath (n/a when blank). */
-function kCell(m, kind, a) {
-  const k = m.d[kind + '_k'][a], obs = (m.d.ev_den || m.d.ev_obs)[a], x = val(m, kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct', a), thrE = evThr();
-  return h('span', { class: 'r kc', title: `${evText(eventCells(m, kind, a))}. This candle: ${isNum(x) ? Math.round(x) : 'n/a'} (${thrE} = average).` },
-    h('span', {}, h('b', { text: k == null ? '–' : String(k) }), h('span', { class: 'muted', text: `/${obs}` })),
-    h('small', { class: isNum(x) && x > thrE ? 'hot-' + kind : '', text: `now ${isNum(x) ? Math.round(x) : 'n/a'}` }));
-}
-/** ΔOI (k), Avg OI added (k) and OV % of avg, side by side (Screener 2 version 2.07 or later). */
-function oikCells(m, a, thrE) {
-  const dk = val(m, 'doi_k', a), avk = val(m, 'avg_oi_added_k', a), ovr = val(m, 'ov_pct_avg', a);
-  return [
-    h('span', { class: 'r muted2', text: isNum(avk) ? fmtK(avk) : 'n/a' }),
-    h('span', { class: 'r b ' + (!isNum(dk) ? 'muted' : dk > 0 ? 'c-add' : dk < 0 ? 'c-red' : ''), title: isNum(dk) && isNum(avk) && avk > 0 && dk > 0 ? `${(dk / avk).toFixed(2)}× the average addition` : '', text: isNum(dk) ? fmtK(dk, true) : 'n/a' }),
-    h('span', { class: 'r kc', title: 'This candle’s OV ratio against its usual level: 100 = usual' },
-      h('b', { class: isNum(ovr) ? '' : 'muted', text: isNum(ovr) ? fmt(ovr, 0) : 'n/a' }),
-      isNum(ovr) ? h('small', { class: ovr > thrE ? 'hot-add' : ovr < 0 ? 'hot-red' : '', text: `${fmt(ovr / 100, 1)}×` }) : null),
-  ];
 }
 /** Points from a previous-day level: the candle's close minus the level, when the scan carries both. */
 function pdPts(m, a, key) { const c = val(m, 'close', a), lv = val(m, key, a); return isNum(c) && isNum(lv) ? c - lv : null; }
@@ -629,11 +658,13 @@ const locCell = pdLoc;
 function tyCell(m, a) {
   const r = typeRun(m, a);
   if (!r.now) return h('span', { class: 'tyc none', title: 'Price or OI is flat, so there is no build-up type.', text: '–' });
-  const last = r.hist.slice(-8);
-  return h('span', { class: 'tyc', style: { background: TYPE_TINT[r.now] }, title: `${r.now} since the ${r.since} candle, ${r.n} scan${r.n === 1 ? '' : 's'}${r.before ? `. Before that: ${r.before}` : ''}. Squares: the last ${last.length} scans, oldest left.` },
-    h('span', { class: 'tyc-t' }, h('i', { style: { background: TYPE_COLOR[r.now] } }), r.now),
-    h('span', { class: 'tyc-s' }, h('span', { class: 'tyc-run' }, ...last.map((x) => h('i', { style: x ? { background: TYPE_COLOR[x] } : { background: 'transparent', borderColor: v('line2') } }))),
-      h('span', { text: r.n === a + 1 && a > 0 ? (winPicks() ? 'all picked' : 'all day') : `since ${r.since}` })));
+  // 8 Dec 2026 (Arhaan): one tidy two-line cell that never spills: the type and since-when on top, the day's run of
+  // scans as one strip underneath (every scan so far up to 25, oldest left), so the whole morning reads at a glance.
+  const last = r.hist.slice(-25);
+  const since = r.n === a + 1 && a > 0 ? (winPicks() ? 'all picked' : 'all day') : `since ${r.since}`;
+  return h('span', { class: 'tyc', style: { '--ty': TYPE_COLOR[r.now], background: TYPE_TINT[r.now] }, title: `${r.now} since the ${r.since} candle, ${r.n} scan${r.n === 1 ? '' : 's'}${r.before ? `. Before that: ${r.before}` : ''}. Strip: the last ${last.length} scans, oldest left.` },
+    h('span', { class: 'tyc-t' }, h('i', { style: { background: TYPE_COLOR[r.now] } }), h('span', { class: 'tyc-n', text: r.now }), h('span', { class: 'tyc-w', text: since })),
+    h('span', { class: 'tyc-run' }, ...last.map((x) => h('i', { class: x ? '' : 'nil', style: x ? { background: TYPE_COLOR[x] } : {} }))));
 }
 /** A Pulse figure opened here: the list must hold exactly the names the figure counted. While the view (day, scan,
  * window) is the one the link was opened on and no other filter narrows the list, the count is checked against the
@@ -662,7 +693,8 @@ function activeChips(a) {
   return out.length ? h('div', { class: 'fchips', role: 'group', 'aria-label': 'Filters in force' }, ...out, vfCheck(a)) : null;
 }
 function tableCard(rows, a, side, thr, bar) {
-  const d = D(), f = state.stocks, cols = colDefs(a, side), ov = hasOV(a), oik = hasOIK(a), thrE = evThr();
+  rotScores();
+  const d = D(), f = state.stocks, cols = colDefs(a, side), ov = hasOV(a);
   const TBL = cols.map((c) => (c.fr ? `minmax(${c.w}px, ${c.fr}fr)` : c.w + 'px')).join(' ');
   const srt = f.sort;
   const head = h('div', { class: 'st-head', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
@@ -688,8 +720,9 @@ function tableCard(rows, a, side, thr, bar) {
       (() => { const q = ocPct(m, a); return h('span', { class: 'r', title: 'Open → close: today’s open to this scan’s close' }, isNum(q) ? h('span', { class: 'ocv ' + (q > 0.05 ? 'up' : q < -0.05 ? 'down' : ''), text: fmtPx(q) }) : '–'); })(),
       h('span', { class: 'r', text: isNum(rv) ? fmt(rv, 0) : '–' }),
       h('span', { class: 'r b', text: fmtSigned(oi, 2, '%') }),
-      kCell(m, 'add', a), kCell(m, 'red', a),
-      ...(oik ? oikCells(m, a, thrE) : []),
+      (() => { const r = ROT.map && ROT.map[m.sym]; return scoreCell(rot(m, 'group_emergence'), r ? `Emergence of ${r.group_name || 'its group'}${r.group_state ? ` (${String(r.group_state).replace(/_/g, ' ')})` : ''}: the group's score, not the stock's` : ''); })(),
+      scoreCell(rot(m, 'momentum'), 'Stock momentum score (0 to 100)'),
+      rsCell(rot(m, 'rs20_pct'), 20), rsCell(rot(m, 'rs5_pct'), 5),
       ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_fut_pct', a), 1, '%') }) : null,
       ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_cash_pct', a), 1, '%') }) : null,
       locCell(m, a),
@@ -703,11 +736,11 @@ function tableCard(rows, a, side, thr, bar) {
   };
   const title = `${side === 'bull' ? 'Bullish' : side === 'bear' ? 'Bearish' : 'All stocks'} at the ${d.scans[a].label} candle`;
   const exp = h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
-    const out = [['symbol', 'sector', 'industry', 'price_pct', 'open_to_close_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_counted', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'doi_k', 'avg_oi_added_k', 'ov_pct_of_avg', 'ov_fut_pct', 'ov_cash_pct', 'build_up', 'build_up_since', 'signal']];
+    const out = [['symbol', 'sector', 'industry', 'price_pct', 'open_to_close_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_counted', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'doi_k', 'avg_oi_added_k', 'ov_pct_of_avg', 'ov_fut_pct', 'ov_cash_pct', 'build_up', 'build_up_since', 'signal', 'group_emergence', 'momentum', 'rs20_pct', 'rs5_pct']];
     for (const m of rows) {
       const r = typeRun(m, a);
       out.push([m.sym, m.sector, m.industry, val(m, 'price_pct', a), ocPct(m, a)?.toFixed(2) ?? '', mNow(m, 'dprice', a), m.d.loc[a] == null ? '' : LOC_LABEL[m.d.loc[a]], val(m, 'rvol_pct', a), val(m, 'oi_pct', a), mNow(m, 'doi', a),
-        val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], (m.d.ev_den || m.d.ev_obs)[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'doi_k', a), val(m, 'avg_oi_added_k', a), val(m, 'ov_pct_avg', a), val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), r.now || '', r.since || '', signal(m, a)?.text || '']);
+        val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], (m.d.ev_den || m.d.ev_obs)[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'doi_k', a), val(m, 'avg_oi_added_k', a), val(m, 'ov_pct_avg', a), val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), r.now || '', r.since || '', signal(m, a)?.text || '', rot(m, 'group_emergence') ?? '', rot(m, 'momentum') ?? '', rot(m, 'rs20_pct') ?? '', rot(m, 'rs5_pct') ?? '']);
     }
     downloadCSV(`${side}_${d.date}_${d.scans[a].label.replace(':', '')}.csv`, out);
   } }, icon(ICON.grid), 'Export CSV');

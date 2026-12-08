@@ -323,11 +323,48 @@ html.mp-light .pz {
   .pz .grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 }
 
-/* the stock card's intelligence module (stockintel.js), as in the prototype's demo stock card */
-.pz.pz-intel { display: block; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--pz-line); background: transparent; }
-.pz.pz-intel .pz-mbig { font-size: 42px; line-height: 1; font-weight: 750; font-variant-numeric: tabular-nums; }
-.pz.pz-intel .pz-wf-h { margin: 12px 0 4px; }
-.pz.pz-intel .pz-ul { margin: 6px 0; padding-left: 2px; list-style: none; }
-.pz.pz-intel .pz-ul li { margin: 3px 0; }
-.pz.pz-intel .pz-ul li.no { color: var(--pz-red); }
-.pz.pz-intel .pz-ul li.yes { color: var(--pz-text); }
+/* the full ranking table (Market & radar) */
+.pz .pz-rank .row { flex-wrap: wrap; }
+.pz .pz-tw { overflow-x: auto; margin-top: 10px; }
+.pz .pz-rank table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+.pz .pz-rank th { padding: 0 10px 8px; text-align: right; font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--pz-muted); border-bottom: 1px solid var(--pz-line); white-space: nowrap; }
+.pz .pz-rank th.l, .pz .pz-rank td.l { text-align: left; }
+.pz .pz-rank th button { all: unset; cursor: pointer; font: inherit; letter-spacing: inherit; color: inherit; }
+.pz .pz-rank th[aria-sort] { color: var(--pz-blue); }
+.pz .pz-rank td { padding: 9px 10px; text-align: right; border-bottom: 1px solid color-mix(in oklab, var(--pz-line) 55%, transparent); white-space: nowrap; }
+.pz .pz-rank tbody tr { cursor: pointer; }
+.pz .pz-rank tbody tr:hover td { background: color-mix(in oklab, var(--pz-btn-on) 55%, transparent); }
+.pz .pz-rank tbody tr.on td { background: var(--pz-btn-on); }
+.pz .pz-rank tbody tr.on td:first-child { box-shadow: inset 3px 0 0 var(--pz-blue); }
+.pz .pz-rank tbody tr:focus-visible { outline: 2px solid var(--pz-blue); outline-offset: -2px; }
+.pz .pz-rank .pz-nm { font-weight: 650; }
+.pz .pz-st { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.pz .pz-st i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.pz .pz-d { font-size: 11px; margin-left: 5px; }
+.pz .pz-br { min-width: 150px; }
+.pz .pz-br > span:first-child { display: inline-block; min-width: 38px; }
+.pz .pz-mini { display: inline-block; width: 56px; height: 6px; margin-left: 6px; border-radius: 6px; background: var(--pz-track); overflow: hidden; vertical-align: middle; }
+.pz .pz-mini i { display: block; height: 100%; border-radius: 6px; }
+
+/* the stock card's Rotation intelligence (stockintel.js): the card's own tiles (.bx kpi), so it reads as part of the
+   card: header like the chart boxes, four tiles in a row, then the reading with "Why?" folded */
+.si { display: flex; flex-direction: column; gap: 12px; padding: 4px 22px 18px; }
+.si-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.si-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.si .bx.kpi { min-height: 112px; gap: 7px; padding: 13px 15px 12px; justify-content: flex-start; }
+.si .bx.kpi .bx-l { font: 600 10px/1.2 var(--I); letter-spacing: .07em; }
+.si .bx.kpi .bx-v { font-size: 24px; gap: 4px 10px; align-items: baseline; }
+.si .bx.kpi .bx-v .of { font: 400 12px/1.2 var(--I); color: var(--ink3); }
+.si .bx.kpi .bx-s { margin-top: auto; font-size: 11.5px; line-height: 1.4; }
+.si-spark { display: block; color: var(--ink3); line-height: 0; }
+.si-scs { display: flex; flex-direction: column; gap: 6px; }
+.si-sc { display: grid; grid-template-columns: minmax(0, 1fr) 30px 64px; align-items: center; gap: 8px; font: 400 12px/1.2 var(--I); color: var(--ink2); }
+.si-sc b { font: 500 13px/1 var(--M); color: var(--ink); text-align: right; }
+.si-bar { height: 5px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.si-bar i { display: block; height: 100%; border-radius: 5px; }
+.si-read p { margin: 0; font: 400 13px/1.55 var(--I); color: var(--ink2); max-width: 1100px; }
+.si-why summary { cursor: pointer; font: 500 12.5px/1.3 var(--I); color: var(--ink2); margin-top: 2px; }
+.si-why[open] summary { margin-bottom: 4px; }
+@media (max-width: 1180px) { .si-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tray .si { padding: 4px 0 12px; }
+.tray .si-tiles { grid-template-columns: minmax(0, 1fr); }

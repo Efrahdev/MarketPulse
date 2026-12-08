@@ -137,8 +137,10 @@ def workspace(result, t, extras=None, cfg=None, selected=None, selected_pre=None
     buckets["extended"].sort(key=lambda r: -(r["extension_atr"] or 0))
     for b in ("emerging", "leadership"):
         buckets[b].sort(key=lambda r: r.get("pool_rank", 1e9))
+    # group_emergence, rs20_pct, rs5_pct: the Stocks tab's table columns (8 Dec 2026)
     stocks_index = {r["symbol"]: {k: r[k] for k in ("bucket", "label", "momentum", "group_id", "sector", "industry",
-                                                     "bucket_pre", "label_pre", "momentum_pre")}
+                                                     "bucket_pre", "label_pre", "momentum_pre", "group_emergence",
+                                                     "group_name", "group_state", "rs20_pct", "rs5_pct")}
                     for r in now["rows"]}
     return {
         "row": {"session": p.sessions[t].isoformat(), "provisional": bool(p.provisional and t == p.T - 1),
