@@ -8,7 +8,7 @@ import {
 import { treemap, candleBars, divergenceChart, sessionPriceChart, sessionPriceSlots } from './charts.js';
 import { pdLoc } from './stocks.js';
 import { nowCell, oiLegend, deltaWindow } from './sectors.js';
-import { tint, downloadCSV } from './util.js';
+import { tint, downloadCSV, pulseInfo } from './util.js';
 import { BUCKET, LABEL, GROUP_STATE, nf } from './rotation.js';
 
 const TY_TINT = { 'Long build-up': 'up', 'Short build-up': 'down', 'Short covering': 'up', 'Long unwinding': 'down' };
@@ -85,10 +85,15 @@ function rotationStage(reading) {
   if (!bucket) return null;
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
+// Physical slots are identical across the three Pulse ledgers. A missing
+// panel-specific metric reserves its slot rather than moving every other column.
+export const PULSE_PATTERN_AREAS = {
+  conv:   ['stk','ch','ev','oc','.','net','mom','stage','rs5','rs20','doi','rvol','chev'],
+  steady: ['stk','ch','peak','oc','loc','net','mom','stage','rs5','rs20','.','rvol','chev'],
+  shock:  ['stk','ch','peak','oc','loc','net','mom','stage','rs5','rs20','pkoi','rvol','chev'],
+};
 export function pulsePatternLayout(id) {
-  const trailing = new Set(['doi', 'pkoi', 'rvol']);
-  const keys = OC_LAYOUT[id].filter(k => k !== 'lat' && k !== 'ov');
-  return [...keys.filter(k => !trailing.has(k)), 'mom', 'stage', 'rs5', 'rs20', ...keys.filter(k => trailing.has(k))];
+  return PULSE_PATTERN_AREAS[id].filter(k => k !== '.' && k !== 'chev');
 }
 export function pulsePatterns(later, rotation) {
   return patternCards(later, ['conv', 'steady', 'shock'], true, rotation);
@@ -125,13 +130,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     }
   }
   const layout = id => onPulse ? pulsePatternLayout(id) : OC_LAYOUT[id];
-  // Bounded visual tracks; spare width goes to identity and readable numerical columns.
-  const pulseWidths = { stk:'minmax(155px,1.25fr)', ch:'clamp(170px,13cqw,240px)',
-    peak:'minmax(76px,.6fr)', pkoi:'minmax(94px,.78fr)', ev:'minmax(54px,.45fr)',
-    oc:'minmax(65px,.54fr)', loc:'minmax(92px,.75fr)', net:'minmax(64px,.53fr)', doi:'minmax(96px,.8fr)',
-    rvol:'minmax(80px,.67fr)', mom:'minmax(64px,.54fr)', stage:'minmax(110px,1fr)',
-    rs5:'minmax(65px,.54fr)', rs20:'minmax(65px,.54fr)' };
-  const width = (key, id) => onPulse ? pulseWidths[key] || OC_COL[key].w : OC_COL[key].w;
+  const width = (key) => OC_COL[key].w;
   const candles = (id) => id === 'conv' ? recentW : W;
   const hasOpen = d.stocks.some((m) => m.m.day_open && m.m.day_open.some(isNum));
   const since = (c) => isNum(c) ? (c === 0 ? 'the open' : hhmm(d.open + c * tf)) : '–';
@@ -318,7 +317,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     // narrow = stacked. The card switches by its own width, at the breakpoints its columns need (40 px steps).
     const vars = {
       '--occ': [...lay.map((k) => width(k, id)), '14px'].join(' '),
-      '--oca': `"${[...lay, 'chev'].join(' ')}"`,
+      '--oca': `"${(onPulse ? PULSE_PATTERN_AREAS[id] : [...lay, 'chev']).join(' ')}"`,
       '--occm': ['minmax(190px, 1fr)', ...met.map((k) => width(k, id)), '14px'].join(' '),
       '--ocam': `"stk ${met.join(' ')} chev" "stk ${met.map(() => chk).join(' ')} chev"`,
       '--ocahm': `"stk ${met.join(' ')} chev"`,
@@ -333,11 +332,12 @@ function patternCards(later, order, onPulse = false, rotation = null) {
         if (all) requestAnimationFrame(() => document.getElementById('oc-' + id)?.scrollIntoView({ block: 'nearest' }));
       } }, all ? 'Show fewer' : `Show all ${L.length}`, h('span', { class: 'oc-mi' + (all ? ' up' : '') }, icon(ICON.chevD, 13))) : null;
     return h('section', { class: `oc${onPulse ? ' oc-pulse' : ` w${wb} m${mb}`}${M.kind === 'red' ? ' red' : ''}${id === 'div' ? ' dvg' : ''}${closed ? ' shut' : ''}`, id: 'oc-' + id, 'aria-label': PAT_NAME[id], style: vars },
-      h('header', { class: 'oc-h', onclick: (e) => { if (!e.target.closest('.oc-sh')) toggle(); } },
+      h('header', { class: 'oc-h', onclick: (e) => { if (!e.target.closest('.oc-sh, .pulse-info')) toggle(); } },
         h('div', { class: 'oc-t' }, h('h2', { text: PAT_NAME[id] }),
           h('span', { class: 'oc-n', title: `${L.length} stock${L.length === 1 ? '' : 's'} show this pattern at this scan`, text: String(L.length) }),
           h('p', { class: 'oc-lede', text: M.lede })),
         h('div', { class: 'oc-hr' }, h('p', { class: 'oc-rule', text: M.rule }),
+          onPulse && id === order[0] ? pulseInfo('pulse-buildup-info', 'Rotation data source', rotation?.label || 'Rotation unavailable') : null,
           h('button', { type: 'button', class: 'oc-x' + (closed ? '' : ' open'), 'aria-expanded': closed ? 'false' : 'true', 'aria-controls': `oc-b-${id}`,
             title: closed ? `Show ${PAT_NAME[id]}` : `Fold ${PAT_NAME[id]} away`, onclick: (e) => { e.stopPropagation(); toggle(); } }, icon(ICON.chevD, 15)))),
       closed ? null : h('div', { class: 'oc-b', id: `oc-b-${id}` },
@@ -351,7 +351,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     h('span', {}, h('i', { class: 'ln' }), '100% = its own average'),
     h('span', { class: 'oc-dvk' }, h('i', { class: 'pl' }), 'Divergence: price', h('i', { class: 'ol' }), 'net OI', h('i', { class: 'bd' }), `OI within ±${PAT_DEF.div_oi_max}%`),
     h('span', { class: 'oc-lnote', text: 'Peak, Latest and OV are % of their own average · Open → close is today\'s open to this candle\'s close · Patterns may overlap, so the counts do not add up · Click a column to sort, a title to fold the card, a row to open the stock card' }));
-  return h('div', { class: 'oc-stack' }, onPulse ? h('p', { class: 'oc-rotation-clock', role: 'status', text: rotation?.label || 'Rotation unavailable' }) : null, ...order.map(card), legend || null);
+  return h('div', { class: 'oc-stack' }, ...order.map(card), legend || null);
 }
 
 // ---------------------------------------------------------------- OI heat map (treemap)
