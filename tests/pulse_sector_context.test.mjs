@@ -98,7 +98,7 @@ test('all three buildup panels have four published Rotation columns and retain e
   assert.ok(layouts('shock').includes('pkoi'));
   const classification=new Function(
     slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
-    slice(oi,'function rotationStage','// All non-chart tracks')+';return rotationStage;')();
+    slice(oi,'function rotationStage','// Keep the approved metric widths')+';return rotationStage;')();
   assert.equal(classification(stockReading),'Emerging recovery');
   assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
   assert.equal(classification({bucket:'fading'}),'Fading');
@@ -115,7 +115,7 @@ test('Pulse price and OI share one stacked session column and candle cursor',()=
   assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
   assert.match(css,/grid-template-rows:25px 27px/);
   assert.match(css,/\.oc-session-pair\.tracking::after/);
-  assert.match(css,/\.oc-pulse \.oc-row \.oc-v,\.oc-pulse \.oc-rvol \.rvb b \{ font-size:13\.5px/);
+  assert.match(css,/\.oc-pulse \.oc-row \.oc-v,\.oc-pulse \.oc-rvol \.rvb b \{ font-size:calc\(13\.5px \+ 1pt\)/);
 });
 test('shaded price chart breaks at missing candles and hover reports actual cash prices',()=>{
   const c=js('charts.js');
@@ -160,10 +160,10 @@ test('compact Pulse rows keep capsules on one line and preserve aligned chart he
   assert.match(oi,/height: onPulse \? 25 : 32/);
   assert.match(oi,/tf, height: 27 \}\)/);
   assert.match(charts,/tf, height = 36 \}\)/);
-  assert.match(charts,/W = widthOf\(el, 160\), H = height/);
+  assert.match(charts,/W = widthOf\(el, 160, 1\), H = height/);
 });
 
-test('desktop buildup grids reserve spare width for charts and centre every column',()=>{
+test('desktop buildup grids divide previous chart width equally and centre every column',()=>{
   const oi=js('oi.js'), css=read('app.css');
   const {areas,tracks}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS};')();
   for(const id of ['conv','steady','shock']){
@@ -177,7 +177,7 @@ test('desktop buildup grids reserve spare width for charts and centre every colu
   assert.equal(areas.conv.at(-3),'doi');
   assert.equal(areas.shock.at(-3),'pkoi');
   assert.equal(areas.steady.at(-3),'loc');
-  assert.match(oi,/PULSE_PATTERN_AREAS\[id\]\.map\(k => PULSE_TRACKS\[k\]\)/);
+  assert.match(oi,/onPulse \? pulsePatternTracks\(id\)/);
   assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:var\(--occ\)/);
   assert.match(css,/\.oc-pulse \.oc-sh, \.oc-pulse \.oc-sh\.r \{\s*position:relative; justify-self:stretch; text-align:center;\s*justify-content:center/);
   assert.match(css,/\.oc-pulse \.oc-row > \*, \.oc-pulse \.oc-row > \.r \{ justify-self:stretch; text-align:center/);
@@ -191,4 +191,17 @@ test('verbose Pulse notes are accessible in click popovers rather than dashboard
   assert.match(oi,/pulseInfo\('pulse-buildup-info'/);
   assert.match(util,/popovertarget: id/);
   assert.match(util,/popover: 'auto'/);
+});
+
+test('half-width desktop chart transfers the exact remaining width to identity',()=>{
+  const oi=js('oi.js'), css=read('app.css');
+  const {areas,tracks,make}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS,make:pulsePatternTracks};')();
+  for(const id of ['conv','steady','shock']){
+    const a=areas[id], fixed=a.filter(k=>k!=='ch').reduce((n,k)=>n+parseFloat(tracks[k]),0)+(a.length-1)*8;
+    const half='max(90px, calc(50% - '+fixed/2+'px))';
+    assert.equal(make(id),['calc(190px + '+half+')',half,...a.slice(2).map(k=>tracks[k])].join(' '));
+  }
+  assert.match(css,/\.oc-pulse \.oc-sh \{ font-size:calc\(10px \+ 1pt\)/);
+  assert.match(css,/\.oc-pulse \.oc-caps \.cap \{[^}]*font-size:calc\(10\.5px \+ 1pt\)/);
+  assert.match(css,/\.oc-pulse \.oc-stage b \{ font:650 calc\(12px \+ 1pt\)/);
 });
