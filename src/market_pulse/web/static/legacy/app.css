@@ -3621,10 +3621,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 
 
 /* Pulse: use the entire two-panel width, not the former three-panel track. */
-.view-pulse .ptop.solo { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: auto auto auto; }
+.view-pulse .ptop.solo { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
 .view-pulse .ptop.solo .mv { min-width:0; }
-.view-pulse .ptop.solo .mv-f { grid-row:auto; }
-.mv-rt-clock { grid-column:1 / -1; margin:0; font:400 11.5px/1.45 var(--I); color:var(--ink3); }
 .mv-row.v3, .mv-hd.v3 { grid-template-columns:16px minmax(110px,1fr) minmax(70px, .48fr) minmax(55px,.36fr) minmax(48px,.33fr) minmax(72px,.48fr) minmax(72px,.48fr); column-gap:8px; }
 .mv-row.v3 { grid-template-areas:'rk name br px ov emergence momentum' '. oc split split obar emergence momentum'; row-gap:5px; padding:9px 8px; }
 .mv-hd.v3 { letter-spacing:.035em; font-size:10px; }
@@ -3641,7 +3639,22 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 /* Pulse buildup: one time-aligned visual column, four published Rotation columns. */
 .oc-pulse { --pulse-price-ink:#7543a5; --pulse-price-fill:#7543a528; }
 .mp-dark .oc-pulse { --pulse-price-ink:#c7a3ff; --pulse-price-fill:#c7a3ff30; }
-.oc-pulse .oc-cols, .oc-pulse .oc-row { column-gap:8px; }
+/* Shared physical grid: identity, charts, evidence, O→C, location, Net OI,
+   Momentum, Rotation, RS5, RS20, ΔOI, RVOL, navigation. Both header and body
+   use these exact tracks, even where a panel has an intentionally empty slot. */
+.oc-pulse .oc-cols, .oc-pulse .oc-row {
+  grid-template-columns:minmax(155px,1.45fr) minmax(170px,220px) minmax(76px,.65fr) minmax(64px,.55fr) minmax(86px,.7fr) minmax(65px,.55fr) minmax(70px,.6fr) minmax(112px,1fr) minmax(70px,.6fr) minmax(76px,.65fr) minmax(112px,.95fr) minmax(82px,.7fr) 14px;
+  column-gap:8px;
+}
+.oc-pulse .oc-cols > *, .oc-pulse .oc-row > * { min-width:0; max-width:100%; }
+.oc-pulse .oc-sh { position:relative; justify-self:stretch; text-align:left; justify-content:flex-start; padding-right:9px; }
+.oc-pulse .oc-sh.r { justify-self:stretch; justify-content:flex-end; text-align:right; padding-right:0; padding-left:9px; }
+.oc-pulse .oc-sh .oc-ar { position:absolute; right:0; }
+.oc-pulse .oc-sh.r .oc-ar { right:auto; left:0; }
+.oc-pulse .oc-row .oc-doi .oc-v,.oc-pulse .oc-row .oc-pkoi .oc-v { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:2px 3px; max-width:100%; }
+.oc-pulse .oc-row .oc-doi .oc-v small,.oc-pulse .oc-row .oc-pkoi .oc-v small { margin-left:0; }
+.oc-pulse .oc-row .oc-rvol .rvb { gap:4px; max-width:100%; }
+.oc-pulse .oc-row .oc-rvol .rvb .trk { flex:0 1 30px; min-width:0; }
 .oc-pulse .oc-cols { padding:0 12px 8px; }
 .oc-pulse .oc-row { min-height:64px; padding:5px 12px; border-radius:7px; }
 .oc-pulse .oc-list { gap:4px; }
@@ -3675,10 +3688,22 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-stage small { font:400 10.5px/1.2 var(--I); color:var(--ink3); overflow-wrap:anywhere; }
 .oc-pulse .oc-mom-meter { display:block; width:100%; min-width:35px; height:3px; border-radius:2px; background:var(--line2); overflow:hidden; }
 .oc-pulse .oc-mom-meter i { display:block; height:100%; border-radius:2px; }
-.view-pulse .oc-stack > .oc-rotation-clock { margin:0 2px -8px; font:400 10.5px/1.35 var(--I); color:var(--ink3); }
+/* The explanatory text stays available without occupying a dashboard row. */
+.pulse-info { display:inline-flex; align-items:center; flex:none; }
+.pulse-info-btn { appearance:none; display:inline-grid; place-items:center; width:17px; height:17px; padding:0; border:1px solid var(--line2); border-radius:50%; background:transparent; color:var(--ink3); font:600 10px/1 var(--I); cursor:pointer; }
+.pulse-info-btn:hover,.pulse-info-btn:focus-visible { color:var(--ink); border-color:var(--focus); }
+.pulse-info-btn:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.pulse-info-pop { box-sizing:border-box; width:min(360px,calc(100vw - 24px)); max-width:100%; border:1px solid var(--line2); border-radius:8px; background:var(--surface); color:var(--ink); padding:14px 16px; font:400 12px/1.5 var(--I); box-shadow:0 12px 32px #0003; }
+.pulse-info-pop strong { font-weight:650; }
+.pulse-info-pop p { margin:7px 0 0; color:var(--ink2); }
+.pulse-info-pop a { display:inline-block; margin-top:8px; color:var(--focus); }
+@supports (position-area: bottom span-left) {
+  .pulse-info-pop { position-area:bottom span-left; inset:auto; margin:6px 0; position-try-fallbacks:flip-block,flip-inline; }
+}
 @container oc (max-width:1279px) {
   .oc-pulse .oc-cols { display:flex; flex-wrap:wrap; gap:5px 10px; padding:0 0 8px; }
-  .oc-pulse .oc-cols .oc-sh { padding:5px 8px; background:var(--raised); border-radius:5px; }
+  .oc-pulse .oc-cols .oc-sh { padding:5px 14px 5px 8px; background:var(--raised); border-radius:5px; }
+  .oc-pulse .oc-cols .oc-sh .oc-ar { left:auto; right:4px; }
   .oc-pulse .oc-row { grid-template-columns:repeat(6,minmax(0,1fr)); grid-template-areas:none; gap:6px 12px; padding:7px 12px; }
   .oc-pulse .oc-row > * { grid-area:auto; min-width:0; }
   .oc-pulse .oc-row > .oc-stk { grid-column:span 2; }
