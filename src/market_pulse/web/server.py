@@ -471,9 +471,10 @@ def serve(db, port):
             elif path == "/api/version":
                 result = {"version": legacy_view.version(conn, now, nightly.revision, counters)}
             elif path == "/api/strategy":
-                start = history.session_time(now.date(), history.OPEN)
-                seen = conn.execute("SELECT 1 FROM market.bars_1m WHERE closed AND bar_start >= ? LIMIT 1", [start]).fetchone()
-                live = DashboardData(conn, watchlist(list_instruments(conn)), now.date(), now, compact_history=True, market_history=market_history, counters=counters,
+                start = history.session_time(day, history.OPEN)
+                end = history.session_time(day + timedelta(days=1), time.min)
+                seen = conn.execute("SELECT 1 FROM market.bars_1m WHERE closed AND bar_start >= ? AND bar_start < ? LIMIT 1", [start, end]).fetchone()
+                live = DashboardData(conn, watchlist(list_instruments(conn)), day, now, compact_history=True, market_history=market_history, counters=counters,
                                      past_fold=past_fold).live_steady() if seen else None
                 result = {"nightly": pipeline.read_snapshot("strategy_latest.json"),
                           "intraday": live, "alerts": []}

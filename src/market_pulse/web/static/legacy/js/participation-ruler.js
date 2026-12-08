@@ -1,6 +1,6 @@
 // Participation Ruler: prototype visual, native MarketPulse data. No demo rows or new requests.
 import { state, D, RD, RA, cfg, code, inScope, present, evCount, evRead, windowLabel, val, isNum, openStock, buildupScores } from './core.js';
-import { liveRun } from './strategy.js';
+import { sessionLiveRun } from './strategy.js';
 import { rulerCSS } from './participation-ruler-style.js';
 
 const UI={mode:'unusual',order:'behavior',filter:{unusual:'all',steady:'all'},search:'',expanded:{unusual:new Set(),steady:new Set()},theme:'light',day:null};
@@ -66,8 +66,8 @@ function datasets(a){
       signals.push({sym:m.sym,sector:m.sector,dir,k,x:evRead(m,kind,a),px:val(m,'price_pct',a),isCrown:isNum(k)&&k>=15});
     }
   }
-  const R=liveRun(),live=R.live,min=cfg().pulse_steady_min_score??80,steady=[],steadySeen=new Set();
-  const dayDate=raw.date||String(state.dayKey||'').split('|')[1];
+  const R=sessionLiveRun(),live=R.live,min=cfg().pulse_steady_min_score??80,steady=[],steadySeen=new Set();
+  const dayDate=String(state.dayKey||'').split('|')[1]||raw.date;
   const sameDay=!!live&&live.as_of===dayDate;
   const available=R.ready&&sameDay&&!live.roll_window;
   // Match the newest strategy run to the actual stored-day scan; never borrow future/other-date readings.
@@ -98,7 +98,7 @@ function datasets(a){
   return {unusual:sectorize(day,'unusual',signals,seen),steady:sectorize(raw,'steady',steady,steadySeen),
     unusualScope:windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'),
     steadyScope:live?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · Score '+min+'+',
-    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'Steady OI needs Zerodha intraday candles.':!sameDay?'Newest strategy run is for '+live.as_of+'; no matching run for '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
+    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'No closed Zerodha intraday candles for '+dayDate+'.':!sameDay?'Strategy run is for '+live.as_of+'; waiting for the selected session '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
 }
 function pass(st,mode,f){return f==='all'||f==='clash'||(f==='highred'?st.dir==='reduced':isNum(metric(st,mode))&&metric(st,mode)>=Number(f))}
 function sectorPass(sec,mode,f){return f==='all'||(f==='clash'?sec.regime==='clash':sec.all.some(s=>pass(s,mode,f)))}
@@ -183,7 +183,7 @@ export function participationRuler(a){
    const rem=sec.activeN-shown.size;if(rem>0)leaders.append(span('more-tag','+'+rem));
   }
   row.append(identity,ruler,leaders);
-  function cap(st){const secVal=mode==='unusual'?(isNum(st.x)?number(st.x/100,1)+'×':'—'):st.dir==='added'?'sc '+number(st.score):isNum(st.sev)?number(st.sev,1)+'×':'—';const el=h('button',{type:'button',class:'cap-pill '+side(st)+(st.isCrown?' is-crown':'')+(q&&matches(st,q)?' is-matched':'')},span('cap-sym',st.sym),span('cap-sec-val',secVal),span('cap-k',number(mode==='unusual'?st.k:st.c)));link(st,el,caps);return el;}
+  function cap(st){const el=h('button',{type:'button',class:'cap-pill '+side(st)+(st.isCrown?' is-crown':'')+(q&&matches(st,q)?' is-matched':'')},span('cap-sym',st.sym),mode==='steady'&&st.dir==='added'?span('cap-sec-val','sc '+number(st.score)):null,span('cap-k',number(mode==='unusual'?st.k:st.c)));link(st,el,caps);return el;}
   const column=(list,dir)=>h('div',{},h('div',{class:'d-col-head '+dir},span('',dir==='add'?(mode==='unusual'?'Unusual OI Additions':'Consistent OI Additions (Score '+model.min+'+)'):(mode==='unusual'?'Unusual OI Reductions':'High Red · existing unwind score ≥'+HI_RED)),span('',(dir==='add'?'+':'−')+list.length)),h('div',{class:'capsule-grid'},...list.map(cap),!list.length?h('div',{class:'d-empty',text:mode==='steady'&&dir==='red'&&!model.highReady?'Matching reduction reading unavailable.':'None in this window.'}):null));
   const drawer=h('div',{class:'drawer-wrap'},h('div',{class:'drawer-clip'},h('div',{class:'drawer-inner'},h('div',{class:'drawer-summary'},h('span',{},h('strong',{text:sec.name}),' · Active: ',h('strong',{text:sec.activeN+'/'+sec.denom+' ('+(sec.pct??'—')+'%)'}),' · Silent: ',h('strong',{text:sec.silentN}),' · Unavailable: ',h('strong',{text:sec.unknownN}),' · Net count: ',h('strong',{text:signed(sec.addN-sec.redN)})),span('','Click any capsule to open stock page')),h('div',{class:'drawer-cols'},column(sec.added,'add'),column(sec.reduced,'red')))));
   drawer.inert=!opened;if(sec.mismatch)identity.title='Sector map count inconsistent; denominator uses enumerated constituents.';

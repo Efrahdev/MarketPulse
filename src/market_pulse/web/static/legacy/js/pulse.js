@@ -8,7 +8,7 @@ import {
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
 import { LOCB, LOC_BAND, pulseInfo } from './util.js';
 import { convictionCard } from './stocks.js';
-import { liveRun } from './strategy.js';
+import { sessionLiveRun } from './strategy.js';
 import { sortSectors, majorKeys, majorEnabled, majorSwitch } from './sectors.js';
 import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
@@ -143,7 +143,7 @@ function vitalsStrip(a, later) {
   // steady OI build-up: the same rule as the Steady OI by sector chart (strong, score at or above pulse_steady_min_score,
   // newest Short-term run); it covers the whole day and does not follow the time window
   const steady = () => {
-    const MIN = cfg().pulse_steady_min_score ?? 80, R = liveRun(), live = R.live;
+    const MIN = cfg().pulse_steady_min_score ?? 80, R = sessionLiveRun(), live = R.live;
     const n = live && live.steady ? live.steady.filter((q) => q.strong && isNum(q.score) && q.score >= MIN).length : null;
     const title = !R.ready ? 'Loading the strategy run…' : !live ? 'Steady OI needs Zerodha intraday candles.'
       : `Stocks with a strong steady OI build-up (score ${MIN}+) on the ${live.scan_time} Short-term run. Covers the whole day; does not follow the time window.`;
