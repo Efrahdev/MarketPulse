@@ -82,6 +82,10 @@ def main():
                         symbol:row.firstElementChild.getBoundingClientRect().width,
                         oi:row.querySelector('.oid').getBoundingClientRect().width,
                         rowHeight:row.getBoundingClientRect().height,
+                        compactWidths:[3,4,5,8,9].map(i=>row.children[i].getBoundingClientRect().width),
+                        numericAlignment:[3,4,5,6,7,8,9].every(i=>getComputedStyle(row.children[i]).textAlign==="right"),
+                        categoricalAlignment:[1,2,10].every(i=>getComputedStyle(row.children[i]).textAlign==="center"),
+                        locationDistances:t.querySelectorAll(".st-row .pdt-p").length,
                         horizontalOverflow:Math.max(0,sc.scrollWidth-sc.clientWidth),
                         clippedCounts:Array.from(t.querySelectorAll('.oid-s')).filter(x=>x.scrollWidth>x.clientWidth+1).length,
                         palette:Object.fromEntries(['--mp-row','--mp-row-alt','--mp-label','--mp-positive','--mp-negative','--mp-active'].map(k=>[k,css.getPropertyValue(k).trim()])),
@@ -89,8 +93,12 @@ def main():
                 }""")
                 page.screenshot(path=str(out/f"stocks_{width}_{mode}.png"),full_page=True)
                 check(145<=info["symbol"]<=165,f"{mode} {width}: bounded symbol column")
-                check(info["oi"]<=155,f"{mode} {width}: compact OI column")
+                check(info["oi"]>=183,f"{mode} {width}: expanded OI column")
                 check(info["rowHeight"]==40,f"{mode} {width}: consistent row height")
+                check(max(info["compactWidths"])<=69,f"{mode} {width}: compact numeric columns")
+                check(info["numericAlignment"],f"{mode} {width}: consistent right-aligned numeric cells")
+                check(info["categoricalAlignment"],f"{mode} {width}: centred categorical cells")
+                check(info["locationDistances"]==0,f"{mode} {width}: location has no point distances")
                 check(info["rows"]<=45 and info["rows"]<info["total"],f"{mode} {width}: virtualised rows")
                 check(info["dom"]<4500,f"{mode} {width}: bounded DOM")
                 check(info["clippedCounts"]==0,f"{mode} {width}: OI counts not clipped")
