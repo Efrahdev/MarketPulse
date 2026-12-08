@@ -6,7 +6,7 @@ import {
   section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
 } from './core.js';
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
-import { LOCB, LOC_BAND } from './util.js';
+import { LOCB, LOC_BAND, pulseInfo } from './util.js';
 import { convictionCard } from './stocks.js';
 import { liveRun } from './strategy.js';
 import { sortSectors, majorKeys, majorEnabled, majorSwitch } from './sectors.js';
@@ -26,7 +26,10 @@ export function renderPulse(el, later) {
     kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · Steady: the whole day, newest Short-term run · largest next to the strip` })),
     h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
     // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
-    kick(3, 'Top sectors', topSectorSwitch(a)),
+    kick(3, 'Top sectors', topSectorSwitch(a),
+      pulseInfo('pulse-sector-info', 'Sector ranking and Rotation source',
+        (majorEnabled() ? 'Major sectors only. ' : 'All non-thin mapped sectors. ') + 'Ranked by breadth (the share of names up), then the median price %.',
+        rt.label, h('a', { href: '#sectors', onclick: ev => { ev.preventDefault(); go('sectors'); } }, 'Sector scorecard'))),
     h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a, rt)),
     pulsePatterns(later, rt),
   );
@@ -275,11 +278,7 @@ function sectorMovers(a, rt) {
         h('span', { class: 'mv-n', title: `${total} of the ${all.length} sectors have more names ${word} than ${up ? 'down' : 'up'}` }, h('b', { text: String(total) }), ` of ${all.length} ${word}`)),
       body);
   };
-  return h('div', { class: 'movers' },
-    panel(1, shown[0], ups.length), panel(-1, shown[1], downs.length),
-    h('p', { class: 'mv-rt-clock', role: 'status', text: rt.label }),
-    h('p', { class: 'mv-f' }, (majorEnabled() ? 'Major sectors only. ' : 'All non-thin mapped sectors. ') + 'Ranked by breadth (the share of names up), then the median price %. ',
-      h('a', { href: '#sectors', onclick: (ev) => { ev.preventDefault(); go('sectors'); } }, 'Sector scorecard')));
+  return h('div', { class: 'movers' }, panel(1, shown[0], ups.length), panel(-1, shown[1], downs.length));
 }
 
 function vitalsHow() {
