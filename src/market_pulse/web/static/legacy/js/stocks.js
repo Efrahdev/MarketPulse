@@ -17,7 +17,7 @@ import { matchesRanges, rangeControls, rangeChips, rotationQuery, readRotation, 
 let ledgerView = null, ledgerStamp = null;
 const rotationFields = ['gem','mom','rs5','rs20'];
 const compactLedger=()=>matchMedia('(max-width:760px)').matches;
-const ledgerRowHeight=side=>compactLedger()?(side==='all'?180:214):40;
+const ledgerRowHeight=side=>compactLedger()?(side==='all'?180:214):46;
 function ledgerFilterKey(f){return JSON.stringify([state.scope,f.side,f.sector,f.industry,f.pat,f.ty,f.q,f.vf,f.ranges,f.sort]);}
 function redrawStocks() {
   if (state.tab !== 'stocks' || !ledgerView?.isConnected) return;
@@ -660,23 +660,23 @@ function patchRotationCells(){
 /** Does this scan carry previous-day level prices, so the location can show points? */
 function colDefs(a, side) {
   const sc = (m, lvl) => (m.klass === 'unmapped' ? null : st(groupOf(m, lvl), a).score ?? null);
-  // Compact numeric tracks are fixed; categorical/score tracks have bounded growth. OI owns remaining width.
+  // Every desktop track participates in the width budget. Minimums protect narrow screens; ratios distribute spare width.
   const cols = [
-    { key: 'sym', label: 'Symbol', w: 154, fixed: true, get: (m) => m.sym },
-    { key: 'ssc', label: 'Sector', w: 82, max: 100, get: (m) => sc(m, 'sector') },
-    { key: 'isc', label: 'Industry', w: 84, max: 104, get: (m) => sc(m, 'industry') },
-    { key: 'price', label: 'Price %', short: 'Price', r: true, w: 60, fixed: true, get: (m) => val(m, 'price_pct', a) },
-    { key: 'oc', label: 'O→C %', short: 'O→C', r: true, w: 60, fixed: true, get: (m) => ocPct(m, a) },
-    { key: 'oi', label: 'Net OI %', short: 'Net OI', r: true, w: 66, fixed: true, get: (m) => val(m, 'oi_pct', a) },
-    { key: 'gem', label: 'Emergence', r: true, w: 82, max: 104, get: (m) => rot(m, 'group_emergence') },
-    { key: 'mom', label: 'Momentum', r: true, w: 82, max: 104, get: (m) => rot(m, 'momentum') },
-    { key: 'rs5', label: 'RS5 %', short: 'RS5', r: true, w: 64, fixed: true, get: (m) => rot(m, 'rs5_pct') },
-    { key: 'rs20', label: 'RS20 %', short: 'RS20', r: true, w: 68, fixed: true, get: (m) => rot(m, 'rs20_pct') },
-    { key: 'loc', label: 'Location', w: 76, max: 90, get: (m) => m.d.loc[a] },
+    { key: 'sym', label: 'Symbol', w: 154, fr: 1.75, get: (m) => m.sym },
+    { key: 'ssc', label: 'Sector', w: 82, fr: .9, get: (m) => sc(m, 'sector') },
+    { key: 'isc', label: 'Industry', w: 84, fr: .95, get: (m) => sc(m, 'industry') },
+    { key: 'price', label: 'Price %', short: 'Price', r: true, w: 64, fr: .77, get: (m) => val(m, 'price_pct', a) },
+    { key: 'oc', label: 'O→C %', short: 'O→C', r: true, w: 64, fr: .77, get: (m) => ocPct(m, a) },
+    { key: 'oi', label: 'Net OI %', short: 'Net OI', r: true, w: 68, fr: .85, get: (m) => val(m, 'oi_pct', a) },
+    { key: 'gem', label: 'Emergence', r: true, w: 84, fr: 1, get: (m) => rot(m, 'group_emergence') },
+    { key: 'mom', label: 'Momentum', r: true, w: 84, fr: 1, get: (m) => rot(m, 'momentum') },
+    { key: 'rs5', label: 'RS5 %', short: 'RS5', r: true, w: 66, fr: .85, get: (m) => rot(m, 'rs5_pct') },
+    { key: 'rs20', label: 'RS20 %', short: 'RS20', r: true, w: 70, fr: .9, get: (m) => rot(m, 'rs20_pct') },
+    { key: 'loc', label: 'Location', w: 76, fr: .85, get: (m) => m.d.loc[a] },
     // 8 Dec 2026 (Arhaan): the long/short Build-up column gave way to the day's OI strip, sorted by unusual adds minus cuts
-    { key: 'oid', label: 'OI pulse', w: 184, fr: 1, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
+    { key: 'oid', label: 'OI pulse', w: 184, fr: 2.8, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
   ].filter(Boolean);
-  if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, max: 96, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
+  if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, fr: .9, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   return cols;
 }
 /** Points from a previous-day level: the candle's close minus the level, when the scan carries both. */
@@ -724,13 +724,13 @@ function oiDayCell(m,a){
   }
   const {total,paths,tips,thr,nAdd,nRed,steady}=cached;
   const svg=s('svg',{class:'mp-oi-plot',width:total*10,height:10,viewBox:'0 0 '+total*10+' 10',preserveAspectRatio:'xMinYMid meet',
-    style:{maxWidth:total*11+'px'},role:'img','aria-label':tips.join('; ')});
+    role:'img','aria-label':tips.join('; ')});
   for(const [cls,path] of Object.entries(paths))if(path)s('path',{d:path,class:'mp-oi-'+cls},svg);
   const title=s('title',{},svg);title.textContent='OI by candle · qualifying threshold '+thr+'% of average';
   svg.addEventListener('pointermove',e=>{
-    const b=svg.getBoundingClientRect();
-    if(!b.width)return;
-    const i=Math.min(total-1,Math.max(0,Math.floor((e.clientX-b.left)/b.width*total)));
+    const matrix=svg.getScreenCTM();if(!matrix)return;
+    const point=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+    const i=Math.min(total-1,Math.max(0,Math.floor(point.x/10)));
     title.textContent=tips[i];
   });
   const count=(x,prefix)=>isNum(x)?prefix+x:'–';
@@ -781,7 +781,7 @@ function filterColumns(cols,a) {
 }
 function tableCard(rows, a, side, thr, bar, universeCount) {
   const d = D(), f = state.stocks, cols = colDefs(a, side);
-  const TBL = cols.map(c=>c.fixed?c.w+'px':`minmax(${c.w}px, ${c.max?c.max+'px':(c.fr||1)+'fr'})`).join(' ');
+  const TBL = cols.map(c=>`minmax(${c.w}px, ${c.fr}fr)`).join(' ');
   const srt = f.sort;
   const head = h('div', { class: 'st-head', role:'row', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
     const on = srt ? srt.key === c.key : (side !== 'all' && c.key === 'tier') || (side === 'all' && c.key === 'price');
@@ -804,7 +804,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'sector'), a), `${m.sector} (sector)`, { sm: true })),
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'industry'), a), `${m.industry} (industry)`, { sm: true })),
       h('span', { class: 'r b ' + (!isNum(p) || p === 0 ? '' : p > 0 ? 'c-up' : 'c-dn'), title: mNow(m, 'dprice', a) == null ? '' : `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${isMulti() ? 'over the picked candles' : 'in the last candle'}`, text: fmtPx(p) }),
-      (() => { const q = ocPct(m, a); return h('span', { class: 'r', title: 'Open → close: today’s open to this scan’s close' }, isNum(q) ? h('span', { class: 'ocv ' + (q > 0.05 ? 'up' : q < -0.05 ? 'down' : ''), text: fmtPx(q) }) : '–'); })(),
+      (() => { const q = ocPct(m, a); return h('span', {class:'r b mp-oc '+(!isNum(q)||q===0?'muted':q>0?'c-up':'c-dn'), title:'Open → close: today’s open to this scan’s close', text:fmtPx(q)}); })(),
       h('span', {class:'r b mp-net-oi '+(!isNum(oi)||oi===0?'muted':oi>0?'c-up':'c-dn'),title:'Net OI change: positive = additions, negative = reductions; not a price-direction signal',text:rawSigned(oi,2,'%')}),
       ...rotationCells(m),
       locCell(m, a),
@@ -834,7 +834,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
   const scroll=h('div',{class:'st-scroll mp-ledger-scroll',tabindex:0,'aria-label':'Stock ledger'},inner);
   let range={first:-1,end:-1}, nodes=new Map(), raf=0;
   const paint=()=>{
-    const next=virtualRange(rows.length,scroll.scrollTop,Math.max(0,(scroll.clientHeight||600)-(compact?0:58)),ROW,compact?2:6);
+    const next=virtualRange(rows.length,scroll.scrollTop,Math.max(0,(scroll.clientHeight||600)-(compact?0:62)),ROW,compact?2:6);
     if(next.first===range.first&&next.end===range.end)return;
     range=next;const visible=new Map();
     for(let i=range.first;i<range.end;i++){
