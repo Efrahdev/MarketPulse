@@ -34,8 +34,8 @@ test('ledger excludes RVOL and has RS5 before RS20',()=>{
   const s=js('stocks.js').split('function colDefs(')[1].split('function pdPts(')[0];
   assert.doesNotMatch(s, /key: 'rvol'/);
   assert.ok(s.indexOf("key: 'rs5'")<s.indexOf("key: 'rs20'"));
-  assert.match(s,/w: 184, fr: 1/);
-  assert.match(s,/w: 154, fixed: true/);
+  assert.match(s,/w: 184, fr: 2\.8/);
+  assert.match(s,/w: 154, fr: 1\.75/);
 });
 test('canonical route and list-only renderer wiring',()=>{
   assert.match(js('core.js'),/openTab\('stock', \{ sym: key \}\)/);
@@ -133,10 +133,20 @@ test('compact numerical tracks and distance-free location are ledger-only',()=>{
   const s=js('stocks.js'), cols=s.split('function colDefs(')[1].split('function pdPts(')[0];
   for(const key of ['price','oc','oi','rs5','rs20']){
     const line=cols.split('\n').find(x=>x.includes("key: '"+key+"'"));
-    assert.match(line,/w: 6[0-8], fixed: true/);
+    assert.match(line,/w: (64|66|68|70), fr:/);
   }
-  assert.match(cols,/key: 'loc'.*w: 76, max: 90/);
+  assert.match(cols,/key: 'loc'.*w: 76, fr: \.85/);
   assert.match(s,/const locCell = \(m,a\)=>pdLoc\(m,a,\{compact:true\}\)/);
   assert.match(s,/mp-num-head/);
   assert.match(s,/mp-cat-head/);
+});
+
+test('all tracks share width, pulse is uncapped horizontally and O-to-C is plain text',()=>{
+  const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');
+  const cols=s.split('function colDefs(')[1].split('function pdPts(')[0];
+  assert.doesNotMatch(cols,/fixed: true|max: /);
+  assert.match(s,/minmax\(\$\{c.w\}px, \$\{c.fr\}fr\)/);
+  assert.doesNotMatch(s,/maxWidth:total\*11/);
+  assert.match(s,/class:'r b mp-oc '/);
+  assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
 });
