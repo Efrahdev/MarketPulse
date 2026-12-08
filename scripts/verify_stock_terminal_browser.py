@@ -26,7 +26,7 @@ def contrast(a,b):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--base",default="http://127.0.0.1:8766")
-    p.add_argument("--out",default="runtime/performance/all_stocks_v3")
+    p.add_argument("--out",default="runtime/performance/all_stocks_v4")
     p.add_argument("--channel",default="chrome")
     args=p.parse_args()
     out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
@@ -67,7 +67,7 @@ def main():
                     check(row["values"][k]!="" and math.isclose(float(row["values"][k]),n,abs_tol=1e-8),row["symbol"]+" "+v+" matches published data")
                     matched+=1
         check(matched>0,"visible Rotation cells contain real numeric values")
-        for width,height in [(1217,900),(1920,1080),(390,844),(360,800)]:
+        for width,height in [(1217,900),(1880,1000),(1920,1080),(390,844),(360,800)]:
             page.set_viewport_size({"width":width,"height":height})
             for mode in ["light","dark"]:
                 if not page.locator("html").evaluate("(e,mode)=>e.classList.contains('mp-'+mode)",mode):
@@ -83,6 +83,12 @@ def main():
                         symbol:row.firstElementChild.getBoundingClientRect().width,
                         oi:row.querySelector('.oid').getBoundingClientRect().width,
                         rowHeight:row.getBoundingClientRect().height,
+                        valueFont:parseFloat(getComputedStyle(row.children[3]).fontSize),
+                        symbolFont:parseFloat(getComputedStyle(row.querySelector(".sym")).fontSize),
+                        pulseCoverage:row.querySelector(".mp-oi-plot").getBoundingClientRect().width/row.querySelector(".oid").getBoundingClientRect().width,
+                        pulseColumnShare:row.querySelector(".oid").getBoundingClientRect().width/row.getBoundingClientRect().width,
+                        openCloseBackground:getComputedStyle(row.children[4]).backgroundColor,
+                        columnWidths:Array.from(row.children).map(c=>c.getBoundingClientRect().width),
                         mobileLabels:Array.from(row.children).every(c=>!!c.dataset.label),
                         squareGeometry:Array.from(t.querySelectorAll(".mp-oi-plot")).every(svg=>{const m=svg.getScreenCTM();return m&&Math.abs(Math.abs(m.a)-Math.abs(m.d))<0.01&&Math.abs(m.a)>0}),
                         mobileSortVisible:t.querySelector(".mp-mobile-sort").getBoundingClientRect().height>0,
@@ -99,10 +105,15 @@ def main():
                 }""")
                 page.screenshot(path=str(out/f"stocks_{width}_{mode}.png"),full_page=True)
                 if width>760:
-                    check(145<=info["symbol"]<=165,f"{mode} {width}: bounded symbol column")
+                    check(145<=info["symbol"]<=280,f"{mode} {width}: proportionate symbol column")
                     check(info["oi"]>=183,f"{mode} {width}: expanded OI column")
-                    check(info["rowHeight"]==40,f"{mode} {width}: consistent desktop row height")
-                    check(max(info["compactWidths"])<=69,f"{mode} {width}: compact numeric columns")
+                    check(info["rowHeight"]==46,f"{mode} {width}: consistent desktop row height")
+                    check(max(info["compactWidths"])<=140,f"{mode} {width}: proportionate numeric columns")
+                    check(info["pulseCoverage"]>=.95 and info["pulseColumnShare"]<=.25,f"{mode} {width}: no oversized or empty OI column")
+                    check(info["valueFont"]>=13 and info["symbolFont"]>=13,f"{mode} {width}: readable values and symbols")
+                    if width>=1880:
+                        check(info["valueFont"]>=15.5 and info["symbolFont"]>=15.5,f"{mode} {width}: wide-screen type scales up")
+                    check(info["openCloseBackground"] in ["rgba(0, 0, 0, 0)","transparent"],f"{mode} {width}: unshaded O-to-C")
                     check(info["numericAlignment"],f"{mode} {width}: right-aligned numeric cells")
                     check(info["categoricalAlignment"],f"{mode} {width}: centred categorical cells")
                 else:
