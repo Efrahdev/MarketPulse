@@ -300,18 +300,6 @@ function vitalsStrip(a, later) {
       'aria-label': `${val0} ${lab}: open ${n === 1 ? 'this stock' : `these ${n} stocks`} on Stocks in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital(vf); } },
     h('b', { text: val0 }), h('span', { text: lab }));
   };
-  // the Unusual figure: '+12' and '−4' each open their own list (events; the list shows the names behind them)
-  const unusual = () => {
-    const part = (kind, k, cls) => {
-      const vf = kind === 'add' ? 'add' : 'red', n = vfCount(vf), ev = kind === 'add' ? x.add_new : x.red_new;
-      const word = kind === 'add' ? 'addition' : 'reduction', many2 = isNum(ev) && isNum(n) && ev !== n;
-      if (!isNum(n) || !n) return h('span', { class: cls, text: k });
-      return h('button', { type: 'button', class: 'vpart ' + cls, title: `${ev} unusual OI ${word}${ev === 1 ? '' : 's'}${many2 ? ` in ${n} stocks` : ''} · open ${n === 1 ? 'this stock' : `these ${n} stocks`} in a new tab`,
-        'aria-label': `${k}: open the ${n} stock${n === 1 ? '' : 's'} with an unusual OI ${word} in a new tab`, onclick: (e) => { e.stopPropagation(); tip.hide(); openVital(vf); } }, k);
-    };
-    const roiT = `Unusual OI additions / reductions in ${many ? 'the picked candles' : 'this candle'}${isNum(roi.v) ? ` · ROI ${roi.v}: ${roi.now} additions against ${fmt(roi.med, roi.med % 1 ? 1 : 0)} in the median candle today (100 = typical)` : ''}`;
-    return h('div', { class: 'vc vsplit', title: roiT }, h('b', {}, part('add', `+${x.add_new ?? 0}`, 'p up'), ' ', part('red', `−${x.red_new ?? 0}`, 'm dn')), h('span', { text: 'Unusual' }));
-  };
   // steady OI build-up: the same rule as the Steady OI by sector chart (strong, score at or above pulse_steady_min_score,
   // newest Short-term run); it covers the whole day and does not follow the time window
   const steady = () => {
@@ -329,8 +317,9 @@ function vitalsStrip(a, later) {
     // figures (it stays on the line), so median OI is shown once
     par: [fig(fmtSigned(x.oi_med, 2, '%'), 'OI median', 'ink', 'Median net OI change since yesterday (near + next futures): the black line. Click for every name, highest net OI first', 'oimed'),
       fig(num(x.oi_up), `OI up /${x.oi_n ?? '–'}`, '', 'Stocks with net OI up since yesterday', 'oiup'),
-      unusual(),
-      fig(num(x.rvol_k), `RVOL > ${thr}`, 'rv', `Stocks busier than usual for this time of day, of ${x.rvol_n} · median RVOL ${isNum(x.rvol_med) ? fmt(x.rvol_med, 0) : '–'}`, 'rvol'),
+      // unusual OI: additions and reductions each in their own block (8 Dec 2026, Arhaan)
+      fig(`+${x.add_new ?? 0}`, 'Unusual +', 'up', `Unusual OI additions in ${many ? 'the picked candles' : 'this candle'}${isNum(roi.v) ? ` · ROI ${roi.v}: ${roi.now} additions against ${fmt(roi.med, roi.med % 1 ? 1 : 0)} in the median candle today (100 = typical)` : ''}`, 'add'),
+      fig(`−${x.red_new ?? 0}`, 'Unusual −', 'dn', `Unusual OI reductions in ${many ? 'the picked candles' : 'this candle'}`, 'red'),
       steady()],
   };
   const scanName = (t) => { const sc = L.R.scans[t]; return `${sc.range || sc.label} candle${L.picks && !L.picks.has(t) ? ' · not picked' : ''}`; };
@@ -345,7 +334,15 @@ function vitalsStrip(a, later) {
       tip: (t) => [scanName(t), [{ color: v('rvol'), label: 'Median RVOL', value: isNum(S(t).rvol_med) ? fmt(S(t).rvol_med, 0) : '–' }, { color: v('ink'), label: 'Median net OI', value: fmtSigned(S(t).oi_med, 2, '%') },
         { color: v('oiadd'), label: 'Unusual OI adds · cuts', value: `+${S(t).add_new ?? 0} · −${S(t).red_new ?? 0}` }], note] },
   };
-  const legend = { par: h('div', { class: 'vt-lg' }, legendKey(v('rvol'), 'RVOL', 'ln'), legendKey(v('ink'), 'Net OI', 'ln'), h('span', { class: 'vt-lg-n', text: `dashed: RVOL ${thr}` })) };
+  // RVOL > 100 (8 Dec 2026, Arhaan): a small index on the legend line, where the 'dashed: RVOL 100' note was
+  const rvIdx = () => {
+    const lab = `RVOL > ${thr}`, val0 = num(x.rvol_k), t0 = `Stocks busier than usual for this time of day, of ${x.rvol_n ?? '–'} · median RVOL ${isNum(x.rvol_med) ? fmt(x.rvol_med, 0) : '–'} (dashed line = ${thr})`;
+    const inner = [h('span', { text: lab }), h('b', { text: val0 })];
+    const n = vfOk('rvol') ? vfCount('rvol') : null;
+    return isNum(n) ? h('button', { type: 'button', class: 'vt-lg-n vt-rv', title: `${t0} · open ${n === 1 ? 'this stock' : `these ${n} stocks`} in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital('rvol'); } }, ...inner)
+      : h('span', { class: 'vt-lg-n vt-rv', title: t0 }, ...inner);
+  };
+  const legend = { par: h('div', { class: 'vt-lg' }, legendKey(v('rvol'), 'RVOL', 'ln'), legendKey(v('ink'), 'Net OI', 'ln'), rvIdx()) };
   const strip = h('div', { class: 'vstrip v3 v4' });
   for (const r of vs) {
     const status = h('span', { class: 'vs-s', style: { background: mixc(r.hue, 13), boxShadow: `inset 0 0 0 1px ${mixc(r.hue, 30)}` } },
@@ -373,7 +370,7 @@ function vitalsStrip(a, later) {
     state.howOpen ? h('div', { class: 'how card' }, ...vs.map((r) => h('div', {}, h('b', { text: r.label + ': ' }), r.rule)),
       h('div', {}, h('b', { text: 'Steady OI: ' }), `stocks with a strong steady OI build-up (score ${cfg().pulse_steady_min_score ?? 80}+) on the newest Short-term run, as in Steady OI by sector; it covers the whole day.`),
       h('div', {}, h('b', { text: 'Participation line: ' }), `median RVOL (violet, dashed at ${thr} = usual volume) and median net OI % since yesterday (black), each on its own scale.`),
-      h('div', {}, h('b', { text: 'ROI (hover Unusual in Participation): ' }), 'stocks with an unusual OI addition in the candle in view, against the median candle of the day so far. 100 = a typical candle today.'),
+      h('div', {}, h('b', { text: 'ROI (hover Unusual + in Participation): ' }), 'stocks with an unusual OI addition in the candle in view, against the median candle of the day so far. 100 = a typical candle today.'),
       h('div', {}, h('b', { text: 'Snapshot: ' }), 'the figures use the picked candles only; the lines show the day to the scan in view in grey, with the picked scans in colour.'),
       h('div', { class: 'muted', text: 'Every threshold lives under "vitals" in reference/config.json.' })) : null,
     strip);
