@@ -3343,3 +3343,55 @@ main.wr:has(> .view-stocks) { max-width: none; }
 .stk-tbl .rsc.dn .rsc-m i { background: var(--down); }
 .stk-tbl .rsc.up b { color: color-mix(in oklab, var(--up) 70%, var(--ink)); }
 .stk-tbl .rsc.dn b { color: color-mix(in oklab, var(--down) 70%, var(--ink)); }
+
+/* ---- Info icons (8 Dec 2026): explanatory text sits behind a very small (i); script in /perf.js (mpInfo) ---- */
+.ix-hid { display: none !important; }
+html .ix.ix { appearance: none; display: inline-grid; place-items: center; vertical-align: middle; flex: none; position: relative;
+  box-sizing: border-box; width: 14px; height: 14px; min-width: 0; min-height: 0; margin: -2px 0 0 5px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; box-shadow: none; color: var(--ink3); opacity: .6; cursor: pointer; line-height: 0; font-size: 0; text-transform: none;
+  transition: opacity .12s, color .12s, background-color .12s; }
+html .ix.ix::after { content: ''; position: absolute; inset: -5px; } /* a bigger click target, same look */
+html .ix.ix svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+html .ix.ix:hover, html .ix.ix.on { opacity: 1; color: var(--ink); background: var(--raised); }
+html .ix.ix:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-offset: 1px; }
+html .ix.ix-inl { margin: 0 4px 0 0; }
+.ix-pop { position: fixed; z-index: 2147483000; box-sizing: border-box; width: max-content; max-width: min(360px, calc(100vw - 16px));
+  max-height: min(60vh, 520px); overflow-y: auto; padding: 10px 12px; border-radius: 9px;
+  background: var(--surface); color: var(--ink2); text-align: left; white-space: normal;
+  font: 400 12px/1.5 var(--I); letter-spacing: normal; text-transform: none;
+  box-shadow: 0 0 0 1px var(--line2), 0 10px 28px -6px rgba(0, 0, 0, .35), 0 2px 6px rgba(0, 0, 0, .12); }
+.mp-dark .ix-pop { background: #1A222D; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 14px 32px -6px rgba(0, 0, 0, .7); }
+.ix-pop > .ix-part { display: block !important; margin: 0 !important; padding: 0 !important; max-width: none !important; width: auto !important;
+  height: auto !important; position: static !important; font: inherit !important; color: inherit !important; background: none !important;
+  border: 0 !important; box-shadow: none !important; opacity: 1 !important; white-space: normal !important; text-transform: none !important;
+  letter-spacing: normal !important; text-align: left !important; overflow: visible !important; -webkit-line-clamp: none !important; }
+.ix-pop > .ix-part + .ix-part { margin-top: 7px !important; padding-top: 7px !important; box-shadow: inset 0 1px 0 var(--line) !important; }
+.ix-pop ol, .ix-pop ul { margin: 0; padding-left: 18px; }
+.ix-pop li + li { margin-top: 4px; }
+.ix-pop b, .ix-pop strong { color: var(--ink); font-weight: 600; }
+.ix-pop .lk, .ix-pop .sg-leg > span { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
+
+/* ---- Chart marks (8 Dec 2026): a tiny teal candle pair raised after each stock name, like a ® sign; a click
+   opens that stock's chart in a new tab (script in /perf.js, mpChartMark). No circle, so it never reads as (i). ---- */
+html .cm { display: inline-block; position: relative; flex: none; vertical-align: super; width: 8px; height: 8px; margin: 0 0 0 2px; padding: 0;
+  line-height: 0; font-size: 0; color: var(--accent); opacity: .75; cursor: pointer; text-decoration: none; transition: opacity .12s, transform .12s; }
+html .cm::after { content: ''; position: absolute; inset: -4px; } /* a bigger click target, same look */
+html .cm svg { display: block; width: 8px; height: 8px; fill: currentColor; stroke: currentColor; stroke-width: .9; }
+html .cm:hover { opacity: 1; transform: scale(1.25); }
+html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 2px; }
+.tm-tile.strong .cm { color: currentColor; }
+
+/* ---------------------------------------------------------------- Vital signs, 8 Dec 2026 (Arhaan): four cards.
+   Participation and Positioning merged into Participation (five figures); the freed fifth goes to Location and Participation. */
+.vstrip.v4 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); }
+.vcells.c5 { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 1.05fr); }
+.vstrip.v4 .vcells.c5 .vc { padding-left: 6px; padding-right: 3px; }
+.vstrip.v4 .vcells.c5 .vc span { letter-spacing: .06em; }
+.vstrip.v4 .vcells.c5 .vc:first-child { padding-left: 0; }
+.vstrip.v4 .vcells.c5 .vc b { font-size: 19px; }
+.vc.vsplit b .up, .vc.vsplit b .up:hover { color: var(--up); }
+.vc.vsplit b .dn, .vc.vsplit b .dn:hover { color: var(--down); }
+.vt-par .vs-s { white-space: nowrap; }
+@media (max-width: 1280px) { .vstrip.v4 .vcells.c5 .vc b { font-size: 16px; } }
+@media (max-width: 1100px) { .vstrip.v4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .vstrip.v4 { grid-template-columns: minmax(0, 1fr); } }

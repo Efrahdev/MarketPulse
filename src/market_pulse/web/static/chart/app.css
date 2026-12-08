@@ -158,3 +158,16 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 }
 /* OI change pane: its four values on one line, so the pane stays free for the bars. */
 #doi-legend { display: flex; flex-wrap: wrap; gap: 0 6px; }
+
+/* ---- Info icons (8 Dec 2026): explanatory text sits behind a very small (i); script in /perf.js (mpInfo) ---- */
+.ix-hid { display: none !important; }
+html .ix.ix { appearance: none; display: inline-grid; place-items: center; vertical-align: middle; flex: none; position: relative; box-sizing: border-box;
+  width: 14px; height: 14px; margin: 0 4px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted);
+  opacity: .7; cursor: pointer; line-height: 0; font-size: 0; }
+html .ix.ix::after { content: ''; position: absolute; inset: -5px; }
+html .ix.ix svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+html .ix.ix:hover, html .ix.ix.on { opacity: 1; color: var(--text); background: var(--hover); }
+html .ix.ix:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+.ix-pop { position: fixed; z-index: 2147483000; box-sizing: border-box; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 9px 11px;
+  border-radius: 6px; background: var(--raise); color: var(--text); font: 400 12px/1.5 var(--font); box-shadow: 0 0 0 1px var(--edge), 0 10px 28px -6px rgba(0, 0, 0, .7); }
+.ix-pop > .ix-part { display: block !important; margin: 0 !important; padding: 0 !important; color: inherit !important; font: inherit !important; background: none !important; border: 0 !important; }

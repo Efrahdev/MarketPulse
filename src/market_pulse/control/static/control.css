@@ -140,3 +140,19 @@ dialog input:focus { outline: 2px solid rgba(59,130,246,.5); border-color: var(-
 .itable td { padding: 5px 10px; border-bottom: 1px solid var(--line); }
 .itable td.num { font-variant-numeric: tabular-nums; }
 .itable .short { color: var(--warn); } .itable .bad { color: #ffb4ae; } .itable .good { color: var(--ok); }
+
+/* ---- Info icons (8 Dec 2026): explanatory text sits behind a very small (i); script at the end of control.js (mpInfo) ---- */
+.ix-hid { display: none !important; }
+html .ix.ix { appearance: none; display: inline-grid; place-items: center; vertical-align: middle; flex: none; position: relative; box-sizing: border-box;
+  width: 14px; height: 14px; min-width: 0; margin: -2px 0 0 6px; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none;
+  color: var(--muted); opacity: .7; cursor: pointer; line-height: 0; font-size: 0; }
+html .ix.ix::after { content: ''; position: absolute; inset: -5px; }
+html .ix.ix svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+html .ix.ix:hover, html .ix.ix.on { opacity: 1; color: var(--text); background: var(--panel-2); }
+html .ix.ix:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+html .ix.ix-inl { margin: 0; }
+.ix-pop { position: fixed; z-index: 2147483000; box-sizing: border-box; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 10px 12px;
+  border-radius: 10px; background: var(--panel-2); color: var(--text); font: 400 12.5px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: left; text-transform: none; letter-spacing: normal; box-shadow: 0 0 0 1px var(--line-2), 0 12px 30px -6px rgba(0, 0, 0, .7); }
+.ix-pop > .ix-part { display: block !important; margin: 0 !important; padding: 0 !important; color: inherit !important; font: inherit !important; background: none !important; border: 0 !important; opacity: 1 !important; }
+.ix-pop > .ix-part + .ix-part { margin-top: 7px !important; padding-top: 7px !important; box-shadow: inset 0 1px 0 var(--line) !important; }
