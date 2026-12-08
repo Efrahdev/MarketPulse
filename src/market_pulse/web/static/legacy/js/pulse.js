@@ -15,7 +15,7 @@ import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 
 export function renderPulse(el, later) {
-  const a = A();
+  const a = A(), rt = sectorRotationContext();
   el.replaceChildren(
     kick(1, 'Vital signs', vitalsHow(), h('span', { class: 'pc-sub', text: D().scans[a].eod ? 'Official NSE end-of-day figures' : winPicks() ? `Figures: the picked candle${isMulti() ? 's' : ''} only · lines: the day in grey, picked scans in colour` : `From the ${cfg().market_open} open to the selected scan · click a line to view that scan` }),
       // the scan log link lived on the Key changes card, removed 2 Dec 2026 (Arhaan)
@@ -27,8 +27,8 @@ export function renderPulse(el, later) {
     h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
     // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
     kick(3, 'Top sectors', topSectorSwitch(a)),
-    h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a)),
-    pulsePatterns(later),
+    h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a, rt)),
+    pulsePatterns(later, rt),
   );
 }
 
@@ -229,9 +229,8 @@ function sectorMoverScore(g, key, label) {
     h('b', { text: nf(now) }),
     h('small', { class: delta > 0 ? 'up' : delta < 0 ? 'down' : '', text: isNum(delta) ? sg(delta, 0) : '–' }));
 }
-function sectorMovers(a) {
+function sectorMovers(a, rt) {
   const d = D(), { filtered: all } = topSectorPool(a);
-  const rt = sectorRotationContext();
   const ups = sortSectors(all, 'breadth', -1).filter((r) => r.x.up > r.x.down);
   const downs = sortSectors(all, 'breadth', 1).filter((r) => r.x.down > r.x.up);
   const shown = [ups.slice(0, 5), downs.slice(0, 5)];
