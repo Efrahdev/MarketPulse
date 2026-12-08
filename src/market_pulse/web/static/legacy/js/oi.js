@@ -86,7 +86,9 @@ function rotationStage(reading) {
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
 export function pulsePatternLayout(id) {
-  return [...OC_LAYOUT[id].filter(k => k !== 'lat' && k !== 'ov'), 'mom', 'stage', 'rs5', 'rs20'];
+  const trailing = new Set(['doi', 'pkoi', 'rvol']);
+  const keys = OC_LAYOUT[id].filter(k => k !== 'lat' && k !== 'ov');
+  return [...keys.filter(k => !trailing.has(k)), 'mom', 'stage', 'rs5', 'rs20', ...keys.filter(k => trailing.has(k))];
 }
 export function pulsePatterns(later, rotation) {
   return patternCards(later, ['conv', 'steady', 'shock'], true, rotation);
@@ -195,9 +197,16 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       h('b', { class: 'oc-v ' + (!isNum(value) || value === 0 ? 'muted' : value > 0 ? 'up' : 'down'), text: isNum(value) ? rawSigned(value, 2, '%') : '–' }));
   };
   const CELL = {
-    stk: (r) => h('div', { class: 'oc-stk' },
-      h('div', { class: 'oc-l1' }, h('b', { class: 'oc-sym', text: r.m.sym }), capsule(r.m, 'sector', a), capsule(r.m, 'industry', a)),
-      h('span', { class: 'oc-nm', text: r.m.desc || r.m.industry || '' })),
+    stk: (r) => {
+      const symbol = h('b', { class: 'oc-sym', text: r.m.sym });
+      const description = h('span', { class: 'oc-nm', text: r.m.desc || r.m.industry || '' });
+      const sector = capsule(r.m, 'sector', a), industry = capsule(r.m, 'industry', a);
+      return onPulse
+        ? h('div', { class: 'oc-stk' },
+          h('div', { class: 'oc-l1 oc-identity' }, symbol, description),
+          h('div', { class: 'oc-caps' }, sector, industry))
+        : h('div', { class: 'oc-stk' }, h('div', { class: 'oc-l1' }, symbol, sector, industry), description);
+    },
     ch: (r) => {
       const el = h('div', { class: 'oc-ch', 'data-l': onPulse ? 'Session OI / cash price' : null });
       const bars = onPulse ? h('div', { class: 'oc-oi-track' }) : el;
@@ -218,8 +227,8 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       }
       const prices = price ? sessionPriceSlots(d.scans, r.m.m.close, r.m.pres, a, tf, r.ev.K) : null;
       later.push(() => {
-        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: 32, big: P.shock_min });
-        if (price) sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf });
+        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: onPulse ? 25 : 32, big: P.shock_min });
+        if (price) sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf, height: 27 });
       });
       return el;
     },
