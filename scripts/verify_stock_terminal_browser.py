@@ -26,7 +26,7 @@ def contrast(a,b):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--base",default="http://127.0.0.1:8766")
-    p.add_argument("--out",default="runtime/performance/all_stocks_v2")
+    p.add_argument("--out",default="runtime/performance/all_stocks_v3")
     p.add_argument("--channel",default="chrome")
     args=p.parse_args()
     out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
@@ -67,13 +67,14 @@ def main():
                     check(row["values"][k]!="" and math.isclose(float(row["values"][k]),n,abs_tol=1e-8),row["symbol"]+" "+v+" matches published data")
                     matched+=1
         check(matched>0,"visible Rotation cells contain real numeric values")
-        for width,height in [(1217,900),(1920,1080)]:
+        for width,height in [(1217,900),(1920,1080),(390,844),(360,800)]:
             page.set_viewport_size({"width":width,"height":height})
             for mode in ["light","dark"]:
                 if not page.locator("html").evaluate("(e,mode)=>e.classList.contains('mp-'+mode)",mode):
                     page.locator("#themeBtn").click()
                 page.wait_for_function("(mode)=>document.documentElement.classList.contains('mp-'+mode)",arg=mode)
                 page.wait_for_timeout(250)
+                page.wait_for_function("(compact)=>document.querySelector('.mp-terminal').classList.contains('mp-terminal-mobile')===compact",arg=width<=760)
                 info=page.evaluate("""() => {
                     const t=document.querySelector('.mp-terminal'), sc=t.querySelector('.st-scroll'), row=t.querySelector('.st-row');
                     const css=getComputedStyle(t);
@@ -82,6 +83,11 @@ def main():
                         symbol:row.firstElementChild.getBoundingClientRect().width,
                         oi:row.querySelector('.oid').getBoundingClientRect().width,
                         rowHeight:row.getBoundingClientRect().height,
+                        mobileLabels:Array.from(row.children).every(c=>!!c.dataset.label),
+                        squareGeometry:Array.from(t.querySelectorAll(".mp-oi-plot")).every(svg=>{const m=svg.getScreenCTM();return m&&Math.abs(Math.abs(m.a)-Math.abs(m.d))<0.01&&Math.abs(m.a)>0}),
+                        mobileSortVisible:t.querySelector(".mp-mobile-sort").getBoundingClientRect().height>0,
+                        pulsePathBound:Array.from(t.querySelectorAll(".mp-oi-plot")).every(svg=>svg.querySelectorAll("path").length<=7),
+                        pulseLabelCount:t.querySelectorAll(".mp-pulse-legend .mp-legend-item").length,
                         compactWidths:[3,4,5,8,9].map(i=>row.children[i].getBoundingClientRect().width),
                         numericAlignment:[3,4,5,6,7,8,9].every(i=>getComputedStyle(row.children[i]).textAlign==="right"),
                         categoricalAlignment:[1,2,10].every(i=>getComputedStyle(row.children[i]).textAlign==="center"),
@@ -92,21 +98,30 @@ def main():
                         api:performance.getEntriesByType('resource').filter(x=>x.name.includes('/api/')).map(x=>({url:x.name,ms:Math.round(x.duration),status:x.responseStatus}))};
                 }""")
                 page.screenshot(path=str(out/f"stocks_{width}_{mode}.png"),full_page=True)
-                check(145<=info["symbol"]<=165,f"{mode} {width}: bounded symbol column")
-                check(info["oi"]>=183,f"{mode} {width}: expanded OI column")
-                check(info["rowHeight"]==40,f"{mode} {width}: consistent row height")
-                check(max(info["compactWidths"])<=69,f"{mode} {width}: compact numeric columns")
-                check(info["numericAlignment"],f"{mode} {width}: consistent right-aligned numeric cells")
-                check(info["categoricalAlignment"],f"{mode} {width}: centred categorical cells")
+                if width>760:
+                    check(145<=info["symbol"]<=165,f"{mode} {width}: bounded symbol column")
+                    check(info["oi"]>=183,f"{mode} {width}: expanded OI column")
+                    check(info["rowHeight"]==40,f"{mode} {width}: consistent desktop row height")
+                    check(max(info["compactWidths"])<=69,f"{mode} {width}: compact numeric columns")
+                    check(info["numericAlignment"],f"{mode} {width}: right-aligned numeric cells")
+                    check(info["categoricalAlignment"],f"{mode} {width}: centred categorical cells")
+                else:
+                    check(info["rowHeight"]==180,f"{mode} {width}: compact mobile row height")
+                    check(info["mobileLabels"] and info["mobileSortVisible"],f"{mode} {width}: mobile labels and sorting")
+                check(info["squareGeometry"],f"{mode} {width}: square glyphs retain equal aspect ratio")
+                check(info["pulsePathBound"],f"{mode} {width}: at most seven SVG paths per instrument")
+                check(info["pulseLabelCount"]==7,f"{mode} {width}: complete OI legend")
                 check(info["locationDistances"]==0,f"{mode} {width}: location has no point distances")
                 check(info["rows"]<=45 and info["rows"]<info["total"],f"{mode} {width}: virtualised rows")
                 check(info["dom"]<4500,f"{mode} {width}: bounded DOM")
                 check(info["clippedCounts"]==0,f"{mode} {width}: OI counts not clipped")
-                check(info["horizontalOverflow"]<=5,f"{mode} {width}: ledger fits desktop width")
+                check(info["horizontalOverflow"]<=5,f"{mode} {width}: no horizontal overflow")
                 for fg in ["--mp-label","--mp-positive","--mp-negative","--mp-active"]:
                     for bg in ["--mp-row","--mp-row-alt"]:
                         check(contrast(info["palette"][fg],info["palette"][bg])>=4.5,f"{mode}: {fg} contrast against {bg}")
                 evidence.append({"viewport":width,"theme":mode,**info})
+        page.set_viewport_size({"width":1920,"height":1080})
+        page.wait_for_function("()=>!document.querySelector('.mp-terminal').classList.contains('mp-terminal-mobile')")
         sc=page.locator(".mp-terminal .st-scroll")
         sc.evaluate("(e)=>e.scrollTop=e.scrollHeight")
         page.wait_for_function("()=>{const t=document.querySelector('.mp-terminal [aria-rowcount]');return [...t.querySelectorAll('.st-row')].some(r=>r.getAttribute('aria-rowindex')===t.getAttribute('aria-rowcount'));}")
