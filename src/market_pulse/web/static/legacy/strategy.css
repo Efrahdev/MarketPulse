@@ -552,21 +552,7 @@ html:has(.view-setup) .tabbar.navy {
 html:has(.view-setup) .tabbar.navy .navl { font-family:var(--su-sans); font-size:12.5px; }
 html:has(.view-setup) .tabbar.navy .navl.on { background:transparent; }
 html:has(.view-setup) .rail-shell { background:var(--su-ground); }
-html:has(.view-setup) .rail {
-  border:1px solid var(--su-line); border-radius:4px; background:var(--su-surface);
-  --ink:var(--su-ink); --ink2:var(--su-secondary); --ink3:var(--su-muted); --line:var(--su-row);
-  --line2:var(--su-line); --raised:var(--su-raised); --surface:var(--su-surface);
-  --chip:var(--su-raised); --chip-ink:var(--su-secondary); --chip-on:var(--su-accent);
-  --chip-on-ink:var(--su-surface); --tab-on:var(--su-accent); --chip-off:var(--su-raised); --chip-off-ink:var(--su-muted);
-}
-html:has(.view-setup) .ri-t { font:600 17px/1.2 var(--su-mono); }
-html:has(.view-setup) .ri-k, html:has(.view-setup) .ri-s { font-family:var(--su-mono); font-size:10px; }
-html:has(.view-setup) .rchip.su-has-rows { position:relative; isolation:isolate; height:36px; align-items:end; padding-bottom:4px; background:transparent; font:500 10px/1 var(--su-mono); color:var(--su-secondary); border-bottom:1px solid var(--su-line); border-radius:1px; }
-html:has(.view-setup) .rchip.su-has-rows::before { content:''; position:absolute; z-index:-1; inset:auto 3px 15px; height:calc(var(--su-row-height) * .48); background:var(--su-line); border-radius:1px 1px 0 0; }
-html:has(.view-setup) .rchip.su-has-rows.on::before { background:var(--su-accent); opacity:.45; }
-html:has(.view-setup) .rchip.su-has-rows.cur::before { opacity:1; }
-html:has(.view-setup) .rchip.su-has-rows.cur { outline:1px solid var(--su-accent); color:var(--su-accent); font-weight:700; }
-html:has(.view-setup) .rchip.su-has-rows:hover { background:var(--su-hover); }
+/* The shared chronometer styling now lives in rail.css. */
 .view-setup {
   --bg:var(--su-ground); --surface:var(--su-surface); --raised:var(--su-raised); --sunk:var(--su-ground);
   --ink:var(--su-ink); --ink2:var(--su-secondary); --ink3:var(--su-muted); --line:var(--su-row); --line2:var(--su-line);
