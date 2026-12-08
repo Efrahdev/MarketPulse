@@ -3,7 +3,8 @@
 //   2. Scans & data : add scans and start live data, display, today's scans, data quality, datasets, metric registry
 //   3. Glossary     : the daily NSE files, then the Screener 2 columns (always last)
 // The daily-run parts read /api/setup; the scan parts read the stored day, so each still shows if the other fails.
-import { api, h, toast, hooks, pageHead } from './core.js';
+import { api, h, toast, hooks, RD, RA, val } from './core.js';
+import { s, isNum, fmtPx } from './util.js';
 import { cache, load, refresh, kv } from './strategy.js';
 import { dataParts } from './data.js';
 
@@ -14,11 +15,15 @@ export function renderSetup(el) {
   const c = cache.setup || {};
   load('setup', '/api/setup', 8000);
   const d = c.data, p = (d && d.pipeline) || {};
-  el.append(pageHead('Setup', 'The nightly run, your scans and data, how the page looks, and what every file and column means.'));
+  const coverage = coverageData(d);
+  el.append(h('header', { class: 'su-mast' }, h('div', {},
+    h('div', { class: 'su-kicker', text: 'System architecture & instrument registry' }),
+    h('h1', { text: 'Setup' }), h('p', { text: 'The nightly run, scans, data, display and reference definitions.' })), coverageKpis(coverage, d)));
+
   el.append(h('nav', { class: 'su-nav', 'aria-label': 'On this page' }, h('span', { class: 'su-nav-k', text: 'On this page' }),
     ...GROUPS.map(([id, t]) => h('a', { href: '#' + id, text: t, onclick: (ev) => { ev.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }))));
   el.append(groupHead('su-feed', 'Futures coverage', 'Cash, near and next contracts from the Kite instrument list.'),
-    feedCoverage(d));
+    feedCoverage(d, coverage));
 
   // ---------------------------------------------------------------- 1. daily run
   el.append(groupHead('su-run', 'Daily run', 'Fetch NSE’s end-of-day files, rebuild the strategy, and check which files arrived.'));
@@ -60,7 +65,7 @@ export function renderSetup(el) {
   // ---------------------------------------------------------------- 2. scans and data (the old Data tab)
   el.append(groupHead('su-data', 'Scans and data', 'Import NSE delivery reports, check the Zerodha feed and review the data in the local DuckDB.'));
   let parts = null;
-  try { parts = dataParts(); } catch (e) { console.error(e); el.append(h('div', { class: 'card pad muted', text: `Could not draw the scans and data: ${e.message}` })); }
+  try { if (RD()?.dataset === 'demo') { el.append(h('div', { class: 'card pad muted', text: 'Synthetic session excluded from Setup. Select a recorded session for scan diagnostics.' })); } else { parts = dataParts(); } } catch (e) { console.error(e); el.append(h('div', { class: 'card pad muted', text: `Could not draw the scans and data: ${e.message}` })); }
   if (parts) {
     el.append(h('div', { class: 'row2' }, parts.start, anchor('su-display', parts.display)));
     if (parts.scans) el.append(parts.scans);
@@ -84,37 +89,156 @@ export function renderSetup(el) {
       h('td', {}, h('span', { class: 'badge', text: x.status.toUpperCase() })), h('td', { text: x.meaning })))))));
 }
 
-function feedCoverage(setup) {
+
+const ledger = { query: '', sector: '', exceptions: false, sort: 'symbol', dir: 1, compact: false, selected: null };
+const number = n => n == null ? '—' : Number(n).toLocaleString('en-IN');
+const monthOf = leg => leg.expiry?.slice(0, 7);
+function coverageData(setup) {
   load('feedRoster', '/api/watchlist', 180000, null);
   const roster = cache.feedRoster || {};
-  if (!roster.data) return h('div', { class: 'card pad muted', text: roster.error || 'Loading Kite contracts…' });
-
-  const expiryMonth = leg => leg.expiry?.slice(0, 7);
-  const listedMonths = roster.data.flatMap(row => row.instruments.map(expiryMonth)).filter(Boolean).sort();
-  const nearMonth = listedMonths[0];
+  if (!Array.isArray(roster.data)) return { error: roster.error, stocks: null };
+  // Retain the existing calendar-month contract mapping; never manufacture a symbol or token.
+  const months = roster.data.flatMap(row => row.instruments.map(monthOf)).filter(Boolean).sort();
+  const nearMonth = months[0];
   const [year, month] = nearMonth?.split('-').map(Number) || [];
   const nextMonth = nearMonth ? new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7) : null;
-  const stocks = roster.data.filter(row => !row.benchmark && row.resolved).map(row => ({
+  const stocks = roster.data.filter(row => !row.benchmark).map(row => ({
     ...row, cashLeg: row.instruments.find(leg => leg.id === row.cash),
-    nearLeg: nearMonth ? row.instruments.find(leg => expiryMonth(leg) === nearMonth) : null,
-    nextLeg: nextMonth ? row.instruments.find(leg => expiryMonth(leg) === nextMonth) : null,
+    nearLeg: nearMonth ? row.instruments.find(leg => monthOf(leg) === nearMonth) : null,
+    nextLeg: nextMonth ? row.instruments.find(leg => monthOf(leg) === nextMonth) : null,
   }));
-  const missing = (setup?.collector?.missing_mappings || [])
-    .filter(value => value.startsWith('no current future for ')).map(value => value.slice('no current future for '.length));
-  const count = key => stocks.filter(row => row[key]).length;
-  const link = leg => leg ? h('a', { href: '/chart?' + new URLSearchParams({ instrument: leg.id, interval: '1' }),
-    target: '_blank', rel: 'noopener', text: leg.symbol, title: leg.expiry ? `Expiry ${leg.expiry}` : 'Open cash chart' }) : 'Unavailable';
-  const label = `${stocks.length} stocks · ${count('cashLeg')} cash · ${count('nearLeg')} near · ${count('nextLeg')} next`;
-  const headers = ['Stock', 'NSE sector', 'NSE industry', 'Cash', 'Near', 'Next'];
-  const rows = stocks.map(row => h('tr', {}, h('th', { scope: 'row', text: row.symbol }),
-    h('td', { text: row.sector }), h('td', { text: row.industry }),
-    h('td', {}, link(row.cashLeg)), h('td', {}, link(row.nearLeg)), h('td', {}, link(row.nextLeg))));
-  return h('div', { class: 'card pad' }, h('b', { text: label }),
-    missing.length ? h('p', { class: 'muted small', text: `Configured stocks without a current future in Kite: ${missing.join(', ')}.` }) : null,
-    setup?.requests == null ? null : h('p', { class: 'muted small', text: `Kite minute history: ${setup.requests} request windows · ${setup.failed_requests} failed.` }),
-    h('div', { class: 'mq-table-w' }, h('table', { class: 'mq-table' },
-      h('thead', {}, h('tr', {}, ...headers.map(text => h('th', { scope: 'col', text })))),
-      h('tbody', {}, ...rows))));
+  const missing = (setup?.collector?.missing_mappings || []).filter(x => x.startsWith('no current future for '))
+    .map(x => x.slice('no current future for '.length));
+  return { stocks, missing, nearMonth, nextMonth };
+}
+function coverageKpis(c, setup) {
+  const count = key => c.stocks == null ? null : c.stocks.filter(row => row[key]).length;
+  const cells = [
+    ['Configured stocks', c.stocks?.length], ['Cash mapped', count('cashLeg')],
+    ['Near mapped', count('nearLeg')], ['Next mapped', count('nextLeg')],
+    ['Kite request windows', setup?.requests], ['Failed requests', setup?.failed_requests],
+  ];
+  return h('div', { class: 'su-kpis', 'aria-label': 'Current registry and historical request totals' },
+    ...cells.map(([label, value]) => h('div', { class: 'su-kpi' },
+      h('strong', { class: label === 'Failed requests' && value > 0 ? 'warn' : '', text: number(value) }),
+      h('span', { text: label }))));
+}
+const partial = row => !row.resolved || !row.cashLeg || !row.nearLeg || !row.nextLeg;
+const status = row => !row.resolved ? 'Unresolved' : partial(row) ? 'Partial mapping' : 'Mapped';
+const legLink = (leg, type) => {
+  if (!leg) return h('span', { class: 'su-missing', text: 'Unavailable' });
+  return h('a', { class: 'su-contract su-' + type, href: '/chart?' + new URLSearchParams({ instrument: leg.id, interval: '1' }),
+    target: '_blank', rel: 'noopener', title: leg.expiry ? 'Expiry ' + leg.expiry : 'Open cash chart', text: leg.symbol });
+};
+function filteredRows(stocks) {
+  const q = ledger.query.trim().toLowerCase();
+  const value = (r, key) => r[key]?.symbol ?? r[key] ?? '';
+  return stocks.filter(r => (!ledger.sector || r.sector === ledger.sector) && (!ledger.exceptions || partial(r))
+    && (!q || [r.symbol, r.sector, r.industry, r.cashLeg?.symbol, r.nearLeg?.symbol, r.nextLeg?.symbol].some(v => String(v ?? '').toLowerCase().includes(q))))
+    .sort((a, b) => ledger.dir * String(value(a, ledger.sort)).localeCompare(String(value(b, ledger.sort))) || String(a.symbol).localeCompare(String(b.symbol)));
+}
+function exportCoverage(rows) {
+  const cell = value => {
+    let x = String(value ?? '');
+    if (/^[=+@\-\t\r]/.test(x)) x = "'" + x;
+    return '"' + x.replaceAll('"', '""') + '"';
+  };
+  const values = [['Stock','NSE sector','NSE industry','Cash','Near','Next','Status'],
+    ...rows.map(r => [r.symbol,r.sector,r.industry,r.cashLeg?.symbol,r.nearLeg?.symbol,r.nextLeg?.symbol,status(r)])];
+  const url = URL.createObjectURL(new Blob([values.map(row => row.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const a = h('a', { href: url, download: 'market-pulse-current-futures-coverage.csv' });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function recordedSpark(row) {
+  const d = RD(), a = RA(), stock = d?.dataset === 'demo' ? null : d?.stockBy?.[row.symbol];
+  if (!stock || !d?.scans?.[a]) return h('p', { class: 'muted small', text: 'Recorded stock readings unavailable for the selected session.' });
+  const vals = d.scans.slice(0, a + 1).map((scan, i) => !scan.eod && stock.pres[i] ? val(stock, 'price_pct', i) : null);
+  const actual = vals.filter(isNum), current = stock.pres[a] ? val(stock, 'price_pct', a) : null;
+  const box = h('div', { class: 'su-spark' }, h('div', { class: 'su-spark-head' },
+    h('span', { text: d.date + ' · ' + d.scans[a].range + ' IST' }),
+    h('strong', { text: isNum(current) ? fmtPx(current) : 'Unavailable' })));
+  box.append(h('div', { class: 'muted small', text: 'Change from previous close · recorded scans through the selected time' }));
+  if (actual.length < 2) { box.append(h('p', { class: 'muted small', text: 'Not enough intraday readings for a line.' })); return box; }
+  const lo = Math.min(...actual), hi = Math.max(...actual), range = hi - lo;
+  const X = i => 8 + i / Math.max(1, vals.length - 1) * 344;
+  const Y = v => range ? 8 + (hi - v) / range * 54 : 35;
+  const svg = s('svg', { viewBox: '0 0 360 70', width: '100%', role: 'img', 'aria-label': 'Recorded percentage change; missing readings break the line' });
+  let path = '', previous = false;
+  vals.forEach((v, i) => { if (!isNum(v)) { previous = false; return; }
+    path += (previous ? ' L ' : ' M ') + X(i) + ' ' + Y(v); previous = true;
+    s('circle', { cx: X(i), cy: Y(v), r: 1.6, fill: 'var(--su-accent)' }, svg);
+  });
+  s('path', { d: path, fill: 'none', stroke: 'var(--su-accent)', 'stroke-width': 1.5 }, svg);
+  box.append(svg); return box;
+}
+function inspector(row, close) {
+  return h('aside', { class: 'su-inspector', 'aria-label': row.symbol + ' instrument inspector', tabindex: -1,
+    onkeydown: e => { if (e.key === 'Escape') close(); } },
+    h('div', { class: 'su-inspector-head' }, h('div', {},
+      h('div', { class: 'su-kicker', text: 'Instrument inspector' }), h('h2', { text: row.symbol }),
+      h('p', { text: [row.sector, row.industry].filter(Boolean).join(' · ') || 'Classification unavailable' })),
+      h('button', { class: 'btn ghost', type: 'button', onclick: close, 'aria-label': 'Close inspector', text: '×' })),
+    recordedSpark(row),
+    h('div', { class: 'su-kicker', text: 'Current Kite instrument mapping' }),
+    ...[['Cash',row.cashLeg,'cash'],['Near',row.nearLeg,'near'],['Next',row.nextLeg,'next']].map(([name,leg,type]) =>
+      h('div', { class: 'su-detail' }, h('span', { text: name }), h('div', {}, legLink(leg,type),
+        leg?.expiry ? h('div', { class: 'muted small', text: 'Expiry ' + leg.expiry }) : null))),
+    h('div', { class: 'su-detail' }, h('span', { text: 'Mapping status' }), h('strong', { text: status(row) })));
+}
+function feedCoverage(setup, c) {
+  if (c.stocks == null) return h('div', { class: 'card pad muted', text: c.error ? 'Could not load Kite contracts: ' + c.error : 'Loading Kite contracts…' });
+  const stocks = c.stocks, body = h('tbody'), count = h('span', { class: 'su-count', role: 'status' });
+  const dock = h('div'), sectorBar = h('div', { class: 'su-filters' });
+  const search = h('input', { class: 'input', type: 'search', value: ledger.query, placeholder: 'Filter stock, sector or contract…', 'aria-label': 'Filter instrument registry', oninput: e => { ledger.query = e.target.value; draw(); } });
+  const density = h('button', { class: 'btn ghost', type: 'button', text: ledger.compact ? 'Compact' : 'Comfortable', 'aria-pressed': String(ledger.compact), onclick: () => {
+    ledger.compact = !ledger.compact; density.textContent = ledger.compact ? 'Compact' : 'Comfortable';
+    density.setAttribute('aria-pressed', String(ledger.compact)); frame.classList.toggle('su-compact', ledger.compact);
+  } });
+  const headers = [['symbol','Stock'],['sector','NSE sector'],['industry','NSE industry'],['cashLeg','Cash'],['nearLeg','Near'],['nextLeg','Next']];
+  const head = h('tr');
+  function drawHead() {
+    head.replaceChildren(...headers.map(([key, label]) => h('th', { scope: 'col', 'aria-sort': ledger.sort === key ? (ledger.dir === 1 ? 'ascending' : 'descending') : 'none' },
+      h('button', { class: 'su-sort', type: 'button', text: label + (ledger.sort === key ? ledger.dir === 1 ? ' ↑' : ' ↓' : ' ↕'), onclick: () => {
+        ledger.dir = ledger.sort === key ? -ledger.dir : 1; ledger.sort = key; draw();
+      } }))), h('th', { scope: 'col', text: 'Status' }));
+  }
+  const frame = h('div', { class: 'mq-table-w su-ledger' + (ledger.compact ? ' su-compact' : '') },
+    h('table', { class: 'mq-table' }, h('thead', {}, head), body));
+  const sectors = [...new Set(stocks.map(x => x.sector).filter(Boolean))].sort();
+  if (ledger.sector && !sectors.includes(ledger.sector)) ledger.sector = '';
+  function drawFilters() {
+    const choices = [['', 'All', stocks.length], ...sectors.map(sec => [sec, sec, stocks.filter(x => x.sector === sec).length])];
+    sectorBar.replaceChildren(...choices.map(([key,label,n]) => h('button', { type: 'button', class: 'su-filter', 'aria-pressed': String(!ledger.exceptions && ledger.sector === key), text: label + ' (' + n + ')',
+      onclick: () => { ledger.sector = key; ledger.exceptions = false; draw(); } })),
+      h('button', { type: 'button', class: 'su-filter su-exception', 'aria-pressed': String(ledger.exceptions), text: 'Exceptions (' + stocks.filter(partial).length + ')',
+        onclick: () => { ledger.sector = ''; ledger.exceptions = !ledger.exceptions; draw(); } }));
+  }
+  function showInspector(symbol, focus = false) {
+    ledger.selected = symbol;
+    const row = stocks.find(x => x.symbol === symbol);
+    dock.replaceChildren(row ? inspector(row, () => { ledger.selected = null; dock.replaceChildren(); }) : null);
+    if (focus && row) dock.firstElementChild.focus();
+  }
+  function draw() {
+    const rows = filteredRows(stocks); count.textContent = rows.length + ' of ' + stocks.length + ' shown'; drawHead(); drawFilters();
+    body.replaceChildren(...rows.map(row => h('tr', {},
+      h('th', { scope: 'row' }, h('button', { class: 'su-stock', type: 'button', onclick: () => showInspector(row.symbol, true), text: row.symbol })),
+      h('td', { text: row.sector || 'Unavailable' }), h('td', { text: row.industry || 'Unavailable' }),
+      h('td', {}, legLink(row.cashLeg,'cash')), h('td', {}, legLink(row.nearLeg,'near')), h('td', {}, legLink(row.nextLeg,'next')),
+      h('td', {}, h('span', { class: 'su-status' + (partial(row) ? ' su-exception' : '') }, h('i'), status(row))))));
+    if (!rows.length) body.append(h('tr', {}, h('td', { colspan: 7, class: 'su-empty', text: 'No matching instruments.' })));
+  }
+  draw(); if (ledger.selected) showInspector(ledger.selected);
+  return h('div', { class: 'su-coverage' },
+    h('div', { class: 'su-diagnostic' },
+      h('div', {}, h('span', { class: 'su-kicker', text: 'Current registry · not historical' }),
+        h('div', { text: 'Near: ' + (c.nearMonth || 'Unavailable') + ' · Next: ' + (c.nextMonth || 'Unavailable') })),
+      c.missing.length ? h('div', { class: 'su-exceptions' }, h('span', { text: 'Collector reports no current future:' }),
+        ...c.missing.map(symbol => h('button', { class: 'su-filter su-exception', type: 'button', disabled: !stocks.some(x => x.symbol === symbol), onclick: () => showInspector(symbol, true), text: symbol }))) : null,
+      setup?.requests == null ? null : h('div', { class: 'muted small', text: 'Kite minute history: ' + number(setup.requests) + ' request windows · ' + number(setup.failed_requests) + ' failed' })),
+    h('div', { class: 'su-toolbar' }, search, count, density,
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => exportCoverage(filteredRows(stocks)), text: 'Export CSV' })),
+    sectorBar, frame, dock);
 }
 
 function groupHead(id, title, sub) {
