@@ -774,6 +774,16 @@ export function candleBars(el, o) {
   }
   el.replaceChildren(svg);
 }
+/** One close per selected-timeframe candle, preserving missing slots and the selected cutoff. */
+export function sessionPriceSlots(scans, closes, present, cutoff, tf, count) {
+  const result = new Array(count).fill(null);
+  for (let t = 0; t <= cutoff && t < scans.length; t++) {
+    const scan = scans[t], close = closes?.[t];
+    if (present?.[t] && scan.tf === tf && Number.isInteger(scan.candles) && scan.candles >= 1 && scan.candles <= count && isNum(close) && close > 0)
+      result[scan.candles - 1] = close;
+  }
+  return result;
+}
 /** Pure cash-price trace, on the same candle centres as the OI strip.
  * Missing candles break the line. No OI, invented interpolation, or future samples. */
 export function sessionPriceChart(el, { prices, openPrice, open, close, tf }) {
