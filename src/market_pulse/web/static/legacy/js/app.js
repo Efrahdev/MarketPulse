@@ -130,7 +130,7 @@ function pickScan(t, ev) {
 function renderChips(d, a) {
   const el = $('chips'), last = d.T - 1;
   if (d.scans[a].eod) {
-    el.replaceChildren(h('span', { class: 'rchip on cur', text: 'NSE close' }));
+    el.replaceChildren(h('span', { class: 'rchip on cur rchip-close', text: 'NSE close' }));
     return;
   }
   const N = d.cols.length, tf = d.tf, first = d.open;
@@ -138,9 +138,9 @@ function renderChips(d, a) {
   const picked = new Set(winPicks() || [a]), upto = state.win.mode !== 'snap';
   const keep = el.scrollLeft;
   const kids = [];
-  // Setup chronometer shows actual scan row counts (coverage), not estimated market activity.
-  const editorial = state.tab === 'setup' && d.dataset !== 'demo';
-  const maxRows = editorial ? Math.max(0, ...d.scans.map(sc => isNum(sc.rows) ? sc.rows : 0)) : 0;
+  // Shared chronometer: only recorded scan row counts (coverage), never estimated market activity.
+  const recorded = d.dataset !== 'demo';
+  const maxRows = recorded ? Math.max(0, ...d.scans.map(sc => isNum(sc.rows) && sc.rows >= 0 ? sc.rows : 0)) : 0;
   for (let k = 0; k < N; k++) {
     const m = first + k * tf, t = d.colScan[k];
     const lab = hhmm(m), end = hhmm(Math.min(d.close, m + tf));
@@ -150,11 +150,12 @@ function renderChips(d, a) {
     } else {
       const on = upto ? t <= a : picked.has(t);
       const rows = d.scans[t].rows;
-      const bar = editorial && isNum(rows) && maxRows > 0;
+      const known = recorded && isNum(rows) && rows >= 0;
+      const bar = known && maxRows > 0;
       kids.push(h('button', { type: 'button', class: 'rchip' + (on ? ' on' : '') + (t === a ? ' cur' : '') + (bar ? ' su-has-rows' : ''), 'aria-pressed': String(on),
-        style: bar ? { '--su-row-height': (100 * rows / maxRows) + '%' } : null,
+        style: bar ? { '--rail-row-height': (100 * rows / maxRows) + '%' } : null,
         'aria-label': `${lab} to ${end} candle${t === last ? ', latest scan' : ''}`,
-        title: `${lab}–${end} candle${t === last ? ' · latest' : ''}${bar ? ' · ' + rows + ' recorded scan rows' : ''}${upto ? '' : ' · Shift-click: range · Ctrl/Cmd-click: add or drop'}`,
+        title: `${lab}–${end} candle${t === last ? ' · latest' : ''}${known ? ' · ' + rows + ' recorded scan rows' : ' · recorded scan coverage unavailable'}${upto ? '' : ' · Shift-click: range · Ctrl/Cmd-click: add or drop'}`,
         onclick: (ev) => pickScan(t, ev), text: lab }));
     }
   }
@@ -179,12 +180,15 @@ function renderMode() {
 function renderSubbar() {
   const d = RD();
   const live = $('liveBtn'), asof = $('asof'), slider = $('scanSlider');
+  // Rotation and EOD have their own analytical clocks; the common scan rail is a reference there.
+  const reference = ['rotation', 'eod'].includes(state.tab);
+  const refLabel = reference ? h('div', { class: 'ri-ref', title: state.tab === 'rotation' ? 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.' : 'End of day uses the saved NSE snapshot; scan selection does not change its results.', text: 'Scan reference only' }) : null;
   slider.hidden = !d?.T;
   sessionPill(d);
   if (!d || !d.T) {
     slider.disabled = true;
     asof.classList.remove('behind');
-    asof.replaceChildren(h('div', { class: 'ri-k', text: 'No scans yet' }), h('div', { class: 'ri-t', text: '--:--' }), h('div', { class: 'ri-s', text: 'Add a scan to begin' }));
+    asof.replaceChildren(h('div', { class: 'ri-k', text: 'No scans yet' }), h('div', { class: 'ri-t', text: '--:--' }), h('div', { class: 'ri-s', text: 'Add a scan to begin' }), ...(refLabel ? [refLabel] : []));
     $('idxBar').replaceChildren();
     $('chips').replaceChildren();
     $('tbScan').replaceChildren();
@@ -211,7 +215,7 @@ function renderSubbar() {
   asof.replaceChildren(
     h('div', { class: 'ri-k', text: dayK }),
     h('div', { class: 'ri-t', title: sc.eod ? 'Official NSE end-of-day values' : many ? `Picked candles: ${picks.map((t) => d.scans[t].label).join(', ')}` : 'Zerodha candle in view, labelled by its start in IST' }, h('span', { text: spanTxt })),
-    h('div', { class: 'ri-s', title: sc.eod ? `${cv.n} stocks in the NSE report` : `Scan ${a + 1} of ${d.T} · ${cv.n} names read · ${sc.candles} candle${sc.candles === 1 ? '' : 's'} so far` }, note));
+    h('div', { class: 'ri-s', title: sc.eod ? `${cv.n} stocks in the NSE report` : `Scan ${a + 1} of ${d.T} · ${cv.n} names read · ${sc.candles} candle${sc.candles === 1 ? '' : 's'} so far` }, note), ...(refLabel ? [refLabel] : []));
   // the index readings in the masthead follow the window: the latest picked candle, and a line through the picked candles
   { const wd = D(), wa = A(); $('idxBar').replaceChildren(...wd.indices.map((ix) => indexReading(wd, ix, wa))); }
   renderChips(d, a);
@@ -496,8 +500,8 @@ function render() {
   renderNotices();
   const d = D(), holdY = window.scrollY, later = [];
   const existingLedger = state.tab === 'stocks' && d?.T ? $('main').querySelector('.view-stocks') : null;
-  // Momentum and Last 90 do not read the scan in view (whole sessions; the newest day's late session), so the scan rail steps aside there
-  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || ['rotation', 'eod'].includes(state.tab));
+  // All retained dashboard tabs show the shared scan chronometer. Retired whole-session views remain unchanged.
+  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90');
   const el = existingLedger || h('div', { class: 'view view-' + state.tab });
   try {
     if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);
