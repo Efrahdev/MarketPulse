@@ -509,3 +509,11 @@ html .view-rotation.pz {
 }
 @media(prefers-reduced-motion:reduce){.view-rotation.pz *, .view-rotation.pz *::before,.view-rotation.pz *::after {animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
 @media(forced-colors:active){.view-rotation.pz .orb-dot,.view-rotation.pz .orb-eq-track i{forced-color-adjust:none;}}
+
+
+.view-rotation.pz .orb-stock-evidence {display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;margin-top:5px;}
+.view-rotation.pz .orb-stock-evidence > div {min-width:0;overflow-wrap:anywhere;}
+.view-rotation.pz .orb-stock-evidence > div span {line-height:1.5;}
+.view-rotation.pz .orb-mini {width:84px;flex:0 0 84px;border:1px solid var(--pz-line);border-radius:4px;background:#fff;}
+.view-rotation.pz .orb-mini svg {width:84px;height:58px;display:block;}
+@media(max-width:450px){.view-rotation.pz .orb-stock-evidence {gap:6px;} .view-rotation.pz .orb-mini {width:66px;flex-basis:66px;} .view-rotation.pz .orb-mini svg {width:66px;height:auto;}}
