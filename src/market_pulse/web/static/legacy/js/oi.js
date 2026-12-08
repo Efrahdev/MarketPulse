@@ -85,15 +85,16 @@ function rotationStage(reading) {
   if (!bucket) return null;
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
-// Physical slots are identical across the three Pulse ledgers. A missing
-// panel-specific metric reserves its slot rather than moving every other column.
+// Shared physical slots move Rotation directly after Net OI. Location and
+// delta evidence use the right-hand tracks; where one is absent, the remaining
+// metric spans the two tracks without shifting the other columns.
 export const PULSE_PATTERN_AREAS = {
-  conv:   ['stk','ch','ev','oc','.','net','mom','stage','rs5','rs20','doi','rvol','chev'],
-  steady: ['stk','ch','peak','oc','loc','net','mom','stage','rs5','rs20','.','rvol','chev'],
-  shock:  ['stk','ch','peak','oc','loc','net','mom','stage','rs5','rs20','pkoi','rvol','chev'],
+  conv:   ['stk','ch','ev','oc','net','mom','stage','rs5','rs20','doi','doi','rvol','chev'],
+  steady: ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','loc','rvol','chev'],
+  shock:  ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','pkoi','rvol','chev'],
 };
 export function pulsePatternLayout(id) {
-  return PULSE_PATTERN_AREAS[id].filter(k => k !== '.' && k !== 'chev');
+  return [...new Set(PULSE_PATTERN_AREAS[id])].filter(k => k !== 'chev');
 }
 export function pulsePatterns(later, rotation) {
   return patternCards(later, ['conv', 'steady', 'shock'], true, rotation);
