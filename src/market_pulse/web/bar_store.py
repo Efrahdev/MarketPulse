@@ -375,6 +375,31 @@ class BarStore:
                 self.busy -= 1
                 self.pool_lock.notify()
 
+    def cash_quotes(self):
+        """Latest cash/index price from warmed chart bars and the existing collector.
+        Never build a chart, query DuckDB, or wait for a chart being built.
+        """
+        quotes = LIVE.cash_quotes()
+        with self.lock:
+            entries = [(key, entry) for key, entry in self.entries.items() if not entry.spec.contract]
+        for key, entry in entries:
+            if not entry.lock.acquire(blocking=False):
+                continue
+            try:
+                days = entry.days[3]
+                recent = sorted((day for day, bars in days.items() if len(bars.times)), reverse=True)[:2]
+                if not recent:
+                    continue
+                latest = json.loads(days[recent[0]].bar(len(days[recent[0]].times) - 1))
+                previous = (json.loads(days[recent[1]].bar(len(days[recent[1]].times) - 1))[4]
+                            if len(recent) > 1 else None)
+                live = quotes.get(key)
+                if live is None or live["as_of"] < latest[0]:
+                    quotes[key] = {"price": latest[4], "previous_close": previous, "as_of": latest[0]}
+            finally:
+                entry.lock.release()
+        return quotes
+
     def memory(self):
         with self.lock:
             entries = list(self.entries.values())

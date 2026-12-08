@@ -53,7 +53,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 @keyframes pulse { 70% { box-shadow: 0 0 0 6px rgba(34, 171, 148, 0); } 100% { box-shadow: 0 0 0 0 rgba(34, 171, 148, 0); } }
 
 /* ---------- chart and watchlist */
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 230px; min-height: 0; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 260px; min-height: 0; }
 .chart-area { position: relative; min-width: 0; min-height: 0; background: var(--chart-bg); }
 #plot { position: absolute; inset: 0; outline: none; }
 .legend { position: absolute; left: 10px; top: 8px; z-index: 3; display: grid; gap: 2px; pointer-events: none; max-width: calc(100% - 100px);
@@ -171,3 +171,27 @@ html .ix.ix:focus-visible { opacity: 1; outline: 2px solid var(--accent); outlin
 .ix-pop { position: fixed; z-index: 2147483000; box-sizing: border-box; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 9px 11px;
   border-radius: 6px; background: var(--raise); color: var(--text); font: 400 12px/1.5 var(--font); box-shadow: 0 0 0 1px var(--edge), 0 10px 28px -6px rgba(0, 0, 0, .7); }
 .ix-pop > .ix-part { display: block !important; margin: 0 !important; padding: 0 !important; color: inherit !important; font: inherit !important; background: none !important; border: 0 !important; }
+
+/* Compact chart watchlists: two numbered micro-blocks, overflow in one select. */
+.watch-tools { display:flex; align-items:center; gap:4px; margin:0 2px 6px; }
+.watch-tools button, .watch-tools select { height:24px; border:1px solid var(--edge); border-radius:4px; background:var(--raise); color:var(--muted); font:600 11px/1 var(--font); cursor:pointer; }
+.watch-tools button { min-width:24px; padding:0 4px; }
+.watch-tools button[aria-pressed="true"], .watch-tools select[data-active="true"] { color:var(--text); border-color:var(--accent); background:var(--accent-soft); }
+.watch-tools select { flex:0 1 82px; min-width:0; padding:0 3px; }
+.watch-active { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:11px; text-align:right; }
+.watch-rows { flex:1; }
+.watch-row { display:flex; align-items:center; border:1px solid var(--edge); border-radius:4px; margin:0 1px 3px; min-width:0; }
+.watch-row:has(.watch-stock[aria-current]) { border-color:var(--accent); }
+.watch-rows .watch-stock { flex:1; min-width:0; height:27px; padding:0 6px; gap:4px; font-size:12px; letter-spacing:0; border-radius:3px; }
+.watch-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.watch-price { margin-left:auto; flex:none; font-size:12px; font-weight:550; font-variant-numeric:tabular-nums; border:1px solid var(--edge); border-radius:3px; padding:1px 4px; }
+.watch-rows .watch-pin { flex:none; width:24px; height:27px; padding:0; justify-content:center; color:var(--muted); }
+.watch-pin svg { width:13px; height:13px; }
+.watch-pin[data-pinned="true"] { color:#7198ff; }
+.watch-pin[data-pinned="true"] svg { fill:var(--accent-soft); }
+.watch-empty { color:var(--muted); padding:9px 6px; font-size:12px; }
+.watch-picker { width:min(260px,90vw); max-height:70vh; overflow:auto; color:var(--text); background:var(--panel); border:1px solid var(--edge); border-radius:8px; padding:12px; }
+.watch-picker::backdrop { background:#0007; }
+.watch-picker h3 { margin:0 0 8px; font-size:13px; }
+.watch-picker label { display:flex; align-items:center; gap:6px; padding:5px 0; overflow-wrap:anywhere; }
+.watch-picker button { border:1px solid var(--edge); border-radius:4px; background:var(--raise); padding:5px 10px; margin-top:8px; cursor:pointer; }
