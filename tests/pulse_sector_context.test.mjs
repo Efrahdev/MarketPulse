@@ -98,7 +98,7 @@ test('all three buildup panels have four published Rotation columns and retain e
   assert.ok(layouts('shock').includes('pkoi'));
   const classification=new Function(
     slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
-    slice(oi,'function rotationStage','// Keep the approved metric widths')+';return rotationStage;')();
+    slice(oi,'function rotationStage','// Archival ledger:')+';return rotationStage;')();
   assert.equal(classification(stockReading),'Emerging recovery');
   assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
   assert.equal(classification({bucket:'fading'}),'Fading');
@@ -111,11 +111,11 @@ test('Pulse price and OI share one stacked session column and candle cursor',()=
   const oi=js('oi.js'), css=read('app.css');
   assert.match(oi,/class: 'oc-session-pair' \}, bars, price/);
   assert.match(oi,/pair\.style\.setProperty\('--candle-x'/);
-  assert.match(oi,/ch:'minmax\(180px,1fr\)'/);
+  assert.match(oi,/ch:'272px'/);
   assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
-  assert.match(css,/grid-template-rows:25px 27px/);
+  assert.match(css,/grid-template-rows:30px 24px/);
   assert.match(css,/\.oc-session-pair\.tracking::after/);
-  assert.match(css,/\.oc-pulse \.oc-row \.oc-v,\.oc-pulse \.oc-rvol \.rvb b \{ font-size:calc\(13\.5px \+ 1pt\)/);
+  assert.match(css,/\.oc-pulse \.oc-v \{ font:600 \.81rem\/1\.15 var\(--ledger-mono\)/);
 });
 test('shaded price chart breaks at missing candles and hover reports actual cash prices',()=>{
   const c=js('charts.js');
@@ -156,14 +156,14 @@ test('compact Pulse rows keep capsules on one line and preserve aligned chart he
   const oi=js('oi.js'), css=read('app.css'), charts=js('charts.js');
   assert.match(oi,/class: 'oc-caps' \}, sector, industry/);
   assert.match(css,/\.oc-pulse \.oc-caps \{ display:flex; flex-wrap:nowrap/);
-  assert.match(css,/\.oc-pulse \.oc-row \{ min-height:64px; padding:5px 12px/);
-  assert.match(oi,/height: onPulse \? 25 : 32/);
-  assert.match(oi,/tf, height: 27 \}\)/);
+  assert.match(css,/\.oc-pulse \.oc-row \{ min-height:70px; border-radius:0/);
+  assert.match(oi,/height: onPulse \? 30 : 32/);
+  assert.match(oi,/tf, height: 24 \}\)/);
   assert.match(charts,/tf, height = 36 \}\)/);
   assert.match(charts,/W = widthOf\(el, 160, 1\), H = height/);
 });
 
-test('desktop buildup grids divide previous chart width equally and centre every column',()=>{
+test('desktop archival grids preserve the Rotation column order and shared header geometry',()=>{
   const oi=js('oi.js'), css=read('app.css');
   const {areas,tracks}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS};')();
   for(const id of ['conv','steady','shock']){
@@ -171,37 +171,57 @@ test('desktop buildup grids divide previous chart width equally and centre every
     assert.equal(a.length,new Set(a).size);
     assert.deepEqual(a.slice(4,9),['net','mom','stage','rs5','rs20']);
     assert.deepEqual(a.slice(-2),['rvol','chev']);
-    assert.equal(a.filter(k=>tracks[k].includes('fr')).join(','),'ch');
+    assert.equal(tracks.ch,'272px');
     assert.ok(a.every(k=>k in tracks));
   }
   assert.equal(areas.conv.at(-3),'doi');
   assert.equal(areas.shock.at(-3),'pkoi');
   assert.equal(areas.steady.at(-3),'loc');
   assert.match(oi,/onPulse \? pulsePatternTracks\(id\)/);
-  assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:var\(--occ\)/);
-  assert.match(css,/\.oc-pulse \.oc-sh, \.oc-pulse \.oc-sh\.r \{\s*position:relative; justify-self:stretch; text-align:center;\s*justify-content:center/);
-  assert.match(css,/\.oc-pulse \.oc-row > \*, \.oc-pulse \.oc-row > \.r \{ justify-self:stretch; text-align:center/);
-  assert.match(css,/\.oc-pulse \.oc-rot, \.oc-pulse \.oc-rot\.r, \.oc-pulse \.oc-row \.oc-peak \{ align-items:center/);
+  assert.match(css,/\.oc-pulse \.oc-cols,\.oc-pulse \.oc-row \{ display:grid; grid-template-columns:var\(--occ\)/);
+  assert.match(css,/\.oc-pulse \.oc-sh,\.oc-pulse \.oc-sh\.r \{[^}]*justify-content:center; text-align:center/);
+  assert.match(css,/\.oc-pulse \.oc-row > \*,\.oc-pulse \.oc-row > \.r \{ justify-self:stretch; text-align:center/);
+  assert.match(css,/\.oc-pulse \.oc-rot,\.oc-pulse \.oc-rot\.r,\.oc-pulse \.oc-row \.oc-peak \{[^}]*align-items:center/);
 });
 test('verbose Pulse notes are accessible in click popovers rather than dashboard rows',()=>{
   const pulse=js('pulse.js'), oi=js('oi.js'), util=js('util.js');
   assert.doesNotMatch(pulse,/class: 'mv-rt-clock'|class: 'mv-f'/);
   assert.doesNotMatch(oi,/class: 'oc-rotation-clock'/);
   assert.match(pulse,/pulseInfo\('pulse-sector-info'/);
-  assert.match(oi,/pulseInfo\('pulse-buildup-info'/);
+  assert.match(oi,/pulseInfo\(id === order\[0\] \? 'pulse-buildup-info'/);
   assert.match(util,/popovertarget: id/);
   assert.match(util,/popover: 'auto'/);
 });
 
-test('half-width desktop chart transfers the exact remaining width to identity',()=>{
+test('archival reference widths reserve a slightly narrower identity and a fixed 272px chart',()=>{
   const oi=js('oi.js'), css=read('app.css');
-  const {areas,tracks,make}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS,make:pulsePatternTracks};')();
+  const {areas,tracks,make,min}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS,make:pulsePatternTracks,min:pulsePatternMinWidth};')();
+  assert.equal(tracks.stk,'minmax(165px,1.25fr)');
+  assert.equal(tracks.ch,'272px');
   for(const id of ['conv','steady','shock']){
-    const a=areas[id], fixed=a.filter(k=>k!=='ch').reduce((n,k)=>n+parseFloat(tracks[k]),0)+(a.length-1)*8;
-    const half='max(90px, calc(50% - '+fixed/2+'px))';
-    assert.equal(make(id),['calc(190px + '+half+')',half,...a.slice(2).map(k=>tracks[k])].join(' '));
+    assert.equal(make(id),areas[id].map(k=>tracks[k]).join(' '));
+    assert.equal(min(id),48+areas[id].reduce((n,k)=>n+parseFloat(tracks[k].replace('minmax(','')),0));
   }
-  assert.match(css,/\.oc-pulse \.oc-sh \{ font-size:calc\(10px \+ 1pt\)/);
-  assert.match(css,/\.oc-pulse \.oc-caps \.cap \{[^}]*font-size:calc\(10\.5px \+ 1pt\)/);
-  assert.match(css,/\.oc-pulse \.oc-stage b \{ font:650 calc\(12px \+ 1pt\)/);
+  assert.match(css,/--surface:#FCFBF8/);
+  assert.match(css,/--ledger-display:'Instrument Serif'/);
+  assert.match(css,/--ledger-mono:'JetBrains Mono'/);
+  assert.match(css,/\.oc-pulse \.oc-ledger-scroll \{ width:100%; overflow-x:auto/);
+});
+test('archival filters use published row values, preserve missing values and do not simulate records',()=>{
+  const oi=js('oi.js'),core=js('core.js');
+  const type=slice(core,'export function buildType(','export function signal(');
+  const match=new Function('isNum','code',type+slice(oi,'function pulseMatch(','function pulseFonts(')+';return pulseMatch;')(isNum,x=>x==='Financial Services'?'FINA':'');
+  const r={m:{sym:'ICICIBANK',desc:'ICICI Bank',sector:'Financial Services',industry:'Private Banks'},oc:2,oi:5,N:25,k:14,rt:{bucket:'emerging'}};
+  assert.ok(match(r,'long','private banks'));
+  assert.ok(match(r,'all','FINA'));
+  assert.ok(match(r,'high-ev'));
+  assert.ok(match(r,'rot'));
+  assert.ok(!match(r,'short'));
+  assert.ok(!match({...r,oi:null},'long'));
+  assert.ok(!match({...r,oc:0},'long'));
+  assert.ok(!match({...r,N:0},'high-ev'));
+  assert.ok(!match({...r,rt:null},'rot'));
+  assert.ok(match({...r,oc:-1},'short'));
+  assert.doesNotMatch(oi,/mulberry32|SIGNATURE_8|generateCandles/);
+  assert.match(oi,/Math\.log1p\(r\.rv\)\/Math\.log1p\(maxRV\)/);
 });
