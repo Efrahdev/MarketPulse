@@ -3433,7 +3433,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 
 
 /* All Stocks / editorial terminal. All palette, layout and interaction rules are local to this view. */
-.mp-light .mp-terminal { --mp-row:#fcfcfa; --mp-row-alt:#f8f9f6; --mp-head:#eeefeb; --mp-ink:#202a2a; --mp-label:#53615f; --mp-positive:#087354; --mp-negative:#b52b37; --mp-oi-negative:#972c42; --mp-neutral:#8a590b; --mp-active:#285c76; --mp-rule:#dce1dc; --mp-hover:#e8efec; --mp-missing:#78817f; --mp-flat:#a6afaa; --mp-oi-soft:.36; --mp-future:#e3e7e3; }
+.mp-light .mp-terminal { --mp-row:#ffffff; --mp-row-alt:#ffffff; --mp-head:#eeefeb; --mp-ink:#202a2a; --mp-label:#53615f; --mp-positive:#087354; --mp-negative:#b52b37; --mp-oi-negative:#972c42; --mp-neutral:#8a590b; --mp-active:#285c76; --mp-rule:#dce1dc; --mp-hover:#e8efec; --mp-missing:#78817f; --mp-flat:#a6afaa; --mp-oi-soft:.36; --mp-future:#e3e7e3; }
 .mp-dark .mp-terminal { --mp-row:#131a1c; --mp-row-alt:#161e20; --mp-head:#1c2527; --mp-ink:#edf0ed; --mp-label:#a6b5b1; --mp-positive:#51d6a3; --mp-negative:#ff8a90; --mp-oi-negative:#d07889; --mp-neutral:#e5bc75; --mp-active:#a1cce2; --mp-rule:#303b3c; --mp-hover:#223234; --mp-missing:#97a4a0; --mp-flat:#64736f; --mp-oi-soft:.38; --mp-future:#293436; }
 .mp-terminal {
   --I: Inter, 'Segoe UI', Arial, sans-serif; --IT: Rubik, Inter, 'Segoe UI', sans-serif; --M: Inter, 'Segoe UI', Arial, sans-serif;
@@ -3502,6 +3502,9 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .mp-virtual-layer { position:relative; width:100%; }
 .mp-terminal .st-row { position:absolute; left:0; right:0; height:var(--mp-row-height,46px); min-height:var(--mp-row-height,46px); border-radius:0; border-bottom:1px solid var(--mp-rule); background:var(--mp-row); color:var(--mp-ink); font:550 var(--mp-value-size)/1.15 var(--I); cursor:pointer; }
 .mp-terminal .st-row[data-alt="1"] { background:var(--mp-row-alt); }
+/* White stock rows remain white, with a restrained inset bevel rather than alternating fills. */
+.mp-light .mp-terminal .st-row { background:#ffffff; box-shadow:inset 0 -1px 0 rgba(32,42,42,.055), inset 0 1px 0 #ffffff; }
+.mp-light .mp-terminal .st-row:hover,.mp-light .mp-terminal .st-row:focus-within { background:#ffffff; box-shadow:inset 0 1px 3px rgba(32,42,42,.07),inset 0 -1px 0 rgba(32,42,42,.08); }
 .mp-terminal .st-row:hover,.mp-terminal .st-row:focus-within { background:var(--mp-hover); }
 .mp-terminal .st-row > * { min-width:0; }
 .mp-terminal .st-row > :is(:nth-child(2),:nth-child(3),:nth-child(11),:nth-child(13)) { display:flex; justify-content:center; align-items:center; text-align:center; }
@@ -3535,7 +3538,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .pdt-s { font-size:10px; letter-spacing:.035em; }
 .mp-terminal .pdt.up { --c:var(--mp-positive); }
 .mp-terminal .pdt.dn { --c:var(--mp-negative); }
-.mp-terminal .oid { gap:4px; padding:0; }
+.mp-terminal .oid { gap:0; padding:0; }
 .mp-terminal .mp-oi-plot { display:block; width:100%; height:auto; max-height:20px; overflow:hidden; flex:none; }
 .mp-terminal .mp-oi-plot path { stroke:none; }
 .mp-terminal .mp-oi-add { --mp-swatch:var(--mp-positive); --mp-opacity:1; }
@@ -3547,10 +3550,6 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .mp-oi-missing { --mp-swatch:var(--mp-missing); --mp-opacity:1; }
 .mp-terminal .mp-oi-plot path { fill:var(--mp-swatch); fill-opacity:var(--mp-opacity); }
 .mp-terminal .mp-oi-plot .mp-oi-missing { fill:none; stroke:var(--mp-missing); stroke-width:.9; stroke-dasharray:2 1.4; }
-.mp-terminal .oid-s { display:flex; align-items:center; gap:9px; overflow:visible; font:550 var(--mp-secondary-size)/1.1 var(--I); }
-.mp-terminal .oid-n.add { color:var(--mp-positive); }
-.mp-terminal .oid-n.red { color:var(--mp-oi-negative); }
-.mp-terminal .oid-tag { color:var(--mp-label); margin-left:3px; padding:0 0 0 6px; border-left:1px solid var(--mp-rule); font:550 var(--mp-secondary-size)/1.1 var(--I); border-radius:0; background:none; }
 .mp-terminal .mp-terminal-footer { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:7px 16px; padding:10px 12px; border-top:1px solid var(--mp-rule); color:var(--mp-label); font:500 10px/1.3 var(--I); }
 .mp-pulse-legend { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px; }
 .mp-legend-title { font-weight:650; color:var(--mp-ink); }
@@ -3612,9 +3611,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   .mp-terminal .st-row > :is(:nth-child(2),:nth-child(3),:nth-child(11),:nth-child(13)) { flex-direction:column; align-items:flex-start; justify-content:center; gap:3px; text-align:left; }
   .mp-terminal .st-row > :is(:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(10)) { display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:3px; }
   .mp-terminal .st-row > [data-label]:not(:first-child):not(:nth-child(12))::before { content:attr(data-label); color:var(--mp-label); font:500 10px/1 var(--I); white-space:nowrap; }
-  .mp-terminal .st-row > :nth-child(12) { border-top:1px solid var(--mp-rule); padding-top:5px; flex-direction:row; align-items:center; gap:10px; }
-  .mp-terminal .st-row > :nth-child(12) .mp-oi-plot { flex:1 1 0; width:0; min-width:0; }
-  .mp-terminal .st-row > :nth-child(12) .oid-s { flex:none; gap:5px; }
+  .mp-terminal .st-row > :nth-child(12) { border-top:1px solid var(--mp-rule); padding-top:5px; align-items:stretch; }
+  .mp-terminal .st-row > :nth-child(12) .mp-oi-plot { width:100%; min-width:0; }
   .mp-terminal .st-row .pdt { align-items:flex-start; }
   .mp-terminal .st-row .pdt-s { font-size:9px; }
   .mp-terminal .st-row .rsc-m { display:none; }
