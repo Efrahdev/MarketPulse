@@ -7,7 +7,7 @@ import {
 import { LOC_LONG } from './util.js';
 import { renderPulse } from './pulse.js';
 import { renderSectors } from './sectors.js';
-import { renderStocks } from './stocks.js';
+import { renderStocks, renderStockPage } from './stocks.js';
 import { display, fmtDay } from './data.js';
 import { alertBanner } from './strategy.js';
 import { renderEod } from './shortterm.js';
@@ -21,7 +21,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, eod: renderEod, setup: renderSetup, rotation: renderRotation };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -29,7 +29,7 @@ const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan
 /** Phones: the full header scrolls away and this compact bar (tabs, the candle in view, step, latest) slides in. */
 function renderMbar() {
   const d = RD(), a = RA(), el = $('mbar');
-  const nav = h('nav', { class: 'mbar-nav', 'aria-label': 'Views' }, ...TABS.map((t) => h('a', { href: '#' + t, class: 'mtab' + (t === state.tab ? ' on' : ''), 'aria-current': t === state.tab ? 'page' : null, text: TAB_LABEL[t],
+  const nav = h('nav', { class: 'mbar-nav', 'aria-label': 'Views' }, ...TABS.filter((t) => t !== 'stock').map((t) => h('a', { href: '#' + t, class: 'mtab' + (t === state.tab ? ' on' : ''), 'aria-current': t === state.tab ? 'page' : null, text: TAB_LABEL[t],
     onclick: (ev) => { ev.preventDefault(); go(t); } })));
   if (!d || !d.T) { el.replaceChildren(h('div', { class: 'wr mbar-in' }, nav)); return; }
   const sc = d.scans[a], last = d.T - 1;
@@ -489,11 +489,13 @@ function render() {
   renderMbar();
   renderNotices();
   const d = D(), holdY = window.scrollY, later = [];
+  const oldLedger = state.tab === 'stocks' ? $('main').querySelector('.st-scroll') : null;
+  const ledgerX = oldLedger?.scrollLeft || 0;
   // Momentum and Last 90 do not read the scan in view (whole sessions; the newest day's late session), so the scan rail steps aside there
   document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || ['rotation', 'eod'].includes(state.tab));
   const el = h('div', { class: 'view view-' + state.tab });
   try {
-    if (OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);
+    if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);
     else if (!d || !d.T) emptyState(el);
     else RENDER[state.tab](el, later);
   } catch (e) {
@@ -501,6 +503,7 @@ function render() {
     el.replaceChildren(h('div', { class: 'card pad' }, h('h2', { text: 'This view could not be drawn' }), h('p', { class: 'muted', text: String(e && e.message ? e.message : e) })));
   }
   $('main').replaceChildren(el);
+  if (oldLedger) { const ledger = el.querySelector('.st-scroll'); if (ledger) ledger.scrollLeft = ledgerX; }
   for (const f of later) { try { f(); } catch (e) { console.error(e); } }
   window.scrollTo({ top: holdY });
   renderFooter();
