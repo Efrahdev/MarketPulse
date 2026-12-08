@@ -861,11 +861,10 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
     h('select',{class:'select','aria-label':'Mobile sort metric',onchange:e=>{f.sort={key:e.target.value,dir:sortDir};redrawStocks();}},
       ...cols.map(c=>h('option',{value:c.key,selected:c.key===sortKey,text:c.label})))),
     h('button',{type:'button',class:'mp-tool-btn','aria-label':sortDir<0?'Switch to ascending sort':'Switch to descending sort',onclick:()=>{f.sort={key:sortKey,dir:-sortDir};redrawStocks();}},sortDir<0?'↓ Descending':'↑ Ascending'));
-  const card=h('section',{class:'card stk-tbl mp-terminal'+(compact?' mp-terminal-mobile':''),id:'all-stocks','aria-labelledby':'all-stocks-h'},
-    h('div',{class:'mp-terminal-title'},h('div',{class:'mp-title-lockup'},h('span',{class:'mp-kicker',text:'NSE / EQUITY MONITOR'}),h('div',{class:'mp-title-line'},h('h1',{id:'all-stocks-h',text:'All Stocks'}),h('span',{class:'mp-count'},h('b',{text:String(rows.length)}),' / '+universeCount+' instruments'))),
-      h('div',{class:'mp-clocks'},h('span',{class:'mp-clock'},'Market ',h('b',{text:d.date+' · '+d.scans[a].range+' IST'})),rotationStatus())),
-    h('div',{class:'tbl-bar mp-terminal-tools'},bar,rangeControls({h,f,cols:filterColumns(cols,a),store,render:redrawStocks}),exp,mobileSort),
+  const clocks=h('div',{class:'mp-clocks'},h('span',{class:'mp-clock'},'Market ',h('b',{text:d.date+' · '+d.scans[a].range+' IST'})),rotationStatus());
+  const card=h('section',{class:'card stk-tbl mp-terminal'+(compact?' mp-terminal-mobile':''),id:'all-stocks','aria-label':'All Stocks'},
+    h('div',{class:'tbl-bar mp-terminal-tools'},bar,rangeControls({h,f,cols:filterColumns(cols,a),store,render:redrawStocks}),clocks,exp,mobileSort),
     chips,rangeChips({h,f,cols:filterColumns(cols,a),render:redrawStocks}),
-    scroll,h('div',{class:'mp-terminal-footer'},pulseLegend(),h('span',{class:'mp-footer-note',text:'OI direction ≠ price direction · select a stock for detail'})));
+    scroll,h('div',{class:'mp-terminal-footer'},pulseLegend(),h('span',{class:'mp-footer-note',text:rows.length+' / '+universeCount+' instruments · OI direction ≠ price direction'})));
   return card;
 }
