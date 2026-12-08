@@ -8,7 +8,7 @@
 // date picker: a past day shows that session's completed reading (point in time); today follows the clock
 // (Auto: today's intraday reading until the day's completed snapshot supersedes it). Every stock click opens the
 // canonical stock card in a new browser tab (openStock), so this tab keeps its view, selection and scroll.
-import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON } from './core.js';
+import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON, RD, RA, winPicks } from './core.js';
 import { linkTo } from './links.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
@@ -120,14 +120,15 @@ export function pickedDate() {
 const q = (clk) => { const d = pickedDate(); return `clock=${clk}${d ? '&date=' + d : ''}`; };
 
 const cache = new Map();   // url -> { data } | { error } | { loading: Promise }
-let generation = null, source = null, retryTimer = null;
+let generation = null, source = null, retryTimer = null, sectorRetryTimer = null;
+const rotationVisible = () => state.tab === 'rotation' || state.tab === 'sectors';
 function load(url) {
   const hit = cache.get(url);
   if (hit) return hit;
   const entry = { loading: true };
   cache.set(url, entry);
   api(url).then((j) => { entry.data = j; }).catch((e) => { entry.error = e; })
-    .finally(() => { entry.loading = false; if (state.tab === 'rotation') hooks.render(); });
+    .finally(() => { entry.loading = false; if (state.tab === 'rotation' || (state.tab === 'sectors' && url.startsWith('/api/rotation/workspace?'))) hooks.render(); });
   return entry;
 }
 /** Server-sent events: one event when the engine publishes; then every view reloads once from the new generation. */
@@ -137,13 +138,56 @@ function listen() {
   source.addEventListener('snapshot', (e) => {
     let d = null;
     try { d = JSON.parse(e.data); } catch { return; }
-    if (state.tab !== 'rotation') { source.close(); source = null; return; }
+    if (!rotationVisible()) { source.close(); source = null; return; }
     // a new generation, or the first one after an unpublished start: every view reloads once (a failed load is never kept)
     const failed = [...cache.values()].some((x) => x.error);
     if ((generation !== null && d.generation !== generation) || failed) { cache.clear(); hooks.render(); }
     generation = d.generation;
   });
-  source.onerror = () => { source.close(); source = null; setTimeout(() => { if (state.tab === 'rotation') listen(); }, 15000); };
+  source.onerror = () => { source.close(); source = null; setTimeout(() => { if (rotationVisible()) listen(); }, 15000); };
+}
+
+/** Latest Rotation context for the selected session. Never backfill a completed or newer
+ * reading into an earlier scan or a picked-candle replay. Rotation has no arbitrary scan-time API. */
+export function sectorRotationContext() {
+  const day = RD(), scan = day?.scans?.[RA()];
+  const empty = (label) => ({ label, sector: () => null, industry: () => null });
+  if (!scan || winPicks() || RA() !== day.T - 1 || (!scan.eod && day.date !== state.meta?.today_ist))
+    return empty('Rotation unavailable for this scan replay (no point-in-time snapshot).');
+  listen();
+  const url = '/api/rotation/workspace?' + q('auto'), entry = load(url);
+  if (entry.error) {
+    if (!sectorRetryTimer) sectorRetryTimer = setTimeout(() => {
+      sectorRetryTimer = null;
+      if (cache.get(url)?.error) cache.delete(url);
+      if (state.tab === 'sectors') hooks.render();
+    }, 5000);
+    return empty('Rotation reading unavailable · retrying.');
+  }
+  if (!entry.data) return empty('Loading Rotation reading…');
+  const d = entry.data, w = d.workspace, row = w?.row;
+  if (!row || row.session !== day.date) return empty('No Rotation reading for the selected session.');
+  if (scan.eod && row.provisional) return empty('Waiting for the completed Rotation reading.');
+  if (!scan.eod && !row.provisional && day.date !== state.meta?.today_ist)
+    return empty('Completed Rotation reading is later than this scan.');
+  const asOf = tShort(d.clock?.as_of || d.meta?.as_of);
+  if (row.provisional && !asOf) return empty('Rotation reading has no verified as-of time.');
+  const unique = (groups, key) => {
+    const map = new Map();
+    for (const g of groups || []) { const k = key(g); map.set(k, map.has(k) ? null : g); }
+    return map;
+  };
+  const sectors = unique(w.groups?.sector, (g) => g.name);
+  const industries = unique(w.groups?.industry, (g) => JSON.stringify([g.parent_id, g.name]));
+  return {
+    label: 'Rotation · ' + row.session + (row.provisional ? ' · ' + asOf + ' IST · provisional' : ' · completed session') +
+      ' · equal-weight tracked universe · changes vs pre-market · separate from scan time',
+    sector: (name) => sectors.get(name) || null,
+    industry: (sector, name) => {
+      const parent = sectors.get(sector);
+      return parent ? industries.get(JSON.stringify([parent.id, name])) || null : null;
+    },
+  };
 }
 
 // ---------------------------------------------------------------- the prototype's visual language
