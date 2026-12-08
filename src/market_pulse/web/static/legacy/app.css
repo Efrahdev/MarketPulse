@@ -3482,8 +3482,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .mp-head-label { min-width:0; }
 .mp-terminal .mp-sort-mark { font:600 10px/1 var(--I); color:var(--mp-active); flex:none; }
 .mp-terminal .mp-num-head { flex-direction:row-reverse; }
-.mp-terminal .mp-num-head .th { flex-direction:row-reverse; }
-.mp-terminal .mp-num-head .mp-sort-mark { order:1; }
+.mp-terminal .mp-num-head .th.r { flex-direction:row; justify-content:flex-end; }
+.mp-terminal .mp-num-head .mp-sort-mark { order:-1; }
 .mp-terminal .mp-cat-head { position:relative; justify-content:center; }
 .mp-terminal .mp-cat-head .th { justify-content:center; flex:1; padding-inline:12px; text-align:center; }
 .mp-terminal .mp-cat-head .mp-colfilter { position:absolute; right:0; }
