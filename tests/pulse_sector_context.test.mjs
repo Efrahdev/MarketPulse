@@ -89,7 +89,9 @@ test('all three buildup panels have four published Rotation columns and retain e
     slice(oi,'export function pulsePatternLayout','export function pulsePatterns')+';return pulsePatternLayout;')();
   for(const id of ['conv','steady','shock']){
     const keys=layouts(id);
-    assert.deepEqual(keys.slice(-4),['mom','stage','rs5','rs20']);
+    const net = keys.indexOf('net');
+    assert.deepEqual(keys.slice(net+1,net+5),['mom','stage','rs5','rs20']);
+    assert.deepEqual(keys.slice(net+5),id==='conv'?['doi','rvol']:id==='shock'?['pkoi','rvol']:['rvol']);
     assert.ok(!keys.includes('ov')&&!keys.includes('lat')&&!keys.includes('price')&&!keys.includes('last'));
     assert.ok(keys.includes('ch')&&keys.includes('rvol')&&keys.includes('net'));
   }
@@ -112,7 +114,7 @@ test('Pulse price and OI share one stacked session column and candle cursor',()=
   assert.match(oi,/pair\.style\.setProperty\('--candle-x'/);
   assert.match(oi,/ch:'clamp\(170px,13cqw,240px\)'/);
   assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
-  assert.match(css,/grid-template-rows:32px 36px/);
+  assert.match(css,/grid-template-rows:25px 27px/);
   assert.match(css,/\.oc-session-pair\.tracking::after/);
   assert.match(css,/clamp\(13\.5px,\.94cqw,16\.5px\)/);
 });
@@ -149,4 +151,15 @@ test('shaded price chart breaks at missing candles and hover reports actual cash
   hit.events.pointerleave();
   assert.equal(cursor.attrs.visibility,'hidden');
   assert.equal(tooltip,null);
+});
+
+test('compact Pulse rows keep capsules on one line and preserve aligned chart heights',()=>{
+  const oi=js('oi.js'), css=read('app.css'), charts=js('charts.js');
+  assert.match(oi,/class: 'oc-caps' \}, sector, industry/);
+  assert.match(css,/\.oc-pulse \.oc-caps \{ display:flex; flex-wrap:nowrap/);
+  assert.match(css,/\.oc-pulse \.oc-row \{ min-height:64px; padding:5px 12px/);
+  assert.match(oi,/height: onPulse \? 25 : 32/);
+  assert.match(oi,/tf, height: 27 \}\)/);
+  assert.match(charts,/tf, height = 36 \}\)/);
+  assert.match(charts,/W = widthOf\(el, 160\), H = height/);
 });
