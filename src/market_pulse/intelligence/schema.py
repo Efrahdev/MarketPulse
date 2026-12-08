@@ -181,6 +181,23 @@ CREATE TABLE IF NOT EXISTS intel.signal_event (          -- every change of a si
     reason        VARCHAR,
     PRIMARY KEY (signal_id, snapshot_id)
 );
+CREATE TABLE IF NOT EXISTS intel.candidate_event (      -- live shortlist journal: every transition, never rewritten
+    session       DATE NOT NULL,
+    observed_at   TIMESTAMPTZ NOT NULL,                  -- the intraday observation time it was decided on
+    symbol        VARCHAR NOT NULL,
+    event         VARCHAR NOT NULL,                       -- premarket | pending | entered | removed | dropped_pending | status
+    bucket        VARCHAR,
+    status        VARCHAR,                                -- existing | new | strengthening | deteriorating | removed
+    reason        VARCHAR,
+    snapshot_id   BIGINT,
+    versions      VARCHAR
+);
+CREATE TABLE IF NOT EXISTS intel.live_shortlist (       -- the live shortlist of a session as it stands now
+    session       DATE NOT NULL,
+    symbol        VARCHAR NOT NULL,
+    state_json    VARCHAR NOT NULL,
+    PRIMARY KEY (session, symbol)
+);
 CREATE TABLE IF NOT EXISTS intel.engine_run (
     started_at    TIMESTAMPTZ NOT NULL,
     finished_at   TIMESTAMPTZ,

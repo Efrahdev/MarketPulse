@@ -25,12 +25,16 @@ from market_pulse.admission import ADMISSION
 from market_pulse.revisions import REVISIONS
 
 from . import (api, availability, compute, institutional, intraday, quality, reference, research, schema,
-               snapshots, universe)
+               impulse, selection, snapshots, transitions, universe)
 from .settings import model, version
 
 
 def now_ist():
     return datetime.now(availability.IST)
+
+
+def selection_versions(cfg=None):
+    return {name: selection.block_version(name, cfg) for name in ("selection", "transitions", "impulse", "radar")}
 
 
 class Engine:
@@ -54,6 +58,8 @@ class Engine:
         self.runs = 0
         self.last_success = None
         self.last_error = None
+        self.live = None               # today's live shortlist (transitions.LiveList)
+        self.live_journal = []         # today's candidate events (newest last)
 
     # ---- supervision (Control Centre) ---------------------------------------------------------------
     def status(self):
@@ -152,7 +158,7 @@ class Engine:
         if session is None:
             self.published.set_status(state="waiting", detail="No NSE end-of-day data loaded yet.")
             return "no data"
-        key = (session, counters.eod, counters.delivery, version())
+        key = (session, counters.eod, counters.delivery, version(), tuple(sorted(selection_versions().items())))
         if key == self.daily_key and self.daily_bundle is not None:
             return "unchanged"
         started = clock_time.perf_counter()
@@ -177,12 +183,14 @@ class Engine:
                 continue
             if stored.get(day) == fp and last:
                 latest_snap = snapshots.build(result, t, clock="daily", fpi=fpi)
+                snapshots.attach_selection(latest_snap, selection.evaluate(result, t))
                 latest_snap.snapshot_id = conn.execute("""SELECT max(snapshot_id) FROM intel.snapshot
                     WHERE clock='daily' AND as_of_session=? AND input_fingerprint=?""", [day, fp]).fetchone()[0]
                 continue
             replayed = now >= availability.daily_decision_time(day)
             snap = snapshots.build(result, t, clock="daily", replayed=replayed, fpi=fpi if last else None,
                                    full_stocks=last)
+            snapshots.attach_selection(snap, selection.evaluate(result, t))
             if not last:  # an earlier session written in a catch-up: stock rows keep their scores only
                 snap = snapshots.slim(snap)
             signal_rows = snapshots.signal_rows(result, sessions) if last else ()
@@ -194,8 +202,9 @@ class Engine:
         report = research.run(result)
         journal = self.journal(conn)
         self.daily_result = result
-        self.daily_bundle = api.Bundle(latest_snap, result, journal, report)
+        self.daily_bundle = api.Bundle(latest_snap, result, journal, report, self.candidate_history(conn, sessions))
         self.published.put(self.daily_bundle)
+        self.warm(self.daily_bundle, range(max(1, len(sessions) - 5), len(sessions)))
         for day in sessions[-3:]:
             snapshots.prune_intraday(conn, day, model()["intraday"]["retain_every_slots"])
         self.warm_profile(conn, result.inputs.panel.symbols, availability.next_session(session))
@@ -205,6 +214,48 @@ class Engine:
                                   at=now.isoformat())
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
         return f"published {published}"
+
+    def warm(self, bundle, rows):
+        """Build the Rotation workspace replies of recent rows now (newest first), so the page opens from the
+        cache. Each row is about 30 ms of numpy; the engine pauses for user requests between rows."""
+        for t in sorted(rows, reverse=True):
+            ADMISSION.pause()
+            try:
+                bundle.board("workspace", t)
+            except Exception as exc:  # a request builds it again (and reports the error)
+                print(f"Rotation workspace warm-up of row {t} failed ({type(exc).__name__}: {exc}).", flush=True)
+                return
+
+    def candidate_history(self, conn, sessions):
+        """Recorded live shortlists and journals of the sessions in memory (for past dates on the page)."""
+        lo = sessions[0]
+        events, lists = {}, {}
+        for day, at, sym, ev, bucket, status, reason in conn.execute("""
+                SELECT session, observed_at, symbol, event, bucket, status, reason FROM intel.candidate_event
+                WHERE session >= ? ORDER BY session, observed_at, symbol""", [lo]).fetchall():
+            events.setdefault(day.isoformat(), []).append(
+                {"at": transitions.ist(at), "symbol": sym, "event": ev,
+                 "bucket": bucket, "status": status, "reason": reason})
+        for day in sorted({d for (d,) in conn.execute(
+                "SELECT DISTINCT session FROM intel.live_shortlist WHERE session >= ?", [lo]).fetchall()}):
+            live = transitions.load(conn, day)
+            if live is not None:
+                lists[day.isoformat()] = live.view()
+        daily, recorded = {}, {}
+        for sid, clock, day, as_of, replayed, created, summary in conn.execute("""
+                SELECT snapshot_id, clock, as_of_session, as_of_time, replayed, created_at,
+                       json_extract(summary_json, '$.selection') AS sel FROM intel.snapshot
+                WHERE as_of_session >= ? AND model_version = ? ORDER BY snapshot_id""", [lo, version()]).fetchall():
+            sel = json.loads(summary) if summary else None
+            if clock == "daily":  # the newest one of a session wins; an earlier one means this is a correction
+                prev = daily.get(day.isoformat())
+                daily[day.isoformat()] = {"snapshot_id": sid, "replayed": bool(replayed),
+                                          "corrected": prev is not None, "created_at": transitions.ist(created)}
+            else:
+                recorded.setdefault(day.isoformat(), []).append(
+                    {"snapshot_id": sid, "as_of": transitions.ist(as_of),
+                     "shortlist": (sel or {}).get("shortlist"), "counts": (sel or {}).get("counts")})
+        return {"events": events, "lists": lists, "snapshots": daily, "recorded": recorded}
 
     def warm_profile(self, conn, symbols, day):
         """Read the next session's volume profile now (after the close or at start-up), so the first
@@ -263,18 +314,57 @@ class Engine:
         ADMISSION.pause()
         result = compute.run(inputs, reuse=self.daily_result)
         ADMISSION.pause()
-        snap = snapshots.build(result, result.inputs.panel.T - 1, clock="intraday")
+        t = result.inputs.panel.T - 1
+        cfg = selection.config()
+        strict = selection.evaluate(result, t, cfg)
+        ADMISSION.pause()
+        loose = selection.evaluate(result, t, transitions.relaxed(cfg))
+        snap = snapshots.build(result, t, clock="intraday")
+        snapshots.attach_selection(snap, strict)
         slim = snapshots.slim(snap)
         snapshots.publish(conn, slim, ())
         snap.snapshot_id = slim.snapshot_id
-        self.published.put(api.Bundle(snap, result, self.daily_bundle.journal if self.daily_bundle else [],
-                                      self.daily_bundle.research if self.daily_bundle else None))
+        ADMISSION.pause()
+        self.step_live(conn, today, result, strict, loose, snap.snapshot_id, cfg)
+        ADMISSION.pause()
+        try:  # a research diagnostic: its failure never blocks the intraday snapshot
+            imp = impulse.compute(result, intraday.PROFILE.history, cfg)
+        except Exception as exc:
+            imp = {"status": "error", "detail": f"{type(exc).__name__}: {exc}"}
+        bundle = api.Bundle(snap, result, self.daily_bundle.journal if self.daily_bundle else [],
+                            self.daily_bundle.research if self.daily_bundle else None,
+                            {**(self.daily_bundle.extras if self.daily_bundle else {}), "live": self.live.view(), "impulse": imp,
+                             "events": {**((self.daily_bundle.extras if self.daily_bundle else {}).get("events") or {}),
+                                        today.isoformat(): list(self.live_journal)}})
+        bundle.selected[t] = strict
+        if self.daily_bundle is not None:  # the pre-market reading is the daily generation's last row
+            bundle.selected[t - 1] = self.daily_bundle.selection_at(self.daily_bundle.snap.row)
+        self.published.put(bundle)
+        self.warm(bundle, [t])
         self.intraday_key = key
         ms = round((clock_time.perf_counter() - started) * 1000)
         self.published.set_status(state="current", detail=f"Intraday snapshot {today} slot {slot} ({ms} ms)",
                                   at=now.isoformat())
         self._log("intraday", "published", 1, f"slot {slot} {ms} ms", conn)
         return "published"
+
+    def step_live(self, conn, today, result, strict, loose, snapshot_id, cfg):
+        """Advance today's live shortlist with this reading (transitions.py) and store it with its journal.
+        The pre-market list is the daily generation's shortlist of the previous session, frozen for the day."""
+        at = result.inputs.panel.as_of_time.isoformat()
+        if self.live is None or self.live.session != today:
+            self.live = transitions.load(conn, today)
+            self.live_journal = transitions.journal(conn, today) if self.live is not None else []
+        if self.live is None:
+            pre = self.daily_bundle.selection_at(self.daily_bundle.snap.row)
+            rows = sorted((r for r in pre["rows"] if r.get("shortlisted")), key=lambda r: r["shortlisted"])
+            self.live = transitions.LiveList.start(today, rows, at)
+        if self.live.last_at is not None and at <= self.live.last_at:
+            return  # a reading already applied (a restart, or Kite history revised an earlier slot)
+        transitions.step(self.live, strict, loose, at, cfg)
+        new = [{k: v for k, v in e.items() if k != "session"} for e in self.live.events]
+        transitions.save(conn, self.live, snapshot_id, selection_versions(cfg))
+        self.live_journal.extend(new)
 
     def _log(self, clock, status, count, detail, conn=None):
         try:

@@ -6,7 +6,8 @@ import {
 } from './core.js';
 import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
-import { pwmButton, board as momBoard } from './momentum.js';
+import { board as momBoard } from './momentum.js';
+import { bucketCapsule, intelModule } from './stockintel.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey } from './links.js';
@@ -124,7 +125,6 @@ const TYPE_TINT = { 'Long build-up': mixc('up', 17), 'Short build-up': mixc('dow
 const LOC_WORDS = ['at or below yesterday’s low', 'inside yesterday’s range, below its VWAP', 'inside yesterday’s range, above its VWAP', 'above yesterday’s high'];
 const pats = () => ({ ...PAT_DEF, ...(cfg().oi_patterns || {}) });
 const pctOf = (q) => `${Math.round(q)}%`;
-const ord = (n) => { const sf = ['th', 'st', 'nd', 'rd'], r = n % 100; return n + (sf[(r - 20) % 10] || sf[r] || sf[0]); };
 /** Start time (TradingView label) of candle i, 0-based. */
 const candleAt = (i) => hhmm(D().open + i * D().tf);
 const patOnAt = (m, k, t) => !!(m.d['pat_' + k] && m.d['pat_' + k][t]);
@@ -166,51 +166,8 @@ function readLine(m, a, run, ea) {
   return h('p', { class: 'det-read' }, h('span', { text: s1 + '. ' }), h('span', { class: 'b', text: s2 + '.' }));
 }
 
-/** Price, net OI and RVOL against the industry and sector medians, the rank in the sector,
- * and a strip with every stock of the sector so the position is seen, not read. */
-function groupBlock(m, a) {
-  if (m.klass === 'unmapped') return null;
-  const sx = st(groupOf(m, 'sector'), a), ix = st(groupOf(m, 'industry'), a), thr = cfg().rvol_active;
-  const peers = present(a).filter((q) => q.sector === m.sector);
-  const nInd = peers.filter((q) => q.industry === m.industry).length;
-  const rows = [
-    { label: 'Price %', key: 'price_pct', med: 'med', f: (x) => fmtPx(x), hue: (x) => (x >= 0 ? 'up' : 'down'), ref: 0 },
-    { label: 'O→C %', key: 'oc', get: (q) => ocPct(q, a), med: 'oc_med', f: (x) => fmtPx(x), hue: (x) => (x >= 0 ? 'up' : 'down'), ref: 0 },
-    { label: 'Net OI %', key: 'oi_pct', med: 'oi_med', f: (x) => fmtSigned(x, 2, '%'), hue: (x) => (x >= 0 ? 'oiadd' : 'oired'), ref: 0 },
-    { label: 'RVOL', key: 'rvol_pct', med: 'rvol_med', f: (x) => fmt(x, 0), hue: () => 'rvol', ref: thr },
-  ];
-  const head = h('div', { class: 'gb-r gb-head' }, h('span'), h('span', { class: 'r' }, h('span', { class: 'gb-wide', text: m.sym }), h('span', { class: 'gb-narrow', text: 'Stock' })),
-    h('span', { class: 'r', text: `Industry (${nInd})` }), h('span', { class: 'r', text: `Sector (${peers.length})` }), h('span', { class: 'r', text: 'Rank in sector' }),
-    h('span', { class: 'gb-sh', text: `Where it sits among the ${peers.length} ${code(m.sector)} stocks` }));
-  const body = rows.map((r) => {
-    const get = r.get || ((q) => val(q, r.key, a));
-    const me = get(m), im = ix[r.med], sm = sx[r.med];
-    const vals = peers.map((q) => [q, get(q)]).filter((x) => isNum(x[1]));
-    const rank = isNum(me) ? [...vals].sort((p, q) => q[1] - p[1]).findIndex((x) => x[0] === m) + 1 : 0;
-    const all = [...vals.map((x) => x[1]), r.ref, sm].filter(isNum);
-    let lo = Math.min(...all), hi = Math.max(...all);
-    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
-    const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
-    const L = (x) => `${((100 * (x - lo)) / (hi - lo)).toFixed(2)}%`;
-    const strip = h('span', { class: 'gb-strip' },
-      h('i', { class: 'gb-ref', style: { left: L(r.ref) }, title: r.key === 'rvol_pct' ? `${thr} = usual volume` : 'zero' }),
-      ...vals.filter((x) => x[0] !== m).map(([q, x]) => h('i', { class: 'gb-dot' + (q.industry === m.industry ? ' ind' : ''), style: { left: L(x) }, title: `${q.sym} ${r.f(x)}` })),
-      isNum(sm) ? h('i', { class: 'gb-med', style: { left: L(sm) }, title: `Sector median ${r.f(sm)}` }) : null,
-      isNum(me) ? h('i', { class: 'gb-me', style: { left: L(me), background: v(r.hue(me)) }, title: `${m.sym} ${r.f(me)}` }) : null);
-    const thinI = nInd < cfg().thin_group_n;
-    return h('div', { class: 'gb-r' }, h('span', { class: 'gb-l', text: r.label }),
-      h('b', { class: 'r', text: isNum(me) ? r.f(me) : '–' }),
-      h('span', { class: 'r' + (thinI ? ' muted' : ''), title: thinI ? 'Thin industry: too few names for a steady median' : '', text: isNum(im) ? r.f(im) : '–' }),
-      h('span', { class: 'r', text: isNum(sm) ? r.f(sm) : '–' }),
-      h('span', { class: 'r gb-rk' }, rank ? h('b', { text: ord(rank) }) : '–', rank ? h('span', { text: ` of ${vals.length}` }) : null),
-      strip);
-  });
-  return h('div', { class: 'dblock' },
-    h('div', { class: 'dblock-h' }, h('h3', { class: 'eyebrow', text: 'Against its group' }),
-      h('span', { class: 'gb-key' }, h('span', {}, h('i', { class: 'gb-me k' }), m.sym), h('span', {}, h('i', { class: 'gb-med k' }), 'sector median'),
-        h('span', {}, h('i', { class: 'gb-dot ind k' }), 'same industry'), h('span', {}, h('i', { class: 'gb-dot k' }), `other ${code(m.sector)}`))),
-    h('div', { class: 'gb' }, head, ...body));
-}
+// The "Against its group" panel was removed on 7 Dec 2026 (Arhaan, rotation rebuild): the momentum intelligence
+// module below the chart grid carries the group context; the peer-relative maths stays on the server.
 
 /** What happened to this stock today, in time order: signals, yesterday's levels, build-up type, volume and OI. */
 function stockMoments(m, a, ea, er) {
@@ -570,19 +527,18 @@ function detailCard(m, later) {
     nRebuilt || notValid ? h('div', { class: 'muted small', text: `${nRebuilt ? `${nRebuilt} OI bar${pl(nRebuilt, ' is', 's are')} rebuilt (lighter): Screener 2 marked ${pl(nRebuilt, 'its', 'their')} ΔOI not valid because a futures month had no OI print in the candle. ` : ''}${notValid ? `${notValid} uploaded candle${pl(notValid, '’s ΔOI', 's’ ΔOI')} could not be read (dashed).` : ''} The counts above use Screener 2’s own readings only.` }) : null,
     m.d.ev_both[a] ? h('div', { class: 'warn small', text: 'This scan shows both OI added % and OI reduced % above zero, which one candle cannot do; the reading is left out.' }) : null) : null;
   const [, momB] = storyBlock(m, a, run, ea, er);
-  const grp = groupBlock(m, a);
   const act = activePats(m, a);
   const link = (t, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, t, icon(ICON.arrowR, 13));
   const grid = h('div', { class: 'sc2' },
-    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), grp ? h('div', { class: 'bx sc2-g' }, grp) : null, warn),
+    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
     h('div', { class: 'sc2-r' }, day, dlvC, pxC));
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
     h('div', { class: 'det-h' },
       h('div', { class: 'det-id' },
         h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc })),
         h('div', { class: 'det-caps' }, m.klass === 'unmapped' ? h('span', { class: 'det-s', text: `${m.sector} · ${m.industry} (not in the sector map)` }) : [capsule(m, 'sector', a), h('span', { class: 'det-sn', text: m.sector }), capsule(m, 'industry', a)])),
-      // the Previous week button became the PWM capsule (30 Nov 2026): the last 3 sessions' momentum, opening on Momentum
-      pwmButton(m.sym),
+      // the PWM capsule (30 Nov 2026) became the Rotation capsule (7 Dec 2026): the stock's bucket, opening Rotation
+      bucketCapsule(m.sym),
       h('div', { class: 'det-hr' },
         sg ? h('span', { class: 'sigpill', style: { background: mixc(sg.sg > 0 ? 'up' : 'down', 20), borderColor: mixc(sg.sg > 0 ? 'up' : 'down', 40) } }, h('i', { style: { background: sg.sg > 0 ? v('up') : v('down') } }), sg.long)
           : h('span', { class: 'sigpill none' }, h('i', {}), 'No signal'),
@@ -590,6 +546,8 @@ function detailCard(m, later) {
         h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Close stock card', title: 'Close stock card', onclick: () => { state.stocks.panel = false; hooks.render(); } }, icon(ICON.close, 15)))),
     readLine(m, a, run, ea),
     grid,
+    // full width, after the whole chart grid (7 Dec 2026, Arhaan): the rotation reading for the day in view
+    intelModule(m.sym),
     h('div', { class: 'det-links' },
       m.klass === 'unmapped' ? null : link(`All ${m.sector} stocks`, () => goSector(m.sector)),
       m.klass === 'unmapped' ? null : link(`All ${m.industry} stocks`, () => goSector(m.sector, m.industry))));

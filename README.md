@@ -2,6 +2,10 @@
 
 Independent local application and migration project for replacing TradingView.
 
+## Daily use
+
+Double-click the numbered files in this folder: **01 - START MARKET PULSE**, **02 - OPEN DASHBOARD**, **03 - CONTROL CENTRE**, **04 - STOP MARKET PULSE**. **05 - USER GUIDE** explains everything in plain English. The Control Centre (http://127.0.0.1:8767/) starts, stops and checks every part; nothing is ever started twice.
+
 ## First-time setup
 
 Run [setup_environment.cmd](scripts/setup_environment.cmd) once. It creates a private Python environment in `.venv`, installs the exact package versions in [requirements.txt](requirements.txt) and records everything installed in `requirements.lock.txt`. All launchers use that environment through [python.cmd](scripts/python.cmd). If `.venv` is missing they fall back to the system Python 3.14, as before. Run the setup again after changing requirements.txt.

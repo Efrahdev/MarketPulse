@@ -12,7 +12,7 @@ import { display, fmtDay } from './data.js';
 import { alertBanner } from './strategy.js';
 import { renderEod } from './shortterm.js';
 import { renderSetup } from './setup.js';
-import { renderScan } from './scan.js';
+import { renderRotation } from './rotation.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
 import { openStockPage } from './core.js';
@@ -21,7 +21,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, eod: renderEod, setup: renderSetup, scan: renderScan };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, eod: renderEod, setup: renderSetup, rotation: renderRotation };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -490,7 +490,7 @@ function render() {
   renderNotices();
   const d = D(), holdY = window.scrollY, later = [];
   // Momentum and Last 90 do not read the scan in view (whole sessions; the newest day's late session), so the scan rail steps aside there
-  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || ['scan', 'eod'].includes(state.tab));
+  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || ['rotation', 'eod'].includes(state.tab));
   const el = h('div', { class: 'view view-' + state.tab });
   try {
     if (OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);

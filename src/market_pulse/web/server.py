@@ -42,12 +42,25 @@ ASSETS.update({
     "/vendor/lightweight-charts.js": ("vendor/lightweight-charts.js", "text/javascript"),
     "/watchlist.js": ("watchlist.js", "text/javascript"),
     "/perf.js": ("perf.js", "text/javascript"),
-    "/rotation": ("rotation/index.html", "text/html"),
-    "/rotation/app.js": ("rotation/app.js", "text/javascript"), "/rotation/app.css": ("rotation/app.css", "text/css"),
 })
+def rotation_location(args):
+    """/rotation?clock=daily&date=2026-12-03 -> /#rotation?day=live|2026-12-03&clk=daily (the dashboard's address)."""
+    from urllib.parse import quote
+    out = []
+    date = (args.get("date") or [""])[0]
+    if len(date) == 10 and date[4] == "-" and date[7] == "-" and date.replace("-", "").isdigit():
+        out.append("day=live|" + date)
+    clock = (args.get("clock") or [""])[0]
+    if clock in ("daily", "intraday"):
+        out.append("clk=" + clock)
+    view = (args.get("view") or [""])[0]
+    if view in ("radar", "explorer", "candidates"):
+        out.append("v=" + view)
+    return "/#rotation" + ("?" + "&".join(quote(x, safe="=|-") for x in out) if out else "")
+
+
 # Chart files rarely change: the browser revalidates them with an ETag instead of downloading again.
-CACHED_ASSETS = {"/chart/app.js", "/chart/app.css", "/vendor/lightweight-charts.js", "/watchlist.js", "/perf.js",
-                 "/rotation/app.js", "/rotation/app.css"}
+CACHED_ASSETS = {"/chart/app.js", "/chart/app.css", "/vendor/lightweight-charts.js", "/watchlist.js", "/perf.js"}
 # Pages carry the build id of this process, so an open tab can tell when the server it talks to changed.
 BUILD_META = f'<meta name="mp-build" content="{perf.BUILD}">'.encode()
 _asset_cache = {}
@@ -579,8 +592,6 @@ def serve(db, port):
             policy = "default-src 'self'; frame-ancestors " + frame
             if urlsplit(self.path).path in {"/preview", "/chart"}:
                 policy += "; style-src 'self' 'unsafe-inline'"
-            if urlsplit(self.path).path == "/rotation":
-                policy += "; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
             if urlsplit(self.path).path in DASHBOARD_PAGES:
                 policy += f"; script-src 'self' 'sha256-{THEME_HASH}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
             self.send_header("Content-Security-Policy", policy)
@@ -606,6 +617,15 @@ def serve(db, port):
                 self.json(403, {"error": "This chart is available on the local computer."})
                 return
             url = urlsplit(self.path)
+            if url.path in ("/rotation", "/rotation/"):
+                # The standalone Rotation page became the dashboard's Rotation tab (7 Dec 2026): old links land there,
+                # keeping the clock and date they asked for.
+                self.send_response(302)
+                self.send_header("Location", rotation_location(parse_qs(url.query)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if asset := ASSETS.get(url.path):
                 name, content_type = asset
                 if url.path in CACHED_ASSETS:
@@ -625,6 +645,11 @@ def serve(db, port):
                 self.reply(200, content_type, content)
                 return
             args = parse_qs(url.query)
+            if url.path.startswith("/api/control/") and getattr(self.server, "control", None) is not None:
+                # Control Centre status and diagnostics (control/services.py): memory only, never counted as a
+                # user's request, so polling it does not hold back background work.
+                self.server.control.handle(self, "GET", url)
+                return
             if url.path == "/api/rotation/stream":
                 self.rotation_stream()
                 return
@@ -799,6 +824,9 @@ def serve(db, port):
                 self.json(403, {"error": "Upload from the local Setup page."})
                 return
             path = urlsplit(self.path).path
+            if path.startswith("/api/control/") and getattr(self.server, "control", None) is not None:
+                self.server.control.handle(self, "POST", urlsplit(self.path))  # Control Centre actions
+                return
             if path == "/api/perf/client":
                 self.client_timings()
                 return

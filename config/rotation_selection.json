@@ -1,0 +1,49 @@
+{
+  "_note": "Candidate selection, live shortlist, Rotation Impulse and radar settings. Research heuristics, not calibrated: every number here is a starting point to be tested by replay. The core scoring model (rotation_model.json) is not changed by this file. Each block has its own version; the hash of the block is published with every snapshot.",
+  "selection": {
+    "version": "selection-1.0",
+    "common": {
+      "min_confidence": 80, "min_entry_quality": 65, "max_risk": 60, "min_participation": 55,
+      "require_setup": true, "sector_veto_states": ["weakening"]
+    },
+    "emerging": {
+      "min_momentum": 60, "min_group_emergence": 70, "min_group_breadth_change_pp": 10, "min_group_participation": 50,
+      "recovery": {"_note": "Emerging recovery: RS20 <= 0 or peer RS20 <= 0 or 20-day return <= 0. Needs stronger recent evidence.",
+                   "min_rs5_score": 70, "min_acceleration_score": 70, "min_directional_volume": 0.0}
+    },
+    "leadership": {
+      "min_momentum": 65, "group_states": ["accelerating", "established"], "min_group_breadth": 0.6,
+      "min_group_participation": 55, "rs5_exempt_setups": ["pullback"]
+    },
+    "fading": {"strong_momentum": 65, "lookback_sessions": 10, "momentum_drop_points": 10, "drop_sessions": 5},
+    "extended": {"max_extension_atr": 3.0, "_note": "Only for stocks with underlying strength: (M >= emerging.min_momentum and RS5 > 0) or (M >= leadership.min_momentum and RS20 > 0)."},
+    "shortlist": {"max_total": 7, "max_per_sector": 3, "max_per_industry": 2, "start_with": "emerging"}
+  },
+  "transitions": {
+    "version": "transitions-1.0",
+    "confirm_minutes": 15,
+    "remove_minutes": 15,
+    "exit_margin": {"momentum": 3, "entry_quality": 3, "risk": 3, "participation": 3, "confidence": 5},
+    "strengthening_points": 5,
+    "deteriorating_points": -5
+  },
+  "impulse": {
+    "version": "impulse-1.0",
+    "weights": {"relative_today": 0.35, "breadth_today": 0.25, "directional_volume": 0.20, "acceleration": 0.10, "price_oi": 0.10},
+    "stock_weights": {"relative_today": 0.35, "persistence_today": 0.25, "directional_volume": 0.20, "acceleration": 0.10, "price_oi": 0.10},
+    "critical": ["relative_today"],
+    "min_coverage": 0.6,
+    "acceleration_slots": 3,
+    "min_history_sessions": 10,
+    "scale_floor_pct": 0.05,
+    "tanh_divisor": 2
+  },
+  "radar": {
+    "version": "radar-1.0",
+    "range_sessions": 60,
+    "range_quantile": 0.95,
+    "range_padding": 1.15,
+    "min_half_range_pct": {"x": 2.0, "y": 1.0},
+    "trail_sessions": 8
+  }
+}

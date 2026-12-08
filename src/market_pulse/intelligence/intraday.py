@@ -119,6 +119,7 @@ def build_row(symbols, buckets, last_slot, session, previous_contract_oi=None, f
     out = {name: np.full(N, np.nan) for name in ("open", "high", "low", "close", "volume", "turnover", "vwap",
                                                   "fut_oi", "fut_oi_change", "fut_volume", "fut_near_close")}
     through = np.full(N, -1, dtype=int)   # per stock: volume is read through this slot
+    slot_close = np.full((last_slot + 1, N), np.nan)  # today's close at each completed slot (Rotation Impulse)
     priced = complete = 0
     for symbol, j in col.items():
         bars = [b for b in buckets.get((f"NSE:{symbol}", session), ()) if b.slot <= last_slot]
@@ -130,6 +131,8 @@ def build_row(symbols, buckets, last_slot, session, previous_contract_oi=None, f
         out["high"][j] = max(b.high for b in bars)
         out["low"][j] = min(b.low for b in bars)
         out["close"][j] = bars[-1].close
+        for b in bars:
+            slot_close[b.slot, j] = b.close
         k, full = covered_through(bars, last_slot)
         through[j] = k
         if k >= 0 and all(b.weighted is not None for b in full):
@@ -170,6 +173,7 @@ def build_row(symbols, buckets, last_slot, session, previous_contract_oi=None, f
         index[name] = max(bars, key=lambda b: b.slot).close if bars else np.nan
     out["_index"] = index
     out["_through_slot"] = through
+    out["_slot_close"] = slot_close
     out["_expiry"] = is_stock_expiry(session)
     coverage = {"stocks": N, "priced": priced, "volume_through_last_slot": int(complete),
                 "futures_oi": with_oi, "slot": last_slot}
@@ -189,6 +193,7 @@ class VolumeProfile:
         self.key = None
         self.profile = None   # [slots, N]
         self.sessions = 0
+        self.history = None   # {"days": [...], "close": [days, slots, N], "cumvol": [days, slots, N]}
 
     def get(self, conn, symbols, session, read=None):
         lookback = model()["intraday"]["rvol_lookback"]
@@ -203,8 +208,9 @@ class VolumeProfile:
         buckets = read(conn, [f"NSE:{s}" for s in symbols], availability.at(past[0], time(0, 0)),
                        availability.at(session, time(0, 0)))
         profile = compute_profile(symbols, buckets, past)
+        history = slot_history(symbols, buckets, past)
         with self.lock:
-            self.key, self.profile, self.sessions = key, profile, len(past)
+            self.key, self.profile, self.sessions, self.history = key, profile, len(past), history
         return profile
 
 
@@ -228,6 +234,27 @@ def compute_profile(symbols, buckets, past, slots=25):
         warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns: handled by `enough`
         median = np.nanmedian(stack, axis=0)
     return np.where(enough, median, np.nan)
+
+
+def slot_history(symbols, buckets, past, slots=25):
+    """Close and cumulative volume at each slot of the previous sessions ([days, slots, N]; NaN after a gap for
+    the volume, as in compute_profile): the same-time history the Rotation Impulse is calibrated on."""
+    N = len(symbols)
+    close = np.full((len(past), slots, N), np.nan)
+    cumvol = np.full((len(past), slots, N), np.nan)
+    for d, day in enumerate(past):
+        ADMISSION.pause()
+        for j, symbol in enumerate(symbols):
+            running, gap = 0.0, False
+            for bar in sorted((b for b in buckets.get((f"NSE:{symbol}", day), ()) if b.slot < slots),
+                              key=lambda b: b.slot):
+                close[d, bar.slot, j] = bar.close
+                if gap or not _full(bar) or (bar.slot > 0 and np.isnan(cumvol[d, bar.slot - 1, j])):
+                    gap = True
+                    continue
+                running += bar.volume
+                cumvol[d, bar.slot, j] = running
+    return {"days": list(past), "close": close, "cumvol": cumvol}
 
 
 def time_adjusted_rvol(today_volume, profile, through):

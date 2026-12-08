@@ -2,6 +2,7 @@
 // Top: the weekly picture (last 5 sessions, from the nightly run): one of five categories, why, and each day's
 // price, VWAP, previous-day levels, delivery and OI. Below: today so far (the newest scans) and its live signals.
 import { api, h, state } from './core.js';
+import { intelModule } from './stockintel.js';
 
 const CAT = {
   'Strong bullish': 'sbull', Bullish: 'bull', Range: 'range', Bearish: 'bear', 'Strong bearish': 'sbear',
@@ -87,6 +88,8 @@ export async function renderTray(sym, el, head) {
   }
   parts.push(h('div', { class: 'mpt-foot' },
     h('span', { class: 'muted small', text: 'Weekly picture: rebuilt every night from the last 5 sessions. Provisional. “Full page” at the top opens the stock’s own page.' })));
+  // the same momentum intelligence module as the full stock card (7 Dec 2026, rotation rebuild)
+  parts.push(intelModule(sym));
   el.replaceChildren(...parts);
 }
 const kv = (k, v) => h('div', { class: 'mq-kv' }, h('span', { text: k }), h('b', { text: v }));

@@ -109,6 +109,7 @@ class MinuteBuilder:
         self.heaviest = {}
         self.dirty_trades = set()
         self.received = set()
+        self.last_tick = {}  # token -> exchange time of its newest accepted tick (Control Centre data health)
         self.last_exchange = 0
         self.updates = 0
         self.gap = False
@@ -118,6 +119,14 @@ class MinuteBuilder:
         self.touched = {}  # token -> count of changes to its unsaved minutes
         self.flight = set()  # minutes handed to the writer and not yet confirmed saved
         self.flight_trades = set()
+
+    def tick_ages(self, now=None):
+        """(instrument id, seconds since its newest accepted tick, or None if none yet) per subscription."""
+        now = time.time() if now is None else now
+        with self.lock:
+            last = dict(self.last_tick)
+        return [(row["exchange"] + ":" + row["tradingsymbol"], now - last[token] if token in last else None)
+                for token, row in self.selected.items()]
 
     def touch_count(self, tokens):
         with self.lock:
@@ -188,6 +197,7 @@ class MinuteBuilder:
         self.accept_trade(token, quote)
         minute = stamp // 60 * 60
         self.received.add(token)
+        self.last_tick[token] = stamp
         self.last_exchange = max(self.last_exchange, stamp)
         self.updates += 1
         row = self.selected[token]
@@ -493,7 +503,8 @@ def save_instruments(db, selected):
     if REVISIONS is not None:
         REVISIONS.saved_instruments()
 
-def collect(api_key, token, selected, missing, db, until):
+def collect(api_key, token, selected, missing, db, until, halt=None):
+    """Collect until `until`, the stop file, or `halt` (an Event set by the Control Centre's Stop); then save."""
     builder = MinuteBuilder(selected)
     writer = Writer(db)
     if LIVE is not None:
@@ -514,7 +525,7 @@ def collect(api_key, token, selected, missing, db, until):
                if builder.last_exchange else None, database=str(DB), until_ist=until.isoformat(),
                unsaved_minutes=len(builder.dirty), **writer.status(), **extra)
     try:
-        while datetime.now(IST) < until and not stop.exists():
+        while datetime.now(IST) < until and not stop.exists() and not (halt and halt.is_set()):
             try:
                 progress("connecting")
                 with connect(url, open_timeout=10, close_timeout=3, max_queue=512) as socket:
@@ -524,7 +535,7 @@ def collect(api_key, token, selected, missing, db, until):
                     connected = True
                     last_message = time.monotonic()
                     progress("collecting")
-                    while datetime.now(IST) < until and not stop.exists():
+                    while datetime.now(IST) < until and not stop.exists() and not (halt and halt.is_set()):
                         try:
                             message = socket.recv(timeout=1)
                             last_message = time.monotonic()
@@ -554,7 +565,7 @@ def collect(api_key, token, selected, missing, db, until):
                 reconnects += 1
                 builder.flush(writer)
                 progress("reconnecting", error_type=type(exc).__name__)
-                time.sleep(min(2 * reconnects, 15))
+                (halt.wait if halt else time.sleep)(min(2 * reconnects, 15))
             except Exception as exc:
                 if type(exc).__module__.startswith("websockets"):
                     connected = False
@@ -562,7 +573,7 @@ def collect(api_key, token, selected, missing, db, until):
                     reconnects += 1
                     builder.flush(writer)
                     progress("reconnecting", error_type=type(exc).__name__)
-                    time.sleep(min(2 * reconnects, 15))
+                    (halt.wait if halt else time.sleep)(min(2 * reconnects, 15))
                 else:
                     raise
     except KeyboardInterrupt:

@@ -369,12 +369,27 @@ def _build():
         return None
 
 
+def attach_selection(snap: Snapshot, sel):
+    """Record the candidate selection (selection.evaluate at the snapshot's row) with the snapshot: the summary
+    keeps the shortlist, counts, funnel and versions; each stock row keeps its bucket and label."""
+    by = {r["symbol"]: r for r in sel["rows"]}
+    snap.summary["selection"] = {"versions": sel["versions"], "shortlist": sel["shortlist"], "capped": sel["capped"],
+                                 "counts": sel["counts"], "funnel": [{k: f[k] for k in ("stage", "count")}
+                                                                     for f in sel["funnel"]]}
+    for e in snap.entities:
+        r = by.get(e["id"]) if e["type"] == "stock" else None
+        if r is not None:
+            e["payload"]["rotation"] = {"bucket": r["bucket"], "label": r["label"], "shortlisted": r.get("shortlisted")}
+    return snap
+
+
 def slim(snap: Snapshot) -> Snapshot:
     """A copy whose stock rows keep only their scores (the score columns stay): intraday generations and
     earlier sessions written in a catch-up. Group rows and the summary are kept whole."""
     summary = {**snap.summary, "stock_detail": "scores"}
-    entities = [{**e, "payload": {"scores": e["payload"]["scores"]}} if e["type"] == "stock" else e
-                for e in snap.entities]
+    keep = ("scores", "rotation")
+    entities = [{**e, "payload": {k: e["payload"][k] for k in keep if k in e["payload"]}} if e["type"] == "stock"
+                else e for e in snap.entities]
     return Snapshot(**{**snap.__dict__, "summary": summary, "entities": entities})
 
 

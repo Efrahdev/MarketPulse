@@ -9,10 +9,13 @@ today). Default `auto`: today's intraday reading while one exists for the curren
 """
 from __future__ import annotations
 
+from datetime import date as Date
 import json
 from threading import Condition, Lock
 
 import numpy as np
+
+from market_pulse.admission import ADMISSION
 
 from .settings import model, version
 from .snapshots import num, pct
@@ -26,9 +29,13 @@ def dumps(payload):
 
 class Bundle:
     """One published generation: snapshot + the Result it came from (for history and constituents)."""
-    def __init__(self, snap, result, journal=None, research=None):
+    def __init__(self, snap, result, journal=None, research=None, extras=None):
         self.snap = snap
         self.result = result
+        # Rotation workspace extras (engine.py): {"live": LiveList view, "events": {session: [candidate events]},
+        # "lists": {session: recorded live list}, "impulse": {...}}
+        self.extras = extras or {}
+        self.selected = {}
         self.by_id = {e["id"]: e for e in snap.entities}
         self.journal = journal or []
         self.research = research
@@ -39,6 +46,10 @@ class Bundle:
                      "provisional": snap.provisional, "replayed": snap.replayed,
                      "model_version": snap.summary["model_version"]}
 
+    def cached(self, key):
+        with self.lock:
+            return self.cache.get(key)
+
     def get(self, key, build):
         with self.lock:
             hit = self.cache.get(key)
@@ -48,6 +59,70 @@ class Bundle:
         with self.lock:
             self.cache[key] = body
         return body
+
+    # ---- Rotation workspace (board.py): any session row of this generation ---------------------------
+    def row_of(self, day):
+        """Row index for a session date (None: the generation's own row). A date without a session (a holiday,
+        a weekend, or after the newest session) resolves to the newest session on or before it; a date before
+        the panel raises KeyError."""
+        if day is None:
+            return self.snap.row
+        sessions = self.result.inputs.panel.sessions
+        last = self.snap.row
+        if day >= sessions[last]:  # a date after the newest session: the newest reading available then
+            return last
+        k = int(np.searchsorted(np.array(sessions[:last + 1], dtype="datetime64[D]"), np.datetime64(day), "right")) - 1
+        if k < 1:
+            raise KeyError(f"{day} is before the first session kept in memory ({sessions[1]})")
+        return k
+
+    def selection_at(self, t):
+        from . import selection
+        with self.lock:
+            hit = self.selected.get(t)
+        if hit is None:
+            hit = selection.evaluate(self.result, t)
+            with self.lock:
+                self.selected[t] = hit
+        return hit
+
+    def _extras_at(self, t):
+        day = self.result.inputs.panel.sessions[t].isoformat()
+        x = self.extras
+        live_now = x.get("live") if t == self.snap.row and self.snap.clock == "intraday" else None
+        snap = (x.get("snapshots") or {}).get(day)
+        if t == self.snap.row:
+            snap = {"snapshot_id": self.snap.snapshot_id, "replayed": bool(self.snap.replayed),
+                    "corrected": bool(self.snap.summary.get("correction_of")), "clock": self.snap.clock,
+                    "provisional": bool(self.snap.provisional)}
+        return {"live": live_now or (x.get("lists") or {}).get(day),
+                "journal": (x.get("events") or {}).get(day, []),
+                "snapshot": snap, "recorded": (x.get("recorded") or {}).get(day),
+                "impulse": x.get("impulse") if t == self.snap.row else None}
+
+    def board(self, name, t, *args):
+        """Serialised board reply for row t (cached with the generation; the engine warms recent rows)."""
+        session = self.result.inputs.panel.sessions[t].isoformat()
+        return self.get((name, t, *args), lambda: {"session": session, **getattr(self, name)(*args, t)})
+
+    def workspace(self, t):
+        from . import board
+        return {"workspace": board.workspace(self.result, t, self._extras_at(t), selected=self.selection_at(t),
+                                             selected_pre=self.selection_at(t - 1) if t >= 1 else None)}
+
+    def stock_intel(self, symbol, t):
+        from . import board
+        live = self._extras_at(t)["live"] or {}
+        member = next((m for m in live.get("live", []) if m["symbol"] == symbol), None)
+        imp = self._extras_at(t)["impulse"] or {}
+        return {"stock": board.stock(self.result, t, symbol, {"live_member": member,
+                                                               "impulse": (imp.get("stocks") or {}).get(symbol),
+                                                               "impulse_status": {k: imp.get(k) for k in ("status", "detail", "slot", "history_sessions")} if imp else None},
+                                     selected=self.selection_at(t))}
+
+    def group_view(self, gid, t):
+        from . import board
+        return {"group": board.group(self.result, t, gid, self._extras_at(t))}
 
     # ---- views -----------------------------------------------------------------------------------
     def groups(self, level):
@@ -296,10 +371,31 @@ class Published:
         with self.lock:
             if clock in ("daily", "intraday"):
                 return self.bundles.get(clock)
-            intraday = self.bundles.get("intraday")
-            if intraday is not None and intraday.snap.session == today:
+            intraday, daily = self.bundles.get("intraday"), self.bundles.get("daily")
+            # today's intraday reading, until the daily snapshot of the same session supersedes it
+            if intraday is not None and intraday.snap.session == today and \
+                    not (daily is not None and daily.snap.session >= intraday.snap.session):
                 return intraday
-            return self.bundles.get("daily") or intraday
+            return daily or intraday
+
+    def explain_clock(self, requested, served, today, day=None):
+        """Why this clock was served: shown on the page (no silent fallbacks)."""
+        with self.lock:
+            status = dict(self.status)
+            intraday = self.bundles.get("intraday")
+        if served is None:
+            return {"requested": requested, "served": None, "reason": status.get("detail")}
+        reason = None
+        if served.snap.clock == "daily" and requested != "daily" and (day is None or day >= today):
+            if status.get("state") == "waiting":
+                reason = status.get("detail")
+            elif intraday is not None and intraday.snap.session == served.snap.session:
+                reason = "The completed session's daily snapshot supersedes its intraday readings."
+            elif served.snap.session < today:
+                reason = "No intraday reading for today yet (market closed, before the first 15-minute slot, " \
+                         "or a holiday)."
+        return {"requested": requested, "served": served.snap.clock, "generation_session": served.snap.session.isoformat(),
+                "provisional": served.snap.provisional, "reason": reason}
 
     def wait(self, generation, timeout):
         with self.changed:
@@ -320,6 +416,42 @@ ENTITY_ROUTES = {
     "stocks": ("entity", ("stock",)), "history": ("history", None), "constituents": ("constituents", None),
     "contributions": ("contributions", None), "explain": ("explain", None),
 }
+BOARD_ROUTES = {"workspace": "workspace", "stock-intel": "stock_intel", "group": "group_view"}
+
+
+def _board(parts, args, today, clock, published):
+    """GET /api/rotation/workspace | stock-intel/<symbol> | group/<id>, with ?date=YYYY-MM-DD (point in time).
+    A past date is served from the daily generation's row for that session; today (or no date) follows the
+    clock. A cache miss is built on the request thread as a user's request (background work pauses)."""
+    raw = (args.get("date") or [None])[0]
+    try:
+        day = Date.fromisoformat(raw) if raw else None
+    except ValueError:
+        return 400, dumps({"error": "date must be YYYY-MM-DD"})
+    bundle = published.pick(clock, today)
+    if day is not None and bundle is not None and day != bundle.snap.session:
+        daily = published.pick("daily", today)
+        if daily is not None and (bundle.snap.clock == "intraday" or day < bundle.snap.session):
+            bundle = daily
+    if bundle is None:
+        with published.lock:
+            status = dict(published.status)
+        return 503, dumps({"error": "No rotation snapshot is published yet.", "status": status})
+    name = BOARD_ROUTES[parts[0]]
+    try:
+        t = bundle.row_of(day)
+    except KeyError as exc:
+        return 404, dumps({"error": str(exc.args[0])})
+    clock_info = published.explain_clock(clock, bundle, today, day)
+    head = b'{"clock":' + dumps(clock_info) + b',"requested_date":' + dumps(raw) + b','
+    hit = bundle.cached((name, t, *parts[1:]))
+    if hit is None:
+        with ADMISSION.request():
+            try:
+                hit = bundle.board(name, t, *parts[1:])
+            except (KeyError, ValueError, StopIteration):
+                return 404, dumps({"error": f"Unknown id: {parts[-1]}"})
+    return 200, head + hit[1:]
 
 
 def handle(path, args, today, published=PUBLISHED):
@@ -334,6 +466,8 @@ def handle(path, args, today, published=PUBLISHED):
             body = {"status": published.status, "generation": published.generation,
                     "clocks": {k: b.meta for k, b in published.bundles.items()}}
         return 200, dumps(body)
+    if parts and parts[0] in BOARD_ROUTES and len(parts) == (1 if parts[0] == "workspace" else 2):
+        return _board(parts, args, today, clock, published)
     bundle = published.pick(clock, today)
     if bundle is None:
         with published.lock:

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Pulse · Control Centre</title>
+  <link rel="stylesheet" href="/control.css">
+  <script src="/control.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div>
+        <div class="brand-name">MARKET PULSE</div>
+        <div class="brand-sub">System Control Centre</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="pill clock" id="clock">—</div>
+      <div class="pill summary" id="summary">Checking…</div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-main">
+        <button class="btn btn-hero" id="start-all" type="button">
+          <span class="hero-icon" aria-hidden="true">▶</span>
+          <span><strong>START ALL SYSTEMS</strong><small>Server, Kite sign-in, live collector, history, NSE update, engine</small></span>
+        </button>
+        <div class="hero-side">
+          <a class="btn btn-secondary" id="open-dashboard" href="http://127.0.0.1:8766/" target="_blank" rel="noopener">Open Dashboard</a>
+          <button class="btn btn-danger" id="stop-all" type="button">Stop All Systems</button>
+        </div>
+      </div>
+      <p class="hero-note" id="hero-note">Starting twice is safe: anything already running is left as it is, never duplicated.</p>
+      <div class="job hidden" id="job" aria-live="polite"></div>
+    </section>
+
+    <h2 class="section-title">Individual system controls</h2>
+    <section class="grid" id="cards"></section>
+
+    <section class="tools">
+      <button class="tool" id="open-integrity" type="button">
+        <span class="tool-dot" id="integrity-dot"></span>
+        <span><strong>Data Integrity</strong><small id="integrity-sub">Completeness and freshness, measured from the database</small></span>
+      </button>
+      <button class="tool" id="open-diagnostics" type="button">
+        <span class="tool-dot neutral"></span>
+        <span><strong>System Diagnostics</strong><small>Processes, ports, disk, build, logs</small></span>
+      </button>
+      <button class="tool" id="open-activity" type="button">
+        <span class="tool-dot neutral"></span>
+        <span><strong>Activity</strong><small id="activity-sub">What the Control Centre did, newest first</small></span>
+      </button>
+    </section>
+
+    <section class="panel hidden" id="integrity-panel">
+      <div class="panel-head">
+        <h3>Data Integrity</h3>
+        <div class="panel-actions">
+          <span class="muted" id="integrity-when"></span>
+          <button class="btn btn-small" id="integrity-run" type="button">Run check now</button>
+          <button class="btn btn-small btn-ghost" data-close="integrity-panel" type="button">Close</button>
+        </div>
+      </div>
+      <div id="integrity-body" class="checks"></div>
+      <div class="instruments hidden" id="instruments">
+        <div class="panel-head">
+          <h3 id="instruments-title">Instrument by instrument</h3>
+          <div class="panel-actions">
+            <input id="instrument-filter" class="search" placeholder="Search symbol" spellcheck="false">
+            <label class="muted small"><input type="checkbox" id="only-incomplete" checked> Only incomplete</label>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="itable" id="instrument-table"></table></div>
+        <p class="muted small">Far-month futures can have minutes with no trades at all; those show as short but are not errors.</p>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="diagnostics-panel">
+      <div class="panel-head">
+        <h3>System Diagnostics</h3>
+        <div class="panel-actions">
+          <button class="btn btn-small" id="diagnostics-copy" type="button">Copy report</button>
+          <button class="btn btn-small" id="diagnostics-refresh" type="button">Refresh</button>
+          <button class="btn btn-small btn-ghost" data-close="diagnostics-panel" type="button">Close</button>
+        </div>
+      </div>
+      <div id="diagnostics-body"></div>
+    </section>
+
+    <section class="panel hidden" id="activity-panel">
+      <div class="panel-head">
+        <h3>Activity</h3>
+        <div class="panel-actions">
+          <button class="btn btn-small btn-ghost" data-close="activity-panel" type="button">Close</button>
+        </div>
+      </div>
+      <ol id="activity-body" class="activity"></ol>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-left">Control Centre · 127.0.0.1:8767</span>
+    <span id="footer-right"></span>
+  </footer>
+
+  <dialog id="auth-dialog">
+    <form method="dialog" id="auth-form">
+      <h3>Zerodha authentication</h3>
+      <p class="muted">Enter the API key and API secret of your Kite Connect app (My Apps). They stay in memory on this
+        laptop only: never saved to a file or log. Kite then asks you to log in, in a new tab.</p>
+      <label>API key<input id="api-key" name="username" autocomplete="username" spellcheck="false" required></label>
+      <label>API secret<input id="api-secret" name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error hidden" id="auth-error"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" value="cancel" type="button" id="auth-cancel">Cancel</button>
+        <button class="btn btn-primary" id="auth-submit" type="submit">Sign in with Kite</button>
+      </div>
+      <p class="muted small" id="auth-link"></p>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog">
+    <form method="dialog">
+      <h3 id="confirm-title">Confirm</h3>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-ghost" value="no">Cancel</button>
+        <button class="btn btn-danger" value="yes" id="confirm-yes">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

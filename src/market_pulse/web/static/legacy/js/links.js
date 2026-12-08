@@ -12,6 +12,7 @@
 //     sec=Finance&ind=Banks&pat=&ty=      the Stocks list with these filters
 //     vf=pdh&n=55                         the Stocks list filtered by a Pulse vital-sign figure (n = the figure)
 //     sel=Finance&ind=Banks               the Sectors tab on this sector (industry unfolded)
+//     v=candidates&lvl=industry&g=sector:healthcare&clk=daily&sym=BHEL   Rotation: view, level, group, clock, stock
 //
 // Scans are named by their capture time, not their position, so a scan added later for an earlier candle cannot
 // shift the link onto a different candle.
@@ -19,6 +20,7 @@
 // The vital-sign filters live here too, so the number on Pulse and the list on Stocks come from one rule each.
 // Each rule copies the server's own count (sdash/analytics.py, group_stats) for the F&O stocks Pulse reads.
 import { state, D, A, RD, RA, winPicks, setPicks, isMulti, gNow, mkt, cfg, val, mNow, evCount, present, windowLabel, TABS, tabOf, loadDay, hooks } from './core.js';
+import { routeRotation } from './rotation.js';
 
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
 
@@ -92,6 +94,7 @@ export function applyRoute(tab, q) {
       f.showAll = true; f.jump = 'table'; f.panel = false;
     }
   }
+  if (tab === 'rotation') routeRotation(q);
   if (tab === 'sectors' && q.get('sel')) { state.sector = q.get('sel'); state.secInd = q.get('ind') || null; }
   if (q.get('tray')) { const sym = q.get('tray'); setTimeout(() => hooks.openTray && hooks.openTray(sym), 0); }
   return note;

@@ -54,6 +54,7 @@ class Panel:
     as_of_time: datetime | None = None
     rvol_time_adjusted: np.ndarray | None = None  # [N], provisional row only: volume vs same time earlier
     notes: list = field(default_factory=list)
+    slot_close: np.ndarray | None = None  # [slots, N], provisional row only: today's close at each completed slot
 
     @property
     def T(self):
@@ -195,5 +196,6 @@ def with_provisional_row(panel: Panel, session: date, as_of: datetime, values: d
     index_close = {name: np.append(series, readings.get(name, np.nan)) for name, series in panel.index_close.items()}
     result = Panel(panel.sessions + [session], list(panel.symbols), **grow, fno=fno, in_ban=in_ban,
                    expiry=expiry, index_close=index_close, provisional=True, as_of_time=as_of,
-                   rvol_time_adjusted=rvol, notes=list(panel.notes))
+                   rvol_time_adjusted=rvol, notes=list(panel.notes),
+                   slot_close=values.get("_slot_close"))
     return result

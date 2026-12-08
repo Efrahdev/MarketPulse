@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Pulse · User Guide</title>
+<style>
+  body { margin: 0; background: #0b0f14; color: #e6ebf2; font: 15px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 36px 24px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: .02em; } h1 small { display: block; font-size: 14px; color: #8b97a8; font-weight: 400; }
+  h2 { font-size: 17px; margin: 34px 0 10px; color: #cfe3ff; border-bottom: 1px solid #232e3b; padding-bottom: 6px; }
+  p, li { color: #d4dbe6; } .muted { color: #8b97a8; }
+  .launchers { display: grid; gap: 10px; margin: 18px 0; }
+  .launcher { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center; background: #121820;
+    border: 1px solid #232e3b; border-radius: 12px; padding: 12px 16px; }
+  .num { font-size: 22px; font-weight: 700; color: #3b82f6; text-align: center; }
+  .launcher strong { display: block; } .launcher span { color: #8b97a8; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #232e3b; vertical-align: top; }
+  th { color: #8b97a8; font-weight: 600; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .ok { background: #3fb950; } .warn { background: #d9a21b; } .err { background: #f2564d; } .idle { background: #7d8896; } .na { background: #5b8bd6; } .unk { background: #9a83d6; }
+  code { background: #161e28; border: 1px solid #232e3b; border-radius: 5px; padding: 1px 5px; font-size: 13px; }
+  .box { background: #121820; border: 1px solid #232e3b; border-radius: 12px; padding: 14px 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Market Pulse <small>Plain-English operating guide · daily use needs only the four numbered files</small></h1>
+
+  <div class="launchers">
+    <div class="launcher"><div class="num">01</div><div><strong>START MARKET PULSE</strong><span>Starts everything that should run now and opens the Control Centre. Sign in to Kite when it asks. Safe to double-click again: nothing is ever started twice.</span></div></div>
+    <div class="launcher"><div class="num">02</div><div><strong>OPEN DASHBOARD</strong><span>Opens the dashboard and charts. If Market Pulse is not running it starts the dashboard server first (stored data; sign in later for live prices).</span></div></div>
+    <div class="launcher"><div class="num">03</div><div><strong>CONTROL CENTRE</strong><span>Shows every part of the system with its own buttons and its real health.</span></div></div>
+    <div class="launcher"><div class="num">04</div><div><strong>STOP MARKET PULSE</strong><span>Stops everything gracefully: live minutes are saved first and the database is closed cleanly.</span></div></div>
+    <div class="launcher"><div class="num">05</div><div><strong>USER GUIDE</strong><span>This page.</span></div></div>
+  </div>
+
+  <h2>A normal trading day</h2>
+  <ol>
+    <li><strong>Morning (before 09:15 IST):</strong> double-click <code>01 - START MARKET PULSE</code>. A short black window shows the steps and closes by itself.</li>
+    <li>The Control Centre opens in your browser and asks for your Kite <em>API key</em> and <em>API secret</em>. Press <strong>Sign in with Kite</strong>, then approve the login in the Kite tab.</li>
+    <li>Everything else starts by itself: the live collector (on trading days until 16:00), Kite history (fills any missing minutes), the NSE update (only if NSE data is behind) and the Market Intelligence Engine.</li>
+    <li>Use <code>02 - OPEN DASHBOARD</code> (or the Open Dashboard button) to work.</li>
+    <li><strong>Evening (after 21:30 IST):</strong> press <strong>Update</strong> on the NSE Data Pipeline card to import today's NSE files. Kite sessions end at about 6 AM, so sign in again each morning.</li>
+    <li>When you finish: double-click <code>04 - STOP MARKET PULSE</code>. After market hours this also saves the day's backup copy of the database.</li>
+  </ol>
+  <p class="muted">You never need to open the <code>src</code> or <code>scripts</code> folders or type a command.</p>
+
+  <h2>Reading the Control Centre</h2>
+  <p>Each card shows two separate things, because a part can be running while its data is not arriving:</p>
+  <table>
+    <tr><th>Box</th><th>Meaning</th><th>Example</th></tr>
+    <tr><td><strong>Process</strong></td><td>Is the part itself running, waiting, stopped or failing?</td><td>Collector: <em>Connected</em></td></tr>
+    <tr><td><strong>Data</strong></td><td>Is the data it is responsible for actually arriving, complete and fresh? Measured, not assumed.</td><td><em>877 of 880 instruments ticked in the last 2 min (3 quiet for over 5 min)</em></td></tr>
+  </table>
+  <table>
+    <tr><th>Colour</th><th>Meaning</th></tr>
+    <tr><td><span class="dot ok"></span>Green</td><td>Running and healthy.</td></tr>
+    <tr><td><span class="dot warn"></span>Amber</td><td>Needs attention (catching up, a few instruments quiet, reconnecting).</td></tr>
+    <tr><td><span class="dot err"></span>Red</td><td>Needs action now. The card's <em>Recovery</em> line says what to do.</td></tr>
+    <tr><td><span class="dot idle"></span>Grey</td><td>Not running, on purpose or because it is not needed now.</td></tr>
+    <tr><td><span class="dot na"></span>Blue</td><td>Nothing expected now (for example, no ticks after market hours).</td></tr>
+    <tr><td><span class="dot unk"></span>Purple</td><td>Not checked yet (open Data Integrity) or not installed.</td></tr>
+  </table>
+  <p>Every card also shows the <strong>last success</strong>, <strong>freshness</strong> (how old the newest data is), the <strong>last error</strong> and the <strong>recovery</strong> step. Cards marked <em>last known</em> show what a part left behind while Market Pulse was not running.</p>
+
+  <h2>The cards</h2>
+  <table>
+    <tr><th>Card</th><th>Button</th><th>What it does</th></tr>
+    <tr><td>Zerodha Authentication</td><td>Authenticate</td><td>Signs in to Kite. The key and secret stay in memory only; they are never saved to a file or log.</td></tr>
+    <tr><td>Live WebSocket Collector</td><td>Start / Stop</td><td>Live prices, volume and OI as one-minute candles. Stop saves every minute it holds first.</td></tr>
+    <tr><td>Historical Data API</td><td>Sync / Stop</td><td>Finds and downloads missing one-minute candles from Kite. Sync checks again at once.</td></tr>
+    <tr><td>NSE Data Pipeline</td><td>Update</td><td>Downloads, checks and imports NSE end-of-day reports, then rebuilds the strategy.</td></tr>
+    <tr><td>Market Intelligence Engine</td><td>Run now</td><td>Sector rotation and analytics; runs by itself when its inputs change.</td></tr>
+    <tr><td>Dashboard Server</td><td>Start / Open</td><td>Serves the dashboard and charts on this laptop only.</td></tr>
+  </table>
+  <p><strong>Data Integrity</strong> measures completeness from the database itself: minutes stored for every instrument against the minutes the session should have, Kite history coverage, NSE days imported, and the newest backup. Switch off <em>Only incomplete</em> to see every instrument.</p>
+  <p><strong>System Diagnostics</strong> shows processes, ports, disk space, database size, the running build and the last lines of the log. <em>Copy report</em> copies it (no passwords or keys are in it).</p>
+
+  <h2>When something is wrong</h2>
+  <table>
+    <tr><th>You see</th><th>Do this</th></tr>
+    <tr><td>“Older copy running (started from a console window)”</td><td>Click that black window, press Ctrl+C (it saves first), then double-click 01.</td></tr>
+    <tr><td>“Session expired” on Zerodha Authentication</td><td>Press Authenticate and sign in again.</td></tr>
+    <tr><td>Collector: “Connected, but no ticks”</td><td>Usually Kite's side; it keeps reconnecting. Kite history refills any gap later.</td></tr>
+    <tr><td>NSE: “Behind”</td><td>Press Update. Today's files appear between 19:30 and 21:30 IST.</td></tr>
+    <tr><td>Dashboard Server: “older build than the files on disk”</td><td>Stop with 04, then start with 01 to use the newest code.</td></tr>
+    <tr><td>Stop does not finish</td><td>Wait up to 7 minutes (the day's backup can take a while). Only then use <em>Force stop</em>.</td></tr>
+  </table>
+
+  <h2>Good to know</h2>
+  <div class="box">
+    <ul>
+      <li>Only one copy of Market Pulse can run: the database allows one writer. Every launcher checks first, so double-clicking twice is harmless.</li>
+      <li>Market Pulse runs in the background without a window. Closing the browser does not stop it; use 04.</li>
+      <li>Addresses: Control Centre <code>http://127.0.0.1:8767/</code>, dashboard <code>http://127.0.0.1:8766/</code>. Both answer only on this laptop.</li>
+      <li>Logs: <code>runtime\logs</code>. The old console window is still available for troubleshooting: <code>scripts\start_session.cmd</code>.</li>
+    </ul>
+  </div>
+</main>
+</body>
+</html>
