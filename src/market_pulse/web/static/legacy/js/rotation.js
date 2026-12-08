@@ -10,6 +10,7 @@
 // canonical stock card in a new browser tab (openStock), so this tab keeps its view, selection and scroll.
 import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON, RD, RA, winPicks } from './core.js';
 import { linkTo } from './links.js';
+import { rotationQuery } from './stockfilters.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
 // When the server is busy (start-up work holding the process), a burst of page requests can be refused and a style
@@ -148,45 +149,63 @@ function listen() {
   source.onerror = () => { source.close(); source = null; setTimeout(() => { if (rotationVisible()) listen(); }, 15000); };
 }
 
-/** Latest Rotation context for the selected session. Never backfill a completed or newer
- * reading into an earlier scan or a picked-candle replay. Rotation has no arbitrary scan-time API. */
+/** Use the same point-in-time request policy as the stock ledger. Fixed scans read a
+ * prior completed session; latest live and completed scans use their own session when available. */
 export function sectorRotationContext() {
-  const day = RD(), scan = day?.scans?.[RA()];
+  const day = RD(), scan = day?.scans?.[RA()], date = day?.date;
   const empty = (label) => ({ label, sector: () => null, industry: () => null });
-  if (!scan || winPicks() || RA() !== day.T - 1 || (!scan.eod && day.date !== state.meta?.today_ist))
-    return empty('Rotation unavailable for this scan replay (no point-in-time snapshot).');
+  if (!scan) return empty('Rotation · no market scan.');
+  const liveLatest = date === state.meta?.today_ist && state.follow && !winPicks() && RA() === day.T - 1;
+  const atClose = !!(scan.eod || (!scan.forming && scan.candles * scan.tf >= day.close - day.open));
+  const complete = !!(scan.eod || (!liveLatest && atClose));
+  const request = rotationQuery({ date, complete, liveLatest, atClose, demo: day.dataset === 'demo' });
+  if (!request) return empty('Rotation unavailable for this dataset.');
   listen();
-  const url = '/api/rotation/workspace?' + q('auto'), entry = load(url);
-  if (entry.error) {
+  const retry = (url) => {
     if (!sectorRetryTimer) sectorRetryTimer = setTimeout(() => {
       sectorRetryTimer = null;
       if (cache.get(url)?.error) cache.delete(url);
       if (sectorContextVisible()) hooks.render();
     }, 5000);
-    return empty('Rotation reading unavailable · retrying.');
+  };
+  const valid = (data, req) => {
+    const row = data?.workspace?.row;
+    if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(row.session) || row.session > req.cutoff) return false;
+    if (row.provisional && (req.clock === 'daily' || row.session !== req.date)) return false;
+    if (!row.provisional && req.clock === 'auto' && !req.atClose && row.session === req.date) return false;
+    return Array.isArray(data.workspace.groups?.sector);
+  };
+  let entry = load(request.url), req = request;
+  if (entry.error) retry(request.url);
+  if (!entry.data && !entry.error) return empty('Rotation · loading published reading…');
+  // If the same-day reading is unavailable or later than the selected scan, use only a
+  // prior completed reading, never relabel it as current. No browser-side scoring.
+  if (!valid(entry.data, request)) {
+    req = rotationQuery({date, complete:false, liveLatest:false, atClose:false, demo:false});
+    if (!req || req.url === request.url) return empty('Rotation unavailable · ' + (entry.error?.message || 'no valid published reading.'));
+    entry = load(req.url);
+    if (entry.error) retry(req.url);
+    if (!entry.data && !entry.error) return empty('Rotation · loading prior completed reading…');
+    if (!valid(entry.data, req)) return empty('Rotation unavailable · ' + (entry.error?.message || 'no valid prior completed reading.'));
   }
-  if (!entry.data) return empty('Loading Rotation reading…');
-  const d = entry.data, w = d.workspace, row = w?.row;
-  if (!row || row.session !== day.date) return empty('No Rotation reading for the selected session.');
-  if (scan.eod && row.provisional) return empty('Waiting for the completed Rotation reading.');
-  if (!scan.eod && !row.provisional && day.date !== state.meta?.today_ist)
-    return empty('Completed Rotation reading is later than this scan.');
+  const d = entry.data, w = d.workspace, row = w.row;
   const asOf = tShort(d.clock?.as_of || d.meta?.as_of);
-  if (row.provisional && !asOf) return empty('Rotation reading has no verified as-of time.');
+  const norm = (name) => typeof name === 'string' ? name.trim().toLowerCase() : '';
   const unique = (groups, key) => {
     const map = new Map();
-    for (const g of groups || []) { const k = key(g); map.set(k, map.has(k) ? null : g); }
+    for (const g of groups || []) { const k = key(g); if (k) map.set(k, map.has(k) ? null : g); }
     return map;
   };
-  const sectors = unique(w.groups?.sector, (g) => g.name);
-  const industries = unique(w.groups?.industry, (g) => JSON.stringify([g.parent_id, g.name]));
+  const sectors = unique(w.groups.sector, (g) => norm(g.name));
+  const industries = unique(w.groups.industry, (g) => JSON.stringify([g.parent_id, norm(g.name)]));
+  const prior = row.session !== date;
   return {
-    label: 'Rotation · ' + row.session + (row.provisional ? ' · ' + asOf + ' IST · provisional' : ' · completed session') +
-      ' · equal-weight tracked universe · changes vs pre-market · separate from scan time',
-    sector: (name) => sectors.get(name) || null,
+    label: 'Rotation · ' + row.session + (row.provisional ? ' · ' + (asOf ? asOf + ' IST' : 'as-of unavailable') + ' · provisional' : ' · completed session') +
+      (prior ? ' · prior-session context, not today’s score' : '') + ' · Δ vs that reading’s pre-market · separate from scan time',
+    sector: (name) => sectors.get(norm(name)) || null,
     industry: (sector, name) => {
-      const parent = sectors.get(sector);
-      return parent ? industries.get(JSON.stringify([parent.id, name])) || null : null;
+      const parent = sectors.get(norm(sector));
+      return parent ? industries.get(JSON.stringify([parent.id, norm(name)])) || null : null;
     },
   };
 }
