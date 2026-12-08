@@ -3429,3 +3429,36 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   color: var(--ink2); background: var(--mid); }
 .vx-row em.up { color: var(--up); background: color-mix(in oklab, var(--up) 13%, var(--surface)); }
 .vx-row em.dn { color: var(--down); background: color-mix(in oklab, var(--down) 13%, var(--surface)); }
+
+/* All Stocks terminal. All colours use the application's light/dark tokens. */
+.view-stocks .stk-tbl .st-row { min-height: 46px; border-radius: 4px; cursor:pointer; }
+.view-stocks .stk-tbl .st-head, .view-stocks .stk-tbl .st-row { gap:0 8px; }
+.view-stocks .stk-tbl .st-row:nth-child(even) { background:color-mix(in oklab,var(--ink) 3%,var(--surface)); }
+.view-stocks .stk-tbl .st-row:hover { background:color-mix(in oklab,var(--focus) 8%,var(--surface)); }
+.view-stocks .stk-tbl .st-head > :first-child, .view-stocks .stk-tbl .st-row > :first-child { position:sticky;left:0;z-index:2;background:var(--surface);align-self:stretch;display:flex;flex-direction:column;justify-content:center; }
+.mp-symbol-line { display:flex;align-items:center;gap:8px; }
+.mp-symbol-line .sym { color:var(--ink);text-decoration:none; }
+.mp-symbol-line .sym:hover { color:var(--focus);text-decoration:underline; }
+.mp-chart-link { display:inline-flex;align-items:center;color:var(--ink2);padding:3px; }
+.mp-chart-link:hover { color:var(--focus); }
+.mp-filter-builder { display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 16px;color:var(--ink); }
+.mp-filter-builder input { width:100px;min-width:0;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:6px;font:inherit; }
+.mp-range-fields { display:inline-flex;gap:4px; }
+.mp-filter-builder small { flex-basis:100%; }
+.view-stocks .stk-tbl .oid { gap:3px; }
+.view-stocks .stk-tbl .oid-run { height:15px;gap:1px;border-bottom:1px solid var(--line);align-items:end; }
+.view-stocks .stk-tbl .oid-run i { aspect-ratio:auto;height:12px;max-height:none;border-radius:1px 1px 0 0; }
+.view-stocks .stk-tbl .oid-run i.add { background:var(--up); }
+.view-stocks .stk-tbl .oid-run i.red { background:var(--down); }
+.view-stocks .stk-tbl .oid-run i.off { height:2px;background:var(--ink3); }
+.view-stocks .stk-tbl .oid-run i.miss { height:7px;background:none;outline:1px dashed var(--ink3);outline-offset:-1px; }
+.view-stocks .stk-tbl .oid-run i.later { height:1px;background:none;box-shadow:inset 0 0 0 1px var(--line); }
+.view-stocks .stk-tbl .oid-tag { margin-left:2px;padding:0 3px; }
+.view-stocks .stk-tbl .oid-s { gap:3px; }
+.mp-industry-members { display:flex;flex-wrap:wrap;gap:5px;padding:8px 16px 8px 40px;background:var(--surface); }
+.mp-industry-members a { color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:4px 8px;text-decoration:none;font-size:12px; }
+.mp-industry-members a:hover { color:var(--focus);border-color:var(--focus); }
+.mp-colhead { display:flex;align-items:center;gap:2px;min-width:0; }
+.mp-colhead .th { flex:1;min-width:0; }
+.mp-colfilter { background:none;border:0;color:var(--ink2);padding:2px;cursor:pointer; }
+.mp-colfilter:hover,.mp-colfilter.active { color:var(--focus); }
