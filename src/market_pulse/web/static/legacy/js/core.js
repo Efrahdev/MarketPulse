@@ -343,13 +343,15 @@ export function evText(ev) {
 
 // ---------------------------------------------------------------- OI build-up score
 /** Percentile (0-100) of each name on three criteria, then their weighted mean. mode 'build' or 'unwind'. */
-export function buildupScores(a = A(), mode = 'build') {
-  const names = present(a), w = cfg().buildup_weights || {};
+export function buildupScores(a = A(), mode = 'build', source = null) {
+  // Optional explicit stored-day source: same scorer, without mutating the selected-window state.
+  const names = source ? source.stocks.filter(m => m.pres[a] && inScope(m)) : present(a), w = cfg().buildup_weights || {};
+  const stockBy = source ? source.stockBy : D().stockBy;
   const sgn = mode === 'build' ? 1 : -1;
   const crit = [
     { key: 'oi', w: w.oi_pct ?? 1, get: (m) => { const q = val(m, 'oi_pct', a); return isNum(q) ? sgn * q : null; } },
     { key: 'cons', w: w.consistency ?? 1, get: (m) => { const k = m.d[mode === 'build' ? 'add_k' : 'red_k'][a], o = (m.d.ev_den || m.d.ev_obs)[a]; return isNum(k) && o ? k / o : null; } },
-    { key: 'last', w: w.last_candle ?? 1, get: (m) => { const q = mNow(m, 'doi', a); return isNum(q) ? sgn * q : null; } },
+    { key: 'last', w: w.last_candle ?? 1, get: (m) => { const q = source ? m.d.doi[a] : mNow(m, 'doi', a); return isNum(q) ? sgn * q : null; } },
   ];
   const ranks = crit.map((c) => {
     const vals = names.map((m) => c.get(m)).filter(isNum).sort((p, q) => p - q);
@@ -368,7 +370,7 @@ export function buildupScores(a = A(), mode = 'build') {
     out.set(m.sym, { score: sw ? Math.round(sum / sw) : null, pOi: parts[0], pCons: parts[1], pLast: parts[2] });
   }
   const ranked = [...out.entries()].filter(([, q]) => isNum(q.score)).sort((p, q) => q[1].score - p[1].score
-    || (sgn * (val(D().stockBy[q[0]], 'oi_pct', a) ?? -1e9)) - (sgn * (val(D().stockBy[p[0]], 'oi_pct', a) ?? -1e9)) || p[0].localeCompare(q[0]));
+    || (sgn * (val(stockBy[q[0]], 'oi_pct', a) ?? -1e9)) - (sgn * (val(stockBy[p[0]], 'oi_pct', a) ?? -1e9)) || p[0].localeCompare(q[0]));
   ranked.forEach(([sym], i) => { out.get(sym).rank = i + 1; });
   out.total = ranked.length;
   return out;
