@@ -311,7 +311,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
   const row = (r, maxRV = 0) => {
     const go1 = () => { tip.hide(); openStock(r.m.sym); };
     return h('div', { class: 'oc-row', role: 'link', tabindex: '0', 'aria-label': `${r.m.sym}, ${PAT_NAME[r.id]}. Open the stock card.`,
-      onclick: go1, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go1(); } } },
+      onclick: go1, onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go1(); } } },
       ...layout(r.id).map((k) => k === 'rvol' && onPulse ? h('span',{class:'oc-rvol r','data-l':'RVOL',title:'Cumulative volume relative to its 20-session same-time average'},h('b',{class:'oc-v',text:isNum(r.rv)?r.rv.toFixed(0):'–'}),isNum(r.rv)&&r.rv>=0&&maxRV>0?h('span',{class:'oc-rvol-meter','aria-hidden':'true'},h('i',{style:{width:(100*Math.log1p(r.rv)/Math.log1p(maxRV))+'%'}})):null) : CELL[k](r)), h('span', { class: 'oc-chev', 'aria-hidden': 'true' }, icon(ICON.arrowR, 15)));
   };
   // sorting: click a header once for the strongest first, again for the reverse, a third time for the card's own order
@@ -378,6 +378,8 @@ function patternCards(later, order, onPulse = false, rotation = null) {
         more));
     return section;
     function pulseLedger() {
+      const oldSearch = document.activeElement?.id === 'oc-search-'+id ? document.activeElement : null;
+      const selection = oldSearch ? [oldSearch.selectionStart,oldSearch.selectionEnd] : null;
       const maxRV = rows.reduce((max,r)=>isNum(r.rv)&&r.rv>max?r.rv:max,0);
       const filters = [['all','All'],['long','Long Build-up'],['short','Short Build-up'],['high-ev','High Evidence ≥14'],['rot','Emerging / Extended']];
       const summary=h('div',{class:'oc-summary','aria-live':'polite'});
@@ -396,11 +398,12 @@ function patternCards(later, order, onPulse = false, rotation = null) {
         body.replaceChildren(filtered.length ? h('div',{class:'oc-cols',role:'toolbar','aria-label':`Sort ${PAT_NAME[id]}`},...head(id)) : null,
           filtered.length ? h('div',{class:'oc-list'},...visible.map(r=>row(r,maxRV))) : h('div',{class:'oc-empty-state'},h('strong',{text:'No matching contracts'}),h('p',{text:'Adjust the active filter or clear the search.'}),h('button',{type:'button',class:'oc-expand primary',onclick:()=>{pref.filter='all';pref.search='';search.value='';pref.limit=PAT_LIM;paint();}},'Reset filters')));
         foot.replaceChildren(h('span',{class:'oc-foot-meta',text:`Showing ${visible.length} of ${filtered.length} qualifying F&O contracts`}),h('div',{class:'oc-foot-actions'},visible.length<filtered.length?h('button',{type:'button',class:'oc-expand',onclick:()=>{pref.limit=visible.length+16;paint();}},`Show +${Math.min(16,filtered.length-visible.length)} more`):null,filtered.length>PAT_LIM?h('button',{type:'button',class:'oc-expand primary',onclick:()=>{pref.limit=visible.length<filtered.length?Infinity:PAT_LIM;paint();}},visible.length<filtered.length?`Show all ${filtered.length}`:'Collapse to top 8'):null));
-        if(!initial) for(const draw of later.splice(start)) draw();
+        if(!initial) for(const draw of later.splice(start)) { try { draw(); } catch(e) { console.error(e); } }
       };
       for(const [key,label] of filters) group.append(h('button',{type:'button',class:'oc-filter',dataset:{filter:key},onclick:()=>{pref.filter=key;pref.limit=PAT_LIM;paint();}},label,' ',h('span',{class:'oc-filter-count',text:String(rows.filter(r=>pulseMatch(r,key)).length)})));
       search.addEventListener('input',()=>{pref.search=search.value;pref.limit=PAT_LIM;paint();});
       paint(true);
+      if(selection) later.push(()=>{search.focus({preventScroll:true});try{search.setSelectionRange(...selection);}catch{}});
       return h('div',{class:'oc-b',id:`oc-b-${id}`},command,body,foot);
     }
   };
