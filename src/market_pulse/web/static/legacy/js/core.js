@@ -16,9 +16,9 @@ export const store = {
 // The Scan tab (scan.js) joined the same day.
 // Rotation became a native tab on 7 Dec 2026 (Arhaan, rotation rebuild, rotation.js): Scan left the navigation (its
 // code and APIs stay on disk) and an old '#scan' address or saved tab lands on Rotation; /rotation redirects here.
-export const TABS = ['pulse', 'rotation', 'sectors', 'stocks', 'eod', 'setup'];
-export const NAV_TABS = TABS.filter((t) => t !== 'pulse' && t !== 'momentum');
-export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', eod: 'End of day', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'Stocks', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
+export const TABS = ['pulse', 'rotation', 'sectors', 'stocks', 'stock', 'eod', 'setup'];
+export const NAV_TABS = TABS.filter((t) => t !== 'pulse' && t !== 'momentum' && t !== 'stock');
+export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', eod: 'End of day', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
 export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' ? 'setup' : t === 'scan' ? 'rotation' : t);
 /** Tabs that draw without a scan in view (they read the nightly snapshots or the server). */
 export const OWN_DATA_TABS = ['setup', 'rotation', 'eod'];
@@ -29,12 +29,13 @@ export const state = {
   meta: null, day: null, version: -1, dayKey: null, requestedDay: null, fullDay: null, asof: 0, follow: true,
   // the window: 'upto' reads every scan from the open to the scan in view; 'snap' reads only the picked scans (real indices, ascending)
   win: { mode: store.get('railMode', 'upto') === 'snap' ? 'snap' : 'upto', picks: [], day: null },
-  tab: TABS.includes(tabOf(store.get('tab'))) ? tabOf(store.get('tab')) : 'pulse', scope: store.get('scope', null),
+  tab: TABS.includes(tabOf(store.get('tab'))) && store.get('tab') !== 'stock' ? tabOf(store.get('tab')) : 'pulse', scope: store.get('scope', null),
   sector: store.get('sector', null), industry: '',
   rot: store.get('rot', { measure: 'net', ranked: true }), oiPer10: false,
   sc: { q: '', how: false, sort: 'breadth', dir: -1, hide: [], ...store.get('sc', {}), open: new Set() },
   // vf: a Pulse vital-sign filter (links.js VF); want: the figure Pulse showed for it, checked while the view is unchanged
-  stocks: { side: stockSide, sector: '', industry: '', pat: '', ty: '', q: '', vf: '', want: null, sel: null, panel: true, showAll: stockSide === 'all', sort: null, jump: null },
+  stock: { sym: null },
+  stocks: { ranges: {}, side: stockSide, sector: '', industry: '', pat: '', ty: '', q: '', vf: '', want: null, sel: null, panel: false, showAll: stockSide === 'all', sort: null, jump: null },
   oi: { filter: 'all', measure: 'score', mode: 'build', table: 'build', showAll: false, patAll: {}, sel: null, selPat: 'steady' },
   howOpen: false,
   up: { file: null, busy: false },
@@ -512,19 +513,12 @@ export function goSector(sector, industry = '') { openStocksFor({ sector, indust
  * the same day, scan and window. A stock with no scan on the day in view has no full page, so the new tab opens its
  * weekly card in the side tray instead, as before. */
 export function openStock(sym, opt = {}) {
-  const d = D();
-  // a name may arrive as 'NSE:RELIANCE' or in lower case: match it to the scan's own key before giving up
-  const key = d ? (d.stockBy[sym] ? sym : d.stockBy[String(sym || '').replace(/^NSE:/i, '').trim().toUpperCase()] ? String(sym).replace(/^NSE:/i, '').trim().toUpperCase() : null) : null;
-  if (key) { openStockPage(key); return; }
-  // opt.page (the Short-term page): never fall back to the side tray, say why there is no card
-  if (opt.page) { toast(`${sym} has no scan on the day in view, so it has no stock card. Pick another day or scan.`); return; }
-  openTab(state.tab, { tray: sym });
+  openStockPage(sym);
 }
-/** One stock's full page on Stocks, in a new browser tab. */
+/** Single canonical stock destination; list and chart navigation remain independent. */
 export function openStockPage(sym) {
-  const d = D();
-  if (!d || !d.stockBy[sym]) return;
-  openTab('stocks', { sym });
+  const key = String(sym || '').replace(/^NSE:/i, '').trim().toUpperCase();
+  if (key) openTab('stock', { sym: key });
 }
 export function toast(text) {
   const el = document.getElementById('toast');

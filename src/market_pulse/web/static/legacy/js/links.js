@@ -54,7 +54,9 @@ export function openTab(tab, extra = {}) {
 export function parseHash(hash = location.hash) {
   const raw = String(hash || '').replace(/^#/, ''), i = raw.indexOf('?');
   const tab = tabOf(i < 0 ? raw : raw.slice(0, i));
-  return { tab: TABS.includes(tab) ? tab : null, q: new URLSearchParams(i < 0 ? '' : raw.slice(i + 1)) };
+  const q = new URLSearchParams(i < 0 ? '' : raw.slice(i + 1));
+  const destination = tab === 'stocks' && q.get('sym') ? 'stock' : tab;
+  return { tab: TABS.includes(destination) ? destination : null, q };
 }
 /** The day a link asks for, when it is still stored; otherwise null (the caller loads the default day). */
 export function routeDay(q) {
@@ -82,16 +84,15 @@ export function applyRoute(tab, q) {
   } else if (q.get('live')) { state.follow = true; state.win.mode = 'upto'; setPicks([]); if (d && d.T) state.asof = d.T - 1; }
   state.tab = tab;
   const f = state.stocks;
+  if (tab === 'stock') state.stock.sym = String(q.get('sym') || '').trim().toUpperCase();
   if (tab === 'stocks') {
-    const sym = q.get('sym');
-    if (sym) selectStock(sym);
-    else {
+    {
       f.sector = q.get('sec') || ''; f.industry = q.get('ind') || ''; f.pat = q.get('pat') || ''; f.ty = q.get('ty') || ''; f.q = '';
       f.vf = VF[q.get('vf')] ? q.get('vf') : '';
       f.side = f.vf ? 'all' : (q.get('side') || 'all');
       f.sort = f.vf && VF[f.vf].sort ? { key: VF[f.vf].sort, dir: -1 } : null;
       f.want = f.vf && q.get('n') != null ? { n: Number(q.get('n')), key: viewKey() } : null;
-      f.showAll = true; f.jump = 'table'; f.panel = false;
+      f.ranges = {}; f.showAll = true; f.jump = 'table'; f.panel = false;
     }
   }
   if (tab === 'rotation') routeRotation(q);
@@ -101,15 +102,9 @@ export function applyRoute(tab, q) {
 }
 /** Put one stock's card in view on Stocks (state only; the caller draws). */
 export function selectStock(sym) {
-  const d = D();
-  if (!d || !d.stockBy[sym]) return false;
-  const f = state.stocks, m = d.stockBy[sym], a = A();
-  f.sel = sym; f.panel = true;
-  if ((f.side === 'bull' && !m.d.bull[a]) || (f.side === 'bear' && !m.d.bear[a])) f.side = m.d.bull[a] ? 'bull' : m.d.bear[a] ? 'bear' : 'all';
-  if (f.sector && f.sector !== m.sector) { f.sector = ''; f.industry = ''; }
-  if (f.industry && f.industry !== m.industry) f.industry = '';
-  f.pat = ''; f.ty = ''; f.q = ''; f.vf = ''; f.want = null; f.jump = 'card';
-  return true;
+  state.stock.sym = String(sym || '').trim().toUpperCase();
+  state.tab = 'stock';
+  return Boolean(state.stock.sym);
 }
 /** Names the exact view (day, scan, window): a figure carried in a link is only compared while this still matches. */
 export function viewKey() { return `${state.dayKey}|${RA()}|${(winPicks() || []).join(',')}`; }

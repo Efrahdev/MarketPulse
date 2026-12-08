@@ -8,8 +8,9 @@
 // date picker: a past day shows that session's completed reading (point in time); today follows the clock
 // (Auto: today's intraday reading until the day's completed snapshot supersedes it). Every stock click opens the
 // canonical stock card in a new browser tab (openStock), so this tab keeps its view, selection and scroll.
-import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON } from './core.js';
+import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON, RD, RA, winPicks } from './core.js';
 import { linkTo } from './links.js';
+import { rotationQuery } from './stockfilters.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
 // When the server is busy (start-up work holding the process), a burst of page requests can be refused and a style
@@ -120,14 +121,16 @@ export function pickedDate() {
 const q = (clk) => { const d = pickedDate(); return `clock=${clk}${d ? '&date=' + d : ''}`; };
 
 const cache = new Map();   // url -> { data } | { error } | { loading: Promise }
-let generation = null, source = null, retryTimer = null;
+let generation = null, source = null, retryTimer = null, sectorRetryTimer = null;
+const sectorContextVisible = () => state.tab === 'sectors' || state.tab === 'pulse';
+const rotationVisible = () => state.tab === 'rotation' || sectorContextVisible();
 function load(url) {
   const hit = cache.get(url);
   if (hit) return hit;
   const entry = { loading: true };
   cache.set(url, entry);
   api(url).then((j) => { entry.data = j; }).catch((e) => { entry.error = e; })
-    .finally(() => { entry.loading = false; if (state.tab === 'rotation') hooks.render(); });
+    .finally(() => { entry.loading = false; if (state.tab === 'rotation' || (sectorContextVisible() && url.startsWith('/api/rotation/workspace?'))) hooks.render(); });
   return entry;
 }
 /** Server-sent events: one event when the engine publishes; then every view reloads once from the new generation. */
@@ -137,13 +140,85 @@ function listen() {
   source.addEventListener('snapshot', (e) => {
     let d = null;
     try { d = JSON.parse(e.data); } catch { return; }
-    if (state.tab !== 'rotation') { source.close(); source = null; return; }
+    if (!rotationVisible()) { source.close(); source = null; return; }
     // a new generation, or the first one after an unpublished start: every view reloads once (a failed load is never kept)
     const failed = [...cache.values()].some((x) => x.error);
     if ((generation !== null && d.generation !== generation) || failed) { cache.clear(); hooks.render(); }
     generation = d.generation;
   });
-  source.onerror = () => { source.close(); source = null; setTimeout(() => { if (state.tab === 'rotation') listen(); }, 15000); };
+  source.onerror = () => { source.close(); source = null; setTimeout(() => { if (rotationVisible()) listen(); }, 15000); };
+}
+
+/** Use the same point-in-time request policy as the stock ledger. Fixed scans read a
+ * prior completed session; latest live and completed scans use their own session when available. */
+export function sectorRotationContext() {
+  const day = RD(), scan = day?.scans?.[RA()], date = day?.date;
+  const empty = (label) => ({ label, sector: () => null, industry: () => null, stock: () => null });
+  if (!scan) return empty('Rotation · no market scan.');
+  const liveLatest = date === state.meta?.today_ist && state.follow && !winPicks() && RA() === day.T - 1;
+  const atClose = !!(scan.eod || (!scan.forming && scan.candles * scan.tf >= day.close - day.open));
+  const complete = !!(scan.eod || (!liveLatest && atClose));
+  const request = rotationQuery({ date, complete, liveLatest, atClose, demo: day.dataset === 'demo' });
+  if (!request) return empty('Rotation unavailable for this dataset.');
+  listen();
+  const retry = (url) => {
+    if (!sectorRetryTimer) sectorRetryTimer = setTimeout(() => {
+      sectorRetryTimer = null;
+      if (cache.get(url)?.error) cache.delete(url);
+      if (sectorContextVisible()) hooks.render();
+    }, 5000);
+  };
+  const valid = (data, req) => {
+    const row = data?.workspace?.row;
+    if (!row || !/^\d{4}-\d{2}-\d{2}$/.test(row.session) || row.session > req.cutoff) return false;
+    if (row.provisional && (req.clock === 'daily' || row.session !== req.date)) return false;
+    if (!row.provisional && req.clock === 'auto' && !req.atClose && row.session === req.date) return false;
+    return Array.isArray(data.workspace.groups?.sector);
+  };
+  let entry = load(request.url), req = request;
+  if (entry.error) retry(request.url);
+  if (!entry.data && !entry.error) return empty('Rotation · loading published reading…');
+  // If the same-day reading is unavailable or later than the selected scan, use only a
+  // prior completed reading, never relabel it as current. No browser-side scoring.
+  if (!valid(entry.data, request)) {
+    req = rotationQuery({date, complete:false, liveLatest:false, atClose:false, demo:false});
+    if (!req || req.url === request.url) return empty('Rotation unavailable · ' + (entry.error?.message || 'no valid published reading.'));
+    entry = load(req.url);
+    if (entry.error) retry(req.url);
+    if (!entry.data && !entry.error) return empty('Rotation · loading prior completed reading…');
+    if (!valid(entry.data, req)) return empty('Rotation unavailable · ' + (entry.error?.message || 'no valid prior completed reading.'));
+  }
+  const d = entry.data, w = d.workspace, row = w.row;
+  const asOf = tShort(d.clock?.as_of || d.meta?.as_of);
+  const norm = (name) => typeof name === 'string' ? name.trim().toLowerCase() : '';
+  const unique = (groups, key) => {
+    const map = new Map();
+    for (const g of groups || []) { const k = key(g); if (k) map.set(k, map.has(k) ? null : g); }
+    return map;
+  };
+  const sectors = unique(w.groups.sector, (g) => norm(g.name));
+  const industries = unique(w.groups.industry, (g) => JSON.stringify([g.parent_id, norm(g.name)]));
+  // The workspace already carries every stock's published reading. Index once per
+  // context, never fetch stock-by-stock or derive a classification from the scores.
+  const stocks = new Map();
+  if (w.stocks && typeof w.stocks === 'object' && !Array.isArray(w.stocks)) {
+    for (const [symbol, reading] of Object.entries(w.stocks)) {
+      const key = norm(symbol);
+      if (key && reading && typeof reading === 'object' && !Array.isArray(reading))
+        stocks.set(key, stocks.has(key) ? null : reading);
+    }
+  }
+  const prior = row.session !== date;
+  return {
+    label: 'Rotation · ' + row.session + (row.provisional ? ' · ' + (asOf ? asOf + ' IST' : 'as-of unavailable') + ' · provisional' : ' · completed session') +
+      (prior ? ' · prior-session context, not today’s score' : '') + ' · Δ vs that reading’s pre-market · separate from scan time',
+    sector: (name) => sectors.get(norm(name)) || null,
+    stock: (symbol) => stocks.get(norm(symbol)) || null,
+    industry: (sector, name) => {
+      const parent = sectors.get(norm(sector));
+      return parent ? industries.get(JSON.stringify([parent.id, norm(name)])) || null : null;
+    },
+  };
 }
 
 // ---------------------------------------------------------------- the prototype's visual language

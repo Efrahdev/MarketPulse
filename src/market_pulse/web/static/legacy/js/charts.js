@@ -4,7 +4,7 @@
 import { s, h, svgEl, v, mixc, isNum, clamp, hhmm, fmtSigned, rawSigned, fmtPx, tip, hover } from './util.js';
 
 const MONO = 'Rubik, Inter, sans-serif';
-export const widthOf = (el, fallback = 600) => Math.max(120, Math.floor(el.clientWidth || el.getBoundingClientRect().width || fallback));
+export const widthOf = (el, fallback = 600, minWidth = 120) => Math.max(minWidth, Math.floor(el.clientWidth || el.getBoundingClientRect().width || fallback));
 function text(parent, x, y, str, style = {}, attrs = {}) {
   const t = s('text', { x, y, ...attrs }, parent);
   t.textContent = str;
@@ -743,7 +743,7 @@ export function sectorOiChart(el, o) {
  * Coloured above the dashed 1x line, grey below it, a dashed slot where no scan read the candle.
  * o.win shades the last o.win candles (the Recent cards). */
 export function candleBars(el, o) {
-  const ev = o.ev, K = Math.max(1, ev.K), W = widthOf(el, 260), H = o.height || 44, top = 5, bot = 2;
+  const ev = o.ev, K = Math.max(1, ev.K), W = widthOf(el, 260, o.minWidth ?? 120), H = o.height || 44, top = 5, bot = 2;
   const hue = o.kind === 'add' ? 'oiadd' : 'oired', word = o.kind === 'add' ? 'addition' : 'reduction';
   const vals = ev.cells.filter(isNum).map((x) => x / 100), hi = clamp(Math.ceil(Math.max(2, ...vals) * 2) / 2, 2, 4);
   const Y = (r) => top + (1 - Math.min(r, hi) / hi) * (H - top - bot), y0 = Y(0);
@@ -751,7 +751,7 @@ export function candleBars(el, o) {
   const slot = W / K, bw = clamp(slot * 0.62, 1.5, 12), X = (i) => slot * (i + 0.5);
   if (o.win) {
     const from = Math.max(0, K - o.win);
-    s('rect', { x: slot * from, y: 0, width: slot * (K - from), height: y0 + 1, rx: 4, style: `fill:${mixc(hue, 9)}` }, svg);
+    s('rect', { x: slot * from, y: 0, width: slot * (K - from), height: y0 + 1, rx: o.archival ? 0 : 4, style: `fill:${mixc(hue, 9)}` }, svg);
   }
   s('line', { x1: 0, y1: y0 + 0.5, x2: W, y2: y0 + 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
   ev.cells.forEach((x, i) => {
@@ -759,8 +759,8 @@ export function candleBars(el, o) {
     if (x == null) { s('rect', { x: x0 + 0.5, y: Y(1), width: Math.max(1, bw - 1), height: y0 - Y(1), rx: 1.5, style: `fill:none;stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 2` }, svg); return; }
     const r = x / 100;
     if (r <= 0) return;
-    s('path', { d: roundTop(x0, Y(r), bw, y0 - Y(r), Math.min(2, bw / 2)), style: `fill:${oiShade(hue, x, o.big)}` }, svg);
-    if (r > hi) s('rect', { x: x0, y: top - 4, width: bw, height: 1.6, rx: 0.8, style: `fill:${v('ink')}` }, svg);
+    s('path', { d: roundTop(x0, Y(r), bw, y0 - Y(r), Math.min(2, bw / 2)), style: `fill:${o.archival ? (x > ev.thr ? v(hue) : v('line2')) : oiShade(hue, x, o.big)}` }, svg);
+    if (r > hi || (o.archival && x > ev.thr)) s('rect', { x: x0, y: o.archival ? Math.max(0, Y(r) - 1.5) : top - 4, width: bw, height: 1.6, rx: 0.8, style: `fill:${v('ink')}` }, svg);
   });
   s('line', { x1: 0, y1: Y(1), x2: W, y2: Y(1), style: `stroke:${v('ink3')};stroke-width:1;stroke-dasharray:3 3;opacity:.8` }, svg);
   for (let i = 0; i < K; i++) {
@@ -772,6 +772,59 @@ export function candleBars(el, o) {
     });
     hit.addEventListener('pointerleave', () => tip.hide());
   }
+  el.replaceChildren(svg);
+}
+/** One close per selected-timeframe candle, preserving missing slots and the selected cutoff. */
+export function sessionPriceSlots(scans, closes, present, cutoff, tf, count) {
+  const result = new Array(count).fill(null);
+  for (let t = 0; t <= cutoff && t < scans.length; t++) {
+    const scan = scans[t], close = closes?.[t];
+    if (present?.[t] && scan.tf === tf && Number.isInteger(scan.candles) && scan.candles >= 1 && scan.candles <= count && isNum(close) && close > 0)
+      result[scan.candles - 1] = close;
+  }
+  return result;
+}
+/** Pure cash-price trace: compact shaded area, with one pointer surface and candle cursor.
+ * Missing candles break both the line and its fill. No OI or future samples. */
+export function sessionPriceChart(el, { prices, openPrice, open, close, tf, height = 36 }) {
+  const K = Math.max(1, prices.length), W = widthOf(el, 160, 1), H = height;
+  const valid = prices.filter(x => isNum(x) && x > 0);
+  const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices through the selected scan' });
+  if (!valid.length) { text(svg, W / 2, H / 2 + 3, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
+  const base = isNum(openPrice) && openPrice > 0 ? openPrice : null;
+  const bounds = base == null ? valid : [...valid, base];
+  const lo = Math.min(...bounds), hi = Math.max(...bounds), pad = Math.max((hi - lo) * .08, hi * .0002);
+  const y = x => 3 + (hi + pad - x) / (hi - lo + 2 * pad) * (H - 6);
+  const slot = W / K, X = i => slot * (i + .5), ink = v('pulse-price-ink');
+  const pts = prices.map((x,i) => isNum(x) && x > 0 ? [X(i), y(x)] : null);
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) s('path', { d: areaPath(run, H - 1), style:`fill:${v('pulse-price-fill')};stroke:none` }, svg);
+    run = [];
+  };
+  for (const pt of pts) { if (pt) run.push(pt); else flush(); }
+  flush();
+  if (base != null) s('line',{x1:0,x2:W,y1:y(base),y2:y(base),style:`stroke:${v('ink3')};stroke-width:.8;stroke-dasharray:3 3;opacity:.6`},svg);
+  lineOf(svg, pts, ink, 1.7);
+  pts.forEach((p,i) => { if (p && !pts[i-1] && !pts[i+1]) s('circle',{cx:p[0],cy:p[1],r:1.7,style:`fill:${ink}`},svg); });
+  const last = lastPt(pts);
+  if (last) s('circle',{cx:last[0],cy:last[1],r:2.1,style:`fill:${ink}`},svg);
+  const cursor = s('line', { y1:0, y2:H, visibility:'hidden', style:`stroke:${ink};stroke-width:.8;stroke-dasharray:2 2;pointer-events:none` },svg);
+  const dot = s('circle', { r:3, visibility:'hidden', style:`fill:${ink};stroke:${v('surface')};stroke-width:1.2;pointer-events:none` },svg);
+  const hit = s('rect',{x:0,y:0,width:W,height:H,style:'fill:transparent;cursor:crosshair'},svg);
+  hit.addEventListener('pointermove',e=>{
+    const rect=svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const i=clamp(Math.floor((e.clientX-rect.left)/rect.width*K),0,K-1), price=prices[i], pt=pts[i];
+    cursor.setAttribute('x1',X(i)); cursor.setAttribute('x2',X(i)); cursor.setAttribute('visibility','visible');
+    dot.setAttribute('visibility',pt?'visible':'hidden');
+    if (pt) { dot.setAttribute('cx',pt[0]); dot.setAttribute('cy',pt[1]); }
+    tip.show(e,`${hhmm(open+i*tf)}–${hhmm(Math.min(close,open+(i+1)*tf))}`,[
+      {color:ink,label:'Cash close',value:isNum(price)&&price>0?price.toFixed(2):'Unavailable'},
+      {label:'From session open',value:base!=null&&isNum(price)&&price>0?fmtPx(100*(price/base-1)):'–'}
+    ],'Price only · dashed line = session open when available.');
+  });
+  hit.addEventListener('pointerleave',()=>{cursor.setAttribute('visibility','hidden');dot.setAttribute('visibility','hidden');tip.hide();});
   el.replaceChildren(svg);
 }
 /** OI–price divergence through the day: the price move (from the open) and net OI on one % scale, scan by scan.

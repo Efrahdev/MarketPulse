@@ -8,6 +8,7 @@ import {
 import { downloadCSV, MINUS } from './util.js';
 import { sectorGrid } from './pulse.js';
 import { spark } from './charts.js';
+import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 
 /** Sectors in the order the rotation grid uses: net breadth share, then median Price %;
  * thin sectors after the main ones, Unmapped last. `get` swaps in another measure. */
@@ -15,32 +16,36 @@ export function rankRows(rows, get = (x) => (x.n ? (x.up - x.down) / x.n : null)
   const k = (r) => (r.unmapped ? 2 : r.thin ? 1 : 0);
   return [...rows].sort((p, q) => k(p) - k(q) || (get(q.x) ?? -1e9) - (get(p.x) ?? -1e9) || (q.x.med ?? -1e9) - (p.x.med ?? -1e9));
 }
-/** "Major sectors": the sectors with a decent number of assessed names. Thin groups go, and so does the smallest fifth
- * of the sectors by assessed names (ties at the line stay in, so equal sectors are never split). Returns a Set of keys. */
-const MAJOR_CUT = 0.2;
-function majorKeys(mapped) {
-  const by = [...mapped].sort((p, q) => (q.x.n || 0) - (p.x.n || 0));
-  if (!by.length) return new Set();
-  const line = by[Math.min(by.length, Math.ceil(by.length * (1 - MAJOR_CUT))) - 1].x.n || 0;
-  return new Set(by.filter((r) => !r.thin && (r.x.n || 0) >= line).map((r) => r.key));
+/** Explicit minimum: sector size is the mapped universe, not today's winners.
+ * Also require six assessed names and the existing thin-group guard. No relative cut-off. */
+export const MAJOR_MIN = 6;
+export const majorEnabled = () => state.sc.major !== false;
+export function majorKeys(rows) {
+  return new Set(rows.filter((r) => !r.unmapped && !r.thin &&
+    Number.isInteger(r.map_n) && r.map_n >= MAJOR_MIN && r.x.n >= MAJOR_MIN).map((r) => r.key));
 }
-/** The switch: on shows only the major sectors, largest first (the sort goes back when it is switched off). */
 function toggleMajor() {
-  const c = sc();
-  if (!c.major) { c.major = true; c.prevSort = { sort: c.sort, dir: c.dir }; c.sort = 'n'; c.dir = -1; }
-  else { c.major = false; if (c.prevSort && SORTS[c.prevSort.sort]) { c.sort = c.prevSort.sort; c.dir = c.prevSort.dir; } c.prevSort = null; }
+  sc().major = !majorEnabled();
   save(); hooks.render();
+}
+export function majorSwitch(shown, total) {
+  const mj = majorEnabled();
+  return h('button', { type: 'button', class: 'btn sx-major' + (mj ? ' on' : ''), role: 'switch', 'aria-checked': String(mj), onclick: toggleMajor,
+    title: 'Major sectors: at least ' + MAJOR_MIN + ' mapped and assessed stocks, excluding thin and unmapped groups. Does not change the ranking.' },
+    h('i', { class: 'sw', 'aria-hidden': 'true' }), h('span', { class: 't', text: 'Major sectors' }), mj ? h('em', { text: `${shown} of ${total}` }) : null);
 }
 export function renderSectors(el, later) {
   if (!SORTS[sc().sort]) { sc().sort = 'breadth'; sc().dir = -1; }
   sc().hide = sc().hide.filter((k) => COLS.some((c) => c.k === k));
+  const rt = sectorRotationContext();
   const all = sectorRows(), mapped = all.filter((r) => !r.unmapped);
-  const major = sc().major ? majorKeys(mapped) : null; // null: every sector shows
-  const rows = major ? mapped.filter((r) => major.has(r.key)) : mapped;
+  const major = majorEnabled() ? majorKeys(mapped) : null; // null: every sector shows
+  const rows = (major ? mapped.filter((r) => major.has(r.key)) : mapped)
+    .map((r) => ({ ...r, rt: rt.sector(r.key) }));
   const box = h('section', { class: 'card sx v2', id: 'scorecard', 'aria-label': 'Sector scorecard' });
   const sortM = sortMenu(() => paint());
-  const paint = () => { paintScorecard(box, rows, paint); sortM.refresh(); };
-  el.replaceChildren(scoreHead(rows, mapped.length, sortM, paint), box, sectorGrid(A(), later, major), rotationCard(rankRows(major ? all.filter((r) => major.has(r.key)) : all)));
+  const paint = () => { paintScorecard(box, rows, paint, rt); sortM.refresh(); };
+  el.replaceChildren(scoreHead(rows, mapped.length, sortM, paint, rt), h('p', { class: 'muted small', role: 'status', text: rt.label }), box, sectorGrid(A(), later, major), rotationCard(rankRows(major ? all.filter((r) => major.has(r.key)) : all)));
   paint();
 }
 
@@ -50,6 +55,8 @@ const SORTS = {
   px: { t: 'Price %', get: (x) => x.med },
   oc: { t: 'Open → close', get: (x) => x.oc_med },
   score: { t: 'Score', get: (x) => x.score },
+  emergence: { t: 'Rotation emergence', get: (x, r) => r.rt?.E },
+  momentum: { t: 'Rotation momentum', get: (x, r) => r.rt?.M },
   n: { t: 'Stocks', get: (x) => x.n },
   vwap: { t: 'Above PDV', get: (x) => (x.vwap_n ? x.vwap_k / x.vwap_n : null) },
   oi: { t: 'Net OI', get: (x) => x.oi_med },
@@ -59,6 +66,9 @@ const SORTS = {
 // w is each column's minimum width; spare width is shared out so the row always fills the card.
 const COLS = [
   { k: 'score', t: 'Score', w: 104, fr: 0.6 },
+  { k: 'rotation_state', t: 'Rotation state', w: 120, fr: 0.8, nosort: true },
+  { k: 'emergence', t: 'Emergence', s: '0–100 · Δ pre-market', w: 104, fr: 0.7 },
+  { k: 'momentum', t: 'Momentum', s: '0–100 · Δ pre-market', w: 104, fr: 0.7 },
   { k: 'breadth', t: 'Breadth', s: '% up · up / down', w: 112, fr: 1 },
   { k: 'px', t: 'Price', s: 'median · O→C', w: 112, fr: 0.9 },
   { k: 'vwap', t: 'Above PDV', s: '% of names', w: 100, fr: 1 },
@@ -68,7 +78,7 @@ const COLS = [
 const SEC_MIN = 200, SEC_FR = 2.4, GAP = 16;
 const tone = (q) => (!isNum(q) || q === 0 ? '' : q > 0 ? 'up' : 'down');
 const sc = () => state.sc;
-const save = () => store.set('sc', { sort: sc().sort, dir: sc().dir, hide: sc().hide, major: !!sc().major, prevSort: sc().prevSort || null });
+const save = () => store.set('sc', { sort: sc().sort, dir: sc().dir, hide: sc().hide, major: majorEnabled() });
 const sign = (q, pos, neg) => (isNum(q) && q > 0 ? pos : isNum(q) && q < 0 ? neg : '');
 
 function sortList(list) {
@@ -81,7 +91,7 @@ export function sortSectors(list, key = 'breadth', dir = -1) {
   const get = (SORTS[key] || SORTS.breadth).get;
   return [...list].sort((p, q) => {
     if (!get) return p.label.localeCompare(q.label) * dir;
-    const a = get(p.x), b = get(q.x);
+    const a = get(p.x, p), b = get(q.x, q);
     if (a == null || b == null) return (a == null) - (b == null) || p.label.localeCompare(q.label);
     return (a - b) * dir || ((p.x.med ?? 0) - (q.x.med ?? 0)) * dir || p.label.localeCompare(q.label);
   });
@@ -144,14 +154,11 @@ function colsMenu(paint) {
     h('button', { type: 'button', class: 'mnu-i', role: 'menuitem', disabled: !sc().hide.length, onclick: () => { sc().hide = []; save(); paint(); fill(); } }, h('span', { class: 'ck' }), 'Show all columns')], 'Choose columns');
 }
 
-function scoreHead(rows, total, sortM, paint) {
+function scoreHead(rows, total, sortM, paint, rt) {
   const x = st(mkt(), A());
   const q = h('input', { type: 'search', placeholder: 'Search sectors', value: sc().q, 'aria-label': 'Search sectors', oninput: (e) => { sc().q = e.target.value; paint(); } });
-  const mj = !!sc().major;
-  const major = h('button', { type: 'button', class: 'btn sx-major' + (mj ? ' on' : ''), role: 'switch', 'aria-checked': String(mj), onclick: toggleMajor,
-    title: mj ? `Showing the ${rows.length} largest of ${total} sectors. Thin groups and the smallest fifth are hidden. Click to show every sector.` : 'Show only the sectors with a decent number of stocks, largest first. Hides thin groups and the smallest fifth.' },
-    h('i', { class: 'sw', 'aria-hidden': 'true' }), h('span', { class: 't', text: 'Major sectors' }), mj ? h('em', { text: `${rows.length} of ${total}` }) : null);
-  const exp = h('button', { type: 'button', class: 'btn mnu-b sx-exp', title: 'Export CSV', 'aria-label': 'Export CSV', onclick: () => exportCSV(rows) }, icon(ICON.export, 15), h('span', { class: 't', text: 'Export CSV' }));
+  const major = majorSwitch(rows.length, total);
+  const exp = h('button', { type: 'button', class: 'btn mnu-b sx-exp', title: 'Export CSV', 'aria-label': 'Export CSV', onclick: () => exportCSV(rows, rt) }, icon(ICON.export, 15), h('span', { class: 't', text: 'Export CSV' }));
   const hn = (val0, lab, cls, title) => h('span', { class: 'sx-hn-i', title: title || null }, h('b', { class: cls || '', text: val0 }), h('span', { text: lab }));
   return h('div', { class: 'sx-head v2' },
     h('h1', { text: 'Sector scorecard' }),
@@ -168,7 +175,21 @@ function scales(rows) {
   const oi = rows.map((r) => r.x.oi_med).filter(isNum), lo = Math.min(0, ...oi), hi = Math.max(0, ...oi, 0.5);
   return { oiLo: lo, oiHi: hi, oiZ: -lo / (hi - lo || 1) };
 }
+function rotationScore(r, key) {
+  const now = r.rt?.[key], pre = r.rt?.[key + '_pre'];
+  const delta = isNum(now) && isNum(pre) ? now - pre : null;
+  return h('div', { class: 'sx-px', title: 'Rotation · ' + (key === 'E' ? 'Emergence' : 'Momentum') +
+    ' · pre-market ' + nf(pre) + ' · change ' + sg(delta, 0) + ' points' },
+    h('b', { text: nf(now) }),
+    h('span', { class: 'pxoc' }, h('em', { text: 'Δ' }), h('i', { class: tone(delta), text: sg(delta, 0) })));
+}
 const CELL = {
+  rotation_state: (x, r) => {
+    const m = GROUP_STATE[r.rt?.state];
+    return h('span', { class: 'b', style: { color: v(m?.c || 'ink3') }, text: m?.t || '–' });
+  },
+  emergence: (x, r) => rotationScore(r, 'E'),
+  momentum: (x, r) => rotationScore(r, 'M'),
   score: (x, r) => {
     const m = scoreMeta(x.score), dd = x.score_d, strong = Math.abs(x.score) === 2;
     const el = h('span', { class: 'sx-sp' + (strong ? ' strong' : '') + (dd ? '' : ' mix'), style: { '--t': dd > 0 ? v('up') : dd < 0 ? v('down') : v('amber') } },
@@ -222,7 +243,7 @@ const CELL = {
   },
 };
 
-function paintScorecard(box, rows, paint) {
+function paintScorecard(box, rows, paint, rt) {
   const qq = sc().q.trim().toLowerCase(), open = sc().open || (sc().open = new Set());
   // an industry clicked on a stock card: unfold its sector once, then bring the industry's row into view
   const jumpInd = state.secInd; state.secInd = null;
@@ -249,8 +270,8 @@ function paintScorecard(box, rows, paint) {
   const gridOf = (secMin) => [`minmax(${secMin}px, ${SEC_FR}fr)`, ...cols.map((c) => `minmax(${c.w}px, ${c.fr}fr)`), '14px'].join(' ');
   const minOf = (secMin, gap) => secMin + cols.reduce((q, c) => q + c.w, 0) + 14 + gap * (cols.length + 1) + 32;
   // one industry inside an opened sector: the same columns, one level down; a click opens its stocks
-  const indRow = (sec, r, i) => {
-    const x = r.x, go2 = () => goSector(sec.key, r.key);
+  const indRow = (sec, r, i, onPick = null) => {
+    const x = r.x, go2 = onPick || (() => goSector(sec.key, r.key));
     return h('div', { class: 'sx-row ind' + (r.thin ? ' thin' : ''), role: 'row', tabindex: '0', 'data-ind': r.key, style: { '--i': i }, title: `Open the ${r.label} stocks`,
       onclick: go2, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); go2(); } else if (e.key === 'ArrowLeft' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(sec.key, false); box.querySelector(`.sx-row[data-k="${CSS.escape(sec.key)}"]`)?.focus(); } } },
     h('div', { class: 'sx-c sx-sec', role: 'rowheader' }, h('i', { class: 'tw', 'aria-hidden': 'true' }), h('span', { class: 'nm', text: r.label, title: r.label }),
@@ -259,11 +280,24 @@ function paintScorecard(box, rows, paint) {
     h('div', { class: 'sx-c sx-chev', 'aria-hidden': 'true' }, icon(ICON.arrowR, 13)));
   };
   const drawer = (r) => {
-    let inds = sortList(industryRows(r.key));
-    if (qq && !secHit(r)) inds = inds.filter((q) => q.label.toLowerCase().includes(qq));
-    return h('div', { class: 'sx-sub', role: 'rowgroup', 'aria-label': `${r.label}: industries` },
-      ...inds.map((q, i) => indRow(r, q, i)),
-      inds.length ? null : h('div', { class: 'sx-empty', text: 'No industry has names in this scan.' }));
+    let inds = sortList(industryRows(r.key).map((q) => ({ ...q, rt: rt.industry(r.key, q.key) })));
+    if (qq && !secHit(r)) inds = inds.filter(q => q.label.toLowerCase().includes(qq));
+    const expanded = sc().industries || (sc().industries = new Set());
+    const nodes = inds.flatMap((q,i) => {
+      const key = JSON.stringify([r.key,q.key]), on = expanded.has(key);
+      const members = () => h('div',{class:'mp-industry-members',role:'group','aria-label':q.label+' stocks'},
+        ...present(A()).filter(m=>m.sector===r.key&&m.industry===q.key).sort((a,b)=>a.sym.localeCompare(b.sym)).map(m=>h('a',{href:'#',onclick:e=>{e.preventDefault();openStock(m.sym);},text:m.sym})));
+      const toggleMembers = () => {
+        if(expanded.has(key)){expanded.delete(key);if(row.nextElementSibling?.classList.contains('mp-industry-members'))row.nextElementSibling.remove();}
+        else {expanded.add(key);row.after(members());}
+        row.setAttribute('aria-expanded',String(expanded.has(key)));
+      };
+      const row=indRow(r,q,i,toggleMembers);
+      row.setAttribute('aria-expanded',String(on));
+      row.title='Expand '+q.label+' stocks';
+      return on?[row,members()]:[row];
+    });
+    return h('div',{class:'sx-sub',role:'rowgroup','aria-label':r.label+': industries'},...nodes,inds.length?null:h('div',{class:'sx-empty',text:'No industry has names in this scan.'}));
   };
   const isOpen = (r) => open.has(r.key) || (!!qq && !secHit(r) && indHit(r));
   function toggle(key, force) {
@@ -335,13 +369,13 @@ function howCard() {
       item('Shared scales', 'Bars in one column share one scale, so lengths compare straight down. Search and sorting never rescale them.')));
 }
 
-function exportCSV(rows) {
+function exportCSV(rows, rt) {
   const d = D(), a = A(), M = { label: state.scope === 'fo' ? 'F&O map' : 'All stocks', code: '', x: gNow(mkt(), a), map_n: null, thin: false };
-  const out = [['sector', 'code', 'names', 'mapped', 'thin', 'score', 'pct_up', 'up', 'down', 'median_price_pct', 'median_open_to_close_pct', 'last_candle_up', 'last_candle_down', 'above_pd_vwap_pct', 'median_net_oi_pct', 'median_rvol', 'oi_added_events', 'oi_reduced_events']];
+  const out = [['sector', 'code', 'names', 'mapped', 'thin', 'score', 'pct_up', 'up', 'down', 'median_price_pct', 'median_open_to_close_pct', 'last_candle_up', 'last_candle_down', 'above_pd_vwap_pct', 'median_net_oi_pct', 'median_rvol', 'oi_added_events', 'oi_reduced_events', 'rotation_state', 'rotation_emergence', 'rotation_emergence_pre', 'rotation_momentum', 'rotation_momentum_pre', 'rotation_context']];
   for (const r of [M, ...sortList(rows.filter((q) => !q.thin)), ...sortList(rows.filter((q) => q.thin))]) {
     const x = r.x;
     out.push([r.label, r.code, x.n, r.map_n ?? '', r.thin ? 1 : 0, r === M ? '' : scoreMeta(x.score).label, x.n ? Math.round((100 * x.up) / x.n) : '', x.up, x.down, x.med?.toFixed(2), x.oc_med?.toFixed(2) ?? '',
-      x.i_up ?? '', x.i_down ?? '', x.vwap_n ? Math.round((100 * x.vwap_k) / x.vwap_n) : '', x.oi_med?.toFixed(2), x.rvol_med?.toFixed(0), x.add_k ?? 0, x.red_k ?? 0]);
+      x.i_up ?? '', x.i_down ?? '', x.vwap_n ? Math.round((100 * x.vwap_k) / x.vwap_n) : '', x.oi_med?.toFixed(2), x.rvol_med?.toFixed(0), x.add_k ?? 0, x.red_k ?? 0, r.rt?.state ?? '', r.rt?.E ?? '', r.rt?.E_pre ?? '', r.rt?.M ?? '', r.rt?.M_pre ?? '', r === M ? '' : rt.label]);
   }
   downloadCSV(`sector_scorecard_${d.date}_${d.scans[a].label.replace(':', '')}.csv`, out);
 }

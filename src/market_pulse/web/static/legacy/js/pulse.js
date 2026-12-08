@@ -6,15 +6,16 @@ import {
   section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
 } from './core.js';
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
-import { LOCB, LOC_BAND } from './util.js';
+import { LOCB, LOC_BAND, pulseInfo } from './util.js';
 import { convictionCard } from './stocks.js';
 import { liveRun } from './strategy.js';
-import { sortSectors } from './sectors.js';
+import { sortSectors, majorKeys, majorEnabled, majorSwitch } from './sectors.js';
+import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 
 export function renderPulse(el, later) {
-  const a = A();
+  const a = A(), rt = sectorRotationContext();
   el.replaceChildren(
     kick(1, 'Vital signs', vitalsHow(), h('span', { class: 'pc-sub', text: D().scans[a].eod ? 'Official NSE end-of-day figures' : winPicks() ? `Figures: the picked candle${isMulti() ? 's' : ''} only · lines: the day in grey, picked scans in colour` : `From the ${cfg().market_open} open to the selected scan · click a line to view that scan` }),
       // the scan log link lived on the Key changes card, removed 2 Dec 2026 (Arhaan)
@@ -25,9 +26,7 @@ export function renderPulse(el, later) {
     kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · Steady: the whole day, newest Short-term run · largest next to the strip` })),
     h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
     // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
-    kick(3, 'Top sectors'),
-    h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a)),
-    pulsePatterns(later),
+    pulsePatterns(later, rt),
   );
 }
 
@@ -211,9 +210,25 @@ function steadyBySector(later) {
 /** Top five sectors up and top five down, in the Sector scorecard's own order: breadth (the share of names up),
  * then the median price %. Up = more names up than down; Down = the mirror. Thin and unmapped groups are left out,
  * as they are from the scorecard's main list. */
-function sectorMovers(a) {
-  const d = D(), rows = sectorRows(a);
-  const all = rows.filter((r) => !r.thin && !r.unmapped && r.x.n);
+function topSectorPool(a) {
+  const rows = sectorRows(a).filter((r) => !r.thin && !r.unmapped && r.x.n);
+  const major = majorKeys(rows);
+  return { rows, filtered: majorEnabled() ? rows.filter((r) => major.has(r.key)) : rows };
+}
+function topSectorSwitch(a) {
+  const { rows, filtered } = topSectorPool(a);
+  return majorSwitch(filtered.length, rows.length);
+}
+function sectorMoverScore(g, key, label) {
+  const now = g?.[key], pre = g?.[key + '_pre'];
+  const delta = isNum(now) && isNum(pre) ? now - pre : null;
+  return h('span', { class: 'mv-rt-metric mv-rt-' + key.toLowerCase(), 'data-l': label,
+    title: label + ' · pre-market ' + nf(pre) + ' · change ' + sg(delta, 0) + ' points' },
+    h('b', { text: nf(now) }),
+    h('small', { class: delta > 0 ? 'up' : delta < 0 ? 'down' : '', text: isNum(delta) ? sg(delta, 0) : '–' }));
+}
+function sectorMovers(a, rt) {
+  const d = D(), { filtered: all } = topSectorPool(a);
   const ups = sortSectors(all, 'breadth', -1).filter((r) => r.x.up > r.x.down);
   const downs = sortSectors(all, 'breadth', 1).filter((r) => r.x.down > r.x.up);
   const shown = [ups.slice(0, 5), downs.slice(0, 5)];
@@ -221,21 +236,24 @@ function sectorMovers(a) {
   const panel = (dir, list, total) => {
     const up = dir > 0, word = up ? 'up' : 'down';
     const body = list.length
-      ? h('ol', { class: 'mv-list' }, h('li', { class: 'mv-hd v3', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Sector' }), h('span', { text: 'Breadth' }), h('span', { text: 'Median' }), h('span', { text: 'OI rising' })), ...list.map((r, i) => {
+      ? h('ol', { class: 'mv-list' }, h('li', { class: 'mv-hd v3', 'aria-hidden': 'true' }, h('span'), h('span', { text: 'Sector' }), h('span', { text: 'Breadth' }), h('span', { text: 'Median' }), h('span', { text: 'OI rising' }), h('span', { text: 'Emergence' }), h('span', { text: 'Momentum' })), ...list.map((r, i) => {
         const x = r.x, pu = x.n ? (100 * x.up) / x.n : 0, pd = x.n ? (100 * x.down) / x.n : 0;
         const ou = x.oi_up ?? null, on = x.oi_n ?? 0;
+        const g = rt.sector(r.key), rotationState = GROUP_STATE[g?.state];
         const li = h('li', {}, h('a', {
-          class: 'mv-row v3', href: '#', 'aria-label': `${i + 1}. ${r.label}: ${Math.round(pu)}% of names up (${x.up} up, ${x.down} down), median ${fmtPx(x.med)}, ${ou ?? '–'} of ${on} with OI rising. Open the sector.`,
+          class: 'mv-row v3', href: '#', 'aria-label': `${i + 1}. ${r.label}: ${Math.round(pu)}% of names up (${x.up} up, ${x.down} down), median ${fmtPx(x.med)}, ${ou ?? '–'} of ${on} with OI rising. Rotation ${rotationState?.t || 'unavailable'}, emergence ${nf(g?.E)}, momentum ${nf(g?.M)}. Open the sector.`,
           onclick: (ev) => { ev.preventDefault(); goSector(r.key); },
         },
         h('span', { class: 'mv-rk', text: String(i + 1) }),
-        h('span', { class: 'mv-name', text: r.label }),
+        h('span', { class: 'mv-name mv-sector-name' }, h('b', { text: r.label }),
+          h('small', { style: { color: v(rotationState?.c || 'ink3') }, text: rotationState?.t || 'Rotation unavailable' })),
         ocChip(x.oc_med, 'sm mv-oc'),
-        h('span', { class: 'mv-br' }, h('b', { text: `${Math.round(pu)}%` }), h('span', { text: `${x.up}/${x.n}` })),
-        h('span', { class: 'mv-px ' + (!isNum(x.med) || x.med === 0 ? '' : x.med > 0 ? 'up' : 'down'), text: fmtPx(x.med) }),
-        h('span', { class: 'mv-ov' }, h('b', { text: isNum(ou) ? `${ou}/${on}` : '–' })),
+        h('span', { class: 'mv-br', 'data-l': 'Breadth' }, h('b', { text: `${Math.round(pu)}%` }), h('span', { text: `${x.up}/${x.n}` })),
+        h('span', { 'data-l': 'Median', class: 'mv-px ' + (!isNum(x.med) || x.med === 0 ? '' : x.med > 0 ? 'up' : 'down'), text: fmtPx(x.med) }),
+        h('span', { class: 'mv-ov', 'data-l': 'OI rising' }, h('b', { text: isNum(ou) ? `${ou}/${on}` : '–' })),
         h('span', { class: 'mv-split', 'aria-hidden': 'true' }, h('i', { class: 'u', style: { width: `${pu}%` } }), h('i', { class: 'd', style: { width: `${pd}%` } })),
-        h('span', { class: 'mv-obar', 'aria-hidden': 'true' }, isNum(ou) && on ? h('i', { style: { width: `${Math.max(3, (100 * ou) / on)}%` } }) : null)));
+        h('span', { class: 'mv-obar', 'aria-hidden': 'true' }, isNum(ou) && on ? h('i', { style: { width: `${Math.max(3, (100 * ou) / on)}%` } }) : null),
+        sectorMoverScore(g, 'E', 'Emergence'), sectorMoverScore(g, 'M', 'Momentum')));
         const lead = (up ? x.top_up : x.top_down) || [];
         hover(li, () => [r.label, [
           { label: 'Names up · down', value: `${x.up} · ${x.down}${x.flat ? ` · ${x.flat} flat` : ''} (${Math.round(pu)}% up)`, color: v(word) },
@@ -255,10 +273,7 @@ function sectorMovers(a) {
         h('span', { class: 'mv-n', title: `${total} of the ${all.length} sectors have more names ${word} than ${up ? 'down' : 'up'}` }, h('b', { text: String(total) }), ` of ${all.length} ${word}`)),
       body);
   };
-  return h('div', { class: 'movers' },
-    panel(1, shown[0], ups.length), panel(-1, shown[1], downs.length),
-    h('p', { class: 'mv-f' }, 'Ranked as the Sector scorecard ranks them: by breadth (the share of names up), then the median price %. ',
-      h('a', { href: '#sectors', onclick: (ev) => { ev.preventDefault(); go('sectors'); } }, 'Sector scorecard')));
+  return h('div', { class: 'movers' }, panel(1, shown[0], ups.length), panel(-1, shown[1], downs.length));
 }
 
 function vitalsHow() {
