@@ -489,11 +489,10 @@ function render() {
   renderMbar();
   renderNotices();
   const d = D(), holdY = window.scrollY, later = [];
-  const oldLedger = state.tab === 'stocks' ? $('main').querySelector('.st-scroll') : null;
-  const ledgerX = oldLedger?.scrollLeft || 0;
+  const existingLedger = state.tab === 'stocks' && d?.T ? $('main').querySelector('.view-stocks') : null;
   // Momentum and Last 90 do not read the scan in view (whole sessions; the newest day's late session), so the scan rail steps aside there
   document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || ['rotation', 'eod'].includes(state.tab));
-  const el = h('div', { class: 'view view-' + state.tab });
+  const el = existingLedger || h('div', { class: 'view view-' + state.tab });
   try {
     if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);
     else if (!d || !d.T) emptyState(el);
@@ -502,8 +501,7 @@ function render() {
     console.error(e);
     el.replaceChildren(h('div', { class: 'card pad' }, h('h2', { text: 'This view could not be drawn' }), h('p', { class: 'muted', text: String(e && e.message ? e.message : e) })));
   }
-  $('main').replaceChildren(el);
-  if (oldLedger) { const ledger = el.querySelector('.st-scroll'); if (ledger) ledger.scrollLeft = ledgerX; }
+  if (!existingLedger) $('main').replaceChildren(el);
   for (const f of later) { try { f(); } catch (e) { console.error(e); } }
   window.scrollTo({ top: holdY });
   renderFooter();
