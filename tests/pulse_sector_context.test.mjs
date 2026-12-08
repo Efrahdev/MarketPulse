@@ -21,8 +21,9 @@ const makeContext = new Function('RD','RA','winPicks','state','listen','load','r
 const date = '2026-12-08';
 const group = { id:'sector:bank', name:' Financial Services ', E:78, E_pre:66, M:0, M_pre:4, state:'emerging' };
 const industry = { parent_id:group.id, name:'Banks', M:33 };
-function payload(session, provisional, groups=[group]) {
-  return {clock:{as_of:session+'T14:00:00+05:30'},workspace:{row:{session,provisional},groups:{sector:groups,industry:[industry]}}};
+const stockReading = { momentum:0, rs5_pct:-1.25, rs20_pct:4.5, bucket:'emerging', label:'emerging_recovery', sector:'Financial Services' };
+function payload(session, provisional, groups=[group], stocks={ ' ICICIBANK ':stockReading }) {
+  return {clock:{as_of:session+'T14:00:00+05:30'},workspace:{row:{session,provisional},groups:{sector:groups,industry:[industry]},stocks}};
 }
 const current=payload(date,true), prior=payload('2026-12-07',false);
 function context({follow=true,index=1,picks=null,eod=false,forming=false,lastCandles=25,first=current,fallback=prior}={}) {
@@ -64,14 +65,56 @@ test('Pulse renders price tracks on all three panels, no redundant Recent column
   assert.match(css,/\.view-pulse \.ptop\.solo \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\)/);
 });
 
-test('Pulse price is a separate bounded chart column with compact evidence typography',()=>{
+test('Pulse uses one context with stock and sector readings from the same published payload',()=>{
+  const result=context();
+  assert.equal(result.stock('icicibank'),stockReading);
+  assert.equal(result.stock('ICICIBANK').momentum,0);
+  assert.equal(result.stock('ICICIBANK').rs5_pct,-1.25);
+  assert.equal(result.stock('ICICIBANK').rs20_pct,4.5);
+  assert.equal(result.stock('UNKNOWN'),null);
+  assert.equal(context({first:payload(date,true,[group],{'ICICIBANK':stockReading,'icicibank':{momentum:90}})}).stock('ICICIBANK'),null);
+  assert.equal(context({first:payload(date,true,[group],[])}).stock('ICICIBANK'),null);
+  const oldStock={...stockReading,momentum:17};
+  assert.equal(context({index:0,fallback:payload('2026-12-07',false,[group],{ICICIBANK:oldStock})}).stock('ICICIBANK'),oldStock);
+  assert.equal(context({first:payload('2026-12-09',true),fallback:payload('2026-12-07',false,[group],{})}).stock('ICICIBANK'),null);
+  const pulse=js('pulse.js'), oi=js('oi.js');
+  assert.equal((pulse.match(/sectorRotationContext\(\)/g)||[]).length,1);
+  assert.match(pulse,/sectorMovers\(a, rt\)\),\s*pulsePatterns\(later, rt\)/);
+  assert.match(oi,/rotation\?\.stock\(m\.sym\)/);
+  assert.doesNotMatch(oi,/\/api\/rotation\//);
+});
+test('all three buildup panels have four published Rotation columns and retain existing evidence',()=>{
+  const oi=js('oi.js'), rot=js('rotation.js');
+  const layouts=new Function(slice(oi,'const OC_LAYOUT =','// Only the engine')+
+    slice(oi,'export function pulsePatternLayout','export function pulsePatterns')+';return pulsePatternLayout;')();
+  for(const id of ['conv','steady','shock']){
+    const keys=layouts(id);
+    assert.deepEqual(keys.slice(-4),['mom','stage','rs5','rs20']);
+    assert.ok(!keys.includes('ov')&&!keys.includes('lat')&&!keys.includes('price')&&!keys.includes('last'));
+    assert.ok(keys.includes('ch')&&keys.includes('rvol')&&keys.includes('net'));
+  }
+  assert.ok(layouts('conv').includes('ev')&&layouts('conv').includes('doi'));
+  assert.ok(layouts('shock').includes('pkoi'));
+  const classification=new Function(
+    slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
+    slice(oi,'function rotationStage','export function pulsePatternLayout')+';return rotationStage;')();
+  assert.equal(classification(stockReading),'Emerging recovery');
+  assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
+  assert.equal(classification({bucket:'fading'}),'Fading');
+  assert.equal(classification({momentum:90}),null);
+  assert.equal(classification({bucket:'__proto__'}),null);
+  assert.match(oi,/r\.rt\?\.momentum/);
+  assert.match(oi,/r\.rt\?\.\[field \+ '_pct'\]/);
+});
+test('Pulse price and OI share one stacked session column and candle cursor',()=>{
   const oi=js('oi.js'), css=read('app.css');
-  assert.match(oi,/\['ch', 'price'\]/);
-  assert.doesNotMatch(oi,/el\.append\(bars, price\)/);
-  assert.match(oi,/ch:'clamp\(170px,14cqw,240px\)'/);
-  assert.match(oi,/price:'clamp\(124px,10cqw,180px\)'/);
-  assert.match(css,/clamp\(14px,1\.04cqw,18px\)/);
-  assert.match(css,/\.oc-pulse \.oc-price-track \{ height:36px; \}/);
+  assert.match(oi,/class: 'oc-session-pair' \}, bars, price/);
+  assert.match(oi,/pair\.style\.setProperty\('--candle-x'/);
+  assert.match(oi,/ch:'clamp\(170px,13cqw,240px\)'/);
+  assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
+  assert.match(css,/grid-template-rows:32px 36px/);
+  assert.match(css,/\.oc-session-pair\.tracking::after/);
+  assert.match(css,/clamp\(13\.5px,\.94cqw,16\.5px\)/);
 });
 test('shaded price chart breaks at missing candles and hover reports actual cash prices',()=>{
   const c=js('charts.js');
