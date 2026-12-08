@@ -138,6 +138,9 @@ function renderChips(d, a) {
   const picked = new Set(winPicks() || [a]), upto = state.win.mode !== 'snap';
   const keep = el.scrollLeft;
   const kids = [];
+  // Setup chronometer shows actual scan row counts (coverage), not estimated market activity.
+  const editorial = state.tab === 'setup' && d.dataset !== 'demo';
+  const maxRows = editorial ? Math.max(0, ...d.scans.map(sc => isNum(sc.rows) ? sc.rows : 0)) : 0;
   for (let k = 0; k < N; k++) {
     const m = first + k * tf, t = d.colScan[k];
     const lab = hhmm(m), end = hhmm(Math.min(d.close, m + tf));
@@ -146,9 +149,12 @@ function renderChips(d, a) {
       kids.push(h('span', { class: 'rchip off' + (future ? ' fut' : ' gap'), title: future ? `${lab}–${end}: not scanned yet` : `${lab}–${end}: no scan for this candle`, text: lab }));
     } else {
       const on = upto ? t <= a : picked.has(t);
-      kids.push(h('button', { type: 'button', class: 'rchip' + (on ? ' on' : '') + (t === a ? ' cur' : ''), 'aria-pressed': String(on),
+      const rows = d.scans[t].rows;
+      const bar = editorial && isNum(rows) && maxRows > 0;
+      kids.push(h('button', { type: 'button', class: 'rchip' + (on ? ' on' : '') + (t === a ? ' cur' : '') + (bar ? ' su-has-rows' : ''), 'aria-pressed': String(on),
+        style: bar ? { '--su-row-height': (100 * rows / maxRows) + '%' } : null,
         'aria-label': `${lab} to ${end} candle${t === last ? ', latest scan' : ''}`,
-        title: `${lab}–${end} candle${t === last ? ' · latest' : ''}${upto ? '' : ' · Shift-click: range · Ctrl/Cmd-click: add or drop'}`,
+        title: `${lab}–${end} candle${t === last ? ' · latest' : ''}${bar ? ' · ' + rows + ' recorded scan rows' : ''}${upto ? '' : ' · Shift-click: range · Ctrl/Cmd-click: add or drop'}`,
         onclick: (ev) => pickScan(t, ev), text: lab }));
     }
   }
