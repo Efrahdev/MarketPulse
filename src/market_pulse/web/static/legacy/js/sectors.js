@@ -249,8 +249,8 @@ function paintScorecard(box, rows, paint) {
   const gridOf = (secMin) => [`minmax(${secMin}px, ${SEC_FR}fr)`, ...cols.map((c) => `minmax(${c.w}px, ${c.fr}fr)`), '14px'].join(' ');
   const minOf = (secMin, gap) => secMin + cols.reduce((q, c) => q + c.w, 0) + 14 + gap * (cols.length + 1) + 32;
   // one industry inside an opened sector: the same columns, one level down; a click opens its stocks
-  const indRow = (sec, r, i) => {
-    const x = r.x, go2 = () => goSector(sec.key, r.key);
+  const indRow = (sec, r, i, onPick = null) => {
+    const x = r.x, go2 = onPick || (() => goSector(sec.key, r.key));
     return h('div', { class: 'sx-row ind' + (r.thin ? ' thin' : ''), role: 'row', tabindex: '0', 'data-ind': r.key, style: { '--i': i }, title: `Open the ${r.label} stocks`,
       onclick: go2, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); go2(); } else if (e.key === 'ArrowLeft' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggle(sec.key, false); box.querySelector(`.sx-row[data-k="${CSS.escape(sec.key)}"]`)?.focus(); } } },
     h('div', { class: 'sx-c sx-sec', role: 'rowheader' }, h('i', { class: 'tw', 'aria-hidden': 'true' }), h('span', { class: 'nm', text: r.label, title: r.label }),
@@ -260,10 +260,23 @@ function paintScorecard(box, rows, paint) {
   };
   const drawer = (r) => {
     let inds = sortList(industryRows(r.key));
-    if (qq && !secHit(r)) inds = inds.filter((q) => q.label.toLowerCase().includes(qq));
-    return h('div', { class: 'sx-sub', role: 'rowgroup', 'aria-label': `${r.label}: industries` },
-      ...inds.map((q, i) => indRow(r, q, i)),
-      inds.length ? null : h('div', { class: 'sx-empty', text: 'No industry has names in this scan.' }));
+    if (qq && !secHit(r)) inds = inds.filter(q => q.label.toLowerCase().includes(qq));
+    const expanded = sc().industries || (sc().industries = new Set());
+    const nodes = inds.flatMap((q,i) => {
+      const key = JSON.stringify([r.key,q.key]), on = expanded.has(key);
+      const members = () => h('div',{class:'mp-industry-members',role:'group','aria-label':q.label+' stocks'},
+        ...present(A()).filter(m=>m.sector===r.key&&m.industry===q.key).sort((a,b)=>a.sym.localeCompare(b.sym)).map(m=>h('a',{href:'#',onclick:e=>{e.preventDefault();openStock(m.sym);},text:m.sym})));
+      const toggleMembers = () => {
+        if(expanded.has(key)){expanded.delete(key);if(row.nextElementSibling?.classList.contains('mp-industry-members'))row.nextElementSibling.remove();}
+        else {expanded.add(key);row.after(members());}
+        row.setAttribute('aria-expanded',String(expanded.has(key)));
+      };
+      const row=indRow(r,q,i,toggleMembers);
+      row.setAttribute('aria-expanded',String(on));
+      row.title='Expand '+q.label+' stocks';
+      return on?[row,members()]:[row];
+    });
+    return h('div',{class:'sx-sub',role:'rowgroup','aria-label':r.label+': industries'},...nodes,inds.length?null:h('div',{class:'sx-empty',text:'No industry has names in this scan.'}));
   };
   const isOpen = (r) => open.has(r.key) || (!!qq && !secHit(r) && indHit(r));
   function toggle(key, force) {
