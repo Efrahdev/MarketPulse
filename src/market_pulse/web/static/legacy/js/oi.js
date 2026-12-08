@@ -85,8 +85,8 @@ function rotationStage(reading) {
   if (!bucket) return null;
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
-// All non-chart tracks have a compact, explicit width. Only the paired session
-// chart grows with the available space. No empty or double-width evidence slots.
+// Keep the approved metric widths. Split the previous session chart allocation
+// equally between the stock identity and the paired chart on desktop.
 export const PULSE_PATTERN_AREAS = {
   conv:   ['stk','ch','ev','oc','net','mom','stage','rs5','rs20','doi','rvol','chev'],
   steady: ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','rvol','chev'],
@@ -97,6 +97,15 @@ export const PULSE_TRACKS = {
   net:'60px', mom:'64px', stage:'122px', rs5:'64px', rs20:'68px',
   loc:'78px', doi:'104px', pkoi:'104px', rvol:'68px', chev:'14px',
 };
+function pulsePatternTracks(id) {
+  const areas = PULSE_PATTERN_AREAS[id];
+  // The old chart was max(180px, grid content width minus every fixed track
+  // and gap). Give half of that exact width to each of the first two columns.
+  const fixed = areas.filter(k => k !== 'ch').reduce((sum, k) => sum + parseFloat(PULSE_TRACKS[k]), 0)
+    + (areas.length - 1) * 8;
+  const half = `max(90px, calc(50% - ${fixed / 2}px))`;
+  return areas.map(k => k === 'stk' ? `calc(${PULSE_TRACKS.stk} + ${half})` : k === 'ch' ? half : PULSE_TRACKS[k]).join(' ');
+}
 export function pulsePatternLayout(id) {
   return PULSE_PATTERN_AREAS[id].filter(k => k !== 'chev');
 }
@@ -231,7 +240,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       }
       const prices = price ? sessionPriceSlots(d.scans, r.m.m.close, r.m.pres, a, tf, r.ev.K) : null;
       later.push(() => {
-        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: onPulse ? 25 : 32, big: P.shock_min });
+        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: onPulse ? 25 : 32, minWidth: onPulse ? 1 : 120, big: P.shock_min });
         if (price) sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf, height: 27 });
       });
       return el;
@@ -321,7 +330,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     // grid: wide = one line; mid = the stock block spans two lines and the chart sits under the figures;
     // narrow = stacked. The card switches by its own width, at the breakpoints its columns need (40 px steps).
     const vars = {
-      '--occ': onPulse ? PULSE_PATTERN_AREAS[id].map(k => PULSE_TRACKS[k]).join(' ') : [...lay.map((k) => width(k, id)), '14px'].join(' '),
+      '--occ': onPulse ? pulsePatternTracks(id) : [...lay.map((k) => width(k, id)), '14px'].join(' '),
       '--oca': `"${(onPulse ? PULSE_PATTERN_AREAS[id] : [...lay, 'chev']).join(' ')}"`,
       '--occm': ['minmax(190px, 1fr)', ...met.map((k) => width(k, id)), '14px'].join(' '),
       '--ocam': `"stk ${met.join(' ')} chev" "stk ${met.map(() => chk).join(' ')} chev"`,
