@@ -38,6 +38,14 @@ class LiveMinutes:
             tokens = {self.tokens[key]: key for key in instruments if key in self.tokens}
         return builder, tokens
 
+    def cash_quotes(self):
+        """Only NSE cash and index quotes, never dated futures."""
+        with self.lock:
+            builder = self.builder
+            tokens = {token: identity for identity, token in self.tokens.items()
+                      if identity.startswith("NSE:")}
+        return builder.cash_quotes(tokens) if builder is not None else {}
+
     def stamp(self, instruments):
         """Changes whenever an unsaved minute of these instruments changes (cheap; no rows copied)."""
         builder, tokens = self._target(instruments)
