@@ -85,16 +85,20 @@ function rotationStage(reading) {
   if (!bucket) return null;
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
-// Shared physical slots move Rotation directly after Net OI. Location and
-// delta evidence use the right-hand tracks; where one is absent, the remaining
-// metric spans the two tracks without shifting the other columns.
+// All non-chart tracks have a compact, explicit width. Only the paired session
+// chart grows with the available space. No empty or double-width evidence slots.
 export const PULSE_PATTERN_AREAS = {
-  conv:   ['stk','ch','ev','oc','net','mom','stage','rs5','rs20','doi','doi','rvol','chev'],
-  steady: ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','loc','rvol','chev'],
+  conv:   ['stk','ch','ev','oc','net','mom','stage','rs5','rs20','doi','rvol','chev'],
+  steady: ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','rvol','chev'],
   shock:  ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','pkoi','rvol','chev'],
 };
+export const PULSE_TRACKS = {
+  stk:'190px', ch:'minmax(180px,1fr)', ev:'60px', peak:'60px', oc:'60px',
+  net:'60px', mom:'64px', stage:'122px', rs5:'64px', rs20:'68px',
+  loc:'78px', doi:'104px', pkoi:'104px', rvol:'68px', chev:'14px',
+};
 export function pulsePatternLayout(id) {
-  return [...new Set(PULSE_PATTERN_AREAS[id])].filter(k => k !== 'chev');
+  return PULSE_PATTERN_AREAS[id].filter(k => k !== 'chev');
 }
 export function pulsePatterns(later, rotation) {
   return patternCards(later, ['conv', 'steady', 'shock'], true, rotation);
@@ -306,7 +310,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       title: `Sort by ${t}`, onclick: () => {
         sorts[id] = !on ? { k, dir: first } : s.dir === first ? { k, dir: -first } : null;
         hooks.render();
-      } }, h('span', { text: t }), h('i', { class: 'oc-ar', 'aria-hidden': 'true', text: on ? (s.dir > 0 ? '▲' : '▼') : '▾' }));
+      } }, h('span', { text: onPulse && (k === 'doi' || k === 'pkoi') ? (k === 'pkoi' ? 'Peak ΔOI / Avg' : 'ΔOI / Avg add') : t }), h('i', { class: 'oc-ar', 'aria-hidden': 'true', text: on ? (s.dir > 0 ? '▲' : '▼') : '▾' }));
   });
   const open = state.oi.patAll || (state.oi.patAll = {});
   const shut = state.oi.closed || (state.oi.closed = store.get('oiClosed', {}));
@@ -317,7 +321,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     // grid: wide = one line; mid = the stock block spans two lines and the chart sits under the figures;
     // narrow = stacked. The card switches by its own width, at the breakpoints its columns need (40 px steps).
     const vars = {
-      '--occ': [...lay.map((k) => width(k, id)), '14px'].join(' '),
+      '--occ': onPulse ? PULSE_PATTERN_AREAS[id].map(k => PULSE_TRACKS[k]).join(' ') : [...lay.map((k) => width(k, id)), '14px'].join(' '),
       '--oca': `"${(onPulse ? PULSE_PATTERN_AREAS[id] : [...lay, 'chev']).join(' ')}"`,
       '--occm': ['minmax(190px, 1fr)', ...met.map((k) => width(k, id)), '14px'].join(' '),
       '--ocam': `"stk ${met.join(' ')} chev" "stk ${met.map(() => chk).join(' ')} chev"`,
