@@ -2,7 +2,7 @@
 import {
   state, D, A, cfg, st, val, realOf, isMulti, winPicks, mNow, evCount, idxs, xsNow, present, pill, groupOf, signal, eventCells, evText, evThr, candleLabel, buildType, TYPE_COLOR, hasOV, hasOIK, fmtK, capsule, ocPct,
   section, pageHead, seg, code, arrow, ladder, rvBar, goSector, go, openStock, hooks, store, api,
-  h, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hhmm, hover, icon, ICON,
+  h, s, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hhmm, hover, icon, ICON,
 } from './core.js';
 import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
@@ -12,21 +12,34 @@ import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey, linkTo } from './links.js';
 import { renderTray } from './tray.js';
-import { matchesRanges, rangeControls, rangeChips } from './stockfilters.js';
+import { matchesRanges, rangeControls, rangeChips, rotationQuery, readRotation, virtualRange } from './stockfilters.js';
 
+let ledgerView = null, ledgerStamp = null;
+function redrawStocks() {
+  if (state.tab !== 'stocks' || !ledgerView?.isConnected) return;
+  const later=[]; renderStocks(ledgerView,later);
+  for(const fn of later) fn();
+}
 export function renderStocks(el, later) {
-  const d = D(), a = A(), f = state.stocks, thr = cfg().rvol_active;
+  const started=performance.now(), d=D(), a=A(), f=state.stocks, thr=cfg().rvol_active;
   rotScores();
-  const base = present(a), side = f.side, cols = colDefs(a, side);
-  const getters = Object.fromEntries(filterColumns(cols,a).map(c => [c.key, c.get]));
-  const pool = base.filter(matcher(a)).filter(m => matchesRanges(m, f.ranges, getters));
-  const rows = sortRows(pool.filter(m => side === 'all' || m.d[side][a]), a, side);
-  const head = pageHead('All Stocks', 'Market-wide equity monitor', null);
-  head.classList.add('tight');
-  const table = tableCard(rows, a, side, thr, filterBar(base, pool, a, 'table'));
-  el.replaceChildren(head, table);
-  const jump = f.jump; f.jump = null;
-  if (jump) later.push(() => requestAnimationFrame(() => table.scrollIntoView({block:'start', behavior:jump.endsWith('~')?'smooth':'auto'})));
+  const filterKey=JSON.stringify([state.scope,f.side,f.sector,f.industry,f.pat,f.ty,f.q,f.vf,f.ranges,f.sort]);
+  const stamp=JSON.stringify([a,filterKey,ROT.rev]);
+  if(el===ledgerView && ledgerStamp?.day===d && ledgerStamp.stamp===stamp && !f.jump) return;
+  const previous=el.querySelector('.st-scroll');
+  const keep=ledgerStamp?.filterKey===filterKey;
+  const x=previous?.scrollLeft||0, y=keep?(previous?.scrollTop||0):0;
+  const base=present(a), side=f.side, cols=colDefs(a,side);
+  const getters=Object.fromEntries(filterColumns(cols,a).map(c=>[c.key,c.get]));
+  const pool=base.filter(matcher(a)).filter(m=>matchesRanges(m,f.ranges,getters));
+  const rows=sortRows(pool.filter(m=>side==='all'||m.d[side][a]),a,side);
+  const table=tableCard(rows,a,side,thr,filterBar(base,pool,a,'table'),base.length);
+  el.replaceChildren(table);
+  ledgerView=el;ledgerStamp={day:d,stamp,filterKey};
+  const scroller=table.querySelector('.st-scroll');
+  scroller.scrollLeft=x;scroller.scrollTop=y;scroller._paint?.();
+  f.jump=null;
+  window.mpPerf?.note('stocks ledger render',performance.now()-started,{rows:rows.length});
 }
 
 export function renderStockPage(el, later) {
@@ -58,7 +71,7 @@ function matcher(a) {
   const f = state.stocks, q = f.q.trim().toUpperCase();
   const vf = f.vf && VF[f.vf];
   return (m) => (!f.sector || m.sector === f.sector) && (!f.industry || m.industry === f.industry) && (!f.pat || patOn(m, f.pat, a)) && (!vf || vf.test(m, a))
-    && (!f.ty || buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) === f.ty) && (!q || m.sym.includes(q) || (m.desc || '').toUpperCase().includes(q));
+    && (!f.ty || buildType(val(m, 'price_pct', a), val(m, 'oi_pct', a)) === f.ty) && (!q || [m.sym,m.desc,m.sector,m.industry].some(x=>String(x||'').toUpperCase().includes(q)));
 }
 /** One set of filters, shown above the map and again on the table; both edit the same state. */
 function filterBar(base, pool, a, where) {
@@ -66,20 +79,22 @@ function filterBar(base, pool, a, where) {
   const nb = pool.filter((m) => m.d.bull[a]).length, ns = pool.filter((m) => m.d.bear[a]).length;
   const secs = [...new Set(base.map((m) => m.sector))].sort();
   const inds = f.sector ? [...new Set(base.filter((m) => m.sector === f.sector).map((m) => m.industry))].sort() : [];
-  const pick = (aria, value, opts, on, extra = {}) => h('select', { class: 'select' + (value ? ' set' : ''), 'aria-label': aria, onchange: (e) => { on(e.target.value); f.showAll = true; if (full) f.jump = 'table~'; hooks.render(); }, ...extra },
+  const pick = (aria, value, opts, on, extra = {}) => h('select', { class: 'select' + (value ? ' set' : ''), 'aria-label': aria, onchange: (e) => { on(e.target.value); f.showAll = true; redrawStocks(); }, ...extra },
     ...opts.map(([v0, t]) => h('option', { value: v0, text: t, selected: v0 === value })));
   const search = h('label', { class: 'search' }, icon(ICON.search, 14), h('input', { type: 'search', placeholder: 'Symbol or name', value: f.q, 'aria-label': 'Search symbol or name', 'data-sk': where,
-    oninput: (ev) => { f.q = ev.target.value; clearTimeout(renderStocks.tm); renderStocks.tm = setTimeout(() => { hooks.render(); const i = document.querySelector(`.search input[data-sk="${where}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200); } }));
+    oninput: (ev) => { f.q = ev.target.value; clearTimeout(renderStocks.tm); renderStocks.tm = setTimeout(() => { redrawStocks(); const i = document.querySelector(`.search input[data-sk="${where}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 100); } }));
   const any = f.sector || f.industry || f.pat || f.ty || f.q || f.vf || Object.keys(f.ranges || {}).length;
   return h('div', { class: 'ctrls fbar ' + where },
     seg([{ v: 'bull', t: 'Bullish', n: nb, dot: v('up') }, { v: 'bear', t: 'Bearish', n: ns, dot: v('down') }, { v: 'all', t: 'All stocks', n: pool.length }], f.side,
-      (k) => { f.side = k; f.showAll = true; f.sort = null; store.set('side', k); if (full) f.jump = 'table~'; hooks.render(); }, 'Signal list', full ? '' : 'lg'),
+      (k) => { f.side = k; f.showAll = true; f.sort = null; store.set('side', k); redrawStocks(); }, 'Signal list', full ? '' : 'lg'),
     pick('Sector filter', f.sector, [['', 'All sectors'], ...secs.map((x) => [x, x])], (x) => { f.sector = x; f.industry = ''; }),
     f.sector || full ? pick('Industry filter', f.industry, [['', f.sector ? 'All industries' : 'Industry: pick a sector'], ...inds.map((x) => [x, x])], (x) => { f.industry = x; }, { disabled: !f.sector }) : null,
-    full ? pick('OI pattern filter', f.pat, PAT_FILTERS, (x) => { f.pat = x; }) : null,
-    full ? pick('Build-up filter', f.ty, [['', 'Any build-up'], ...TYPES.map((x) => [x, x])], (x) => { f.ty = x; }) : null,
     search,
-    any ? h('button', { type: 'button', class: 'linkbtn fclear', onclick: () => { f.sector = ''; f.industry = ''; f.pat = ''; f.ty = ''; f.q = ''; f.vf = ''; f.want = null; f.ranges = {}; if (full) f.jump = 'table~'; hooks.render(); } }, icon(ICON.close, 12), 'Clear filters') : null);
+    full ? h('details',{class:'mp-more'},h('summary',{class:'mp-tool-btn'},'More'),
+      h('div',{class:'mp-filter-pop'},
+        pick('OI pattern filter', f.pat, PAT_FILTERS, (x)=>{f.pat=x;}),
+        pick('Build-up filter',f.ty,[['','Any build-up'],...TYPES.map(x=>[x,x])],x=>{f.ty=x;}))) : null,
+    any ? h('button', { type: 'button', class: 'linkbtn fclear', onclick: () => { f.sector = ''; f.industry = ''; f.pat = ''; f.ty = ''; f.q = ''; f.vf = ''; f.want = null; f.ranges = {}; redrawStocks(); } }, icon(ICON.close, 12), 'Clear filters') : null);
 }
 function sortRows(rows, a, side) {
   const f = state.stocks;
@@ -553,44 +568,56 @@ function detailCard(m, later) {
 /** Rotation scores for every stock (8 Dec 2026, Arhaan): /api/rotation/workspace for the day in the date picker
  * (Auto clock: today's intraday reading, else the last completed session). One request per day and two minutes;
  * the table paints without them and repaints once they arrive. Nothing here computes a score. */
-const ROT = { url: null, at: 0, map: null, busy: false, clock: null };
+const ROT = {url:null, at:0, map:null, snapshot:null, error:null, pending:false, rev:0, token:0, timer:null};
 function rotScores() {
-  const day = D(), a = A(), date = day?.date;
-  // A published session snapshot is not a historical candle snapshot.
-  const eligible = day && day.dataset !== 'demo' && state.win.mode !== 'snap' && a === day.T - 1 && (day.scans[a].eod || (state.follow && date === state.meta.today_ist));
-  const url = eligible ? `/api/rotation/workspace?clock=${day.scans[a].eod?'daily':'auto'}&date=${encodeURIComponent(date)}` : null;
-  if (!url) { ROT.url = null; ROT.map = null; ROT.at = 0; ROT.clock = null; return null; }
-  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.at = 0; ROT.clock = null; }
-  if (!ROT.busy && Date.now() - ROT.at > 120000) {
-    ROT.busy = true;
-    api(url).then((j) => {
-      if (ROT.url !== url) return;
-      const map = j.workspace?.stocks || {}, groups = {};
-      for (const rows of Object.values(j.workspace?.groups || {})) for (const g of rows) groups[g.id] = g;
-      // a server started before 8 Dec 2026 sends no group_emergence: take it from the group's own row
-      for (const r of Object.values(map)) {
-        const g = groups[r.group_id];
-        if (g && !isNum(r.group_emergence)) Object.assign(r, { group_emergence: g.E, group_name: g.name, group_state: g.state });
-      }
-      ROT.map = map; ROT.clock = j.clock || null; ROT.at = Date.now(); hooks.render();
-
-    })
-      .catch(() => { if (ROT.url === url) { ROT.map = ROT.map || {}; ROT.at = Date.now(); } })
-      .finally(() => { ROT.busy = false; });
+  const day=D(),a=A(),scan=day?.scans?.[a],date=day?.date,today=state.meta?.today_ist;
+  const liveLatest=!!(scan&&date===today&&state.follow&&state.win.mode!=='snap'&&a===day.T-1);
+  const complete=!!(scan&&(scan.eod||(!liveLatest&&scan.candles*scan.tf>=day.close-day.open)));
+  const req=rotationQuery({date,today,complete,liveLatest,demo:day?.dataset==='demo'});
+  if(ROT.url!==req?.url){
+    clearTimeout(ROT.timer);ROT.token++;ROT.url=req?.url||null;ROT.at=0;ROT.map=null;ROT.snapshot=null;ROT.error=null;ROT.pending=false;ROT.rev++;
   }
+  if(!req||ROT.pending||Date.now()-ROT.at<(ROT.error?10000:30000))return ROT.map;
+  const token=++ROT.token;ROT.pending=true;
+  api(req.url).then(j=>{
+    if(token!==ROT.token)return;
+    const snap=readRotation(j,req);
+    const signature=JSON.stringify([snap.session,snap.provisional,snap.clock,snap.reason,Object.entries(snap.map).map(([sym,r])=>[sym,r.group_emergence,r.momentum,r.rs5_pct,r.rs20_pct])]);
+    const changed=signature!==ROT.signature||!!ROT.error||!ROT.map;
+    ROT.signature=signature;ROT.map=snap.map;ROT.snapshot=snap;ROT.error=null;
+    if(changed)ROT.rev++;
+  }).catch(e=>{
+    if(token!==ROT.token)return;
+    ROT.error=String(e?.message||e);ROT.rev++;
+    console.warn('All Stocks rotation:',ROT.error);
+  }).finally(()=>{
+    if(token!==ROT.token)return;
+    ROT.pending=false;ROT.at=Date.now();
+    if(state.tab==='stocks')redrawStocks();
+    clearTimeout(ROT.timer);
+    ROT.timer=setTimeout(()=>{if(state.tab==='stocks'&&token===ROT.token)rotScores();},ROT.error?10050:30050);
+  });
   return ROT.map;
 }
-const rot = (m, k) => { const r = ROT.map && ROT.map[m.sym]; return r && isNum(r[k]) ? r[k] : null; };
+function rotationStatus(){
+  const r=ROT.snapshot;
+  if(r){
+    const label=r.session+(r.provisional?' · provisional':' · completed');
+    return h('span',{class:'mp-clock'+(ROT.error?' stale':''),title:ROT.error||r.reason||'Published rotation snapshot','data-rotation-session':r.session},'Rotation ',h('b',{text:label}),ROT.error?' · refresh failed':null);
+  }
+  return h('span',{class:'mp-clock'+(ROT.error?' stale':''),role:'status'},ROT.error?'Rotation unavailable · '+ROT.error:ROT.url?'Rotation · loading…':'Rotation · unavailable');
+}
+const rot=(m,k)=>{const r=ROT.map?.[String(m.sym).trim().toUpperCase()];return r&&isNum(r[k])?r[k]:null;};
 /** A 0-100 score: the number over a thin meter, green from 60, red under 40. */
 function scoreCell(x, title) {
-  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map || !ROT.url ? 'No rotation reading for this time' : 'Loading the rotation reading…', text: ROT.map || !ROT.url ? '–' : '…' });
+  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map || !ROT.url ? 'No rotation reading for this time' : 'Loading the rotation reading…', text: ROT.map || !ROT.url || ROT.error ? '–' : '…' });
   const tone = x >= 60 ? 'up' : x < 40 ? 'dn' : 'mid';
   return h('span', { class: 'rsc ' + tone, title },
     h('b', { text: fmt(x, 0) }), h('span', { class: 'rsc-m' }, h('i', { style: { width: Math.max(2, Math.min(100, x)) + '%' } })));
 }
 function rsCell(x, n) {
   return h('span', { class: 'r b ' + (!isNum(x) || x === 0 ? 'muted' : x > 0 ? 'c-up' : 'c-dn'),
-    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? fmtSigned(x, 1, '%') : (ROT.map || !ROT.url ? '–' : '…') });
+    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? fmtSigned(x, 1, '%') : (ROT.map || !ROT.url || ROT.error ? '–' : '…') });
 }
 /** Does this scan carry previous-day level prices, so the location can show points? */
 const hasPts = (a) => present(a).some((m) => isNum(val(m, 'close', a)) && isNum(val(m, 'pd_high', a)));
@@ -602,19 +629,19 @@ function colDefs(a, side) {
   // width is shared out. Unusual adds / cuts, Avg OI add, Actual ΔOI and OV % of avg left the table on 8 Dec 2026
   // (Arhaan); they stay in the CSV.
   const cols = [
-    { key: 'sym', label: 'Symbol · sector', w: 142, fr: 1.4, get: (m) => m.sym },
-    { key: 'ssc', label: 'Sector score', w: 92, get: (m) => sc(m, 'sector') },
-    { key: 'isc', label: 'Industry score', w: 92, get: (m) => sc(m, 'industry') },
-    { key: 'price', label: 'Price %', r: true, w: 72, get: (m) => val(m, 'price_pct', a) },
-    { key: 'oc', label: 'O→C %', r: true, w: 64, get: (m) => ocPct(m, a) },
-    { key: 'oi', label: 'Net OI %', r: true, w: 72, get: (m) => val(m, 'oi_pct', a) },
-    { key: 'gem', label: 'Emergence', r: true, w: 92, get: (m) => rot(m, 'group_emergence') },
+    { key: 'sym', label: 'Symbol', w: 154, fixed: true, get: (m) => m.sym },
+    { key: 'ssc', label: 'Sector', w: 86, get: (m) => sc(m, 'sector') },
+    { key: 'isc', label: 'Industry', w: 88, get: (m) => sc(m, 'industry') },
+    { key: 'price', label: 'Price %', r: true, w: 70, get: (m) => val(m, 'price_pct', a) },
+    { key: 'oc', label: 'O→C %', r: true, w: 68, get: (m) => ocPct(m, a) },
+    { key: 'oi', label: 'Net OI %', r: true, w: 74, get: (m) => val(m, 'oi_pct', a) },
+    { key: 'gem', label: 'Emergence', r: true, w: 84, get: (m) => rot(m, 'group_emergence') },
     { key: 'mom', label: 'Momentum', r: true, w: 84, get: (m) => rot(m, 'momentum') },
     { key: 'rs5', label: 'RS5 %', r: true, w: 62, get: (m) => rot(m, 'rs5_pct') },
     { key: 'rs20', label: 'RS20 %', r: true, w: 66, get: (m) => rot(m, 'rs20_pct') },
-    { key: 'loc', label: 'Last location', w: hasPts(a) ? 128 : 112, get: (m) => m.d.loc[a] },
+    { key: 'loc', label: 'Location', w: 112, get: (m) => m.d.loc[a] },
     // 8 Dec 2026 (Arhaan): the long/short Build-up column gave way to the day's OI strip, sorted by unusual adds minus cuts
-    { key: 'oid', label: 'OI build-up · through the day', w: 132, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
+    { key: 'oid', label: 'OI pulse', w: 136, fr: 1.25, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
   ].filter(Boolean);
   if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   cols.N = N;
@@ -646,30 +673,44 @@ const locCell = pdLoc;
  * green = OI added above its own average (a qualifying build-up), red = OI reduced above its own average (a
  * qualifying reduction), grey = a smaller move, dashed = not read, faint = still to come. Under it: the counts of
  * qualifying candles and a Steady tag when the stock is in the Steady build-up card (net OI is the OI % column). */
-function oiDayCell(m, a) {
-  const d = D(), tf = d.scans[a].tf, ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), thr = ea.thr;
-  const total = Math.max(ea.K, Math.round((d.close - d.open) / tf) || 0);
-  const nAdd = m.d.add_k[a] ?? 0, nRed = m.d.red_k[a] ?? 0, steady = !!(m.d.pat_steady && m.d.pat_steady[a]);
-  const cells = [];
-  for (let c = 0; c < total; c++) {
-    const x = ea.cells[c], y = er.cells[c];
-    let cls = 'later', what = 'still to come';
-    if (c < ea.K) {
-      if (x == null && y == null) { cls = 'miss'; what = 'not read'; }
-      else if (isNum(x) && x > thr) { cls = 'add'; what = `OI added ${Math.round(x)}% of its average`; }
-      else if (isNum(y) && y > thr) { cls = 'red'; what = `OI reduced ${Math.round(y)}% of its average`; }
-      else if (isNum(x) && x > 0) { cls = 'off'; what = `OI added ${Math.round(x)}% of its average (below average)`; }
-      else if (isNum(y) && y > 0) { cls = 'off'; what = `OI reduced ${Math.round(y)}% of its average (below average)`; }
-      else { cls = 'off'; what = 'OI flat'; }
+// Five paths per stock rather than one DOM element per candle. Cache numerical geometry by day/scan.
+let oiCacheDay=null,oiCache=new WeakMap();
+function oiDayCell(m,a){
+  const d=D(),tf=d.scans[a].tf;
+  if(oiCacheDay!==d){oiCacheDay=d;oiCache=new WeakMap();}
+  let cached=oiCache.get(m);
+  if(!cached||cached.a!==a){
+    const ea=eventCells(m,'add',a,tf),er=eventCells(m,'red',a,tf),thr=ea.thr;
+    const total=Math.max(1,ea.K,Math.round((d.close-d.open)/tf)||0);
+    const paths={add:'',red:'',off:'',miss:'',later:''},tips=[];
+    for(let c=0;c<total;c++){
+      const x=ea.cells[c],y=er.cells[c];
+      let cls='later',what='future candle';
+      if(c<ea.K){
+        if(x==null&&y==null){cls='miss';what='not observed';}
+        else if(isNum(x)&&x>thr){cls='add';what='OI addition '+Math.round(x)+'% of average';}
+        else if(isNum(y)&&y>thr){cls='red';what='OI reduction '+Math.round(y)+'% of average';}
+        else{cls='off';what=isNum(x)&&x>0?'OI addition '+Math.round(x)+'% of average':isNum(y)&&y>0?'OI reduction '+Math.round(y)+'% of average':'OI flat';}
+      }
+      const xx=c*4+2,top=cls==='add'||cls==='red'?2:cls==='miss'?7:cls==='later'?14:12;
+      paths[cls]+='M'+xx+' 15V'+top;
+      tips.push(candleLabel(c+1,tf)+': '+what);
     }
-    cells.push(h('i', { class: cls, title: `${candleLabel(c + 1, tf)}: ${what}` }));
+    cached={a,total,paths,tips,nAdd:m.d.add_k[a],nRed:m.d.red_k[a],steady:!!m.d.pat_steady?.[a]};
+    oiCache.set(m,cached);
   }
-  return h('span', { class: 'oid', title: `One microbar per ${tf}-minute candle from the open, oldest on the left. Green: OI added above its own average. Red: OI reduced above its own average (${thr} = average).` },
-    h('span', { class: 'oid-run', style: { gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` } }, ...cells),
-    h('span', { class: 'oid-s' },
-      h('b', { class: 'oid-n add', text: `+${nAdd}` }), h('span', {class:'sr-only',text:' qualifying additions'}), h('span', { class: 'oid-dot', text: '·' }),
-      h('b', { class: 'oid-n red', text: `−${nRed}` }), h('span', {class:'sr-only',text:' qualifying reductions'}),
-      steady ? h('span', { class: 'oid-tag', title: 'Also in the Steady build-up card: repeated qualifying additions through the day' , text: 'Steady' }) : null));
+  const {total,paths,tips,nAdd,nRed,steady}=cached;
+  const svg=s('svg',{class:'mp-oi-plot',viewBox:'0 0 '+total*4+' 16',preserveAspectRatio:'none',role:'img','aria-label':tips.join('; ')});
+  s('path',{d:'M0 15H'+total*4,class:'mp-oi-base'},svg);
+  for(const [cls,path] of Object.entries(paths))if(path)s('path',{d:path,class:'mp-oi-'+cls},svg);
+  const title=s('title',{},svg);title.textContent='OI additions and reductions by candle';
+  svg.addEventListener('pointermove',e=>{const b=svg.getBoundingClientRect();const i=Math.min(total-1,Math.max(0,Math.floor((e.clientX-b.left)/b.width*total)));title.textContent=tips[i];});
+  const count=(x,prefix)=>isNum(x)?prefix+x:'–';
+  return h('span',{class:'oid',title:'Green: qualifying additions. Red: qualifying reductions. Both above the baseline.'},
+    svg,h('span',{class:'oid-s'},
+      h('b',{class:'oid-n add','aria-label':'Qualifying additions: '+count(nAdd,''),text:count(nAdd,'+')}),
+      h('b',{class:'oid-n red','aria-label':'Qualifying reductions: '+count(nRed,''),text:count(nRed,'−')}),
+      steady?h('span',{class:'oid-tag',text:'Steady'}):null));
 }
 /** A Pulse figure opened here: the list must hold exactly the names the figure counted. While the view (day, scan,
  * window) is the one the link was opened on and no other filter narrows the list, the count is checked against the
@@ -687,7 +728,7 @@ function vfCheck(a) {
 /** The filters in force, each as a label that clears itself. A drill-down from Pulse lands here as one of these. */
 function activeChips(a) {
   const f = state.stocks, d = D(), sc0 = d.scans[a], out = [];
-  const add = (txt, clear) => out.push(h('button', { type: 'button', class: 'fchip', 'aria-label': `Remove filter: ${txt}`, onclick: () => { clear(); f.jump = 'table~'; hooks.render(); } }, h('span', { text: txt }), icon(ICON.close, 11)));
+  const add = (txt, clear) => out.push(h('button', { type: 'button', class: 'fchip', 'aria-label': `Remove filter: ${txt}`, onclick: () => { clear(); redrawStocks(); } }, h('span', { text: txt }), icon(ICON.close, 11)));
   const PATL = { addnow: 'Unusual additions', rednow: 'Unusual reductions' };
   if (f.vf && VF[f.vf]) add(vfLabel(f.vf), () => { f.vf = ''; f.want = null; f.sort = null; });
   if (f.pat) add(PATL[f.pat] ? `${PATL[f.pat]} · ${sc0.range}` : (PAT_FILTERS.find((x) => x[0] === f.pat) || [, f.pat])[1], () => { f.pat = ''; });
@@ -705,30 +746,28 @@ function filterColumns(cols,a) {
     {key:'location',label:'Price location',get:m=>val(m,'above_pd_high',a)===1?'Above PDH':val(m,'above_pd_low',a)===0?'Below PDL':val(m,'above_pd_vwap',a)===1?'Above PDV':val(m,'above_pd_vwap',a)===0?'Below PDV':null},
   ];
 }
-function tableCard(rows, a, side, thr, bar) {
-  rotScores();
+function tableCard(rows, a, side, thr, bar, universeCount) {
   const d = D(), f = state.stocks, cols = colDefs(a, side), ov = hasOV(a);
-  const TBL = cols.map((c) => (c.fr ? `minmax(${c.w}px, ${c.fr}fr)` : c.w + 'px')).join(' ');
+  const TBL = cols.map(c=>c.fixed?c.w+'px':`minmax(${c.w}px, ${c.fr||1}fr)`).join(' ');
   const srt = f.sort;
-  const head = h('div', { class: 'st-head', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
+  const head = h('div', { class: 'st-head', role:'row', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
     const on = srt ? srt.key === c.key : (side !== 'all' && c.key === 'tier') || (side === 'all' && c.key === 'price');
     const dir = srt ? srt.dir : -1;
-    return h('div',{class:'mp-colhead'},h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: srt && srt.key === c.key ? -srt.dir : c.key === 'sym' || c.key === 'ty' ? 1 : -1 }; hooks.render(); } },
+    return h('div',{class:'mp-colhead',role:'columnheader','aria-sort':on?(dir<0?'descending':'ascending'):'none'},h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: on ? -dir : c.key === 'sym' ? 1 : -1 }; redrawStocks(); } },
       c.r ? (on ? (dir < 0 ? '↓ ' : '↑ ') : '') + c.label : c.label + (on ? (dir < 0 ? ' ↓' : ' ↑') : '')),
-      h('button',{type:'button',class:'mp-colfilter'+(f.ranges?.[c.key==='loc'?'location':c.key]?' active':''),title:'Filter '+c.label,'aria-label':'Filter '+c.label,onclick:()=>{const sel=document.querySelector('.mp-filter-builder select[aria-label="Filter metric"]');if(sel){sel.value=c.key==='loc'?'location':c.key;sel.dispatchEvent(new Event('change'));sel.focus();}}},icon('M2 3h12L9 8v5l-2 1V8z',12)));
+      h('button',{type:'button',class:'mp-colfilter'+(f.ranges?.[c.key==='loc'?'location':c.key]?' active':''),title:'Filter '+c.label,'aria-label':'Filter '+c.label,onclick:()=>{const sel=document.querySelector('.mp-filter-builder select[aria-label="Filter metric"]');if(sel){const panel=sel.closest('details');if(panel)panel.open=true;f.filterOpen=true;sel.value=c.key==='loc'?'location':c.key;sel.dispatchEvent(new Event('change'));sel.focus();}}},icon('M2 3h12L9 8v5l-2 1V8z',12)));
   }));
-  const shown = rows;
-  const body = shown.map((m) => {
+  const rowNode = (m,index) => {
     const p = val(m, 'price_pct', a), l = m.d.loc[a], oi = val(m, 'oi_pct', a);
     const tier = side !== 'all'
       ? h('span', {}, h('b', { text: m.d[side][a] === 2 ? 'Strong' : 'Base' }), h('span', { class: 'muted', text: ` · ${m.d[side + '_streak'][a]}` }))
       : null;
     // every stock opens its card in a new browser tab (1 Dec 2026, Arhaan), on this same scan and window
-    return h('div', { class: 'hrow st-row', style: { gridTemplateColumns: TBL }, role:'row', onclick: ev => { if (!ev.target.closest('a,button')) openStock(m.sym); } },
+    return h('div', { class: 'hrow st-row', style: { gridTemplateColumns: TBL }, role:'row','data-symbol':m.sym,'aria-rowindex':index+3, onclick: ev => { if (!ev.target.closest('a,button')) openStock(m.sym); } },
       h('span', {class:'sym-cell'}, h('span',{class:'mp-symbol-line'},
         h('a',{class:'sym',href:linkTo('stock',{sym:m.sym}),target:'_blank',rel:'noopener',text:m.sym}),
         h('a',{class:'mp-chart-link',href:'/chart?'+new URLSearchParams({instrument:'NSE:'+m.sym,interval:d.tf,...(state.follow&&state.win.mode!=='snap'&&d.date===state.meta.today_ist&&a===d.T-1?{}:{day:d.date,...(d.scans[a].eod?{}:{slot:d.scans[a].candles-1})})}),target:'_blank',rel:'noopener',title:'Open full chart','aria-label':'Open '+m.sym+' chart'},icon('M2 2v12h12M4 10l3-4 3 2 4-5',14))),
-        h('span',{class:'sub',text:m.sector})),
+        h('span',{class:'sub',title:m.sector,text:m.sector})),
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'sector'), a), `${m.sector} (sector)`, { sm: true })),
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'industry'), a), `${m.industry} (industry)`, { sm: true })),
       h('span', { class: 'r b ' + (!isNum(p) || p === 0 ? '' : p > 0 ? 'c-up' : 'c-dn'), title: mNow(m, 'dprice', a) == null ? '' : `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${isMulti() ? 'over the picked candles' : 'in the last candle'}`, text: fmtPx(p) }),
@@ -740,7 +779,7 @@ function tableCard(rows, a, side, thr, bar) {
       locCell(m, a),
       oiDayCell(m, a),
       tier);
-  });
+  };
   const rules = {
     bull: `Up, above PDV and RVOL above ${thr} · Strong when also above PDH · OI never decides the label`,
     bear: `Down, at or below PDV and RVOL above ${thr} · Strong when also at or below PDL · OI never decides the label`,
@@ -748,26 +787,47 @@ function tableCard(rows, a, side, thr, bar) {
   };
   const title = `${side === 'bull' ? 'Bullish' : side === 'bear' ? 'Bearish' : 'All stocks'} at the ${d.scans[a].label} candle`;
   const exp = h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
-    const out = [['symbol', 'sector', 'industry', 'price_pct', 'open_to_close_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_counted', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'doi_k', 'avg_oi_added_k', 'ov_pct_of_avg', 'ov_fut_pct', 'ov_cash_pct', 'build_up', 'build_up_since', 'signal', 'group_emergence', 'momentum', 'rs20_pct', 'rs5_pct']];
+    const out = [['symbol', 'sector', 'industry', 'price_pct', 'open_to_close_pct', 'last_candle_pts', 'location', 'rvol', 'oi_pct', 'delta_oi_pct', 'oi_added_pct_now', 'oi_reduced_pct_now', 'unusual_add_candles', 'unusual_cut_candles', 'candles_counted', 'oi_added_pct_peak', 'oi_reduced_pct_peak', 'doi_k', 'avg_oi_added_k', 'ov_pct_of_avg', 'ov_fut_pct', 'ov_cash_pct', 'build_up', 'build_up_since', 'signal', 'group_emergence', 'momentum', 'rs20_pct', 'rs5_pct', 'rotation_session']];
     for (const m of rows) {
       const r = typeRun(m, a);
       out.push([m.sym, m.sector, m.industry, val(m, 'price_pct', a), ocPct(m, a)?.toFixed(2) ?? '', mNow(m, 'dprice', a), m.d.loc[a] == null ? '' : LOC_LABEL[m.d.loc[a]], val(m, 'rvol_pct', a), val(m, 'oi_pct', a), mNow(m, 'doi', a),
-        val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], (m.d.ev_den || m.d.ev_obs)[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'doi_k', a), val(m, 'avg_oi_added_k', a), val(m, 'ov_pct_avg', a), val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), r.now || '', r.since || '', signal(m, a)?.text || '', rot(m, 'group_emergence') ?? '', rot(m, 'momentum') ?? '', rot(m, 'rs20_pct') ?? '', rot(m, 'rs5_pct') ?? '']);
+        val(m, 'oi_added_pct', a), val(m, 'oi_reduced_pct', a), m.d.add_k[a], m.d.red_k[a], (m.d.ev_den || m.d.ev_obs)[a], m.d.add_pk[a], m.d.red_pk[a], val(m, 'doi_k', a), val(m, 'avg_oi_added_k', a), val(m, 'ov_pct_avg', a), val(m, 'ov_fut_pct', a), val(m, 'ov_cash_pct', a), r.now || '', r.since || '', signal(m, a)?.text || '', rot(m, 'group_emergence') ?? '', rot(m, 'momentum') ?? '', rot(m, 'rs20_pct') ?? '', rot(m, 'rs5_pct') ?? '', ROT.snapshot?.session || '']);
     }
     downloadCSV(`${side}_${d.date}_${d.scans[a].label.replace(':', '')}.csv`, out);
   } }, icon(ICON.grid), 'Export CSV');
-  const order = side === 'all' ? 'sorted by Price %' : 'Strong first, then the longest run, then the largest move';
-  const filtered = f.sector || f.industry || f.pat || f.ty || f.q || f.vf || Object.keys(f.ranges || {}).length;
-  const chips = activeChips(a);
-  const card = section(title, rules[side], null,
-    h('div', { class: 'tbl-bar' }, bar, exp),
-    rangeControls({h, f, cols:filterColumns(cols,a), store, render:hooks.render, rotationAvailable:!!ROT.map}),
-    chips, rangeChips({h,f,cols:filterColumns(cols,a),render:hooks.render}),
-    h('div', { class: 'st-scroll' }, h('div', { class: 'st', style: { minWidth: `${cols.reduce((q, c) => q + c.w, 0) + 8 * (cols.length - 1) + 24}px` } }, head, ...body, rows.length ? null : h('div', { class: 'empty-row', text: filtered ? 'No stocks match these filters.' : side === 'all' ? 'No stocks in this scan.' : `No ${side === 'bull' ? 'bullish' : 'bearish'} stocks at the ${d.scans[a].label} candle.` }))),
-    h('div', { class: 'card-f' }, h('span', { text: `Showing ${shown.length} of ${rows.length} ${side === 'bull' ? 'bullish' : side === 'bear' ? 'bearish' : ''} name${rows.length === 1 ? '' : 's'}${f.sort ? '' : ' · ' + order}` }),
-      null));
-  card.id = 'all-stocks';
-  const ttl = card.querySelector('h2'); if (ttl) { ttl.tabIndex = -1; ttl.id = 'all-stocks-h'; }
-  card.classList.add('stk-tbl');
+  const chips=activeChips(a), ROW=40, groups=[['Instrument',1],['Intraday regime',2],['Price & OI',3],['Leadership · Rotation',4],['Structure & participation',2]];
+  if(side!=='all')groups.push(['Signal',1]);
+  const groupHead=h('div',{class:'mp-group-head',role:'row',style:{gridTemplateColumns:TBL}},
+    ...groups.map(([label,n])=>h('span',{style:{gridColumn:'span '+n},text:label})));
+  const sticky=h('div',{class:'mp-ledger-head'},groupHead,head);
+  const layer=h('div',{class:'mp-virtual-layer',style:{height:rows.length*ROW+'px'}});
+  const inner=h('div',{class:'st',style:{minWidth:(cols.reduce((q,c)=>q+c.w,0)+6*(cols.length-1)+20)+'px'},role:'table','aria-rowcount':rows.length+2},
+    sticky,layer,rows.length?null:h('div',{class:'empty-row',text:'No stocks match this view.'}));
+  const scroll=h('div',{class:'st-scroll mp-ledger-scroll',tabindex:0,'aria-label':'Stock ledger'},inner);
+  let range={first:-1,end:-1}, nodes=new Map(), raf=0;
+  const paint=()=>{
+    const next=virtualRange(rows.length,scroll.scrollTop,Math.max(0,(scroll.clientHeight||600)-58),ROW,6);
+    if(next.first===range.first&&next.end===range.end)return;
+    range=next;const visible=new Map();
+    for(let i=range.first;i<range.end;i++){
+      let node=nodes.get(i);
+      if(!node){node=rowNode(rows[i],i);node.style.top=i*ROW+'px';}
+      visible.set(i,node);
+    }
+    for(const [i,node] of nodes)if(!visible.has(i))node.remove();
+    for(const node of visible.values())if(!node.isConnected)layer.append(node);
+    nodes=visible;
+    scroll.dataset.renderedRows=String(nodes.size);
+  };
+  scroll._paint=paint;
+  scroll.addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});},{passive:true});
+  // The first paint happens while detached; subsequent paint uses actual viewport.
+  paint();
+  const card=h('section',{class:'card stk-tbl mp-terminal',id:'all-stocks','aria-labelledby':'all-stocks-h'},
+    h('div',{class:'mp-terminal-title'},h('div',{},h('h1',{id:'all-stocks-h',text:'All Stocks'}),h('span',{class:'mp-count',text:rows.length+' / '+universeCount+' instruments'})),
+      h('div',{class:'mp-clocks'},h('span',{class:'mp-clock'},'Market ',h('b',{text:d.date+' · '+d.scans[a].range+' IST'})),rotationStatus())),
+    h('div',{class:'tbl-bar mp-terminal-tools'},bar,rangeControls({h,f,cols:filterColumns(cols,a),store,render:redrawStocks}),exp),
+    chips,rangeChips({h,f,cols:filterColumns(cols,a),render:redrawStocks}),
+    scroll,h('div',{class:'mp-terminal-footer'},h('span',{text:rows.length+' matching instruments · select any column to sort'}),h('span',{text:'OI: green addition · red reduction · grey ordinary · dashed missing · faint future'})));
   return card;
 }
