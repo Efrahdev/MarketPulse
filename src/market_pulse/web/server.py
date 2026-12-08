@@ -659,6 +659,10 @@ def serve(db, port):
                 code, body = rotation_api.handle(url.path, args, datetime.now(history.IST).date())
                 self.reply(code, "application/json", body)
                 return
+            if url.path == "/api/chart-quotes":
+                # A single lightweight batch; no database work or chart admission.
+                self.json(200, bar_store.cash_quotes())
+                return
             if url.path == "/api/stream":
                 # Long-lived: each update inside it counts as a user's request, never the whole stream.
                 self.chart_stream(args)

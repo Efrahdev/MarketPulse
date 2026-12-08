@@ -3322,8 +3322,6 @@ button.kt-lk { padding: 0; line-height: 1; }
 
 /* ---------------------------------------------------------------- Stocks tab, 8 Dec 2026 (Arhaan): the whole screen width,
    rotation score columns, and the day's OI build-up strip (green build-ups, red reductions) that never spills. Light and dark through the theme variables. */
-main.wr:has(> .view-stocks) { max-width: none; }
-@media (min-width: 1800px) { main.wr:has(> .view-stocks) { padding-left: 36px; padding-right: 36px; } }
 .stk-tbl .oid { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; width: 100%; padding: 2px 0; }
 .stk-tbl .oid-run { display: grid; align-items: end; gap: 2px; width: 100%; max-width: 424px; }
 .stk-tbl .oid-run i { display: block; min-width: 0; aspect-ratio: 1; max-height: 15px; border-radius: 2px; background: color-mix(in oklab, var(--ink3) 30%, transparent); }

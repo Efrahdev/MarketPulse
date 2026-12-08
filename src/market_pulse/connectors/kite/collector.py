@@ -103,11 +103,13 @@ def decode(frame):
         if size == 184:
             values = struct.unpack_from(">16I", frame, start)
             yield {"token": values[0], "price": values[1] / 100, "trade_quantity": values[2], "volume": values[4],
-                   "oi": values[12], "timestamp": values[15], "trade_time": values[11]}
+                   "oi": values[12], "timestamp": values[15], "trade_time": values[11],
+                   "previous_close": values[10] / 100}
         elif size == 32:
             values = struct.unpack_from(">8I", frame, start)
             yield {"token": values[0], "price": values[1] / 100, "volume": None,
-                   "oi": None, "timestamp": values[7], "trade_time": values[7]}
+                   "oi": None, "timestamp": values[7], "trade_time": values[7],
+                   "previous_close": values[5] / 100}
 
 class MinuteBuilder:
     def __init__(self, selected):
@@ -139,6 +141,14 @@ class MinuteBuilder:
             last = dict(self.last_tick)
         return [(row["exchange"] + ":" + row["tradingsymbol"], now - last[token] if token in last else None)
                 for token, row in self.selected.items()]
+
+    def cash_quotes(self, tokens):
+        """Read already accepted quotes; no extra Kite request."""
+        with self.lock:
+            return {identity: {"price": q["price"], "previous_close": q.get("previous_close") or None,
+                               "as_of": q["timestamp"]}
+                    for token, identity in tokens.items()
+                    if (q := self.previous.get(token)) and q["price"] > 0}
 
     def touch_count(self, tokens):
         with self.lock:
