@@ -75,6 +75,22 @@
   request("/api/watchlist").then(data => { roster = data; draw(); }).catch(() => {});
 })();
 
+// Personal lists use the saved membership order; ALL retains the roster order.
+const pulseWatchlistOrder = {
+  add(existing, selected) { return [...new Set([...existing, ...selected])]; },
+  move(symbols, from, target, after = false) {
+    if (from === target || !symbols.includes(from) || !symbols.includes(target)) return symbols;
+    const next = symbols.filter(s => s !== from);
+    next.splice(next.indexOf(target) + Number(after), 0, from);
+    return next;
+  },
+  members(items, group) {
+    if (!group) return items;
+    const bySymbol = new Map(items.map(item => [item.symbol, item]));
+    return [...new Set(group.symbols)].map(s => bySymbol.get(s)).filter(Boolean);
+  }
+};
+
 window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
   const node = (tag, cls, text) => {
     const n = document.createElement(tag);
@@ -95,11 +111,26 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
   const save = () => { try { localStorage.setItem(key, JSON.stringify(groups)); } catch {} };
   let active = "all", items = [], current = "", signature = "";
   let quotes = {};
+  let selecting = false, dragged = null;
+  const selected = new Set();
   const cells = new Map();
   const money = new Intl.NumberFormat("en-IN", {minimumFractionDigits: 1, maximumFractionDigits: 1});
   const title = node("div", "watch-title");
   const count = node("span", "watch-count");
-  title.append(node("strong", "", "Watchlist"), count);
+  const titleActions = node("div", "watch-title-actions");
+  const toggleSelect = node("button", "watch-select-toggle");
+  toggleSelect.type = "button";
+  toggleSelect.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="m6 10 3 3 5-6"/></svg>';
+  toggleSelect.title = "Select multiple stocks";
+  toggleSelect.setAttribute("aria-label", toggleSelect.title);
+  toggleSelect.addEventListener("click", () => {
+    selecting = !selecting;
+    selected.clear();
+    controls();
+    paint();
+  });
+  titleActions.append(count, toggleSelect);
+  title.append(node("strong", "", "Watchlist"), titleActions);
   const tools = node("div", "watch-tools");
   const quick = ["all", "1", "2"].map((id, i) => {
     const b = node("button", "", i ? String(i) : "ALL");
@@ -115,11 +146,23 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
   search.type = "search";
   search.placeholder = "Search stocks";
   search.setAttribute("aria-label", "Search watchlist");
+  const bulkBar = node("div", "watch-bulk");
+  const bulkCount = node("span");
+  bulkCount.setAttribute("aria-live", "polite");
+  const pinSelected = node("button", "", "Pin selected");
+  pinSelected.type = "button";
+  pinSelected.addEventListener("click", openBulkPin);
+  const cancelBulk = node("button", "", "×");
+  cancelBulk.type = "button";
+  cancelBulk.title = "Cancel selection";
+  cancelBulk.setAttribute("aria-label", cancelBulk.title);
+  cancelBulk.addEventListener("click", finishBulk);
+  bulkBar.append(bulkCount, pinSelected, cancelBulk);
   const rows = node("div", "watch-rows");
   const picker = node("dialog", "watch-picker");
   picker.setAttribute("aria-label", "Pin stock to watchlists");
   root.classList.add("watchlist");
-  root.replaceChildren(title, tools, search, rows, picker);
+  root.replaceChildren(title, tools, search, bulkBar, rows, picker);
   root.addEventListener("keydown", event => {
     if (picker.open || event.target instanceof HTMLButtonElement || event.target instanceof HTMLSelectElement)
       event.stopPropagation();
@@ -151,6 +194,57 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
     more.dataset.active = String(!!more.value);
     activeLabel.textContent = selected?.name || "All stocks";
     activeLabel.title = activeLabel.textContent;
+    toggleSelect.setAttribute("aria-pressed", String(selecting));
+    bulkBar.hidden = !selecting;
+    updateBulkCount();
+  }
+  function updateBulkCount() {
+    bulkCount.textContent = selected.size + " selected";
+    pinSelected.disabled = selected.size === 0;
+  }
+  function finishBulk() {
+    selecting = false;
+    selected.clear();
+    controls();
+    paint();
+  }
+  function openBulkPin() {
+    if (!selected.size) return;
+    const symbols = [...selected];
+    picker.setAttribute("aria-label", "Pin selected stocks");
+    picker.replaceChildren(node("h3", "", "Pin " + symbols.length + " stocks to"));
+    const destination = node("select", "watch-destination");
+    destination.setAttribute("aria-label", "Destination watchlist");
+    for (const g of groups) destination.append(new Option(g.name, g.id));
+    destination.append(new Option("+ New list", "new"));
+    if (groups.some(g => g.id === active)) destination.value = active;
+    const apply = node("button", "", "Add stocks");
+    apply.type = "button";
+    apply.addEventListener("click", () => {
+      const g = destination.value === "new" ? createList() : groups.find(g => g.id === destination.value);
+      if (!g) return;
+      g.symbols = pulseWatchlistOrder.add(g.symbols, symbols);
+      save();
+      picker.close();
+      finishBulk();
+      select(g.id);
+    });
+    const cancel = node("button", "", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => picker.close());
+    picker.append(destination, apply, cancel);
+    picker.showModal();
+  }
+  function clearDropMarks() {
+    for (const row of rows.querySelectorAll("[data-drop]")) delete row.dataset.drop;
+  }
+  function reorder(group, from, target, after, focus = false) {
+    const next = pulseWatchlistOrder.move(group.symbols, from, target, after);
+    if (next === group.symbols || next.every((s, i) => s === group.symbols[i])) return;
+    group.symbols = next;
+    save();
+    paint();
+    if (focus) [...rows.children].find(row => row.dataset.symbol === from)?.querySelector(".watch-grip")?.focus({preventScroll:true});
   }
   function createList() {
     const name = window.prompt("New watchlist name", "Watchlist " + (groups.length + 1))?.trim();
@@ -177,6 +271,7 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
     controls();
   });
   function openPin(item) {
+    picker.setAttribute("aria-label", "Pin stock to watchlists");
     picker.replaceChildren(node("h3", "", item.symbol + " · Pin to"));
     for (const g of groups) {
       const label = node("label");
@@ -184,7 +279,7 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
       input.type = "checkbox";
       input.checked = g.symbols.includes(item.symbol);
       input.addEventListener("change", () => {
-        g.symbols = input.checked ? [...new Set([...g.symbols, item.symbol])] : g.symbols.filter(s => s !== item.symbol);
+        g.symbols = input.checked ? pulseWatchlistOrder.add(g.symbols, [item.symbol]) : g.symbols.filter(s => s !== item.symbol);
         save();
       });
       label.append(input, document.createTextNode(g.name));
@@ -215,13 +310,82 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
   function paint() {
     const query = search.value.trim().toLowerCase();
     const group = groups.find(g => g.id === active);
-    const members = group ? items.filter(r => group.symbols.includes(r.symbol)) : items;
+    const members = pulseWatchlistOrder.members(items, group);
+    const canReorder = Boolean(group && !query && !selecting);
     const visible = members.filter(r => (r.symbol + " " + (r.company || "")).toLowerCase().includes(query));
     count.textContent = query ? visible.length + " / " + members.length : String(members.length);
+    const scroll = rows.scrollTop;
     rows.replaceChildren();
     cells.clear();
     for (const item of visible) {
       const row = node("div", "watch-row");
+      row.dataset.symbol = item.symbol;
+      if (selecting) {
+        const checkbox = node("input", "watch-check");
+        checkbox.type = "checkbox";
+        checkbox.checked = selected.has(item.symbol);
+        checkbox.setAttribute("aria-label", "Select " + item.symbol);
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selected.add(item.symbol);
+          else selected.delete(item.symbol);
+          row.dataset.selected = String(checkbox.checked);
+          updateBulkCount();
+        });
+        row.dataset.selected = String(checkbox.checked);
+        row.append(checkbox);
+      } else if (canReorder) {
+        const grip = node("button", "watch-grip");
+        grip.type = "button";
+        grip.draggable = true;
+        grip.title = "Drag to reorder " + item.symbol + " (or press ↑ / ↓)";
+        grip.setAttribute("aria-label", grip.title);
+        grip.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h.1M11 3h.1M5 8h.1M11 8h.1M5 13h.1M11 13h.1" stroke-width="2.5"/></svg>';
+        grip.addEventListener("dragstart", event => {
+          dragged = item.symbol;
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("text/plain", item.symbol);
+          row.classList.add("watch-dragging");
+        });
+        grip.addEventListener("dragend", () => {
+          dragged = null;
+          row.classList.remove("watch-dragging");
+          clearDropMarks();
+        });
+        grip.addEventListener("keydown", event => {
+          if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const i = members.indexOf(item);
+          const j = event.key === "Home" ? 0 : event.key === "End" ? members.length - 1 : i + (event.key === "ArrowUp" ? -1 : 1);
+          if (j >= 0 && j < members.length && j !== i)
+            reorder(group, item.symbol, members[j].symbol, j > i, true);
+        });
+        row.addEventListener("dragover", event => {
+          if (!dragged || dragged === item.symbol) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          clearDropMarks();
+          const box = row.getBoundingClientRect();
+          row.dataset.drop = event.clientY >= box.top + box.height / 2 ? "after" : "before";
+          const bounds = rows.getBoundingClientRect();
+          if (event.clientY < bounds.top + 28) rows.scrollTop -= 20;
+          else if (event.clientY > bounds.bottom - 28) rows.scrollTop += 20;
+        });
+        row.addEventListener("dragleave", event => {
+          if (!row.contains(event.relatedTarget)) delete row.dataset.drop;
+        });
+        row.addEventListener("drop", event => {
+          if (!dragged) return;
+          event.preventDefault();
+          const box = row.getBoundingClientRect();
+          const from = dragged;
+          dragged = null;
+          clearDropMarks();
+          rows.querySelector(".watch-dragging")?.classList.remove("watch-dragging");
+          reorder(group, from, item.symbol, event.clientY >= box.top + box.height / 2);
+        });
+        row.append(grip);
+      }
       const button = node("button", "watch-stock");
       button.type = "button";
       button.title = item.company || item.symbol;
@@ -230,8 +394,11 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
       button.append(node("span", "watch-name", item.symbol), price);
       if (item.cash) cells.set(item.cash, price);
       drawQuote(price, quotes[item.cash]);
-      button.addEventListener("click", () => choose(item));
-      if (hover) button.addEventListener("mouseenter", () => hover(item));
+      button.addEventListener("click", () => {
+        if (!selecting) return choose(item);
+        row.querySelector(".watch-check").click();
+      });
+      if (hover && !selecting) button.addEventListener("mouseenter", () => hover(item));
       const pin = node("button", "watch-pin");
       pin.type = "button";
       pin.dataset.pinned = String(groups.some(g => g.symbols.includes(item.symbol)));
@@ -239,10 +406,12 @@ window.PulseWatchlist = function PulseWatchlist(root, choose, hover) {
       pin.setAttribute("aria-label", pin.title);
       pin.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11 3 6 6-3 1-3 3-1 3-6-6 3-1 3-3zM7 13l-4 4"/></svg>';
       pin.addEventListener("click", () => openPin(item));
-      row.append(button, pin);
+      row.append(button);
+      if (!selecting) row.append(pin);
       rows.append(row);
     }
-    if (!visible.length) rows.append(node("div", "watch-empty", group && !members.length ? "Pin stocks from ALL to build this list." : "No matching stocks."));
+    if (!visible.length) rows.append(node("div", "watch-empty", group && !members.length ? "Select stocks in ALL, then pin them here." : "No matching stocks."));
+    rows.scrollTop = scroll;
   }
   search.addEventListener("input", paint);
   controls();
