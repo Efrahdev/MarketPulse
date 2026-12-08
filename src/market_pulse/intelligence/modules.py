@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .benchmarks import rolling_beta
+from .benchmarks import beta_with_source, beta_factor
 from .features import lag, percentile_rank, window_mean, window_sum
 
 
@@ -52,13 +52,16 @@ def propagation(ev, feats, eligible, t, child=None):
 def resilience(ev, bench, window=60, min_days=8):
     """[T, G] mean relative return on market-down sessions, raw and after the group's own beta."""
     ew = ev.values["daily_return"]
-    factor = bench.beta_market
     down = (bench.market < 0)[:, None]
     with np.errstate(invalid="ignore"):
         rel = np.log1p(ew) - np.log1p(bench.market)[:, None]
     raw = window_mean(np.where(down, rel, np.nan), window, min_days)
-    beta = rolling_beta(ew, factor, window, 30)
-    resid = ew - beta * factor[:, None]
+    beta, source = beta_with_source(
+        ew, bench.beta_market, bench.market,
+        window, 30, provisional=bench.provisional
+    )
+    factor = beta_factor(bench.beta_market, bench.market, source)
+    resid = ew - beta * factor
     adjusted = window_mean(np.where(down, resid, np.nan), window, min_days)
     return raw, adjusted, beta
 
@@ -123,12 +126,16 @@ def thematic(feats, bench, eligible, sectors, symbols, t, window=60, min_obs=40,
     at `threshold` or more over the last `window` sessions (at least `min_obs` shared sessions)."""
     start = max(0, t + 1 - window)
     r = np.expm1(feats.lr[start:t + 1])
-    m = bench.beta_market[start:t + 1]
     beta = bench.beta[t]
     cols = np.flatnonzero(eligible[t] & ~np.isnan(beta))
     if r.shape[0] < min_obs or cols.size < 3:
         return {"status": "unavailable", "reason": f"needs {min_obs} sessions of returns", "clusters": []}
-    resid = r[:, cols] - beta[cols] * m[:, None]
+    factor = beta_factor(
+        bench.beta_market[start:t + 1],
+        bench.market[start:t + 1],
+        bench.beta_market_source[t, cols]
+    )
+    resid = r[:, cols] - beta[cols] * factor
     ok = ~np.isnan(resid)
     full = ok.sum(axis=0) >= min_obs
     cols, resid = cols[full], resid[:, full]
