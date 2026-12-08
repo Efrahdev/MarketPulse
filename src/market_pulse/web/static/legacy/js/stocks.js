@@ -8,7 +8,6 @@ import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
 import { bucketCapsule, intelModule, compactIntelTiles } from './stockintel.js';
-import { pickedDate } from './rotation.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey, linkTo } from './links.js';
@@ -19,7 +18,7 @@ export function renderStocks(el, later) {
   const d = D(), a = A(), f = state.stocks, thr = cfg().rvol_active;
   rotScores();
   const base = present(a), side = f.side, cols = colDefs(a, side);
-  const getters = Object.fromEntries(cols.map(c => [c.key, c.get]));
+  const getters = Object.fromEntries(filterColumns(cols,a).map(c => [c.key, c.get]));
   const pool = base.filter(matcher(a)).filter(m => matchesRanges(m, f.ranges, getters));
   const rows = sortRows(pool.filter(m => side === 'all' || m.d[side][a]), a, side);
   const head = pageHead('All Stocks', 'Market-wide equity monitor', null);
@@ -698,6 +697,14 @@ function activeChips(a) {
   if (f.q) add(`“${f.q}”`, () => { f.q = ''; });
   return out.length ? h('div', { class: 'fchips', role: 'group', 'aria-label': 'Filters in force' }, ...out, vfCheck(a)) : null;
 }
+function filterColumns(cols,a) {
+  return [...cols,
+    {key:'adds',label:'OI additions',get:m=>m.d.add_k[a]},
+    {key:'reds',label:'OI reductions',get:m=>m.d.red_k[a]},
+    {key:'steady',label:'Steady OI',get:m=>m.d.pat_steady?.[a] == null ? null : Number(!!m.d.pat_steady[a])},
+    {key:'location',label:'Price location',get:m=>val(m,'above_pd_high',a)===1?'Above PDH':val(m,'above_pd_low',a)===0?'Below PDL':val(m,'above_pd_vwap',a)===1?'Above PDV':val(m,'above_pd_vwap',a)===0?'Below PDV':null},
+  ];
+}
 function tableCard(rows, a, side, thr, bar) {
   rotScores();
   const d = D(), f = state.stocks, cols = colDefs(a, side), ov = hasOV(a);
@@ -706,8 +713,9 @@ function tableCard(rows, a, side, thr, bar) {
   const head = h('div', { class: 'st-head', style: { gridTemplateColumns: TBL } }, ...cols.map((c) => {
     const on = srt ? srt.key === c.key : (side !== 'all' && c.key === 'tier') || (side === 'all' && c.key === 'price');
     const dir = srt ? srt.dir : -1;
-    return h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: srt && srt.key === c.key ? -srt.dir : c.key === 'sym' || c.key === 'ty' ? 1 : -1 }; hooks.render(); } },
-      c.r ? (on ? (dir < 0 ? '↓ ' : '↑ ') : '') + c.label : c.label + (on ? (dir < 0 ? ' ↓' : ' ↑') : ''));
+    return h('div',{class:'mp-colhead'},h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: srt && srt.key === c.key ? -srt.dir : c.key === 'sym' || c.key === 'ty' ? 1 : -1 }; hooks.render(); } },
+      c.r ? (on ? (dir < 0 ? '↓ ' : '↑ ') : '') + c.label : c.label + (on ? (dir < 0 ? ' ↓' : ' ↑') : '')),
+      h('button',{type:'button',class:'mp-colfilter'+(f.ranges?.[c.key==='loc'?'location':c.key]?' active':''),title:'Filter '+c.label,'aria-label':'Filter '+c.label,onclick:()=>{const sel=document.querySelector('.mp-filter-builder select[aria-label="Filter metric"]');if(sel){sel.value=c.key==='loc'?'location':c.key;sel.dispatchEvent(new Event('change'));sel.focus();}}},icon('M2 3h12L9 8v5l-2 1V8z',12)));
   }));
   const shown = rows;
   const body = shown.map((m) => {
@@ -753,8 +761,8 @@ function tableCard(rows, a, side, thr, bar) {
   const chips = activeChips(a);
   const card = section(title, rules[side], null,
     h('div', { class: 'tbl-bar' }, bar, exp),
-    rangeControls({h, f, cols, store, render:hooks.render, rotationAvailable:!!ROT.map}),
-    chips, rangeChips({h,f,cols,render:hooks.render}),
+    rangeControls({h, f, cols:filterColumns(cols,a), store, render:hooks.render, rotationAvailable:!!ROT.map}),
+    chips, rangeChips({h,f,cols:filterColumns(cols,a),render:hooks.render}),
     h('div', { class: 'st-scroll' }, h('div', { class: 'st', style: { minWidth: `${cols.reduce((q, c) => q + c.w, 0) + 8 * (cols.length - 1) + 24}px` } }, head, ...body, rows.length ? null : h('div', { class: 'empty-row', text: filtered ? 'No stocks match these filters.' : side === 'all' ? 'No stocks in this scan.' : `No ${side === 'bull' ? 'bullish' : 'bearish'} stocks at the ${d.scans[a].label} candle.` }))),
     h('div', { class: 'card-f' }, h('span', { text: `Showing ${shown.length} of ${rows.length} ${side === 'bull' ? 'bullish' : side === 'bear' ? 'bearish' : ''} name${rows.length === 1 ? '' : 's'}${f.sort ? '' : ' · ' + order}` }),
       null));
