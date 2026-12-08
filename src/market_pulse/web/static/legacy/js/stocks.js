@@ -576,8 +576,9 @@ const ROT = {url:null, at:0, map:null, snapshot:null, error:null, pending:false,
 function rotScores() {
   const day=D(),a=A(),scan=day?.scans?.[a],date=day?.date,today=state.meta?.today_ist;
   const liveLatest=!!(scan&&date===today&&state.follow&&state.win.mode!=='snap'&&a===day.T-1);
-  const complete=!!(scan&&(scan.eod||(!liveLatest&&scan.candles*scan.tf>=day.close-day.open)));
-  const req=rotationQuery({date,today,complete,liveLatest,demo:day?.dataset==='demo'});
+  const atClose=!!(scan&&(scan.eod||(!scan.forming&&scan.candles*scan.tf>=day.close-day.open)));
+  const complete=!!(scan&&(scan.eod||(!liveLatest&&atClose)));
+  const req=rotationQuery({date,today,complete,liveLatest,atClose,demo:day?.dataset==='demo'});
   if(ROT.url!==(req?.url||null)){
     clearTimeout(ROT.timer);ROT.timer=null;ROT.token++;ROT.url=req?.url||null;ROT.at=0;ROT.map=null;ROT.snapshot=null;ROT.error=null;ROT.pending=false;ROT.rev++;
   }
@@ -836,7 +837,12 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       visible.set(i,node);
     }
     for(const [i,node] of nodes)if(!visible.has(i))node.remove();
-    for(const node of visible.values())if(node.parentNode!==layer)layer.append(node);
+    // Preserve visual and keyboard order while retaining overlapping row nodes.
+    let cursor=layer.firstElementChild;
+    for(const node of visible.values()){
+      if(node===cursor)cursor=cursor.nextElementSibling;
+      else layer.insertBefore(node,cursor);
+    }
     nodes=visible;
     scroll.dataset.renderedRows=String(nodes.size);
   };
