@@ -3470,7 +3470,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .mp-ledger-scroll { max-height:clamp(300px, calc(100dvh - 285px), 1050px); overflow:auto; padding:0; background:var(--mp-row); scrollbar-gutter:stable; overscroll-behavior:contain; position:relative; }
 .mp-terminal .st { width:100%; display:block; gap:0; }
 .mp-terminal .mp-ledger-head { position:sticky; top:0; z-index:8; background:var(--mp-head); }
-.mp-terminal .mp-group-head,.mp-terminal .st-head,.mp-terminal .st-row { display:grid; column-gap:6px; padding:0 10px; align-items:center; box-sizing:border-box; }
+.mp-terminal .mp-group-head,.mp-terminal .st-head,.mp-terminal .st-row { display:grid; column-gap:5px; padding:0 8px; align-items:center; box-sizing:border-box; }
 .mp-terminal .mp-group-head { height:24px; background:var(--mp-head); border-bottom:1px solid var(--mp-rule); }
 .mp-terminal .mp-group-head > span { display:flex; height:100%; align-items:center; justify-content:center; border-right:1px solid var(--mp-rule); text-align:center; text-transform:uppercase; letter-spacing:.055em; color:var(--mp-label); font:600 9.5px/1 var(--I); }
 .mp-terminal .mp-group-head > span:first-child { position:sticky;left:0;z-index:10;justify-content:flex-start;background:var(--mp-head); }
@@ -3478,8 +3478,18 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .mp-colhead { display:flex; align-items:center; justify-content:space-between; gap:2px; min-width:0; }
 .mp-terminal .mp-colhead .th { display:flex; align-items:center; justify-content:flex-start; text-align:left; padding:0; margin:0; border:0; background:none; min-width:0; font:600 10.5px/1.15 var(--I); color:var(--mp-label); white-space:nowrap; }
 .mp-terminal .mp-colhead .th.r { justify-content:flex-end; text-align:right; flex:1; }
+.mp-terminal .mp-colhead .th { gap:2px; }
+.mp-terminal .mp-head-label { min-width:0; }
+.mp-terminal .mp-sort-mark { font:600 10px/1 var(--I); color:var(--mp-active); flex:none; }
+.mp-terminal .mp-num-head { flex-direction:row-reverse; }
+.mp-terminal .mp-num-head .th { flex-direction:row-reverse; }
+.mp-terminal .mp-num-head .mp-sort-mark { order:1; }
+.mp-terminal .mp-cat-head { position:relative; justify-content:center; }
+.mp-terminal .mp-cat-head .th { justify-content:center; flex:1; padding-inline:12px; text-align:center; }
+.mp-terminal .mp-cat-head .mp-colfilter { position:absolute; right:0; }
+.mp-terminal .mp-symbol-head .th { justify-content:flex-start; }
 .mp-terminal .mp-colhead .th.on { color:var(--mp-active); }
-.mp-terminal .mp-colhead .mp-colfilter { display:inline-flex; flex:none; align-items:center; justify-content:center; width:15px; height:23px; background:none; border:0; color:var(--mp-label); padding:0; cursor:pointer; }
+.mp-terminal .mp-colhead .mp-colfilter { display:inline-flex; flex:none; align-items:center; justify-content:center; width:12px; height:23px; background:none; border:0; color:var(--mp-label); padding:0; cursor:pointer; }
 .mp-terminal .mp-colhead .mp-colfilter:hover,.mp-terminal .mp-colhead .mp-colfilter.active { color:var(--mp-active); }
 .mp-terminal .st-head > :first-child { position:sticky; left:0; z-index:10; background:var(--mp-head); flex-direction:row; align-self:stretch; justify-content:space-between; box-shadow:none; }
 .mp-terminal .mp-virtual-layer { position:relative; width:100%; }
@@ -3487,6 +3497,12 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .st-row[data-alt="1"] { background:var(--mp-row-alt); }
 .mp-terminal .st-row:hover,.mp-terminal .st-row:focus-within { background:var(--mp-hover); }
 .mp-terminal .st-row > * { min-width:0; }
+.mp-terminal .st-row > :is(:nth-child(2),:nth-child(3),:nth-child(11),:nth-child(13)) { display:flex; justify-content:center; align-items:center; text-align:center; }
+.mp-terminal .st-row > :is(:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(10)) { justify-self:stretch; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.mp-terminal .st-row > :nth-child(12) { justify-self:stretch; }
+.mp-terminal .st-row .pdl { display:flex; justify-content:center; align-items:center; }
+.mp-terminal .st-row .pdt { align-items:center; text-align:center; }
+.mp-terminal .st-row .pdt-a { justify-content:center; }
 .mp-terminal .st-row > :first-child { position:sticky; left:0; z-index:3; align-self:stretch; display:flex; flex-direction:column; justify-content:center; background:inherit; box-shadow:1px 0 0 var(--mp-rule); gap:2px; }
 .mp-terminal .mp-symbol-line { display:flex; align-items:center; gap:6px; min-width:0; }
 .mp-terminal .sym { color:var(--ink); font:650 12.5px/1.1 var(--I); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -3512,7 +3528,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-terminal .pdt.up { --c:var(--mp-positive); }
 .mp-terminal .pdt.dn { --c:var(--mp-negative); }
 .mp-terminal .oid { gap:2px; padding:0; }
-.mp-terminal .mp-oi-plot { display:block; height:15px; width:100%; overflow:visible; }
+.mp-terminal .mp-oi-plot { display:block; height:17px; width:100%; overflow:visible; }
 .mp-terminal .mp-oi-plot path { fill:none; stroke-width:2; stroke-linecap:butt; }
 .mp-terminal .mp-oi-plot .mp-oi-base { stroke:var(--mp-rule); stroke-width:.7; }
 .mp-terminal .mp-oi-add { stroke:var(--mp-positive); }
@@ -3531,8 +3547,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-industry-members a:hover { color:var(--focus);border-color:var(--focus); }
 @media(max-width:800px){.mp-terminal-title{padding:10px;}.mp-terminal .mp-ledger-scroll{max-height:60dvh;}.mp-filter-pop{left:0;right:auto;}.mp-terminal .mp-terminal-tools>.btn{margin-left:0;}}
 
-/* Keep the market monitor wide, without inflating instrument or OI widths. */
-.main:has(.mp-terminal) { max-width:none; padding-inline:clamp(10px,1.2vw,22px); }
+/* Keep the market monitor wide; allocate additional useful width to the OI time strip. */
+.main:has(.mp-terminal) { max-width:1600px; padding-inline:clamp(10px,1.2vw,22px); }
 .mp-terminal .st-row .pill { overflow:hidden; text-overflow:ellipsis; }
 .mp-terminal .st-row .pill .g { flex:none; }
 .mp-terminal .mp-oi-plot .mp-oi-add,.mp-terminal .mp-oi-plot .mp-oi-red { stroke-width:2.4; }
