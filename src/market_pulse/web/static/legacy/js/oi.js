@@ -85,31 +85,43 @@ function rotationStage(reading) {
   if (!bucket) return null;
   return Object.hasOwn(LABEL, reading.label) ? LABEL[reading.label] : bucket.t;
 }
-// Keep the approved metric widths. Split the previous session chart allocation
-// equally between the stock identity and the paired chart on desktop.
+// Archival ledger: reference grid with a slightly narrower stock column.
 export const PULSE_PATTERN_AREAS = {
   conv:   ['stk','ch','ev','oc','net','mom','stage','rs5','rs20','doi','rvol','chev'],
   steady: ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','rvol','chev'],
   shock:  ['stk','ch','peak','oc','net','mom','stage','rs5','rs20','loc','pkoi','rvol','chev'],
 };
 export const PULSE_TRACKS = {
-  stk:'190px', ch:'minmax(180px,1fr)', ev:'60px', peak:'60px', oc:'60px',
-  net:'60px', mom:'64px', stage:'122px', rs5:'64px', rs20:'68px',
-  loc:'78px', doi:'104px', pkoi:'104px', rvol:'68px', chev:'14px',
+  stk:'minmax(165px,1.25fr)', ch:'272px', ev:'minmax(78px,.72fr)', peak:'minmax(78px,.72fr)',
+  oc:'minmax(70px,.68fr)', net:'minmax(76px,.72fr)', mom:'minmax(84px,.80fr)',
+  stage:'minmax(136px,1.16fr)', rs5:'minmax(74px,.72fr)', rs20:'minmax(78px,.74fr)',
+  loc:'minmax(92px,.8fr)', doi:'minmax(102px,.92fr)', pkoi:'minmax(102px,.92fr)',
+  rvol:'minmax(90px,.8fr)', chev:'14px',
 };
 function pulsePatternTracks(id) {
-  const areas = PULSE_PATTERN_AREAS[id];
-  // The old chart was max(180px, grid content width minus every fixed track
-  // and gap). Give half of that exact width to each of the first two columns.
-  const fixed = areas.filter(k => k !== 'ch').reduce((sum, k) => sum + parseFloat(PULSE_TRACKS[k]), 0)
-    + (areas.length - 1) * 8;
-  const half = `max(90px, calc(50% - ${fixed / 2}px))`;
-  return areas.map(k => k === 'stk' ? `calc(${PULSE_TRACKS.stk} + ${half})` : k === 'ch' ? half : PULSE_TRACKS[k]).join(' ');
+  return PULSE_PATTERN_AREAS[id].map(k=>PULSE_TRACKS[k]).join(' ');
+}
+function pulsePatternMinWidth(id) {
+  return 48 + PULSE_PATTERN_AREAS[id].reduce((n,k)=>n+parseFloat(PULSE_TRACKS[k].replace('minmax(','')),0);
 }
 export function pulsePatternLayout(id) {
   return PULSE_PATTERN_AREAS[id].filter(k => k !== 'chev');
 }
+function pulseMatch(r, filter, search = '') {
+  const type = buildType(r.oc, r.oi);
+  if (filter === 'long' && type !== 'Long build-up') return false;
+  if (filter === 'short' && type !== 'Short build-up') return false;
+  if (filter === 'high-ev' && !(r.N > 0 && r.k >= 14)) return false;
+  if (filter === 'rot' && !['emerging','extended'].includes(r.rt?.bucket)) return false;
+  const q = search.trim().toLowerCase();
+  return !q || [r.m.sym,r.m.desc,r.m.sector,r.m.industry,code(r.m.sector)].some(x=>String(x??'').toLowerCase().includes(q));
+}
+function pulseFonts() {
+  if (document.getElementById('pulse-archival-fonts')) return;
+  document.head.append(h('link',{id:'pulse-archival-fonts',rel:'stylesheet',href:'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'}));
+}
 export function pulsePatterns(later, rotation) {
+  pulseFonts();
   return patternCards(later, ['conv', 'steady', 'shock'], true, rotation);
 }
 
@@ -212,11 +224,12 @@ function patternCards(later, order, onPulse = false, rotation = null) {
   const CELL = {
     stk: (r) => {
       const symbol = h('b', { class: 'oc-sym', text: r.m.sym });
-      const description = h('span', { class: 'oc-nm', text: r.m.desc || r.m.industry || '' });
+      const description = h('span', { class: 'oc-nm', title: r.m.desc || r.m.industry || '', text: r.m.desc || r.m.industry || '' });
       const sector = capsule(r.m, 'sector', a), industry = capsule(r.m, 'industry', a);
       return onPulse
         ? h('div', { class: 'oc-stk' },
-          h('div', { class: 'oc-l1 oc-identity' }, symbol, description),
+          h('div', { class: 'oc-l1 oc-identity' }, symbol,
+            ['Long build-up','Short build-up'].includes(buildType(r.oc,r.oi)) ? h('span',{class:'oc-build-glyph '+(r.oc>0?'up':'down'),title:buildType(r.oc,r.oi),text:r.oc>0?'↗':'↘'}) : null, description),
           h('div', { class: 'oc-caps' }, sector, industry))
         : h('div', { class: 'oc-stk' }, h('div', { class: 'oc-l1' }, symbol, sector, industry), description);
     },
@@ -240,8 +253,8 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       }
       const prices = price ? sessionPriceSlots(d.scans, r.m.m.close, r.m.pres, a, tf, r.ev.K) : null;
       later.push(() => {
-        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: onPulse ? 25 : 32, minWidth: onPulse ? 1 : 120, big: P.shock_min });
-        if (price) sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf, height: 27 });
+        candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: onPulse ? 30 : 32, minWidth: onPulse ? 1 : 120, archival: onPulse, big: P.shock_min });
+        if (price) sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf, height: 24 });
       });
       return el;
     },
@@ -279,7 +292,8 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       h('span', { class: 'oc-l4' }, lastN(r), h('b', { class: 'oc-v hue', text: `+${r.dd} qualifying` })),
       h('span', { class: 'oc-sub', text: `Net OI ${fmtAdapt(r.winOi)} pts since ${since(r.winFrom)}` })),
     ev: (r) => h('span', { class: 'oc-ev r', 'data-l': 'Evidence', title: `${r.k} of ${r.N} candles had an OI ${word(r)} above its own average (${Math.round(100 * (r.share || 0))}% consistency)` },
-      h('span', { class: 'oc-v' }, `${r.k}/${r.N}`)),
+      h('span', { class: 'oc-v' }, onPulse ? [String(r.k),h('small',{text:'/'+r.N})] : `${r.k}/${r.N}`),
+      onPulse && r.N>0 ? h('span',{class:'oc-evidence-meter','aria-hidden':'true'},h('i',{style:{width:clamp(100*r.k/r.N,0,100)+'%'}})) : null),
     lat: (r) => {
       const x = r.ev.now;
       return h('span', { class: 'oc-lat r', 'data-l': 'Latest', title: x == null ? 'This candle was not read' : x === 0 ? `This candle did not ${r.kind === 'add' ? 'add' : 'cut'} OI` : `This candle's OI ${word(r)}: ${Math.round(x)}% of its own average` },
@@ -287,18 +301,18 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     },
     oc: (r) => h('span', { class: 'oc-oc r', 'data-l': 'O→C', title: isNum(r.oc) ? `Today's open ${fmt(r.op, 2)} → this candle's close ${fmt(r.cl, 1)}` : hasOpen ? 'Open or close missing for this stock' : "Needs today's open: Screener 2 column 17 (Day open)" },
       h('span', { class: 'oc-v ' + (!isNum(r.oc) ? 'muted' : r.oc > 0 ? 'up' : r.oc < 0 ? 'down' : ''), text: isNum(r.oc) ? fmtPx(r.oc) : '–' })),
-    net: (r) => h('span', { class: 'oc-net r', 'data-l': 'Net OI', title: 'Net OI against the previous session' }, h('span', { class: 'oc-v', text: fmtSigned(r.oi, 1, '%') })),
+    net: (r) => h('span', { class: 'oc-net r', 'data-l': 'Net OI', title: 'Net OI against the previous session' }, h('span', { class: 'oc-v' + (onPulse && isNum(r.oi) && r.oi>=18 ? ' oc-net-surge' : ''), text: fmtSigned(r.oi, 1, '%') })),
     doi: (r) => h('span', { class: 'oc-doi r', 'data-l': 'ΔOI · avg add', title: oik ? 'ΔOI this candle · the average addition, in thousands of contracts' : 'Needs Screener 2 version 2.07 or later' },
       oik ? h('span', { class: 'oc-v' }, isNum(r.dk) ? fmtK(r.dk, true) : 'n/a', h('small', { text: `/ ${isNum(r.avk) ? fmtK(r.avk) : 'n/a'}` })) : h('span', { class: 'oc-v muted', text: '–' })),
     rvol: (r) => h('span', { class: 'oc-rvol r', 'data-l': 'RVOL', title: 'Cumulative volume since 09:15 against the 20-day average to the same time (100 = usual)' }, rvBar(r.rv, 30)),
     ov: (r) => h('span', { class: 'oc-ov r', 'data-l': oik ? 'OV vs avg' : 'OV futures', title: oik ? (isNum(r.ovr) ? `This candle's OV is ${Math.round(r.ovr)}% of its usual level (100% = usual)` : 'OV not supplied for this candle') : 'Futures OV at this scan' },
       h('span', { class: 'oc-v' + (isNum(r.ovr) ? '' : ' muted'), text: !isNum(r.ovr) ? 'n/a' : oik ? pc(r.ovr) : fmtSigned(r.ovr, 1, '%') })),
   };
-  const row = (r) => {
+  const row = (r, maxRV = 0) => {
     const go1 = () => { tip.hide(); openStock(r.m.sym); };
     return h('div', { class: 'oc-row', role: 'link', tabindex: '0', 'aria-label': `${r.m.sym}, ${PAT_NAME[r.id]}. Open the stock card.`,
       onclick: go1, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go1(); } } },
-      ...layout(r.id).map((k) => CELL[k](r)), h('span', { class: 'oc-chev', 'aria-hidden': 'true' }, icon(ICON.arrowR, 15)));
+      ...layout(r.id).map((k) => k === 'rvol' && onPulse ? h('span',{class:'oc-rvol r','data-l':'RVOL',title:'Cumulative volume relative to its 20-session same-time average'},h('b',{class:'oc-v',text:isNum(r.rv)?r.rv.toFixed(0):'–'}),isNum(r.rv)&&r.rv>=0&&maxRV>0?h('span',{class:'oc-rvol-meter','aria-hidden':'true'},h('i',{style:{width:(100*Math.log1p(r.rv)/Math.log1p(maxRV))+'%'}})):null) : CELL[k](r)), h('span', { class: 'oc-chev', 'aria-hidden': 'true' }, icon(ICON.arrowR, 15)));
   };
   // sorting: click a header once for the strongest first, again for the reverse, a third time for the card's own order
   const sorts = state.oi.sort || (state.oi.sort = {});
@@ -322,15 +336,18 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       } }, h('span', { text: onPulse && (k === 'doi' || k === 'pkoi') ? (k === 'pkoi' ? 'Peak ΔOI / Avg' : 'ΔOI / Avg add') : t }), h('i', { class: 'oc-ar', 'aria-hidden': 'true', text: on ? (s.dir > 0 ? '▲' : '▼') : '▾' }));
   });
   const open = state.oi.patAll || (state.oi.patAll = {});
+  const ledgerPrefs = state.oi.pulseLedger || (state.oi.pulseLedger = {});
   const shut = state.oi.closed || (state.oi.closed = store.get('oiClosed', {}));
   const card = (id) => {
     const L = lists[id], M = META[id], all = !!open[id], closed = !!shut[id], lay = layout(id);
     const rows = sortRows(L.map((m) => rec(m, id)), id), shown = all ? rows : rows.slice(0, PAT_LIM);
+    const pref = ledgerPrefs[id] || (ledgerPrefs[id] = {filter:'all',search:'',limit:all?Infinity:PAT_LIM});
     const chk = lay.includes('dv') ? 'dv' : 'ch', met = lay.filter((k) => k !== 'stk' && k !== chk);
     // grid: wide = one line; mid = the stock block spans two lines and the chart sits under the figures;
     // narrow = stacked. The card switches by its own width, at the breakpoints its columns need (40 px steps).
     const vars = {
       '--occ': onPulse ? pulsePatternTracks(id) : [...lay.map((k) => width(k, id)), '14px'].join(' '),
+      '--oc-ledger-min': onPulse ? pulsePatternMinWidth(id)+'px' : null,
       '--oca': `"${(onPulse ? PULSE_PATTERN_AREAS[id] : [...lay, 'chev']).join(' ')}"`,
       '--occm': ['minmax(190px, 1fr)', ...met.map((k) => width(k, id)), '14px'].join(' '),
       '--ocam': `"stk ${met.join(' ')} chev" "stk ${met.map(() => chk).join(' ')} chev"`,
@@ -345,19 +362,47 @@ function patternCards(later, order, onPulse = false, rotation = null) {
         open[id] = !all; hooks.render();
         if (all) requestAnimationFrame(() => document.getElementById('oc-' + id)?.scrollIntoView({ block: 'nearest' }));
       } }, all ? 'Show fewer' : `Show all ${L.length}`, h('span', { class: 'oc-mi' + (all ? ' up' : '') }, icon(ICON.chevD, 13))) : null;
-    return h('section', { class: `oc${onPulse ? ' oc-pulse' : ` w${wb} m${mb}`}${M.kind === 'red' ? ' red' : ''}${id === 'div' ? ' dvg' : ''}${closed ? ' shut' : ''}`, id: 'oc-' + id, 'aria-label': PAT_NAME[id], style: vars },
+    const countBadge = h('span', { class:'oc-n', title:`${L.length} qualifying stocks at this scan`, text:String(L.length) });
+    const section = h('section', { class: `oc${onPulse ? ' oc-pulse' : ` w${wb} m${mb}`}${M.kind === 'red' ? ' red' : ''}${id === 'div' ? ' dvg' : ''}${closed ? ' shut' : ''}`, id: 'oc-' + id, 'aria-label': PAT_NAME[id], style: vars },
       h('header', { class: 'oc-h', onclick: (e) => { if (!e.target.closest('.oc-sh, .pulse-info')) toggle(); } },
         h('div', { class: 'oc-t' }, h('h2', { text: PAT_NAME[id] }),
-          h('span', { class: 'oc-n', title: `${L.length} stock${L.length === 1 ? '' : 's'} show this pattern at this scan`, text: String(L.length) }),
+          countBadge,
           h('p', { class: 'oc-lede', text: M.lede })),
         h('div', { class: 'oc-hr' }, h('p', { class: 'oc-rule', text: M.rule }),
-          onPulse && id === order[0] ? pulseInfo('pulse-buildup-info', 'Rotation data source', rotation?.label || 'Rotation unavailable') : null,
+          onPulse ? pulseInfo(id === order[0] ? 'pulse-buildup-info' : 'pulse-buildup-info-'+id, 'Telemetry specification', M.rule, 'Evidence counts qualifying candles out of candles assessed. RS5 / RS20: relative to the tracked-universe equal-weight index. RVOL: cumulative volume relative to its 20-session same-time average; bar uses a logarithmic scale, not a percentile.', rotation?.label || 'Rotation unavailable') : null,
           h('button', { type: 'button', class: 'oc-x' + (closed ? '' : ' open'), 'aria-expanded': closed ? 'false' : 'true', 'aria-controls': `oc-b-${id}`,
             title: closed ? `Show ${PAT_NAME[id]}` : `Fold ${PAT_NAME[id]} away`, onclick: (e) => { e.stopPropagation(); toggle(); } }, icon(ICON.chevD, 15)))),
-      closed ? null : h('div', { class: 'oc-b', id: `oc-b-${id}` },
+      closed ? null : onPulse ? pulseLedger() : h('div', { class: 'oc-b', id: `oc-b-${id}` },
         L.length ? h('div', { class: 'oc-cols', role: 'toolbar', 'aria-label': `Sort ${PAT_NAME[id]}` }, ...head(id)) : null,
         L.length ? h('div', { class: 'oc-list' }, ...shown.map(row)) : h('p', { class: 'oc-empty', text: 'None at this scan.' }),
         more));
+    return section;
+    function pulseLedger() {
+      const maxRV = rows.reduce((max,r)=>isNum(r.rv)&&r.rv>max?r.rv:max,0);
+      const filters = [['all','All'],['long','Long Build-up'],['short','Short Build-up'],['high-ev','High Evidence ≥14'],['rot','Emerging / Extended']];
+      const summary=h('div',{class:'oc-summary','aria-live':'polite'});
+      const group=h('div',{class:'oc-filter-group','aria-label':'Filter buildup'});
+      const search=h('input',{id:'oc-search-'+id,type:'search',class:'oc-search',value:pref.search,placeholder:'Filter ticker or sector…','aria-label':'Filter ticker or sector',autocomplete:'off'});
+      const searchWrap=h('label',{class:'oc-search-wrap'},h('span',{'aria-hidden':'true',text:'⌕'}),search);
+      const body=h('div',{class:'oc-ledger-scroll'}), foot=h('footer',{class:'oc-ledger-foot'});
+      const command=h('div',{class:'oc-command'},group,h('div',{class:'oc-command-right'},searchWrap,summary));
+      const paint = (initial=false) => {
+        const start=later.length, filtered=rows.filter(r=>pulseMatch(r,pref.filter,pref.search)), visible=filtered.slice(0,pref.limit);
+        countBadge.textContent=String(filtered.length);
+        for (const btn of group.children) { const active=btn.dataset.filter===pref.filter; btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',String(active)); }
+        const longs=filtered.filter(r=>pulseMatch(r,'long')).length, shorts=filtered.filter(r=>pulseMatch(r,'short')).length;
+        const values=filtered.map(r=>r.oi).filter(isNum);
+        summary.replaceChildren(h('span',{},'LONG: ',h('b',{class:'up',text:String(longs)})),' · ',h('span',{},'SHORT: ',h('b',{class:'down',text:String(shorts)})),' · ',h('span',{},'AVG NET OI: ',h('b',{text:values.length?fmtSigned(values.reduce((x,y)=>x+y,0)/values.length,1,'%'):'–'})));
+        body.replaceChildren(filtered.length ? h('div',{class:'oc-cols',role:'toolbar','aria-label':`Sort ${PAT_NAME[id]}`},...head(id)) : null,
+          filtered.length ? h('div',{class:'oc-list'},...visible.map(r=>row(r,maxRV))) : h('div',{class:'oc-empty-state'},h('strong',{text:'No matching contracts'}),h('p',{text:'Adjust the active filter or clear the search.'}),h('button',{type:'button',class:'oc-expand primary',onclick:()=>{pref.filter='all';pref.search='';search.value='';pref.limit=PAT_LIM;paint();}},'Reset filters')));
+        foot.replaceChildren(h('span',{class:'oc-foot-meta',text:`Showing ${visible.length} of ${filtered.length} qualifying F&O contracts`}),h('div',{class:'oc-foot-actions'},visible.length<filtered.length?h('button',{type:'button',class:'oc-expand',onclick:()=>{pref.limit=visible.length+16;paint();}},`Show +${Math.min(16,filtered.length-visible.length)} more`):null,filtered.length>PAT_LIM?h('button',{type:'button',class:'oc-expand primary',onclick:()=>{pref.limit=visible.length<filtered.length?Infinity:PAT_LIM;paint();}},visible.length<filtered.length?`Show all ${filtered.length}`:'Collapse to top 8'):null));
+        if(!initial) for(const draw of later.splice(start)) draw();
+      };
+      for(const [key,label] of filters) group.append(h('button',{type:'button',class:'oc-filter',dataset:{filter:key},onclick:()=>{pref.filter=key;pref.limit=PAT_LIM;paint();}},label,' ',h('span',{class:'oc-filter-count',text:String(rows.filter(r=>pulseMatch(r,key)).length)})));
+      search.addEventListener('input',()=>{pref.search=search.value;pref.limit=PAT_LIM;paint();});
+      paint(true);
+      return h('div',{class:'oc-b',id:`oc-b-${id}`},command,body,foot);
+    }
   };
   const legend = !onPulse && h('div', { class: 'oc-legend' },
     h('span', {}, h('i', { class: 'sq add' }), 'Above addition average'), h('span', {}, h('i', { class: 'sq red' }), 'Above reduction average'),
