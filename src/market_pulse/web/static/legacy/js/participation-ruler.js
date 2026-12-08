@@ -102,9 +102,10 @@ function datasets(a){
 }
 function pass(st,mode,f){return f==='all'||f==='clash'||(f==='highred'?st.dir==='reduced':isNum(metric(st,mode))&&metric(st,mode)>=Number(f))}
 function sectorPass(sec,mode,f){return f==='all'||(f==='clash'?sec.regime==='clash':sec.all.some(s=>pass(s,mode,f)))}
-function tier(st,mode){const q=metric(st,mode);if(!isNum(q))return 0;if(mode==='unusual')return q>=15?4:q>=10?3:q>=5?2:1;return st.dir==='reduced'?(q>=92?4:3):q>=95?4:q>=90?3:q>=85?2:1}
+// Display intensity only; filters, signal scores and qualification remain unchanged.
+function tier(st,mode){const q=metric(st,mode);return !isNum(q)?0:q>=(mode==='unusual'?10:90)?2:1}
 const side=s=>s.dir==='added'?'add':'red';
-function chipTone(st,mode){const t=tier(st,mode);return side(st)+'-'+(t===4?'hi':t===3?'str':'mid')}
+function chipTone(st,mode){return side(st)+'-'+(tier(st,mode)===2?'hi':'mid')}
 function labelDir(st,mode){return mode==='unusual'?(st.dir==='added'?'Unusual Addition':'Unusual Reduction'):(st.dir==='added'?'Consistent Addition':'High Unwind Score')}
 const matches=(st,q)=>st.sym.toUpperCase().includes(q);
 // Wider leader column: retain the strongest original names, then add the next
@@ -146,7 +147,7 @@ export function participationRuler(a){
  const modeToggle=h('div',{class:'mode-toggle',role:'tablist','aria-label':'OI mode'});
  modeButtons={};
  for(const mode of ['unusual','steady']){
-  const t=totals(model[mode]),b=button('mode-btn','',()=>setMode(mode),{role:'tab','aria-selected':mode===UI.mode});
+  const t=totals(model[mode]),b=button('mode-btn','',()=>setMode(mode),{role:'tab','data-mode':mode,'aria-selected':mode===UI.mode});
   b.append(span('mode-label',mode==='unusual'?'Unusual OI':'Steady OI'),h('span',{class:'mode-counts'},span('mc-add',mode==='steady'&&!model.available?'—':'+'+t.a),span('mc-red',mode==='steady'&&!model.highReady?'—':'−'+t.r)));
   if(mode==='steady')b.title='Whole-day strong additions and existing high unwind score (where available)';
   modeButtons[mode]=b;modeToggle.append(b);
@@ -164,7 +165,7 @@ export function participationRuler(a){
  const scale=h('div',{class:'scale-header','aria-hidden':'true'},h('div',{class:'sh-sec'},span('','SECTOR · CONSTITUENTS'),span('','ACTIVE %')),h('div',{class:'sh-axis'},axisLeft,span('','25%'),span('','50%'),span('','75%'),axisRight),h('div',{class:'sh-leaders'},span('','HIGH-CONVICTION NAMES (CLICK ROW)'),crown));
  notice=h('div',{class:'notice',role:'status'});ledger=h('div',{class:'ledger'});
  legAdd=span('','');legRed=span('','');legCrown=span('','');
- const swatches=k=>h('span',{class:'sw-strip'},...[1,2,3,4].map(i=>h('span',{class:'sw',style:{background:'var(--'+k+'-'+i+')'}})));
+ const swatches=k=>h('span',{class:'sw-strip'},...[1,2].map(i=>h('span',{class:'sw',style:{background:'var(--'+k+'-'+i+')'}})));
  const foot=h('footer',{class:'inst-foot'},h('div',{class:'leg-row'},h('span',{class:'leg-item'},legAdd,swatches('add')),h('span',{class:'leg-item'},legRed,swatches('red')),h('span',{class:'leg-item'},span('crown-swatch',''),legCrown),h('span',{class:'leg-item'},span('sw silent',''),'Silent constituent'),h('span',{class:'leg-item'},span('sw unknown',''),'Unavailable')),h('div',{class:'kbd-row'},...['U Unusual','S Steady','/ Search','Esc Reset'].map(s=>{const [key,word]=s.split(' ');return h('span',{},span('kbd',key),' '+word)})));
  instrument.append(header,toolbar,notice,scale,ledger,foot);
  function filtered(){return model[UI.mode].filter(s=>sectorPass(s,UI.mode,UI.filter[UI.mode]));}
@@ -178,7 +179,7 @@ export function participationRuler(a){
   row.addEventListener('click',toggle);row.addEventListener('keydown',e=>{if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle();}});
   const badge=sec.regime==='breadth'?null:span('sec-badge '+(sec.regime==='sweep'?'sweep':mode==='steady'?'highred':'clash'),sec.regime==='sweep'?'Sweep':mode==='steady'?'High Red':'Clash');
   const ratio=h('span',{class:'sec-ratio'},sec.activeN+'/'+sec.denom,sec.activeN?' · ':null,sec.activeN?span('sr-add','+'+sec.addN):null,sec.redN?' ':null,sec.redN?span('sr-red','−'+sec.redN):null);
-  const identity=h('div',{class:'col-sec'},h('div',{class:'sec-id'},h('div',{class:'sec-top'},span('sec-code',sec.code),badge),h('span',{class:'sec-name',title:sec.name,text:sec.name})),h('div',{class:'sec-stat'},span('sec-pct',sec.pct==null?'—':sec.pct+'%'),ratio));
+  const identity=h('div',{class:'col-sec'},h('div',{class:'sec-id'},h('div',{class:'sec-top'},span('sec-code',String(sec.code).toUpperCase().trim().replace(/\s+/g,'-')),badge),h('span',{class:'sec-name',title:sec.name,text:sec.name})),h('div',{class:'sec-stat'},span('sec-pct',sec.pct==null?'—':sec.pct+'%'),ratio));
   const ticks=new Map(),chips=new Map(),caps=new Map(),bar=h('div',{class:'ruler-bar','aria-label':'Each slot is one constituent; split slot means both directions'});
   const gridlines=h('div',{class:'ruler-gridlines','aria-hidden':'true'},...[25,50,75].map(n=>h('span',{class:'r-line',style:{left:n+'%'}})));
   const ruler=h('div',{class:'col-ruler'},gridlines,bar),leaders=h('div',{class:'col-leaders'});
@@ -190,7 +191,7 @@ export function participationRuler(a){
    for(let i=0;i<n;i++){const t=h('span',{class:'tick '+cls+(q?' is-dimmed':'')});t.addEventListener('pointerenter',e=>show(n+' '+label.toLowerCase(),number(sec.denom?100*n/sec.denom:null)+'%',[['Sector',sec.name],['Active / Total',sec.activeN+' / '+sec.denom]],e));t.addEventListener('pointermove',position);t.addEventListener('pointerleave',hide);bar.append(t);}
   }
   [...sec.reduced].reverse().filter(st=>!dual.has(st.sym)).forEach(st=>bar.append(tick(st)));
-  const shown=new Set();function addChip(st){shown.add(st.sym);const ch=h('button',{type:'button',class:'l-chip '+chipTone(st,mode)+(q&&matches(st,q)?' is-matched':''),text:st.sym+' '+number(metric(st,mode))});link(st,ch,chips);leaders.append(ch);}
+  const shown=new Set();function addChip(st){shown.add(st.sym);const ch=h('button',{type:'button',class:'l-chip '+chipTone(st,mode)+(q&&matches(st,q)?' is-matched':''),'aria-label':st.sym+' '+labelDir(st,mode)+' '+number(metric(st,mode))+(st.isCrown?' · extreme outlier':'')},span('l-sym',st.sym),st.isCrown?h('span',{class:'outlier-dot',title:'Extreme outlier','aria-hidden':'true'}):null,span('l-score',number(metric(st,mode))));link(st,ch,chips);leaders.append(ch);}
   if(!sec.activeN)leaders.append(span('quiet-note',sec.unknownN===sec.denom&&sec.denom?'Readings unavailable':'Quiet in '+(mode==='unusual'?'this candle':'today’s run')));
   else{
    const lead=leaderNames(sec,mode);
@@ -200,7 +201,7 @@ export function participationRuler(a){
    const rem=sec.activeN-shown.size;if(rem>0)leaders.append(span('more-tag','+'+rem));
   }
   row.append(identity,ruler,leaders);
-  function cap(st){const el=h('button',{type:'button',class:'cap-pill '+side(st)+(st.isCrown?' is-crown':'')+(q&&matches(st,q)?' is-matched':'')},span('cap-sym',st.sym),mode==='steady'&&st.dir==='added'?span('cap-sec-val','sc '+number(st.score)):null,span('cap-k',number(mode==='unusual'?st.k:st.c)));link(st,el,caps);return el;}
+  function cap(st){const el=h('button',{type:'button',class:'cap-pill '+side(st)+(st.isCrown?' is-crown':'')+(q&&matches(st,q)?' is-matched':'')},span('cap-sym',st.sym),st.isCrown?h('span',{class:'outlier-dot',title:'Extreme outlier','aria-hidden':'true'}):null,mode==='steady'&&st.dir==='added'?span('cap-sec-val','sc '+number(st.score)):null,span('cap-k',number(mode==='unusual'?st.k:st.c)));link(st,el,caps);return el;}
   const column=(list,dir)=>h('div',{},h('div',{class:'d-col-head '+dir},span('',dir==='add'?(mode==='unusual'?'Unusual OI Additions':'Consistent OI Additions (Score '+model.min+'+)'):(mode==='unusual'?'Unusual OI Reductions':'High Red · existing unwind score ≥'+HI_RED)),span('',(dir==='add'?'+':'−')+list.length)),h('div',{class:'capsule-grid'},...list.map(cap),!list.length?h('div',{class:'d-empty',text:mode==='steady'&&dir==='red'&&!model.highReady?'Matching reduction reading unavailable.':'None in this window.'}):null));
   const drawer=h('div',{class:'drawer-wrap'},h('div',{class:'drawer-clip'},h('div',{class:'drawer-inner'},h('div',{class:'drawer-summary'},h('span',{},h('strong',{text:sec.name}),' · Active: ',h('strong',{text:sec.activeN+'/'+sec.denom+' ('+(sec.pct??'—')+'%)'}),' · Silent: ',h('strong',{text:sec.silentN}),' · Unavailable: ',h('strong',{text:sec.unknownN}),' · Net count: ',h('strong',{text:signed(sec.addN-sec.redN)})),span('','Click any capsule to open stock page')),h('div',{class:'drawer-cols'},column(sec.added,'add'),column(sec.reduced,'red')))));
   drawer.inert=!opened;if(sec.mismatch)identity.title='Sector map count inconsistent; denominator uses enumerated constituents.';
@@ -221,8 +222,8 @@ export function participationRuler(a){
   const m=UI.mode,un=m==='unusual',list=model[m];title.textContent=un?'Unusual OI by sector':'Steady OI by sector';scope.textContent=un?model.unusualScope:model.steadyScope;scope.className='scope-pill '+(un?'is-unusual':'is-steady');
   counter.replaceChildren(h('strong',{text:!un&&!model.available?'—':list.filter(s=>s.activeN>0).length}),' of '+list.length+' sectors');
   axisLeft.textContent=un?'0% ADDED →':'0% CONSISTENT ADDITION →';axisRight.textContent=un?'← REDUCED 100%':'← HIGH UNWIND 100%';
-  crown.replaceChildren(span('crown-swatch',''),un?' ≥15 CROWN':' 95+ / 90+ RED');
-  legAdd.textContent=un?'OI ADDITION':'CONSISTENT ADDITION';legRed.textContent=un?'OI REDUCTION':'HIGH UNWIND SCORE';legCrown.textContent=un?'Extreme outlier (≥15 repeats)':'Extreme outlier (95+ addition / 90+ unwind)';
+  crown.replaceChildren(span('crown-swatch',''),un?' ≥15 OUTLIER':' 95+ / 90+ RED');
+  legAdd.textContent=un?'OI ADDITION · ≥10 DEEP':'CONSISTENT ADDITION · 90+ DEEP';legRed.textContent=un?'OI REDUCTION · ≥10 DEEP':'HIGH UNWIND SCORE · 90+ DEEP';legCrown.textContent=un?'Extreme outlier (≥15 repeats)':'Extreme outlier (95+ addition / 90+ unwind)';
   notice.textContent=un?'':model.steadyMessage||'High Red: existing unwind percentile score ≥88, net session OI below zero and at least one unusual reduction. Not a steady-reduction severity score.';
   notice.hidden=un;for(const [k,b] of Object.entries(modeButtons)){b.classList.toggle('active',k===m);b.setAttribute('aria-selected',String(k===m));}
   for(const [k,b] of Object.entries(orderButtons))b.classList.toggle('active',k===UI.order);
