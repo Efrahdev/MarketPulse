@@ -107,6 +107,21 @@ const side=s=>s.dir==='added'?'add':'red';
 function chipTone(st,mode){const t=tier(st,mode);return side(st)+'-'+(t===4?'hi':t===3?'str':'mid')}
 function labelDir(st,mode){return mode==='unusual'?(st.dir==='added'?'Unusual Addition':'Unusual Reduction'):(st.dir==='added'?'Consistent Addition':'High Unwind Score')}
 const matches=(st,q)=>st.sym.toUpperCase().includes(q);
+// Wider leader column: retain the strongest original names, then add the next
+// ranked names without changing signal eligibility or the underlying scores.
+function leaderNames(sec,mode){
+ const threshold=mode==='unusual'?5:85,high=mode==='unusual'?10:90;
+ const clash=sec.redN&&(sec.regime==='clash'||mode==='steady');
+ const take=(list,min,max)=>list.slice(0,Math.min(max,Math.max(min,list.filter(s=>isNum(metric(s,mode))&&metric(s,mode)>=threshold).length)));
+ if(clash){
+  const addMin=sec.added.length>1&&metric(sec.added[1],mode)>=high?2:1;
+  const added=take(sec.added,addMin,3),reduced=take(sec.reduced,2,3);
+  return {added,reduced};
+ }
+ const addMin=sec.added.length>=3&&metric(sec.added[2],mode)>=high?3:2;
+ const reduced=sec.redN&&(!sec.addN||sec.reduced[0].k>=7)?take(sec.reduced,1,2):[];
+ return {added:take(sec.added,addMin,Math.max(2,5-reduced.length)),reduced};
+}
 function totals(list){return list.reduce((t,s)=>({a:t.a+s.addN,r:t.r+s.redN}),{a:0,r:0})}
 function stockRows(st,sec,mode){
  if(mode==='unusual')return [[st.dir==='added'?'OI added %':'OI reduced %',isNum(st.x)?number(st.x)+'% · '+number(st.x/100,1)+'× avg':'—'],['Unusual '+(st.dir==='added'?'adds':'cuts')+' today (k)',number(st.k)],['Day Price %',signed(st.px,1)+(isNum(st.px)?'%':'')],['Sector',sec.name]];
@@ -178,8 +193,10 @@ export function participationRuler(a){
   const shown=new Set();function addChip(st){shown.add(st.sym);const ch=h('button',{type:'button',class:'l-chip '+chipTone(st,mode)+(q&&matches(st,q)?' is-matched':''),text:st.sym+' '+number(metric(st,mode))});link(st,ch,chips);leaders.append(ch);}
   if(!sec.activeN)leaders.append(span('quiet-note',sec.unknownN===sec.denom&&sec.denom?'Readings unavailable':'Quiet in '+(mode==='unusual'?'this candle':'today’s run')));
   else{
-   if(sec.redN&&(sec.regime==='clash'||mode==='steady')){sec.added.slice(0,sec.added.length>1&&metric(sec.added[1],mode)>=(mode==='unusual'?10:90)?2:1).forEach(addChip);if(sec.addN)leaders.append(span('clash-vs','⚔'));sec.reduced.slice(0,2).forEach(addChip);}
-   else{sec.added.slice(0,sec.added.length>=3&&metric(sec.added[2],mode)>=(mode==='unusual'?10:90)?3:2).forEach(addChip);if(sec.redN&&(!sec.addN||sec.reduced[0].k>=7)){if(sec.addN)leaders.append(span('clash-vs','⚔'));addChip(sec.reduced[0]);}}
+   const lead=leaderNames(sec,mode);
+   lead.added.forEach(addChip);
+   if(lead.added.length&&lead.reduced.length)leaders.append(span('clash-vs','⚔'));
+   lead.reduced.forEach(addChip);
    const rem=sec.activeN-shown.size;if(rem>0)leaders.append(span('more-tag','+'+rem));
   }
   row.append(identity,ruler,leaders);
