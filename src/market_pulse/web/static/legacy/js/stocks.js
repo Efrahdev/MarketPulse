@@ -15,6 +15,8 @@ import { renderTray } from './tray.js';
 import { matchesRanges, rangeControls, rangeChips, rotationQuery, readRotation, virtualRange } from './stockfilters.js';
 
 let ledgerView = null, ledgerStamp = null;
+const rotationFields = ['gem','mom','rs5','rs20'];
+function ledgerFilterKey(f){return JSON.stringify([state.scope,f.side,f.sector,f.industry,f.pat,f.ty,f.q,f.vf,f.ranges,f.sort]);}
 function redrawStocks() {
   if (state.tab !== 'stocks' || !ledgerView?.isConnected) return;
   const later=[]; renderStocks(ledgerView,later);
@@ -23,9 +25,9 @@ function redrawStocks() {
 export function renderStocks(el, later) {
   const started=performance.now(), d=D(), a=A(), f=state.stocks, thr=cfg().rvol_active;
   rotScores();
-  const filterKey=JSON.stringify([state.scope,f.side,f.sector,f.industry,f.pat,f.ty,f.q,f.vf,f.ranges,f.sort]);
+  const filterKey=ledgerFilterKey(f);
   const stamp=JSON.stringify([a,filterKey,ROT.rev]);
-  if(el===ledgerView && ledgerStamp?.day===d && ledgerStamp.stamp===stamp && !f.jump) return;
+  if(el===ledgerView && ledgerStamp?.day===d && ledgerStamp.stamp===stamp && !f.jump && el.querySelector('.mp-terminal')) {el.querySelector('.st-scroll')?._paint?.();return;}
   const previous=el.querySelector('.st-scroll');
   const jump=f.jump;
   const keep=ledgerStamp?.filterKey===filterKey;
@@ -36,11 +38,11 @@ export function renderStocks(el, later) {
   const rows=sortRows(pool.filter(m=>side==='all'||m.d[side][a]),a,side);
   const table=tableCard(rows,a,side,thr,filterBar(base,pool,a,'table'),base.length);
   el.replaceChildren(table);
-  ledgerView=el;ledgerStamp={day:d,stamp,filterKey};
+  ledgerView=el;ledgerStamp={day:d,a,stamp,filterKey};
   const scroller=table.querySelector('.st-scroll');
   scroller.scrollLeft=x;scroller.scrollTop=y;scroller._paint?.();
   f.jump=null;
-  later.push(()=>{scroller._paint?.();if(jump)scroller.scrollTop=0;});
+  later.push(()=>{scroller._paint?.();if(jump){scroller.scrollTop=0;scroller._paint?.();}});
   window.mpPerf?.note('stocks ledger render',performance.now()-started,{rows:rows.length});
 }
 
@@ -600,7 +602,7 @@ function rotScores() {
   }).finally(()=>{
     if(token!==ROT.token)return;
     ROT.pending=false;ROT.at=Date.now();
-    if(state.tab==='stocks')redrawStocks();
+    if(state.tab==='stocks'&&!patchRotationCells())redrawStocks();
     clearTimeout(ROT.timer);
     ROT.timer=setTimeout(()=>{ROT.timer=null;if(state.tab==='stocks'&&token===ROT.token)rotScores();},ROT.error?10050:30050);
   });
@@ -610,31 +612,51 @@ function rotationStatus(){
   const r=ROT.snapshot;
   if(r){
     const label=r.session+(r.provisional?' · provisional':' · completed');
-    return h('span',{class:'mp-clock'+(ROT.error?' stale':''),title:ROT.error||r.reason||'Published rotation snapshot','data-rotation-session':r.session},'Rotation ',h('b',{text:label}),ROT.error?' · refresh failed':null);
+    return h('span',{class:'mp-clock mp-rotation-clock'+(ROT.error?' stale':''),title:ROT.error||r.reason||'Published rotation snapshot','data-rotation-session':r.session},'Rotation ',h('b',{text:label}),ROT.error?' · refresh failed':null);
   }
-  return h('span',{class:'mp-clock'+(ROT.error?' stale':''),role:'status'},ROT.error?'Rotation unavailable · '+ROT.error:ROT.url?'Rotation · loading…':'Rotation · unavailable');
+  return h('span',{class:'mp-clock mp-rotation-clock'+(ROT.error?' stale':''),role:'status'},ROT.error?'Rotation unavailable · '+ROT.error:ROT.url?'Rotation · loading…':'Rotation · unavailable');
 }
 const rot=(m,k)=>{const r=ROT.map?.[String(m.sym).trim().toUpperCase()];return r&&isNum(r[k])?r[k]:null;};
 /** A 0-100 score: the number over a thin meter, green from 60, red under 40. */
-function scoreCell(x, title) {
-  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map || !ROT.url ? 'No rotation reading for this time' : 'Loading the rotation reading…', text: ROT.map || !ROT.url || ROT.error ? '–' : '…' });
-  const tone = x >= 60 ? 'up' : x < 40 ? 'dn' : 'mid';
-  return h('span', { class: 'rsc ' + tone, title },
-    h('b', { text: fmt(x, 1) }), h('span', { class: 'rsc-m' }, h('i', { style: { width: Math.max(2, Math.min(100, x)) + '%' } })));
+function scoreCell(x,title,field) {
+  const attrs={'data-rotation-field':field,'data-value':isNum(x)?String(x):'',title};
+  if(!isNum(x))return h('span',{...attrs,class:'r muted',text:ROT.map||!ROT.url||ROT.error?'–':'…'});
+  const tone=x>=60?'up':x<40?'dn':'mid';
+  return h('span',{...attrs,class:'rsc '+tone},h('b',{text:fmt(x,1)}),
+    h('span',{class:'rsc-m'},h('i',{style:{width:Math.max(0,Math.min(100,x))+'%'}})));
 }
-function rsCell(x, n) {
-  return h('span', { class: 'r b ' + (!isNum(x) || x === 0 ? 'muted' : x > 0 ? 'c-up' : 'c-dn'),
-    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? rawSigned(x, 2, '%') : (ROT.map || !ROT.url || ROT.error ? '–' : '…') });
+function rsCell(x,n,field){
+  return h('span',{class:'r b '+(!isNum(x)||x===0?'muted':x>0?'c-up':'c-dn'),'data-rotation-field':field,'data-value':isNum(x)?String(x):'',
+    title:n+'-session return relative to the tracked-universe equal-weight index',
+    text:isNum(x)?rawSigned(x,2,'%'):ROT.map||!ROT.url||ROT.error?'–':'…'});
+}
+function rotationCells(m){
+  const r=ROT.map?.[String(m.sym).trim().toUpperCase()];
+  return [scoreCell(rot(m,'group_emergence'),r?'Emergence of '+(r.group_name||'its group')+': group score, not stock score':'Group emergence','gem'),
+    scoreCell(rot(m,'momentum'),'Stock momentum score (0 to 100)','mom'),
+    rsCell(rot(m,'rs5_pct'),5,'rs5'),rsCell(rot(m,'rs20_pct'),20,'rs20')];
+}
+function patchRotationCells(){
+  const d=D(),a=A(),f=state.stocks,filterKey=ledgerFilterKey(f);
+  if(!ledgerView?.isConnected||ledgerStamp?.day!==d||ledgerStamp.a!==a||ledgerStamp.filterKey!==filterKey||
+    rotationFields.includes(f.sort?.key)||rotationFields.some(k=>f.ranges?.[k]))return false;
+  const clock=ledgerView.querySelector('.mp-rotation-clock');
+  if(!clock)return false;
+  clock.replaceWith(rotationStatus());
+  for(const row of ledgerView.querySelectorAll('.st-row[data-symbol]')){
+    const m=d.stockBy[row.dataset.symbol];if(!m)continue;
+    for(const cell of rotationCells(m)){
+      const before=row.querySelector('[data-rotation-field="'+cell.dataset.rotationField+'"]');
+      if(before&&(before.dataset.value!==cell.dataset.value||before.textContent!==cell.textContent||before.title!==cell.title))before.replaceWith(cell);
+    }
+  }
+  ledgerStamp.stamp=JSON.stringify([a,filterKey,ROT.rev]);
+  return true;
 }
 /** Does this scan carry previous-day level prices, so the location can show points? */
-const hasPts = (a) => present(a).some((m) => isNum(val(m, 'close', a)) && isNum(val(m, 'pd_high', a)));
 function colDefs(a, side) {
-  const N = D().scans[a].candles;
   const sc = (m, lvl) => (m.klass === 'unmapped' ? null : st(groupOf(m, lvl), a).score ?? null);
-  // Ledger order: Symbol · Sector score · Industry score · Price % · O→C % · RVOL % · OI % · Emergence (group) ·
-  // Momentum · RS20 · RS5 · OV % fut / cash (old scans only) · Last location · OI build-up through the day. Widths are minimums; spare
-  // width is shared out. Unusual adds / cuts, Avg OI add, Actual ΔOI and OV % of avg left the table on 8 Dec 2026
-  // (Arhaan); they stay in the CSV.
+  // Fixed instrument and OI widths; all remaining columns share spare width. Legacy diagnostics stay in CSV.
   const cols = [
     { key: 'sym', label: 'Symbol', w: 154, fixed: true, get: (m) => m.sym },
     { key: 'ssc', label: 'Sector', w: 82, get: (m) => sc(m, 'sector') },
@@ -651,7 +673,6 @@ function colDefs(a, side) {
     { key: 'oid', label: 'OI pulse', w: 144, fixed: true, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
   ].filter(Boolean);
   if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
-  cols.N = N;
   return cols;
 }
 /** Points from a previous-day level: the candle's close minus the level, when the scan carries both. */
@@ -780,9 +801,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       h('span', { class: 'r b ' + (!isNum(p) || p === 0 ? '' : p > 0 ? 'c-up' : 'c-dn'), title: mNow(m, 'dprice', a) == null ? '' : `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${isMulti() ? 'over the picked candles' : 'in the last candle'}`, text: fmtPx(p) }),
       (() => { const q = ocPct(m, a); return h('span', { class: 'r', title: 'Open → close: today’s open to this scan’s close' }, isNum(q) ? h('span', { class: 'ocv ' + (q > 0.05 ? 'up' : q < -0.05 ? 'down' : ''), text: fmtPx(q) }) : '–'); })(),
       h('span', { class: 'r b', text: fmtSigned(oi, 2, '%') }),
-      (() => { const r = ROT.map?.[String(m.sym).trim().toUpperCase()]; return scoreCell(rot(m, 'group_emergence'), r ? `Emergence of ${r.group_name || 'its group'}${r.group_state ? ` (${String(r.group_state).replace(/_/g, ' ')})` : ''}: the group's score, not the stock's` : ''); })(),
-      scoreCell(rot(m, 'momentum'), 'Stock momentum score (0 to 100)'),
-      rsCell(rot(m, 'rs5_pct'), 5), rsCell(rot(m, 'rs20_pct'), 20),
+      ...rotationCells(m),
       locCell(m, a),
       oiDayCell(m, a),
       tier);
