@@ -786,11 +786,11 @@ export function sessionPriceSlots(scans, closes, present, cutoff, tf, count) {
 }
 /** Pure cash-price trace: compact shaded area, with one pointer surface and candle cursor.
  * Missing candles break both the line and its fill. No OI or future samples. */
-export function sessionPriceChart(el, { prices, openPrice, open, close, tf }) {
-  const K = Math.max(1, prices.length), W = widthOf(el, 160), H = 36;
+export function sessionPriceChart(el, { prices, openPrice, open, close, tf, height = 36 }) {
+  const K = Math.max(1, prices.length), W = widthOf(el, 160), H = height;
   const valid = prices.filter(x => isNum(x) && x > 0);
   const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices through the selected scan' });
-  if (!valid.length) { text(svg, W / 2, 20, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
+  if (!valid.length) { text(svg, W / 2, H / 2 + 3, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
   const base = isNum(openPrice) && openPrice > 0 ? openPrice : null;
   const bounds = base == null ? valid : [...valid, base];
   const lo = Math.min(...bounds), hi = Math.max(...bounds), pad = Math.max((hi - lo) * .08, hi * .0002);
