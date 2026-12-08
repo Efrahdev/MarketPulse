@@ -12,10 +12,12 @@ import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey, linkTo } from './links.js';
 import { renderTray } from './tray.js';
-import { matchesRanges, rangeControls, rangeChips, rotationQuery, readRotation, virtualRange } from './stockfilters.js';
+import { matchesRanges, rangeControls, rangeChips, rotationQuery, readRotation, virtualRange, oiPulseState, oiPulsePaths } from './stockfilters.js';
 
 let ledgerView = null, ledgerStamp = null;
 const rotationFields = ['gem','mom','rs5','rs20'];
+const compactLedger=()=>matchMedia('(max-width:760px)').matches;
+const ledgerRowHeight=side=>compactLedger()?(side==='all'?180:214):40;
 function ledgerFilterKey(f){return JSON.stringify([state.scope,f.side,f.sector,f.industry,f.pat,f.ty,f.q,f.vf,f.ranges,f.sort]);}
 function redrawStocks() {
   if (state.tab !== 'stocks' || !ledgerView?.isConnected) return;
@@ -26,19 +28,20 @@ export function renderStocks(el, later) {
   const started=performance.now(), d=D(), a=A(), f=state.stocks, thr=cfg().rvol_active;
   rotScores();
   const filterKey=ledgerFilterKey(f);
-  const stamp=JSON.stringify([a,filterKey,ROT.rev]);
+  const compact=compactLedger(), rowHeight=ledgerRowHeight(f.side);
+  const stamp=JSON.stringify([a,filterKey,ROT.rev,compact]);
   if(el===ledgerView && ledgerStamp?.day===d && ledgerStamp.stamp===stamp && !f.jump && el.querySelector('.mp-terminal')) {el.querySelector('.st-scroll')?._paint?.();return;}
   const previous=el.querySelector('.st-scroll');
   const jump=f.jump;
   const keep=ledgerStamp?.filterKey===filterKey;
-  const x=previous?.scrollLeft||0, y=keep?(previous?.scrollTop||0):0;
+  const x=compact?0:previous?.scrollLeft||0, y=keep?(previous?.scrollTop||0)*rowHeight/(ledgerStamp?.rowHeight||rowHeight):0;
   const base=present(a), side=f.side, cols=colDefs(a,side);
   const getters=Object.fromEntries(filterColumns(cols,a).map(c=>[c.key,c.get]));
   const pool=base.filter(matcher(a)).filter(m=>matchesRanges(m,f.ranges,getters));
   const rows=sortRows(pool.filter(m=>side==='all'||m.d[side][a]),a,side);
   const table=tableCard(rows,a,side,thr,filterBar(base,pool,a,'table'),base.length);
   el.replaceChildren(table);
-  ledgerView=el;ledgerStamp={day:d,a,stamp,filterKey};
+  ledgerView=el;ledgerStamp={day:d,a,stamp,filterKey,compact,rowHeight};
   const scroller=table.querySelector('.st-scroll');
   scroller.scrollLeft=x;scroller.scrollTop=y;scroller._paint?.();
   f.jump=null;
@@ -639,7 +642,7 @@ function rotationCells(m){
 }
 function patchRotationCells(){
   const d=D(),a=A(),f=state.stocks,filterKey=ledgerFilterKey(f);
-  if(!ledgerView?.isConnected||ledgerStamp?.day!==d||ledgerStamp.a!==a||ledgerStamp.filterKey!==filterKey||
+  if(!ledgerView?.isConnected||ledgerStamp?.day!==d||ledgerStamp.a!==a||ledgerStamp.filterKey!==filterKey||ledgerStamp.compact!==compactLedger()||
     rotationFields.includes(f.sort?.key)||rotationFields.some(k=>f.ranges?.[k]))return false;
   const clock=ledgerView.querySelector('.mp-rotation-clock');
   if(!clock)return false;
@@ -648,10 +651,10 @@ function patchRotationCells(){
     const m=d.stockBy[row.dataset.symbol];if(!m)continue;
     for(const cell of rotationCells(m)){
       const before=row.querySelector('[data-rotation-field="'+cell.dataset.rotationField+'"]');
-      if(before&&(before.dataset.value!==cell.dataset.value||before.textContent!==cell.textContent||before.title!==cell.title))before.replaceWith(cell);
+      if(before&&(before.dataset.value!==cell.dataset.value||before.textContent!==cell.textContent||before.title!==cell.title)){cell.dataset.label=before.dataset.label;cell.setAttribute('role','cell');before.replaceWith(cell);}
     }
   }
-  ledgerStamp.stamp=JSON.stringify([a,filterKey,ROT.rev]);
+  ledgerStamp.stamp=JSON.stringify([a,filterKey,ROT.rev,ledgerStamp.compact]);
   return true;
 }
 /** Does this scan carry previous-day level prices, so the location can show points? */
@@ -699,11 +702,8 @@ export function pdLoc(m, a, o = {}) {
 }
 // Compact ledger only; preserve full detail-card location diagnostics elsewhere.
 const locCell = (m,a)=>pdLoc(m,a,{compact:true});
-/** The day's OI, candle by candle, drawn like the Recent build-up card's squares but from the open to the close:
- * green = OI added above its own average (a qualifying build-up), red = OI reduced above its own average (a
- * qualifying reduction), grey = a smaller move, dashed = not read, faint = still to come. Under it: the counts of
- * qualifying candles and a Steady tag when the stock is in the Steady build-up card (net OI is the OI % column). */
-// Five paths per stock rather than one DOM element per candle. Cache numerical geometry by day/scan.
+// Cached, equal-sized squares, grouped into at most seven SVG paths (not one DOM node per candle).
+const PULSE_LABELS={add:'Qualifying addition','add-soft':'Ordinary addition',red:'Qualifying reduction','red-soft':'Ordinary reduction',flat:'Flat OI',missing:'Not observed',future:'Future candle'};
 let oiCacheDay=null,oiCache=new WeakMap();
 function oiDayCell(m,a){
   const d=D(),tf=d.scans[a].tf;
@@ -712,35 +712,38 @@ function oiDayCell(m,a){
   if(!cached||cached.a!==a){
     const ea=eventCells(m,'add',a),er=eventCells(m,'red',a),thr=ea.thr;
     const total=Math.max(1,ea.K,Math.round((d.close-d.open)/tf)||0);
-    const paths={add:'',red:'',off:'',miss:'',later:''},tips=[];
+    const states=[],tips=[];
     for(let c=0;c<total;c++){
-      const x=ea.cells[c],y=er.cells[c];
-      let cls='later',what='future candle';
-      if(c<ea.K){
-        if(x==null&&y==null){cls='miss';what='not observed';}
-        else if(isNum(x)&&x>thr){cls='add';what='OI addition '+Math.round(x)+'% of average';}
-        else if(isNum(y)&&y>thr){cls='red';what='OI reduction '+Math.round(y)+'% of average';}
-        else{cls='off';what=isNum(x)&&x>0?'OI addition '+Math.round(x)+'% of average':isNum(y)&&y>0?'OI reduction '+Math.round(y)+'% of average':'OI flat';}
-      }
-      const xx=c*4+2,top=cls==='add'||cls==='red'?2:cls==='miss'?7:cls==='later'?14:12;
-      paths[cls]+='M'+xx+' 15V'+top;
-      tips.push(candleLabel(c+1,tf)+': '+what);
+      const x=ea.cells[c],y=er.cells[c],cls=oiPulseState(x,y,thr,c<ea.K);
+      states.push(cls);
+      const value=cls.startsWith('add')?x:cls.startsWith('red')?y:null;
+      tips.push(candleLabel(c+1,tf)+' · '+PULSE_LABELS[cls]+(isNum(value)?' · '+fmt(value,1)+'% of average':''));
     }
-    cached={a,total,paths,tips,nAdd:m.d.add_k[a],nRed:m.d.red_k[a],steady:!!m.d.pat_steady?.[a]};
+    cached={a,total,paths:oiPulsePaths(states),tips,thr,nAdd:m.d.add_k[a],nRed:m.d.red_k[a],steady:!!m.d.pat_steady?.[a]};
     oiCache.set(m,cached);
   }
-  const {total,paths,tips,nAdd,nRed,steady}=cached;
-  const svg=s('svg',{class:'mp-oi-plot',viewBox:'0 0 '+total*4+' 16',preserveAspectRatio:'none',role:'img','aria-label':tips.join('; ')});
-  s('path',{d:'M0 15H'+total*4,class:'mp-oi-base'},svg);
+  const {total,paths,tips,thr,nAdd,nRed,steady}=cached;
+  const svg=s('svg',{class:'mp-oi-plot',width:total*10,height:10,viewBox:'0 0 '+total*10+' 10',preserveAspectRatio:'xMinYMid meet',
+    style:{maxWidth:total*11+'px'},role:'img','aria-label':tips.join('; ')});
   for(const [cls,path] of Object.entries(paths))if(path)s('path',{d:path,class:'mp-oi-'+cls},svg);
-  const title=s('title',{},svg);title.textContent='OI additions and reductions by candle';
-  svg.addEventListener('pointermove',e=>{const b=svg.getBoundingClientRect();const i=Math.min(total-1,Math.max(0,Math.floor((e.clientX-b.left)/b.width*total)));title.textContent=tips[i];});
+  const title=s('title',{},svg);title.textContent='OI by candle · qualifying threshold '+thr+'% of average';
+  svg.addEventListener('pointermove',e=>{
+    const b=svg.getBoundingClientRect();
+    if(!b.width)return;
+    const i=Math.min(total-1,Math.max(0,Math.floor((e.clientX-b.left)/b.width*total)));
+    title.textContent=tips[i];
+  });
   const count=(x,prefix)=>isNum(x)?prefix+x:'–';
-  return h('span',{class:'oid',title:'Green: qualifying additions. Red: qualifying reductions. Both above the baseline.'},
+  return h('span',{class:'oid',title:'Brighter squares exceed the configured average threshold. Green adds OI; red reduces OI. Counts are the published qualifying counts.'},
     svg,h('span',{class:'oid-s'},
       h('b',{class:'oid-n add','aria-label':'Qualifying additions: '+count(nAdd,''),text:count(nAdd,'+')}),
       h('b',{class:'oid-n red','aria-label':'Qualifying reductions: '+count(nRed,''),text:count(nRed,'−')}),
-      steady?h('span',{class:'oid-tag',text:'Steady'}):null));
+      steady?h('span',{class:'oid-tag',text:'Steady',title:'Existing steady build-up indicator'}):null));
+}
+function pulseLegend(){
+  return h('div',{class:'mp-pulse-legend','aria-label':'OI pulse legend'},
+    h('span',{class:'mp-legend-title',text:'OI pulse'}),
+    ...Object.entries(PULSE_LABELS).map(([cls,label])=>h('span',{class:'mp-legend-item'},h('i',{class:'mp-swatch mp-oi-'+cls,'aria-hidden':'true'}),label)));
 }
 /** A Pulse figure opened here: the list must hold exactly the names the figure counted. While the view (day, scan,
  * window) is the one the link was opened on and no other filter narrows the list, the count is checked against the
@@ -793,7 +796,7 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       ? h('span', {}, h('b', { text: m.d[side][a] === 2 ? 'Strong' : 'Base' }), h('span', { class: 'muted', text: ` · ${m.d[side + '_streak'][a]}` }))
       : null;
     // every stock opens its card in a new browser tab (1 Dec 2026, Arhaan), on this same scan and window
-    return h('div', { class: 'hrow st-row', style: { gridTemplateColumns: TBL }, role:'row','data-symbol':m.sym,'data-alt':String(index%2),'aria-rowindex':index+3, onclick: ev => { if (!ev.target.closest('a,button')) openStock(m.sym); } },
+    const row=h('div', { class: 'hrow st-row', style: { gridTemplateColumns: TBL }, role:'row','data-symbol':m.sym,'data-alt':String(index%2),'aria-rowindex':index+3, onclick: ev => { if (!ev.target.closest('a,button')) openStock(m.sym); } },
       h('span', {class:'sym-cell'}, h('span',{class:'mp-symbol-line'},
         h('a',{class:'sym',href:linkTo('stock',{sym:m.sym}),target:'_blank',rel:'noopener',text:m.sym}),
         h('a',{class:'mp-chart-link',href:'/chart?'+new URLSearchParams({instrument:'NSE:'+m.sym,interval:d.tf,...(state.follow&&state.win.mode!=='snap'&&d.date===state.meta.today_ist&&a===d.T-1?{}:{day:d.date,...(d.scans[a].eod?{}:{slot:d.scans[a].candles-1})})}),target:'_blank',rel:'noopener',title:'Open full chart','aria-label':'Open '+m.sym+' chart'},icon('M2 2v12h12M4 10l3-4 3 2 4-5',14))),
@@ -807,6 +810,8 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
       locCell(m, a),
       oiDayCell(m, a),
       tier);
+    for(let i=0;i<row.children.length;i++){row.children[i].dataset.label=cols[i].short||cols[i].label;row.children[i].setAttribute('role',i===0?'rowheader':'cell');}
+    return row;
   };
   /* Signal predicates remain the existing backend-defined rules. */
   const exp = h('button', { type: 'button', class: 'btn ghost sm', onclick: () => {
@@ -818,18 +823,18 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
     }
     downloadCSV(`${side}_${d.date}_${d.scans[a].label.replace(':', '')}.csv`, out);
   } }, icon(ICON.grid), 'Export CSV');
-  const chips=activeChips(a), ROW=40, groups=[['Instrument',1],['Intraday regime',2],['Price & OI',3],['Leadership · Rotation',4],['Structure & participation',2]];
+  const chips=activeChips(a), ROW=ledgerRowHeight(side), compact=compactLedger(), groups=[['Instrument',1],['Intraday regime',2],['Price & OI',3],['Leadership · Rotation',4],['Location & participation',2]];
   if(side!=='all')groups.push(['Signal',1]);
   const groupHead=h('div',{class:'mp-group-head',role:'row',style:{gridTemplateColumns:TBL}},
-    ...groups.map(([label,n])=>h('span',{style:{gridColumn:'span '+n},text:label})));
+    ...groups.map(([label,n])=>h('span',{style:{gridColumn:'span '+n},role:'columnheader','aria-colspan':n,text:label})));
   const sticky=h('div',{class:'mp-ledger-head'},groupHead,head);
   const layer=h('div',{class:'mp-virtual-layer',style:{height:rows.length*ROW+'px'}});
-  const inner=h('div',{class:'st',style:{minWidth:(cols.reduce((q,c)=>q+c.w,0)+5*(cols.length-1)+16)+'px'},role:'table','aria-rowcount':rows.length+2},
+  const inner=h('div',{class:'st',style:{minWidth:compact?'0':(cols.reduce((q,c)=>q+c.w,0)+5*(cols.length-1)+16)+'px','--mp-row-height':ROW+'px'},role:'table','aria-rowcount':rows.length+2},
     sticky,layer,rows.length?null:h('div',{class:'empty-row',text:'No stocks match this view.'}));
   const scroll=h('div',{class:'st-scroll mp-ledger-scroll',tabindex:0,'aria-label':'Stock ledger'},inner);
   let range={first:-1,end:-1}, nodes=new Map(), raf=0;
   const paint=()=>{
-    const next=virtualRange(rows.length,scroll.scrollTop,Math.max(0,(scroll.clientHeight||600)-58),ROW,6);
+    const next=virtualRange(rows.length,scroll.scrollTop,Math.max(0,(scroll.clientHeight||600)-(compact?0:58)),ROW,compact?2:6);
     if(next.first===range.first&&next.end===range.end)return;
     range=next;const visible=new Map();
     for(let i=range.first;i<range.end;i++){
@@ -851,11 +856,16 @@ function tableCard(rows, a, side, thr, bar, universeCount) {
   scroll.addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});},{passive:true});
   // The first paint happens while detached; subsequent paint uses actual viewport.
   paint();
-  const card=h('section',{class:'card stk-tbl mp-terminal',id:'all-stocks','aria-labelledby':'all-stocks-h'},
-    h('div',{class:'mp-terminal-title'},h('div',{},h('h1',{id:'all-stocks-h',text:'All Stocks'}),h('span',{class:'mp-count',text:rows.length+' / '+universeCount+' instruments'})),
+  const sortKey=f.sort?.key||(side==='all'?'price':'tier'), sortDir=f.sort?.dir||-1;
+  const mobileSort=h('div',{class:'mp-mobile-sort'},h('label',{class:'mp-field-label'},'Sort by',
+    h('select',{class:'select','aria-label':'Mobile sort metric',onchange:e=>{f.sort={key:e.target.value,dir:sortDir};redrawStocks();}},
+      ...cols.map(c=>h('option',{value:c.key,selected:c.key===sortKey,text:c.label})))),
+    h('button',{type:'button',class:'mp-tool-btn','aria-label':sortDir<0?'Switch to ascending sort':'Switch to descending sort',onclick:()=>{f.sort={key:sortKey,dir:-sortDir};redrawStocks();}},sortDir<0?'↓ Descending':'↑ Ascending'));
+  const card=h('section',{class:'card stk-tbl mp-terminal'+(compact?' mp-terminal-mobile':''),id:'all-stocks','aria-labelledby':'all-stocks-h'},
+    h('div',{class:'mp-terminal-title'},h('div',{class:'mp-title-lockup'},h('span',{class:'mp-kicker',text:'NSE / EQUITY MONITOR'}),h('div',{class:'mp-title-line'},h('h1',{id:'all-stocks-h',text:'All Stocks'}),h('span',{class:'mp-count'},h('b',{text:String(rows.length)}),' / '+universeCount+' instruments'))),
       h('div',{class:'mp-clocks'},h('span',{class:'mp-clock'},'Market ',h('b',{text:d.date+' · '+d.scans[a].range+' IST'})),rotationStatus())),
-    h('div',{class:'tbl-bar mp-terminal-tools'},bar,rangeControls({h,f,cols:filterColumns(cols,a),store,render:redrawStocks}),exp),
+    h('div',{class:'tbl-bar mp-terminal-tools'},bar,rangeControls({h,f,cols:filterColumns(cols,a),store,render:redrawStocks}),exp,mobileSort),
     chips,rangeChips({h,f,cols:filterColumns(cols,a),render:redrawStocks}),
-    scroll,h('div',{class:'mp-terminal-footer'},h('span',{text:rows.length+' matching instruments · select any column to sort'}),h('span',{text:'OI: green addition · red reduction · grey ordinary · dashed missing · faint future'})));
+    scroll,h('div',{class:'mp-terminal-footer'},pulseLegend(),h('span',{class:'mp-footer-note',text:'OI direction ≠ price direction · select a stock for detail'})));
   return card;
 }
