@@ -330,7 +330,17 @@ function vitalsStrip(a, later) {
       tip: (t) => [scanName(t), [{ color: v('up'), label: 'Names up', value: `${S(t).up ?? '–'} · ${pcs(S(t).up, S(t).n)}` }, { color: v('down'), label: 'Names down', value: `${S(t).down ?? '–'}` }, { label: 'A/D ratio', value: S(t).ad != null ? S(t).ad.toFixed(2) : '–' }], note] },
     mom: { ...base, kind: 'cols', cols: L.ts.map((t) => (S(t).i_n ? [S(t).i_up, S(t).i_down] : null)), label: 'Last-candle breadth through the day: names that rose above the line, fell below it',
       tip: (t) => [scanName(t), S(t).i_n ? [{ color: v('up'), label: 'Rose in the candle', value: String(S(t).i_up) }, { color: v('down'), label: 'Fell in the candle', value: String(S(t).i_down) }] : [{ label: 'Last candle', value: 'first scan: nothing to compare' }], note] },
-    par: { ...base, kind: 'dual', rvol: L.ts.map((t) => S(t).rvol_med ?? null), oi: L.ts.map((t) => S(t).oi_med ?? null), ref: thr, label: 'Median RVOL (violet) and median net OI % (black) through the day',
+    par: { ...base, kind: 'dual',
+      // the rich crosshair (8 Dec 2026, Arhaan): time capsule + three readings, RVOL with its change since the previous scan
+      read: (t, i) => {
+        const sc = L.R.scans[t], q = S(t), p0 = i > 0 ? S(L.ts[i - 1]).rvol_med : null, rv = q.rvol_med;
+        const d = isNum(rv) && isNum(p0) ? Math.round(rv) - Math.round(p0) : null;
+        return { time: `${sc.range || sc.label}${L.picks && !L.picks.has(t) ? ' · not picked' : ''}`, rows: [
+          { label: 'Unusual adds', value: `+${q.add_new ?? 0}`, tone: 'up' },
+          { label: 'Unusual cuts', value: `−${q.red_new ?? 0}`, tone: 'dn' },
+          { label: 'RVOL', value: isNum(rv) ? fmt(rv, 0) : '–', tone: 'rv',
+            delta: d == null ? null : d === 0 ? '0' : `${d > 0 ? '▲' : '▼'}${Math.abs(d)}`, deltaTone: d > 0 ? 'up' : d < 0 ? 'dn' : '' }] };
+      }, rvol: L.ts.map((t) => S(t).rvol_med ?? null), oi: L.ts.map((t) => S(t).oi_med ?? null), ref: thr, label: 'Median RVOL (violet) and median net OI % (black) through the day',
       tip: (t) => [scanName(t), [{ color: v('rvol'), label: 'Median RVOL', value: isNum(S(t).rvol_med) ? fmt(S(t).rvol_med, 0) : '–' }, { color: v('ink'), label: 'Median net OI', value: fmtSigned(S(t).oi_med, 2, '%') },
         { color: v('oiadd'), label: 'Unusual OI adds · cuts', value: `+${S(t).add_new ?? 0} · −${S(t).red_new ?? 0}` }], note] },
   };

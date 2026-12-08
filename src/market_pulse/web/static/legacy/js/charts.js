@@ -1025,6 +1025,7 @@ export function vitalChart(el, o) {
     text(svg, X(m), H - 2, hhmm(m), { textAnchor: 'middle', font: `500 8.5px/1 ${MONO}` });
   }
   const n = o.ts.length;
+  const ys = [];   // [values, Y, color] of each drawn series, for the crosshair dots
   const fadeGroup = () => { const g = s('g', { style: `opacity:${GH}` }, svg); return g; };
   if (o.kind === 'cols') {
     const m = Math.max(1, ...o.cols.flatMap((q) => (q ? [q[0], q[1]] : [0])));
@@ -1058,6 +1059,8 @@ export function vitalChart(el, o) {
     };
     draw(o.rvol, Yr, v('rvol'), 1.8);
     draw(o.oi, Yo, v('ink'), 1.8);
+    if (Yr) ys.push([o.rvol, Yr, v('rvol')]);
+    if (Yo) ys.push([o.oi, Yo, v('ink')]);
   } else {
     const vals = o.values, num = vals.filter(isNum);
     if (num.length) {
@@ -1086,6 +1089,56 @@ export function vitalChart(el, o) {
         if (e) s('circle', { cx: e[0], cy: e[1], r: 3, style: `fill:${o.color || v('ink2')};stroke:${v('surface')};stroke-width:1.5` }, svg);
       }
     }
+  }
+  // rich hover (8 Dec 2026, Arhaan; Participation): a solid crosshair with a dot on each line, the candle's time in a
+  // capsule on the time axis, and a small readout card above the chart (never over the lines) instead of the tooltip.
+  // o.read(t, i) -> { time, rows: [{ label, value, tone, delta?, deltaTone? }] }
+  if (o.read && n) {
+    const xg = s('g', { style: 'opacity:0;pointer-events:none;transition:opacity .12s' }, svg);
+    const xl = s('line', { y1: PT - 2, y2: PT + PH + 1, style: `stroke:${v('ink')};stroke-width:1;opacity:.55` }, xg);
+    const dots = ys.map(([, , c]) => s('circle', { r: 4, style: `fill:${c};stroke:${v('surface')};stroke-width:2` }, xg));
+    const halo = ys.map(([, , c]) => s('circle', { r: 8, style: `fill:${c};opacity:.16` }, xg));
+    ys.forEach((_, k) => xg.insertBefore(halo[k], dots[k]));
+    const cap = h('div', { class: 'vx-time', 'aria-hidden': 'true' });
+    const card = h('div', { class: 'vx-read', role: 'status', 'aria-live': 'polite' });
+    const hit = s('rect', { x: 0, y: 0, width: W, height: H, style: `fill:transparent;cursor:${o.onPick ? 'pointer' : 'crosshair'}` }, svg);
+    const near = (ev) => {
+      const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / Math.max(1, r.width)) * W;
+      let best = 0;
+      for (let i = 1; i < n; i++) if (Math.abs(XT(i) - x) < Math.abs(XT(best) - x)) best = i;
+      return best;
+    };
+    let last = -1;
+    const place = (node, cx) => {   // centre on the crosshair, kept inside the chart box
+      const bw = el.clientWidth, w = node.offsetWidth, left = clamp(cx - w / 2, 0, Math.max(0, bw - w));
+      node.style.left = `${left}px`;
+      node.style.setProperty('--ax', `${clamp(cx - left, 10, w - 10)}px`);   // where the card's notch points
+    };
+    const show = (i) => {
+      const x = XT(i), px = (x / W) * el.clientWidth;
+      xl.setAttribute('x1', x); xl.setAttribute('x2', x);
+      ys.forEach(([arr, Y], k) => {
+        const q = arr[i], ok = isNum(q);
+        for (const c of [dots[k], halo[k]]) { c.style.display = ok ? '' : 'none'; if (ok) { c.setAttribute('cx', x); c.setAttribute('cy', Y(q)); } }
+      });
+      xg.style.opacity = '1';
+      if (i !== last) {
+        last = i;
+        const r = o.read(o.ts[i], i);
+        cap.textContent = r.time;
+        card.replaceChildren(...r.rows.map((q) => h('div', { class: 'vx-row ' + (q.tone || '') },
+          h('i'), h('span', { class: 'vx-l', text: q.label }), h('b', { text: q.value }),
+          q.delta ? h('em', { class: q.deltaTone || '', text: q.delta }) : null)));
+      }
+      cap.classList.add('on'); card.classList.add('on');
+      place(cap, px); place(card, px);
+    };
+    const hideX = () => { xg.style.opacity = '0'; cap.classList.remove('on'); card.classList.remove('on'); };
+    hit.addEventListener('pointermove', (ev) => { ev.stopPropagation(); tip.hide(); show(near(ev)); });
+    hit.addEventListener('pointerleave', hideX);
+    if (o.onPick) hit.addEventListener('click', (ev) => { ev.stopPropagation(); o.onPick(o.ts[near(ev)]); });
+    el.replaceChildren(svg, cap, card);
+    return;
   }
   // hover: a crosshair that snaps to the nearest scan; the tooltip names the scan and its readings
   if (o.tip && n) {
