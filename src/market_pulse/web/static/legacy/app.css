@@ -27,7 +27,7 @@ input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 code { font: 500 11.5px/1 var(--M); padding: 2px 5px; border-radius: 4px; background: var(--raised); border: 1px solid var(--line); color: var(--ink); white-space: nowrap; }
 svg text { font-family: var(--M); }
-.wr { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+.wr { width: 100%; max-width: none; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
 .ico { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 100; padding: 8px 12px; border-radius: 8px; background: var(--surface); color: var(--ink); }
 .skip:focus { left: 12px; }
@@ -3322,8 +3322,6 @@ button.kt-lk { padding: 0; line-height: 1; }
 
 /* ---------------------------------------------------------------- Stocks tab, 8 Dec 2026 (Arhaan): the whole screen width,
    rotation score columns, and the day's OI build-up strip (green build-ups, red reductions) that never spills. Light and dark through the theme variables. */
-main.wr:has(> .view-stocks) { max-width: none; }
-@media (min-width: 1800px) { main.wr:has(> .view-stocks) { padding-left: 36px; padding-right: 36px; } }
 .stk-tbl .oid { display: flex; flex-direction: column; justify-content: center; gap: 6px; min-width: 0; width: 100%; padding: 2px 0; }
 .stk-tbl .oid-run { display: grid; align-items: end; gap: 2px; width: 100%; max-width: 424px; }
 .stk-tbl .oid-run i { display: block; min-width: 0; aspect-ratio: 1; max-height: 15px; border-radius: 2px; background: color-mix(in oklab, var(--ink3) 30%, transparent); }
