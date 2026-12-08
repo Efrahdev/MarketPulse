@@ -27,7 +27,7 @@ input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 code { font: 500 11.5px/1 var(--M); padding: 2px 5px; border-radius: 4px; background: var(--raised); border: 1px solid var(--line); color: var(--ink); white-space: nowrap; }
 svg text { font-family: var(--M); }
-.wr { width: 100%; max-width: 1440px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+.wr { width: 100%; max-width: none; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
 .ico { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .skip { position: absolute; left: -9999px; top: 8px; z-index: 100; padding: 8px 12px; border-radius: 8px; background: var(--surface); color: var(--ink); }
 .skip:focus { left: 12px; }
@@ -3620,3 +3620,13 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   .mp-terminal .mp-chart-link { min-width:32px; min-height:32px; align-items:center; justify-content:center; }
   .mp-terminal .mp-terminal-footer { padding:8px 10px; }
 }
+
+/* Rotation context on Pulse top-sector rows: a compact, independently timestamped third line. */
+.mv-row.v3 { grid-template-areas: 'rk name br px ov' '. oc split split obar' '. rt rt rt rt'; }
+.mv-rt { grid-area: rt; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; padding-top: 3px; border-top: 1px solid var(--line); font: 500 11px/1.35 var(--I); color: var(--ink3); }
+.mv-rt b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.mv-rt .mv-rt-score { white-space: nowrap; }
+.mv-rt .mv-rt-score b { color: var(--ink); }
+.mv-rt .mv-rt-score .up { color: var(--up); }
+.mv-rt .mv-rt-score .down { color: var(--down); }
+.mv-rt-clock { grid-column: 1 / -1; margin: 0; font: 400 11.5px/1.45 var(--I); color: var(--ink3); }
