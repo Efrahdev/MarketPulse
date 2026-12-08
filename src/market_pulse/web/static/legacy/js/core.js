@@ -171,7 +171,7 @@ function prep(day) {
 }
 
 // ---------------------------------------------------------------- groups and names
-export const code = (sector) => (cfg().sector_codes || {})[sector] || String(sector || '').replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase();
+export const code = (sector) => (cfg().sector_codes || {})[sector] || String(sector || '');
 export const thinN = () => cfg().thin_group_n;
 export function sectorRows(a = A()) {
   const d = D(), rows = [];
