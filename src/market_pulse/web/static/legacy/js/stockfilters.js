@@ -53,11 +53,11 @@ export function rangeControls({h,f,cols,store,render}) {
     error.textContent='';
   };
   select.addEventListener('change',()=>{f.filterMetric=select.value;update();});select.value=options.some(c=>c.key===f.filterMetric)?f.filterMetric:(options.some(c=>c.key==='mom')?'mom':options[0]?.key);update();
-  const apply=()=>{const key=select.value;const chosen=key==='location'?loc:key==='ssc'||key==='isc'||key==='steady'?categorical:null;const values=chosen?Array.from(chosen.selectedOptions,o=>o.value):null;const rule=chosen?(values.length?{values}:null):key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};f.filterOpen=false;render();};
+  const apply=()=>{const key=select.value;const chosen=key==='location'?loc:key==='ssc'||key==='isc'||key==='steady'?categorical:null;const values=chosen?Array.from(chosen.selectedOptions,o=>o.value):null;const rule=chosen?(values.length?{values}:null):key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};f.filterOpen=false;panel.open=false;render();};
   const screen=h('select',{class:'select','aria-label':'Saved screen'},h('option',{value:'',text:'Quick screens'}),...Object.keys(PRESETS).map(k=>h('option',{value:'p:'+k,text:k})),...Object.keys(saved).map(k=>h('option',{value:'s:'+k,text:k})));
   screen.addEventListener('change',()=>{const k=screen.value.slice(2);if(!k)return;const r=screen.value.startsWith('p:')?PRESETS[k]:saved[k];if(r){f.ranges=JSON.parse(JSON.stringify(r));render();}});
   const name=h('input',{type:'text',placeholder:'Screen name','aria-label':'Screen name',maxLength:60});
-  const save=()=>{const k=name.value.trim();if(!k){error.textContent='Enter a screen name.';return;}store.set('stockScreens',{...saved,[k]:f.ranges||{}});render();};
+  const save=()=>{const k=name.value.trim();if(!k){error.textContent='Enter a screen name.';return;}saved[k]=JSON.parse(JSON.stringify(f.ranges||{}));store.set('stockScreens',saved);if(!Array.from(screen.options).some(o=>o.value==='s:'+k))screen.append(h('option',{value:'s:'+k,text:k}));screen.value='s:'+k;error.textContent='Screen saved.';name.value='';};
   const panel=h('details',{class:'mp-filter-panel',open:!!f.filterOpen},
     h('summary',{class:'mp-tool-btn'},'+ Add filter'),
     h('div',{class:'mp-filter-pop'},h('label',{class:'mp-field-label'},'Metric',select),field,
@@ -99,4 +99,27 @@ export function virtualRange(count,scrollTop,viewport,rowHeight=40,overscan=6){
   const first=Math.min(count,Math.max(0,Math.floor(scrollTop/rowHeight)-overscan));
   const end=Math.min(count,Math.max(first,Math.ceil((scrollTop+viewport)/rowHeight)+overscan));
   return {first,end};
+}
+
+
+// Display encoding only: preserve the indicator's strict qualifying threshold and missing-data semantics.
+// Direction is OI change, not price direction. Do not infer an event from an unread candle.
+export function oiPulseState(add,red,threshold,observed=true){
+  if(!observed)return 'future';
+  const valid=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0;
+  const a=valid(add)?add:null,b=valid(red)?red:null;
+  if(a>0&&a>threshold)return 'add';
+  if(b>0&&b>threshold)return 'red';
+  if(a>0)return 'add-soft';
+  if(b>0)return 'red-soft';
+  return a===0&&b===0?'flat':'missing';
+}
+export function oiPulsePaths(states){
+  const paths=Object.create(null);
+  for(let i=0;i<states.length;i++){
+    const key=states[i],x=i*10+1;
+    // 8 by 8 units, two-unit gutters, equal geometry for every state.
+    paths[key]=(paths[key]||'')+'M'+x+' 1h8v8h-8Z';
+  }
+  return paths;
 }
