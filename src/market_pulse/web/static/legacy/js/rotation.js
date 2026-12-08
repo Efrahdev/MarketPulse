@@ -121,14 +121,15 @@ const q = (clk) => { const d = pickedDate(); return `clock=${clk}${d ? '&date=' 
 
 const cache = new Map();   // url -> { data } | { error } | { loading: Promise }
 let generation = null, source = null, retryTimer = null, sectorRetryTimer = null;
-const rotationVisible = () => state.tab === 'rotation' || state.tab === 'sectors';
+const sectorContextVisible = () => state.tab === 'sectors' || state.tab === 'pulse';
+const rotationVisible = () => state.tab === 'rotation' || sectorContextVisible();
 function load(url) {
   const hit = cache.get(url);
   if (hit) return hit;
   const entry = { loading: true };
   cache.set(url, entry);
   api(url).then((j) => { entry.data = j; }).catch((e) => { entry.error = e; })
-    .finally(() => { entry.loading = false; if (state.tab === 'rotation' || (state.tab === 'sectors' && url.startsWith('/api/rotation/workspace?'))) hooks.render(); });
+    .finally(() => { entry.loading = false; if (state.tab === 'rotation' || (sectorContextVisible() && url.startsWith('/api/rotation/workspace?'))) hooks.render(); });
   return entry;
 }
 /** Server-sent events: one event when the engine publishes; then every view reloads once from the new generation. */
@@ -160,7 +161,7 @@ export function sectorRotationContext() {
     if (!sectorRetryTimer) sectorRetryTimer = setTimeout(() => {
       sectorRetryTimer = null;
       if (cache.get(url)?.error) cache.delete(url);
-      if (state.tab === 'sectors') hooks.render();
+      if (sectorContextVisible()) hooks.render();
     }, 5000);
     return empty('Rotation reading unavailable · retrying.');
   }
