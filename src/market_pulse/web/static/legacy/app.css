@@ -3640,36 +3640,49 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mv-rt-metric small { font:500 11px/1 var(--M); color:var(--ink3); }
 .mv-rt-metric small.up { color:var(--up); }
 .mv-rt-metric small.down { color:var(--down); }
-/* Pulse buildup: distinct bounded OI and shaded-price columns, with readable numerical evidence. */
+/* Pulse buildup: one time-aligned visual column, four published Rotation columns. */
 .oc-pulse { --pulse-price-ink:#7543a5; --pulse-price-fill:#7543a528; }
 .mp-dark .oc-pulse { --pulse-price-ink:#c7a3ff; --pulse-price-fill:#c7a3ff30; }
-.oc-pulse .oc-cols, .oc-pulse .oc-row { column-gap:10px; }
+.oc-pulse .oc-cols, .oc-pulse .oc-row { column-gap:8px; }
 .oc-pulse .oc-cols { padding:0 12px 8px; }
-.oc-pulse .oc-row { min-height:56px; padding:7px 12px; border-radius:7px; }
+.oc-pulse .oc-row { min-height:88px; padding:7px 12px; border-radius:7px; }
 .oc-pulse .oc-list { gap:5px; }
-.oc-pulse .oc-row .oc-ch { display:block; height:32px; min-width:0; }
-.oc-pulse .oc-price, .oc-pulse .oc-price-track { grid-area:price; min-width:0; }
+.oc-pulse .oc-row .oc-ch { display:block; height:auto; min-width:0; }
+.oc-pulse .oc-session-pair { position:relative; display:grid; grid-template-rows:32px 36px; gap:4px; width:100%; min-width:0; }
+.oc-pulse .oc-oi-track,.oc-pulse .oc-price-track { min-width:0; width:100%; }
 .oc-pulse .oc-price-track { height:36px; }
-.oc-pulse .oc-ch svg, .oc-pulse .oc-price-track svg { display:block; width:100%; }
+.oc-pulse .oc-ch svg { display:block; width:100%; height:100%; }
+.oc-pulse .oc-session-pair.tracking::after { content:''; position:absolute; top:0; bottom:0; left:var(--candle-x); border-left:1px dashed var(--pulse-price-ink); pointer-events:none; opacity:.8; }
 .oc-pulse .oc-row .oc-l1 { flex-wrap:wrap; row-gap:3px; }
 .oc-pulse .oc-row .oc-stk { align-self:center; }
-.oc-pulse .oc-row .oc-v, .oc-pulse .oc-rvol .rvb b { font-size:clamp(14px,1.04cqw,18px); }
-.oc-pulse .oc-row .oc-v small { font-size:clamp(11px,.74cqw,13px); margin-left:3px; }
-.oc-pulse .oc-sym { font-size:clamp(14px,.95cqw,17px); }
-.oc-pulse .oc-sh { font-size:10.5px; letter-spacing:.035em; }
+.oc-pulse .oc-row .oc-v,.oc-pulse .oc-rvol .rvb b { font-size:clamp(13.5px,.94cqw,16.5px); }
+.oc-pulse .oc-row .oc-v small { font-size:clamp(10.5px,.68cqw,12px); margin-left:3px; }
+.oc-pulse .oc-sym { font-size:clamp(13.5px,.9cqw,16px); }
+.oc-pulse .oc-sh { font-size:10px; letter-spacing:.025em; }
 .oc-pulse .oc-sh > span { white-space:normal; overflow:visible; }
-.oc-pulse .oc-row .oc-loc .pdl { gap:6px; }
+.oc-pulse .oc-row .oc-loc .pdl { gap:5px; }
 .oc-pulse .oc-row:hover { transform:none; }
-/* Below the minimum ledger width, keep both charts side by side, followed by labelled metrics. */
+.oc-pulse .oc-mom { grid-area:mom; }
+.oc-pulse .oc-stage { grid-area:stage; }
+.oc-pulse .oc-rs5 { grid-area:rs5; }
+.oc-pulse .oc-rs20 { grid-area:rs20; }
+.oc-pulse .oc-rot { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.oc-pulse .oc-rot.r { align-items:flex-end; }
+.oc-pulse .oc-stage b { font:650 12px/1.2 var(--I); overflow-wrap:anywhere; }
+.oc-pulse .oc-stage small { font:400 10.5px/1.2 var(--I); color:var(--ink3); overflow-wrap:anywhere; }
+.oc-pulse .oc-mom-meter { display:block; width:100%; min-width:35px; height:3px; border-radius:2px; background:var(--line2); overflow:hidden; }
+.oc-pulse .oc-mom-meter i { display:block; height:100%; border-radius:2px; }
+.oc-pulse .oc-rotation-clock { margin:0 12px 9px; font:400 10.5px/1.35 var(--I); color:var(--ink3); }
 @container oc (max-width:1279px) {
   .oc-pulse .oc-cols { display:flex; flex-wrap:wrap; gap:5px 10px; padding:0 0 8px; }
   .oc-pulse .oc-cols .oc-sh { padding:5px 8px; background:var(--raised); border-radius:5px; }
   .oc-pulse .oc-row { grid-template-columns:repeat(6,minmax(0,1fr)); grid-template-areas:none; gap:8px 12px; padding:10px 12px; }
   .oc-pulse .oc-row > * { grid-area:auto; min-width:0; }
   .oc-pulse .oc-row > .oc-stk { grid-column:span 2; }
-  .oc-pulse .oc-row > .oc-ch,.oc-pulse .oc-row > .oc-price-track { grid-column:span 2; height:auto; align-self:start; }
+  .oc-pulse .oc-row > .oc-ch { grid-column:span 4; align-self:start; }
   .oc-pulse .oc-row > .oc-chev { position:absolute; top:10px; right:5px; }
   .oc-pulse .oc-row .r { justify-self:start; text-align:left; }
+  .oc-pulse .oc-row .oc-rot.r { align-items:flex-start; }
   .oc-pulse .oc-row [data-l]::before { content:attr(data-l); display:block; margin-bottom:4px; font:600 9px/1.2 var(--I); letter-spacing:.04em; text-transform:uppercase; color:var(--ink3); }
   .oc-pulse .oc-row .oc-v { white-space:normal; }
   .oc-pulse .oc-row .oc-v small { display:inline-block; }
@@ -3677,7 +3690,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 @container oc (max-width:760px) {
   .oc-pulse .oc-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .oc-pulse .oc-row > .oc-stk { grid-column:1 / -1; padding-right:18px; }
-  .oc-pulse .oc-row > .oc-ch,.oc-pulse .oc-row > .oc-price-track { grid-column:span 1; }
+  .oc-pulse .oc-row > .oc-ch { grid-column:1 / -1; }
 }
 @media(max-width:1200px) {
   .view-pulse .ptop.solo { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; }
