@@ -5,7 +5,7 @@ import {
   section, pageHead, seg, arrow, rvBar,
   h, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, icon, ICON, clamp, hhmm, tip, hover,
 } from './core.js';
-import { treemap, candleBars, divergenceChart, sessionPriceChart } from './charts.js';
+import { treemap, candleBars, divergenceChart, sessionPriceChart, sessionPriceSlots } from './charts.js';
 import { pdLoc } from './stocks.js';
 import { nowCell, oiLegend, deltaWindow } from './sectors.js';
 import { tint, downloadCSV } from './util.js';
@@ -178,12 +178,7 @@ function patternCards(later, order, onPulse = false) {
       later.push(() => {
         candleBars(bars, { ev: r.ev, kind: r.kind, open: d.open, close: d.close, tf, win: r.dd != null ? candles(r.id) : 0, height: 32, big: P.shock_min });
         if (price) {
-          const prices = new Array(r.ev.K).fill(null);
-          for (let t = 0; t <= a; t++) {
-            const scan = d.scans[t], close = val(r.m, 'close', t);
-            if (r.m.pres[t] && scan.tf === tf && scan.candles >= 1 && scan.candles <= prices.length && isNum(close) && close > 0)
-              prices[scan.candles - 1] = close;
-          }
+          const prices = sessionPriceSlots(d.scans, r.m.m.close, r.m.pres, a, tf, r.ev.K);
           sessionPriceChart(price, { prices, openPrice: r.op, open: d.open, close: d.close, tf });
         }
       });
