@@ -3639,11 +3639,11 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 /* Pulse buildup: one time-aligned visual column, four published Rotation columns. */
 .oc-pulse { --pulse-price-ink:#7543a5; --pulse-price-fill:#7543a528; }
 .mp-dark .oc-pulse { --pulse-price-ink:#c7a3ff; --pulse-price-fill:#c7a3ff30; }
-/* Shared physical grid: identity, charts, evidence, O→C, location, Net OI,
-   Momentum, Rotation, RS5, RS20, ΔOI, RVOL, navigation. Both header and body
-   use these exact tracks, even where a panel has an intentionally empty slot. */
+/* Shared physical grid: identity, charts, evidence, O→C, Net OI,
+   Momentum, Rotation, RS5, RS20, Location, ΔOI, RVOL, navigation.
+   Both header and body use the same tracks and span unused evidence slots. */
 .oc-pulse .oc-cols, .oc-pulse .oc-row {
-  grid-template-columns:minmax(155px,1.45fr) minmax(170px,220px) minmax(76px,.65fr) minmax(64px,.55fr) minmax(86px,.7fr) minmax(65px,.55fr) minmax(70px,.6fr) minmax(112px,1fr) minmax(70px,.6fr) minmax(76px,.65fr) minmax(112px,.95fr) minmax(82px,.7fr) 14px;
+  grid-template-columns:minmax(155px,1.45fr) minmax(170px,220px) minmax(76px,.65fr) minmax(64px,.55fr) minmax(65px,.55fr) minmax(70px,.6fr) minmax(112px,1fr) minmax(70px,.6fr) minmax(76px,.65fr) minmax(86px,.7fr) minmax(112px,.95fr) minmax(82px,.7fr) 14px;
   column-gap:8px;
 }
 .oc-pulse .oc-cols > *, .oc-pulse .oc-row > * { min-width:0; max-width:100%; }
