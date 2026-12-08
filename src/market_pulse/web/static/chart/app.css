@@ -195,3 +195,24 @@ html .ix.ix:focus-visible { opacity: 1; outline: 2px solid var(--accent); outlin
 .watch-picker h3 { margin:0 0 8px; font-size:13px; }
 .watch-picker label { display:flex; align-items:center; gap:6px; padding:5px 0; overflow-wrap:anywhere; }
 .watch-picker button { border:1px solid var(--edge); border-radius:4px; background:var(--raise); padding:5px 10px; margin-top:8px; cursor:pointer; }
+
+/* Personal list order and batch pinning; no extra width or permanent toolbar. */
+.watch-title-actions { display:flex; align-items:center; gap:6px; }
+.watch-select-toggle, .watch-bulk button { display:inline-grid; place-items:center; height:24px; padding:0 5px; border:1px solid var(--edge); border-radius:4px; background:var(--raise); color:var(--muted); cursor:pointer; font-size:11px; }
+.watch-select-toggle { width:24px; padding:0; }
+.watch-select-toggle svg { width:14px; height:14px; }
+.watch-select-toggle[aria-pressed="true"] { background:var(--accent-soft); border-color:var(--accent); color:var(--text); }
+.watch-bulk { display:flex; align-items:center; gap:4px; margin:0 2px 6px; font-size:11px; }
+.watch-bulk span { flex:1; color:var(--muted); }
+.watch-bulk button:not(:disabled):first-of-type { border-color:var(--accent); color:var(--text); background:var(--accent-soft); }
+.watch-bulk button:disabled { opacity:.4; cursor:default; }
+.watch-rows .watch-grip { flex:none; width:18px; height:27px; padding:0; justify-content:center; color:var(--muted); cursor:grab; }
+.watch-grip:active { cursor:grabbing; }
+.watch-grip svg { width:13px; height:13px; }
+.watch-row.watch-dragging { opacity:.45; }
+.watch-row[data-drop="before"] { box-shadow:0 -2px 0 var(--accent); }
+.watch-row[data-drop="after"] { box-shadow:0 2px 0 var(--accent); }
+.watch-row[data-selected="true"] { background:var(--accent-soft); border-color:var(--accent); }
+.watch-check { flex:none; width:13px; height:13px; margin:0 2px 0 5px; accent-color:var(--accent); cursor:pointer; }
+.watch-picker .watch-destination { display:block; width:100%; min-height:30px; background:var(--raise); color:var(--text); border:1px solid var(--edge); border-radius:4px; padding:4px; }
+.watch-picker button + button { margin-left:6px; }
