@@ -1091,7 +1091,8 @@ export function vitalChart(el, o) {
     }
   }
   // rich hover (8 Dec 2026, Arhaan; Participation): a solid crosshair with a dot on each line, the candle's time in a
-  // capsule on the time axis, and a small readout card above the chart (never over the lines) instead of the tooltip.
+  // capsule on top of the crosshair, and a small readout card just below the whole card (it covers nothing in the card).
+  // The readout is one fixed element on <body>, so no card's overflow can clip it.
   // o.read(t, i) -> { time, rows: [{ label, value, tone, delta?, deltaTone? }] }
   if (o.read && n) {
     const xg = s('g', { style: 'opacity:0;pointer-events:none;transition:opacity .12s' }, svg);
@@ -1100,7 +1101,9 @@ export function vitalChart(el, o) {
     const halo = ys.map(([, , c]) => s('circle', { r: 8, style: `fill:${c};opacity:.16` }, xg));
     ys.forEach((_, k) => xg.insertBefore(halo[k], dots[k]));
     const cap = h('div', { class: 'vx-time', 'aria-hidden': 'true' });
-    const card = h('div', { class: 'vx-read', role: 'status', 'aria-live': 'polite' });
+    let card = document.getElementById('vx-read');
+    if (!card) { card = h('div', { id: 'vx-read', class: 'vx-read', role: 'status', 'aria-live': 'polite' }); document.body.append(card); window.addEventListener('scroll', () => card.classList.remove('on'), { passive: true }); }
+    const host = el.closest('.vtile') || el;
     const hit = s('rect', { x: 0, y: 0, width: W, height: H, style: `fill:transparent;cursor:${o.onPick ? 'pointer' : 'crosshair'}` }, svg);
     const near = (ev) => {
       const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / Math.max(1, r.width)) * W;
@@ -1109,10 +1112,16 @@ export function vitalChart(el, o) {
       return best;
     };
     let last = -1;
-    const place = (node, cx) => {   // centre on the crosshair, kept inside the chart box
-      const bw = el.clientWidth, w = node.offsetWidth, left = clamp(cx - w / 2, 0, Math.max(0, bw - w));
-      node.style.left = `${left}px`;
-      node.style.setProperty('--ax', `${clamp(cx - left, 10, w - 10)}px`);   // where the card's notch points
+    const uid = Math.random();
+    const place = (node, cx) => {   // the time capsule: centred on the crosshair, kept inside the chart box
+      const bw = el.clientWidth, w = node.offsetWidth;
+      node.style.left = `${clamp(cx - w / 2, 0, Math.max(0, bw - w))}px`;
+    };
+    const placeCard = (px) => {     // the readout: under the card, centred on the crosshair, kept inside the card's width
+      const hr = host.getBoundingClientRect(), er = el.getBoundingClientRect(), w = card.offsetWidth;
+      const cx = er.left + px, left = clamp(cx - w / 2, hr.left, Math.max(hr.left, hr.right - w));
+      card.style.left = `${left}px`; card.style.top = `${hr.bottom + 10}px`;
+      card.style.setProperty('--ax', `${clamp(cx - left, 12, w - 12)}px`);   // where the notch points up
     };
     const show = (i) => {
       const x = XT(i), px = (x / W) * el.clientWidth;
@@ -1122,8 +1131,8 @@ export function vitalChart(el, o) {
         for (const c of [dots[k], halo[k]]) { c.style.display = ok ? '' : 'none'; if (ok) { c.setAttribute('cx', x); c.setAttribute('cy', Y(q)); } }
       });
       xg.style.opacity = '1';
-      if (i !== last) {
-        last = i;
+      if (i !== last || card.dataset.owner !== String(uid)) {
+        last = i; card.dataset.owner = String(uid);
         const r = o.read(o.ts[i], i);
         cap.textContent = r.time;
         card.replaceChildren(...r.rows.map((q) => h('div', { class: 'vx-row ' + (q.tone || '') },
@@ -1131,13 +1140,13 @@ export function vitalChart(el, o) {
           q.delta ? h('em', { class: q.deltaTone || '', text: q.delta }) : null)));
       }
       cap.classList.add('on'); card.classList.add('on');
-      place(cap, px); place(card, px);
+      place(cap, px); placeCard(px);
     };
     const hideX = () => { xg.style.opacity = '0'; cap.classList.remove('on'); card.classList.remove('on'); };
     hit.addEventListener('pointermove', (ev) => { ev.stopPropagation(); tip.hide(); show(near(ev)); });
     hit.addEventListener('pointerleave', hideX);
     if (o.onPick) hit.addEventListener('click', (ev) => { ev.stopPropagation(); o.onPick(o.ts[near(ev)]); });
-    el.replaceChildren(svg, cap, card);
+    el.replaceChildren(svg, cap);
     return;
   }
   // hover: a crosshair that snaps to the nearest scan; the tooltip names the scan and its readings

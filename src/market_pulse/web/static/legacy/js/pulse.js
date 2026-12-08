@@ -349,8 +349,8 @@ function vitalsStrip(a, later) {
     const lab = `RVOL > ${thr}`, val0 = num(x.rvol_k), t0 = `Stocks busier than usual for this time of day, of ${x.rvol_n ?? '–'} · median RVOL ${isNum(x.rvol_med) ? fmt(x.rvol_med, 0) : '–'} (dashed line = ${thr})`;
     const inner = [h('span', { text: lab }), h('b', { text: val0 })];
     const n = vfOk('rvol') ? vfCount('rvol') : null;
-    return isNum(n) ? h('button', { type: 'button', class: 'vt-lg-n vt-rv', title: `${t0} · open ${n === 1 ? 'this stock' : `these ${n} stocks`} in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital('rvol'); } }, ...inner)
-      : h('span', { class: 'vt-lg-n vt-rv', title: t0 }, ...inner);
+    return isNum(n) ? h('button', { type: 'button', class: 'vt-lg-n vt-rv', 'aria-label': `${t0} · open ${n === 1 ? 'this stock' : `these ${n} stocks`} in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital('rvol'); } }, ...inner)
+      : h('span', { class: 'vt-lg-n vt-rv', 'aria-label': t0 }, ...inner);
   };
   const legend = { par: h('div', { class: 'vt-lg' }, legendKey(v('rvol'), 'RVOL', 'ln'), legendKey(v('ink'), 'Net OI', 'ln'), rvIdx()) };
   const strip = h('div', { class: 'vstrip v3 v4' });
@@ -373,7 +373,8 @@ function vitalsStrip(a, later) {
       h('div', { class: 'vt-h' }, h('span', { class: 'vs-l', text: r.label }), status),
       h('div', { class: 'vcells' + (figs[r.key].length > 3 ? ' c' + figs[r.key].length : '') }, ...figs[r.key]),
       box, legend[r.key] || null);
-    hover(cell, () => [`${r.label}: ${r.status}`, [], `${r.desc}. ${r.rule}`]);
+    // Participation has no card-wide hover (8 Dec 2026, Arhaan): its crosshair readout says it, the long text was noise
+    if (r.key !== 'par') hover(cell, () => [`${r.label}: ${r.status}`, [], `${r.desc}. ${r.rule}`]);
     strip.append(cell);
   }
   return h('section', { class: 'vwrap', 'aria-label': 'Vital signs' },
