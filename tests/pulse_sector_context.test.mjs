@@ -63,3 +63,47 @@ test('Pulse renders price tracks on all three panels, no redundant Recent column
   assert.match(pulse,/text: 'Emergence' \}\), h\('span', \{ text: 'Momentum'/);
   assert.match(css,/\.view-pulse \.ptop\.solo \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\)/);
 });
+
+test('Pulse price is a separate bounded chart column with compact evidence typography',()=>{
+  const oi=js('oi.js'), css=read('app.css');
+  assert.match(oi,/\['ch', 'price'\]/);
+  assert.doesNotMatch(oi,/el\.append\(bars, price\)/);
+  assert.match(oi,/ch:'clamp\(170px,14cqw,240px\)'/);
+  assert.match(oi,/price:'clamp\(124px,10cqw,180px\)'/);
+  assert.match(css,/clamp\(14px,1\.04cqw,18px\)/);
+  assert.match(css,/\.oc-pulse \.oc-price-track \{ height:36px; \}/);
+});
+test('shaded price chart breaks at missing candles and hover reports actual cash prices',()=>{
+  const c=js('charts.js');
+  const source=[c.split('\n').find(l=>l.startsWith('const P =')),
+    slice(c,'function areaPath(','/** Area and line'),
+    slice(c,'function lineOf(','/** One OI'),
+    c.split('\n').find(l=>l.startsWith('const lastPt =')),
+    slice(c,'export function sessionPriceChart(','/** OI–price divergence')].join('\n');
+  let tooltip=null,svg;
+  function node(tag,attrs={}){
+    return {tag,attrs:{...attrs},children:[],events:{},append(x){this.children.push(x)},
+      setAttribute(k,v){this.attrs[k]=v},addEventListener(k,fn){this.events[k]=fn},
+      getBoundingClientRect(){return {left:10,width:180}}};
+  }
+  const s=(tag,attrs,p)=>{const n=node(tag,attrs);if(p)p.append(n);return n};
+  const tip={show(e,t,rows){tooltip={t,rows}},hide(){tooltip=null}};
+  const chart=new Function('widthOf','isNum','svgEl','s','v','text','clamp','tip','hhmm','fmtPx',
+    source+';return sessionPriceChart;')(()=>180,isNum,(w,h,a)=>node('svg',{...a,width:w,height:h}),
+      s,x=>'var(--'+x+')',()=>{},(x,a,b)=>Math.max(a,Math.min(b,x)),tip,
+      x=>Math.floor(x/60)+':'+String(x%60).padStart(2,'0'),x=>x.toFixed(2)+'%');
+  chart({replaceChildren(x){svg=x}},{prices:[100,101,null,104,102],openPrice:100,open:555,close:930,tf:15});
+  assert.equal(svg.children.filter(n=>n.tag==='path'&&n.attrs.style.includes('pulse-price-fill')).length,2);
+  const hit=svg.children.at(-1), cursor=svg.children.find(n=>n.tag==='line'&&n.attrs.visibility==='hidden'),
+    dot=svg.children.find(n=>n.tag==='circle'&&n.attrs.visibility==='hidden');
+  hit.events.pointermove({clientX:136});
+  assert.equal(tooltip.rows[0].value,'104.00');
+  assert.equal(tooltip.rows[1].value,'4.00%');
+  assert.equal(dot.attrs.visibility,'visible');
+  hit.events.pointermove({clientX:100});
+  assert.equal(tooltip.rows[0].value,'Unavailable');
+  assert.equal(dot.attrs.visibility,'hidden');
+  hit.events.pointerleave();
+  assert.equal(cursor.attrs.visibility,'hidden');
+  assert.equal(tooltip,null);
+});
