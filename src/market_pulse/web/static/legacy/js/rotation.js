@@ -1,11 +1,14 @@
 // Rotation: one workspace, three views (Market & radar · Sector & industry · Candidates) and a Model & data drawer.
+// The look is the handover prototype's (market_pulse_rotation_handover.html, 8 Dec 2026, Arhaan: "100% fidelity"):
+// its panels, metric tiles, buttons, phase-space radar, group rows, bucket columns and stock buttons, in rotation.css
+// under .pz with a dark and a light set. Only the breadth propagation strip keeps its own (earlier) design.
 //
 // Everything here reads one published generation of the rotation engine (/api/rotation/workspace, built and cached
 // on the server from the snapshot in memory: no request recalculates a score). The page follows the dashboard's
 // date picker: a past day shows that session's completed reading (point in time); today follows the clock
 // (Auto: today's intraday reading until the day's completed snapshot supersedes it). Every stock click opens the
 // canonical stock card in a new browser tab (openStock), so this tab keeps its view, selection and scroll.
-import { state, store, hooks, api, openStock, toast, h, s, v, mixc, isNum, hover, tip, icon, ICON } from './core.js';
+import { state, store, hooks, api, openStock, toast, h, v, mixc, isNum, icon, ICON } from './core.js';
 import { linkTo } from './links.js';
 
 // ---------------------------------------------------------------- vocabulary (semantic colours: never series hues)
@@ -70,16 +73,16 @@ export const bucketChip = (b, label) => (b ? h('span', { class: 'rt-chip', style
   h('i', { class: 'rt-dot solid' }), label && LABEL[label] && LABEL[label] !== BUCKET[b].t ? LABEL[label] : BUCKET[b].t) : h('span', { class: 'rt-chip na', text: 'Not classified' }));
 
 // ---------------------------------------------------------------- state, address and data
-const RV0 = { view: 'radar', lvl: 'sector', sel: null, clk: 'auto', zoom: 1, ghosts: true, sort: { k: 'E', d: -1 }, open: [], sym: null, drawer: false, pending: true };
+const RV0 = { view: 'radar', lvl: 'sector', sel: null, sec: null, ind: '', clk: 'auto', exp: [], showAll: false, sym: null, drawer: false };
 export function rvState() {
   if (!state.rv) state.rv = { ...RV0, ...store.get('rv', {}), drawer: false, sym: null };
   return state.rv;
 }
 function save() {
   const r = rvState();
-  store.set('rv', { view: r.view, lvl: r.lvl, sel: r.sel, clk: r.clk, ghosts: r.ghosts, sort: r.sort, open: r.open });
+  store.set('rv', { view: r.view, lvl: r.lvl, sel: r.sel, sec: r.sec, ind: r.ind, clk: r.clk });
   // the address carries the view, so reload, Back and a copied link land on the same place
-  try { history.replaceState(null, '', linkTo('rotation', { v: r.view, lvl: r.lvl, g: r.sel || '', clk: r.clk !== 'auto' ? r.clk : '', sym: r.sym || '' })); } catch (e) { /* sandboxed */ }
+  try { history.replaceState(null, '', linkTo('rotation', { v: r.view, lvl: r.lvl, g: r.sel || '', sec: r.view === 'explorer' ? r.sec || '' : '', ind: r.view === 'explorer' ? r.ind || '' : '', clk: r.clk !== 'auto' ? r.clk : '', sym: r.sym || '' })); } catch (e) { /* sandboxed */ }
 }
 /** links.js applyRoute: '#rotation?v=candidates&g=sector:healthcare&lvl=industry&clk=daily&sym=BHEL'. */
 export function routeRotation(q) {
@@ -87,6 +90,8 @@ export function routeRotation(q) {
   if (VIEWS.some((x) => x.v === q.get('v'))) r.view = q.get('v');
   if (q.get('lvl') === 'sector' || q.get('lvl') === 'industry') r.lvl = q.get('lvl');
   if (q.get('g')) r.sel = q.get('g');
+  if (q.get('sec')) r.sec = q.get('sec');
+  if (q.get('ind') != null) r.ind = q.get('ind');
   if (CLOCKS.some((x) => x.v === q.get('clk'))) r.clk = q.get('clk');
   if (q.get('sym')) { r.sym = q.get('sym').toUpperCase(); if (!q.get('v')) r.view = 'candidates'; }
 }
@@ -124,247 +129,381 @@ function listen() {
   source.onerror = () => { source.close(); source = null; setTimeout(() => { if (state.tab === 'rotation') listen(); }, 15000); };
 }
 
+// ---------------------------------------------------------------- the prototype's visual language
+// Colours are CSS variables set on .pz (rotation.css): the same names as the handover prototype, with a dark and a
+// light set. SVG marks use style="" so the variables resolve inside the inline SVG.
+const G = 'var(--pz-green)', B = 'var(--pz-blue)', A = 'var(--pz-amber)', R = 'var(--pz-red)', M = 'var(--pz-muted)';
+const STATE_C = { accelerating: G, established: G, emerging: B, weakening: A, dormant: R, neutral: M, insufficient_data: M };
+export const BUCKET_C = { emerging: B, leadership: G, extended: A, fading: R, early_observation: M };
+const REGIME_C = { 'Broad advance': G, 'Narrow advance': A, Mixed: M, 'Broad decline': R };
+const stC = (st) => STATE_C[st] || M;
+const stT = (st) => (GROUP_STATE[st] || {}).t || (st ? String(st).replace(/_/g, ' ') : 'Unmeasured');
+export const toneC = (x) => (isNum(x) ? (x > 0 ? G : x < 0 ? R : M) : M);
+export const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+export const bar = (x, c = G) => h('div', { class: 'bar' }, h('i', { style: { width: `${Math.max(0, Math.min(100, isNum(x) ? x : 0))}%`, background: c } }));
+const pct = (x, d = 1) => sg(x, d, '%');
+
+/** The prototype's line chart (plotSeries), as an SVG string: fixed scale, dashed neutral line, last point marked. */
+export function plotSeries(series, { min = 0, max = 100, w = 540, h: hh = 150, labels = [], zero = 50, hollowLast = false } = {}) {
+  const X = (i, n) => 38 + (i * (w - 58)) / Math.max(1, n - 1), Y = (val) => 10 + ((max - val) / (max - min)) * (hh - 35);
+  let svg = `<svg viewBox="0 0 ${w} ${hh}" role="img" aria-label="Score history chart">`;
+  for (let j = 0; j <= 4; j++) {
+    const val = min + (j * (max - min)) / 4;
+    svg += `<path d="M38 ${Y(val)}H${w - 20}" style="stroke:var(--pz-grid)" opacity=".35" stroke-dasharray="${val === zero ? '4 3' : '1 4'}"/><text x="31" y="${Y(val) + 4}" text-anchor="end" style="fill:${M}" font-size="10">${Math.round(val)}</text>`;
+  }
+  for (const sr of series) {
+    const pts = sr.v.map((val, i) => (isNum(val) ? `${X(i, sr.v.length)},${Y(Math.max(min, Math.min(max, val)))}` : null)).filter(Boolean);
+    svg += `<polyline points="${pts.join(' ')}" fill="none" style="stroke:${sr.c}" stroke-width="2.8" stroke-linejoin="round"/>`;
+    const i = sr.v.length - 1;
+    if (isNum(sr.v[i])) svg += `<circle cx="${X(i, sr.v.length)}" cy="${Y(sr.v[i])}" r="3.6" style="fill:${hollowLast ? 'var(--pz-panel)' : sr.c};stroke:${sr.c}" stroke-width="1.6"/>`;
+  }
+  labels.forEach((l, i) => { svg += `<text x="${X(i, labels.length)}" y="${hh - 4}" text-anchor="middle" style="fill:${M}" font-size="10">${esc(l)}</text>`; });
+  return svg + '</svg>';
+}
+
 // ---------------------------------------------------------------- the tab
 export function renderRotation(el) {
   const r = rvState();
   listen();
   const wsUrl = `/api/rotation/workspace?${q(r.clk)}`;
   const ws = load(wsUrl);
-  el.classList.add('rt');
-  el.append(head(ws.data));
+  el.classList.add('pz');
+  const page = h('div', { class: 'pz-page' });
+  el.append(page);
+  const demo = h('div', { class: 'panel pz-demo' });
+  page.append(demo);
   if (ws.error) {
-    el.append(h('div', { class: 'card pad rt-empty' }, h('h2', { text: ws.error.status === 503 ? 'The rotation engine has not published yet' : 'Rotation could not be loaded' }),
-      h('p', { class: 'muted', text: ws.error.status === 503 ? 'It publishes a few seconds after start-up, once NSE end-of-day data is loaded. This page updates by itself.' : ws.error.message }),
-      ws.error.data?.status?.detail ? h('p', { class: 'muted small', text: ws.error.data.status.detail }) : null,
-      h('button', { type: 'button', class: 'btn sm', onclick: () => { cache.delete(wsUrl); hooks.render(); } }, icon(ICON.refresh, 13), 'Try again')));
+    demo.append(topRow(null), h('h3', { text: ws.error.status === 503 ? 'The rotation engine has not published yet' : 'Rotation could not be loaded' }),
+      h('p', { class: 'muted', text: ws.error.status === 503 ? 'It publishes a few seconds after start-up, once NSE end-of-day data is loaded (and, on a market day, after the Kite sign-in). This page updates by itself.' : ws.error.message }),
+      ws.error.data?.status?.detail ? h('p', { class: 'small muted', text: ws.error.data.status.detail }) : null,
+      h('div', { class: 'controls' }, h('button', { type: 'button', onclick: () => { cache.delete(wsUrl); hooks.render(); } }, 'Try again')));
     return;
   }
-  if (!ws.data) { el.append(h('div', { class: 'card pad rt-empty', role: 'status' }, h('p', { class: 'muted', text: 'Loading the rotation workspace…' }))); return; }
+  if (!ws.data) { demo.append(topRow(null), h('p', { class: 'muted', role: 'status', text: 'Loading the rotation workspace…' })); return; }
   const d = ws.data, w = d.workspace;
-  el.append(statusBar(d, w));
-  if (r.view === 'radar') radarView(el, d, w);
-  else if (r.view === 'explorer') explorerView(el, d, w);
-  else candidatesView(el, d, w);
-  if (r.drawer) el.append(drawer(d, w));
+  demo.append(topRow(w), tabsRow(w), infoRow(d, w), ...warnings(d, w));
+  if (r.drawer) demo.append(drawer(d, w));
+  if (r.view === 'radar') marketView(demo, d, w);
+  else if (r.view === 'explorer') sectorsView(demo, d, w);
+  else candidatesView(demo, d, w);
 }
 
-function head(d) {
+function topRow(w) {
+  const prov = w && w.row.provisional;
+  return h('div', { class: 'row' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Rotation' })),
+    w ? h('span', { class: 'tag' + (prov ? '' : ' done'), text: prov ? 'PROVISIONAL · INTRADAY' : 'COMPLETED SESSION' }) : null);
+}
+const shortlistNow = (w) => {
+  const c = w.candidates, live = c.live ? c.live.live : null;
+  return live ? live.filter((m) => !['removed', 'pending'].includes(m.status)).map((m) => m.symbol) : c.shortlist;
+};
+function tabsRow(w) {
   const r = rvState();
-  const right = h('div', { class: 'rt-ctrls' },
-    seg(VIEWS, r.view, (x) => set({ view: x }), 'Rotation view', 'lg'),
-    seg(CLOCKS, r.clk, (x) => { set({ clk: x }); }, 'Clock'),
-    h('button', { type: 'button', class: 'btn ghost sm', 'aria-expanded': String(!!r.drawer), onclick: () => set({ drawer: !r.drawer }) }, icon(ICON.info, 13), 'Model & data'));
-  return h('div', { class: 'page-h rt-head' },
-    h('div', {}, h('h1', { text: 'Rotation' }), h('p', { text: 'Where is leadership moving? Market context first, then sectors and industries, then a capped shortlist. Research evidence, not a forecast.' })),
-    right);
+  const n = shortlistNow(w).length;
+  const names = { radar: '1. Market & radar', explorer: '2. Sector & industry', candidates: '3. Candidates' };
+  return h('div', { class: 'tabs pz-tabs', role: 'group', 'aria-label': 'Rotation views' },
+    ...VIEWS.map((x) => h('button', { type: 'button', 'aria-pressed': String(r.view === x.v), onclick: () => set({ view: x.v }) }, names[x.v], x.v === 'candidates' ? h('span', { text: ' ' + n }) : null)),
+    h('span', { class: 'grow' }),
+    h('select', { 'aria-label': 'Clock', title: CLOCKS.find((x) => x.v === r.clk)?.title, onchange: (e) => set({ clk: e.target.value }) },
+      ...CLOCKS.map((x) => h('option', { value: x.v, selected: x.v === r.clk, text: `Clock: ${x.t}` }))),
+    h('button', { type: 'button', 'aria-pressed': String(!!r.drawer), onclick: () => set({ drawer: !r.drawer }) }, 'Model & data'));
 }
-function seg(opts, value, onpick, aria, cls = '') {
-  return h('div', { class: 'seg ' + cls, role: 'group', 'aria-label': aria },
-    ...opts.map((o) => h('button', { type: 'button', 'aria-pressed': String(o.v === value), class: o.v === value ? 'on' : '', title: o.title || null, onclick: () => onpick(o.v) }, o.t)));
+function infoRow(d, w) {
+  const row = w.row, c = d.clock || {}, snap = w.snapshot || {};
+  const day = new Date(row.session + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const left = row.provisional ? `Intraday reading ${day} to ${tShort(c.as_of || d.meta?.as_of) || '–'} IST · provisional` : `Completed session ${day}`;
+  return h('div', { class: 'row small muted pz-info' },
+    h('span', { text: `${left} · equal-weight tracked universe · pre-market = ${dShort(row.pre_session)} close` }),
+    h('span', { text: `${snap.snapshot_id ? `Snapshot ${snap.snapshot_id}${snap.replayed ? ' (replayed)' : ''}` : 'Snapshot not stored'} · Model ${w.versions.model}` }));
 }
-
-function statusBar(d, w) {
-  const c = d.clock || {}, row = w.row, snap = w.snapshot || {};
-  const bits = [
-    h('span', { class: 'rt-sb-k' }, row.provisional ? h('span', { class: 'rt-prov', text: 'PROVISIONAL' }) : h('span', { class: 'rt-final', text: 'COMPLETED' }),
-      h('b', { text: new Date(row.session + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) })),
-    h('span', { text: row.provisional ? `Intraday reading to ${tShort(c.as_of || d.meta?.as_of) || '–'} IST` : 'Session close' }),
-    h('span', { text: `Pre-market reading: ${dShort(row.pre_session)} close` }),
-    snap.snapshot_id ? h('span', { text: `Snapshot ${snap.snapshot_id}${snap.replayed ? ' · replayed' : ' · recorded live'}${snap.corrected ? ' · corrected' : ''}` })
-      : h('span', { class: 'warn', text: 'No stored snapshot for this session: computed from this generation’s rows' }),
-    h('span', { class: 'muted', text: `Model ${w.versions.model} · ${w.versions.selection}` }),
-  ];
-  const warns = [];
-  if (c.reason) warns.push(c.reason);
-  if (row.provisional && w.impulse && w.impulse.status !== 'ok') warns.push('Rotation Impulse: ' + (w.impulse.detail || w.impulse.status));
-  for (const n of w.notes || []) warns.push(n);
-  if (d.requested_date && d.session !== d.requested_date) warns.push(`No session on ${dShort(d.requested_date)}: showing the newest session before it, ${dShort(d.session)}.`);
-  return h('div', { class: 'rt-status' }, h('div', { class: 'rt-sb' }, ...bits),
-    ...warns.map((t) => h('div', { class: 'note rt-warn' }, icon(ICON.alert, 14), h('span', { text: t }))));
+function warnings(d, w) {
+  const c = d.clock || {}, row = w.row, out = [];
+  if (c.reason) out.push(c.reason);
+  if (row.provisional && w.impulse && w.impulse.status !== 'ok') out.push('Rotation Impulse: ' + (w.impulse.detail || w.impulse.status));
+  for (const n of w.notes || []) out.push(n);
+  if (d.requested_date && d.session !== d.requested_date) out.push(`No session on ${dShort(d.requested_date)}: showing the newest session before it, ${dShort(d.session)}.`);
+  return out.map((t) => h('div', { class: 'callout warn small', text: t }));
 }
 
 // ---------------------------------------------------------------- 1 · Market & radar
-function radarView(el, d, w) {
-  const r = rvState();
-  el.append(marketStrip(w));
+function marketView(el, d, w) {
+  const r = rvState(), m = w.market, rg = m.regime || {}, pre = m.regime_pre || {}, ret = rg.return_20_pct || {};
   const groups = w.groups[r.lvl];
-  const sel = groups.find((g) => g.id === r.sel) ? r.sel : null;
-  const right = h('div', { class: 'rt-ctrls' },
-    seg([{ v: 'sector', t: 'Sectors' }, { v: 'industry', t: 'Industries' }], r.lvl, (x) => set({ lvl: x, zoom: 1 }), 'Level'),
-    h('label', { class: 'rt-tog' }, h('input', { type: 'checkbox', checked: r.ghosts, onchange: (e) => set({ ghosts: e.target.checked }) }), 'Pre-market → now'),
-    h('button', { type: 'button', class: 'btn ghost sm', disabled: r.zoom === 1, onclick: () => set({ zoom: 1 }) }, 'Reset zoom'),
-    h('button', { type: 'button', class: 'btn ghost sm', disabled: r.zoom >= 4, onclick: () => set({ zoom: Math.min(4, r.zoom * 2) }) }, 'Zoom in'));
-  const range = w.radar.ranges[r.lvl];
-  const card = h('section', { class: 'card rt-radar-card' },
-    h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: `Rotation radar · ${r.lvl === 'sector' ? 'sectors' : 'industries'}` }),
-      h('p', { text: `X: ${w.radar.axes.x}. Y: ${w.radar.axes.y}. Circle area: effective number of positive contributors (N_eff). Axes fixed from the ${range.sessions} completed sessions ${dShort(range.from)} – ${dShort(range.to)}; they do not move while the session trades.` })), right),
-    h('div', { class: 'rt-radar-wrap' }, radar(groups, range, sel, w), radarLegend()));
-  const side = h('div', { class: 'rt-radar-side' }, rankTable(groups, sel, w));
-  el.append(h('div', { class: 'rt-grid2' }, card, side));
-  if (sel) el.append(groupPanel(sel, w));
-  el.append(breadthStrip(w));
+  let sel = groups.find((g) => g.id === r.sel);
+  if (!sel) sel = [...groups].filter((g) => !g.thin && isNum(g.E)).sort((a, b) => b.E - a.E)[0] || groups[0];
+  const metric = (label, val, c, sub, big) => h('div', { class: 'metric' }, h('span', { class: 'label', text: label }), h('b', { style: { color: c || null, fontSize: big ? '24px' : null }, text: val }), h('small', { text: sub }));
+  el.append(h('div', { class: 'pz-view' }, h('h3', { text: 'Where is leadership moving?' }),
+    h('div', { class: 'grid' },
+      metric('Market regime', rg.label || '–', REGIME_C[rg.label] || M, pre.label && pre.label !== rg.label ? `Was ${pre.label} at the previous close` : '20-session context · same as pre-market', true),
+      metric('Absolute breadth', nf(rg.breadth_absolute_20_pct, 0, '%'), null, `Stocks with positive 20-session returns · pre-market ${nf(pre.breadth_absolute_20_pct, 0, '%')}`),
+      metric('Equal-weight return · 20D', pct(ret.universe_equal_weight), toneC(ret.universe_equal_weight), `Absolute, not relative · Nifty 50 ${pct(ret.nifty_50)}`),
+      metric('India VIX', nf(rg.india_vix, 1), null, `Volatility context only · 20D ${pct(rg.india_vix_change_20_pct)}`)),
+    h('div', { class: 'two' }, radarPanel(groups, sel, w), migrationPanel(groups, sel, w)),
+    h('div', { class: 'callout' }, h('strong', { text: 'Read the market in one sentence. ' }), marketSentence(w)),
+    breadthStrip(w)));
 }
 
-function marketStrip(w) {
-  const m = w.market, rg = m.regime || {}, pre = m.regime_pre || {};
-  const tile = (k, val, sub, title) => h('div', { class: 'rt-tile', title: title || null }, h('div', { class: 'rt-tk', text: k }), h('div', { class: 'rt-tv', text: val }), sub ? h('div', { class: 'rt-ts', text: sub }) : null);
-  const ret = rg.return_20_pct || {};
-  return h('section', { class: 'card rt-market' },
-    h('div', { class: 'rt-mk-h' }, h('div', { class: 'rt-tk', text: 'Market regime' }), h('div', { class: 'rt-regime', text: rg.label || '–' }),
-      h('div', { class: 'rt-ts', text: pre.label && pre.label !== rg.label ? `Pre-market: ${pre.label}` : 'Same as pre-market' }),
-      h('details', { class: 'rt-rule' }, h('summary', { text: 'How the label is set' }), h('div', { class: 'rt-ts muted', text: rg.label_rule || '' }))),
-    h('div', { class: 'rt-tiles' },
-      tile('Universe today', sg(m.today_return_pct, 2, '%'), 'Equal-weight tracked universe'),
-      tile('20-session return', sg(ret.universe_equal_weight, 1, '%'), `Nifty 50 ${sg(ret.nifty_50, 1, '%')} · pre-market ${sg((pre.return_20_pct || {}).universe_equal_weight, 1, '%')}`),
-      tile('Absolute breadth', nf(rg.breadth_absolute_20_pct, 0, '%'), `Stocks up over 20 sessions · pre-market ${nf(pre.breadth_absolute_20_pct, 0, '%')}`),
-      tile('Sectors up', rg.sectors_up_20 || '–', `20 sessions · N_eff ${nf(rg.sector_concentration_n_eff, 1)}`),
-      tile('Market M / E', `${nf(m.M)} / ${nf(m.E)}`, 'Momentum / emergence of the universe'),
-      tile('India VIX', nf(rg.india_vix, 1), `20-session change ${sg(rg.india_vix_change_20_pct, 1, '%')} · context only`)));
-}
-
-function radarLegend() {
-  const k = (st) => h('span', { class: 'rt-lk', style: { '--c': v(GROUP_STATE[st].c) } }, h('i', { class: 'rt-dot ' + GROUP_STATE[st].shape }), GROUP_STATE[st].t);
-  return h('div', { class: 'rt-legend' }, ...Object.keys(GROUP_STATE).map(k),
-    h('span', { class: 'rt-lk' }, h('i', { class: 'rt-dot ghost' }), 'Pre-market position'),
-    h('span', { class: 'rt-lk' }, h('i', { class: 'rt-dot pin' }), 'Outside the axes (pinned to the edge)'));
-}
-
-/** The phase-space map: fixed axes, zero lines, quadrant aids, N_eff area, ghost + vector, trail of the selection. */
-function radar(groups, range, sel, w) {
-  const r = rvState();
-  const W = 760, H = 520, L = 54, R = 18, T = 18, B = 44, pw = W - L - R, ph = H - T - B;
-  const z = r.zoom, sg0 = groups.find((g) => g.id === sel);
-  const cx = z > 1 && sg0 && isNum(sg0.x) ? sg0.x : 0, cy = z > 1 && sg0 && isNum(sg0.y) ? sg0.y : 0;
-  const rx = range.x / z, ry = range.y / z;
-  const X = (x) => L + ((x - (cx - rx)) / (2 * rx)) * pw, Y = (y) => T + (1 - (y - (cy - ry)) / (2 * ry)) * ph;
-  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rt-radar', role: 'img', 'aria-label': 'Rotation radar' });
-  const g0 = s('g', {}, svg);
-  // quadrant reading aids (sign only)
-  const zx = Math.min(Math.max(X(0), L), L + pw), zy = Math.min(Math.max(Y(0), T), T + ph);
-  const quad = [[L, T, zx - L, zy - T, 'focus', 'Improving'], [zx, T, L + pw - zx, zy - T, 'up', 'Leading'], [zx, zy, L + pw - zx, T + ph - zy, 'warn', 'Weakening'], [L, zy, zx - L, T + ph - zy, 'down', 'Lagging']];
-  for (const [x, y, ww, hh, c, t] of quad) {
-    if (ww <= 0 || hh <= 0) continue;
-    s('rect', { x, y, width: ww, height: hh, fill: mixc(c, 5) }, g0);
-    const tx = t === 'Improving' || t === 'Lagging' ? x + 8 : x + ww - 8, ty = t === 'Improving' || t === 'Leading' ? y + 16 : y + hh - 8;
-    s('text', { x: tx, y: ty, 'text-anchor': t === 'Improving' || t === 'Lagging' ? 'start' : 'end', class: 'rt-quad', text: t }, g0);
-  }
-  // grid and ticks
-  const ticks = (lo, hi) => { const span = hi - lo, step = [0.25, 0.5, 1, 2, 2.5, 5, 10, 20].find((s0) => span / s0 <= 8) || 50; const out = []; for (let t = Math.ceil(lo / step) * step; t <= hi + 1e-9; t += step) out.push(+t.toFixed(4)); return out; };
-  for (const t of ticks(cx - rx, cx + rx)) { s('line', { x1: X(t), x2: X(t), y1: T, y2: T + ph, class: t === 0 ? 'rt-zero' : 'rt-gl' }, g0); s('text', { x: X(t), y: T + ph + 16, 'text-anchor': 'middle', class: 'rt-tick', text: sg(t, t % 1 ? 1 : 0, '%') }, g0); }
-  for (const t of ticks(cy - ry, cy + ry)) { s('line', { y1: Y(t), y2: Y(t), x1: L, x2: L + pw, class: t === 0 ? 'rt-zero' : 'rt-gl' }, g0); s('text', { x: L - 8, y: Y(t) + 4, 'text-anchor': 'end', class: 'rt-tick', text: sg(t, t % 1 ? 1 : 0) }, g0); }
-  s('text', { x: L + pw / 2, y: H - 6, 'text-anchor': 'middle', class: 'rt-axis', text: 'Relative strength, 20 sessions (%) →' }, g0);
-  s('text', { x: 14, y: T + ph / 2, 'text-anchor': 'middle', class: 'rt-axis', transform: `rotate(-90 14 ${T + ph / 2})`, text: 'Relative acceleration (pp) →' }, g0);
-  // marks
-  const clampP = (x, y) => { const px = X(x), py = Y(y); const ox = px < L ? -1 : px > L + pw ? 1 : 0, oy = py < T ? -1 : py > T + ph ? 1 : 0; return [Math.min(Math.max(px, L + 6), L + pw - 6), Math.min(Math.max(py, T + 6), T + ph - 6), ox, oy]; };
-  const rad = (n) => (isNum(n) ? 3.5 + 3.4 * Math.sqrt(Math.max(0, n)) : 4);
-  const visible = groups.filter((g) => !g.thin && isNum(g.x) && isNum(g.y));
-  const hidden = groups.length - visible.length;
-  const layer = s('g', {}, svg), ghosts = s('g', {}, svg), trailG = s('g', {}, svg), labels = s('g', {}, svg);
-  const order = [...visible].sort((a, b) => (b.n_eff ?? 0) - (a.n_eff ?? 0));  // big ones under small ones
-  const placed = [];
-  const top = new Set([...visible].sort((a, b) => (b.E ?? -1) - (a.E ?? -1)).slice(0, r.lvl === 'sector' ? 18 : 8).map((g) => g.id));
-  for (const g of order) {
-    const st0 = GROUP_STATE[g.state] || GROUP_STATE.neutral, col = v(st0.c), on = g.id === sel;
-    const [px, py, ox, oy] = clampP(g.x, g.y), out = ox || oy, rr = rad(g.n_eff);
-    if (r.ghosts && isNum(g.x_pre) && isNum(g.y_pre) && (r.lvl === 'sector' || on || top.has(g.id))) {
-      const [gx, gy] = clampP(g.x_pre, g.y_pre);
-      s('circle', { cx: gx, cy: gy, r: Math.max(3, rr * 0.7), class: 'rt-ghost' + (on ? ' on' : '') }, ghosts);
-      if (Math.hypot(px - gx, py - gy) > 3) arrowLine(ghosts, gx, gy, px, py, 'rt-vec' + (on ? ' on' : ''));
-    }
-    const fill = st0.shape === 'solid' ? col : st0.shape === 'soft' ? mixc(st0.c, 45, 'surface') : 'transparent';
-    const mark = s('g', { class: 'rt-mark' + (on ? ' on' : '') + (sel && !on ? ' dim' : ''), tabindex: 0, role: 'button', 'aria-label': `${g.name}: RS20 ${sg(g.x, 2, '%')}, acceleration ${sg(g.y, 2)}, ${st0.t}` }, layer);
-    s('circle', { cx: px, cy: py, r: Math.max(rr, 11), class: 'rt-hit' }, mark);
-    if (isNum(g.n_eff) && g.n_eff <= 0) s('circle', { cx: px, cy: py, r: 4, class: 'rt-zero-c', stroke: col }, mark);
-    else s('circle', { cx: px, cy: py, r: rr, fill, stroke: col, 'stroke-width': on ? 2.5 : 1.5, 'stroke-dasharray': st0.shape === 'dash' ? '3 2' : null, class: 'rt-dotm' }, mark);
-    if (out) s('path', { d: pinPath(px, py, ox, oy), class: 'rt-pin', fill: col }, mark);
-    const pick = () => set({ sel: on ? null : g.id });
-    mark.addEventListener('click', pick);
-    mark.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-    hover(mark, () => groupTip(g, out));
-    if (on || top.has(g.id) || out) placeLabel(labels, placed, px, py, rr, g.name, on);
-  }
-  if (sg0) trail(trailG, sg0, clampP);
-  const note = hidden ? h('div', { class: 'rt-radar-note', text: `${hidden} thin or unmeasured group${hidden === 1 ? '' : 's'} not plotted (see the ranked list).` }) : null;
-  return h('div', {}, svg, note);
-}
-function arrowLine(g, x1, y1, x2, y2, cls) {
-  s('line', { x1, y1, x2, y2, class: cls }, g);
-  const a = Math.atan2(y2 - y1, x2 - x1), k = 6;
-  s('path', { d: `M${x2} ${y2}L${x2 - k * Math.cos(a - 0.45)} ${y2 - k * Math.sin(a - 0.45)}M${x2} ${y2}L${x2 - k * Math.cos(a + 0.45)} ${y2 - k * Math.sin(a + 0.45)}`, class: cls }, g);
-}
-function pinPath(x, y, ox, oy) {
-  const a = Math.atan2(oy, ox), k = 7, bx = x + Math.cos(a) * 9, by = y + Math.sin(a) * 9;
-  return `M${bx + Math.cos(a) * k} ${by + Math.sin(a) * k}L${bx + Math.cos(a + 2.2) * k} ${by + Math.sin(a + 2.2) * k}L${bx + Math.cos(a - 2.2) * k} ${by + Math.sin(a - 2.2) * k}Z`;
-}
-function placeLabel(g, placed, x, y, rr, text, on) {
-  const w = Math.min(160, 6.2 * text.length), hh = 13;
-  const tries = [[x + rr + 4, y + 4, 'start'], [x - rr - 4, y + 4, 'end'], [x, y - rr - 5, 'middle'], [x, y + rr + 13, 'middle']];
-  for (const [tx, ty, anc] of tries) {
-    const x0 = anc === 'start' ? tx : anc === 'end' ? tx - w : tx - w / 2, box = [x0, ty - hh + 3, x0 + w, ty + 3];
-    if (box[0] < 2 || box[2] > 758) continue;
-    if (placed.some((b) => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
-    placed.push(box);
-    s('text', { x: tx, y: ty, 'text-anchor': anc, class: 'rt-lbl' + (on ? ' on' : ''), text: text.length > 26 ? text.slice(0, 25) + '…' : text }, g);
-    return;
-  }
-}
-function trail(g, grp, clampP) {
-  const pts = (grp.trail || []).map((p) => (p ? clampP(p[1], p[2]) : null));
-  pts.push(clampP(grp.x, grp.y));
-  let prev = null;
-  pts.forEach((p, i) => {
-    if (!p) { prev = null; return; }
-    const op = 0.25 + 0.75 * (i / (pts.length - 1));
-    if (prev) { if (i === pts.length - 1) arrowLine(g, prev[0], prev[1], p[0], p[1], 'rt-trail last'); else s('line', { x1: prev[0], y1: prev[1], x2: p[0], y2: p[1], class: 'rt-trail', style: `opacity:${op}` }, g); }
-    if (i < pts.length - 1) s('circle', { cx: p[0], cy: p[1], r: 2.6, class: 'rt-trail-p', style: `opacity:${op}` }, g);
-    prev = p;
+function radarPanel(groups, sel, w) {
+  const r = rvState(), range = w.radar.ranges[r.lvl];
+  const box = h('div', { class: 'pz-radar' });
+  const svg = radarSvg(groups, sel, range);
+  box.innerHTML = svg.html;
+  box.querySelectorAll('[data-group]').forEach((g) => {
+    const pick = () => set({ sel: g.dataset.group });
+    g.addEventListener('click', pick);
+    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
   });
-}
-function groupTip(g, out) {
-  const st0 = GROUP_STATE[g.state] || {};
-  return [`${g.name}`, [
-    { color: v(st0.c || 'ink3'), label: 'State', value: st0.t || g.state },
-    { label: 'RS 20 sessions', value: sg(g.x, 2, '%') + (out ? ' (outside the axes)' : '') },
-    { label: 'RS 5 sessions', value: sg(g.rs5, 2, '%') },
-    { label: 'Acceleration', value: sg(g.y, 2, ' pp') + `  (pre-market ${sg(g.y_pre, 2)})` },
-    { label: 'Emergence E', value: `${nf(g.E)}  (${sg(dch(g.E, g.E_pre), 0)})` },
-    { label: 'Momentum M', value: `${nf(g.M)}  (${sg(dch(g.M, g.M_pre), 0)})` },
-    { label: 'Breadth', value: `${nf(g.breadth, 0, '%')}  (${sg(g.breadth_change_5, 0, ' pp')} over 5)` },
-    { label: 'Positive contributors', value: isNum(g.n_eff) ? (g.n_eff <= 0 ? '0 (none)' : nf(g.n_eff, 1)) : '–' },
-    { label: 'Valid / eligible', value: `${g.valid} / ${g.eligible}` },
-  ], 'Click to select; the trail shows the last 8 completed sessions.'];
+  const notes = [];
+  if (svg.hidden) notes.push(`${svg.hidden} thin or unmeasured group${svg.hidden === 1 ? ' is' : 's are'} not plotted.`);
+  if (svg.pinned) notes.push(`${svg.pinned} outside the axes ${svg.pinned === 1 ? 'is' : 'are'} pinned to the edge (triangle).`);
+  return h('div', { class: 'panel' },
+    h('div', { class: 'row' }, h('h3', { style: 'margin:0', text: r.lvl === 'sector' ? 'Sector phase space' : 'Industry phase space' }),
+      h('select', { 'aria-label': 'Radar level', onchange: (e) => set({ lvl: e.target.value, sel: null }) },
+        h('option', { value: 'sector', selected: r.lvl === 'sector', text: 'Sectors' }), h('option', { value: 'industry', selected: r.lvl === 'industry', text: 'Industries' }))),
+    h('p', { class: 'small muted', text: 'X = RS 20D · Y = recent relative acceleration (A = RS5 − RS20 / 4) · circle area = effective positive contributors · arrows = latest movement' }),
+    box,
+    h('p', { class: 'small muted', text: `Select a marker or ${r.lvl}. The same entity is highlighted in the ranked companion view. Axes fixed from the ${range.sessions} completed sessions ${dShort(range.from)} – ${dShort(range.to)}; they do not move while the session trades. ${notes.join(' ')}` }));
 }
 
-/** Companion ranked list: the same groups and the same selection as the radar. */
-function rankTable(groups, sel, w) {
-  const r = rvState();
-  let rows = groups;
-  if (r.lvl === 'industry' && sel && sel.startsWith('sector:')) rows = rows.filter((g) => g.parent_id === sel);
-  const cols = [
-    { k: 'name', t: r.lvl === 'sector' ? 'Sector' : 'Industry', get: (g) => g.name, cell: (g) => h('td', { class: 'rt-nm' }, h('span', { class: 'rt-dot-i', style: { '--c': v((GROUP_STATE[g.state] || GROUP_STATE.neutral).c) } }), g.name, g.thin ? h('span', { class: 'badge', text: 'THIN' }) : null) },
-    { k: 'E', t: 'E', title: 'Emergence (group score, 0–100) and its change since the pre-market reading', get: (g) => g.E, cell: (g) => numCell(g.E, dch(g.E, g.E_pre)) },
-    { k: 'M', t: 'M', title: 'Momentum (0–100) and change since pre-market', get: (g) => g.M, cell: (g) => numCell(g.M, dch(g.M, g.M_pre)) },
-    { k: 'rs5', t: 'RS5', title: 'Relative strength, 5 sessions (%)', get: (g) => g.rs5, cell: (g) => h('td', { class: 'r', text: sg(g.rs5, 1) }) },
-    { k: 'x', t: 'RS20', title: 'Relative strength, 20 sessions (%)', get: (g) => g.x, cell: (g) => h('td', { class: 'r', text: sg(g.x, 1) }) },
-    { k: 'y', t: 'Acc', title: 'Relative acceleration (pp)', get: (g) => g.y, cell: (g) => h('td', { class: 'r', text: sg(g.y, 1) }) },
-    { k: 'breadth', t: 'Breadth', title: 'Share of valid members beating the universe over 20 sessions, and its 5-session change (pp)', get: (g) => g.breadth, cell: (g) => h('td', { class: 'r' }, nf(g.breadth, 0, '%'), h('span', { class: 'rt-d', text: ' ' + sg(g.breadth_change_5, 0) })) },
-    { k: 'valid', t: 'Valid', title: 'Valid / eligible members today', get: (g) => g.valid, cell: (g) => h('td', { class: 'r muted2', text: `${g.valid}/${g.eligible}` }) },
-  ];
-  if (w.impulse && w.impulse.status === 'ok') cols.splice(3, 0, { k: 'imp', t: 'Imp', title: 'Rotation Impulse today (intraday research diagnostic, 50 = neutral)', get: (g) => g.impulse?.score ?? null, cell: (g) => h('td', { class: 'r', title: g.impulse?.note || '', text: nf(g.impulse?.score) }) });
-  const sort = r.sort || { k: 'E', d: -1 }, col = cols.find((c) => c.k === sort.k) || cols[1];
-  rows = [...rows].sort((a, b) => { const x = col.get(a), y = col.get(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sort.d; });
-  const tb = h('tbody', {});
-  for (const g of rows) {
-    const tr = h('tr', { class: 'rt-row' + (g.id === sel ? ' on' : ''), tabindex: 0, onclick: () => set({ sel: g.id === sel ? null : g.id }), onkeydown: (e) => { if (e.key === 'Enter') set({ sel: g.id === sel ? null : g.id }); } }, ...cols.map((c) => c.cell(g)));
-    tb.append(tr);
+/** The phase-space map, drawn exactly as the prototype draws it, on the engine's fixed axes. */
+function radarSvg(list, selG, range) {
+  const rx = range.x, ry = range.y;
+  const X = (x) => 55 + ((x + rx) / (2 * rx)) * 490, Y = (y) => 25 + ((ry - y) / (2 * ry)) * 286;
+  const clampXY = (x, y) => { const px = X(x), py = Y(y); return [Math.min(Math.max(px, 61), 539), Math.min(Math.max(py, 31), 305), px < 55 || px > 545 || py < 25 || py > 311]; };
+  const tk = (v0) => (Math.abs(v0) >= 10 || Number.isInteger(v0) ? String(Math.round(v0)) : v0.toFixed(1)).replace('-', '−');
+  let s0 = '<svg viewBox="0 0 600 365" role="group" aria-label="Rotation phase space"><defs><marker id="pzarr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" style="fill:var(--pz-arrow)"/></marker></defs>';
+  [[55, 25, B], [300, 25, G], [55, 168, R], [300, 168, A]].forEach(([x, y, c]) => { s0 += `<rect x="${x}" y="${y}" width="245" height="143" style="fill:${c}" opacity=".07"/>`; });
+  // gridlines at round values inside the fixed range (about two each side of zero), as in the prototype
+  const nice = (span) => { const raw = span / 2.2, p10 = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((m0) => m0 * p10).find((st) => st >= raw) || 10 * p10; };
+  const tks = (lim) => { const st = nice(lim), out = []; for (let k = -Math.floor(lim / st + 1e-9); k <= Math.floor(lim / st + 1e-9); k++) out.push(+(k * st).toFixed(4)); return out; };
+  tks(rx).forEach((v0) => { s0 += `<path d="M${X(v0)} 25V311" style="stroke:var(--pz-grid)" opacity="${v0 === 0 ? 0.8 : 0.35}" stroke-dasharray="3 4"/><text x="${X(v0)}" y="328" style="fill:${M}" font-size="11" text-anchor="middle">${tk(v0)}</text>`; });
+  tks(ry).forEach((v0) => { s0 += `<path d="M55 ${Y(v0)}H545" style="stroke:var(--pz-grid)" opacity="${v0 === 0 ? 0.8 : 0.35}" stroke-dasharray="3 4"/><text x="46" y="${Y(v0) + 4}" style="fill:${M}" font-size="11" text-anchor="end">${tk(v0)}</text>`; });
+  [[64, 41, 'IMPROVING', B], [535, 41, 'LEADING', G], [64, 301, 'LAGGING', R], [535, 301, 'WEAKENING', A]].forEach(([x, y, t, c]) => { s0 += `<text x="${x}" y="${y}" style="fill:${c}" font-size="11" font-weight="700" text-anchor="${x > 300 ? 'end' : 'start'}">${t}</text>`; });
+  const vis = list.filter((g) => !g.thin && isNum(g.x) && isNum(g.y));
+  const hidden = list.length - vis.length;
+  let pinned = 0;
+  // selected group's trail: previous completed sessions, then now
+  if (selG && vis.includes(selG)) {
+    const c = stC(selG.state);
+    const pts = [...(selG.trail || []).filter(Boolean).map((p) => clampXY(p[1], p[2])), clampXY(selG.x, selG.y)];
+    if (pts.length > 1) {
+      s0 += `<polyline points="${pts.map((p) => `${p[0]},${p[1]}`).join(' ')}" style="stroke:${c}" stroke-width="1.7" stroke-dasharray="4 3" fill="none" opacity=".8" marker-end="url(#pzarr)"/>`;
+      pts.slice(0, -1).forEach((p) => { s0 += `<circle cx="${p[0]}" cy="${p[1]}" r="2.4" style="fill:${c}" opacity=".5"/>`; });
+    }
   }
-  const thead = h('thead', {}, h('tr', {}, ...cols.map((c) => h('th', { class: c.k === 'name' ? '' : 'r', title: c.title || null, 'aria-sort': c.k === sort.k ? (sort.d > 0 ? 'ascending' : 'descending') : null },
-    h('button', { type: 'button', class: 'rt-th', onclick: () => set({ sort: { k: c.k, d: c.k === sort.k ? -sort.d : c.k === 'name' ? 1 : -1 } }) }, c.t, c.k === sort.k ? (sort.d > 0 ? ' ▲' : ' ▼') : '')))));
-  const sub = r.lvl === 'industry' && sel && sel.startsWith('sector:') ? `Industries of ${w.groups.sector.find((g) => g.id === sel)?.name || 'the sector'}` : 'Ranked by the column you pick; changes are against the pre-market reading.';
-  return h('section', { class: 'card rt-rank' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Ranked list' }), h('p', { text: sub }))),
-    h('div', { class: 'rt-tbl-wrap' }, h('table', { class: 'rt-tbl' }, thead, tb)));
+  // bigger circles first, so small ones stay clickable; the selected one last
+  const order = [...vis].sort((a, b) => (a === selG) - (b === selG) || (b.n_eff ?? 0) - (a.n_eff ?? 0));
+  const placed = [];
+  const labelAt = (x, y, rad, text, on) => {
+    const wd = Math.min(170, 5.9 * text.length + 4), right = x <= 455;
+    const tries = right ? [[x + rad + 6, y - 5, 'start'], [x - rad - 6, y - 5, 'end'], [x - wd / 2, y - rad - 6, 'start'], [x - wd / 2, y + rad + 14, 'start']]
+      : [[x - rad - 6, y - 5, 'end'], [x + rad + 6, y - 5, 'start'], [x - wd / 2, y - rad - 6, 'start'], [x - wd / 2, y + rad + 14, 'start']];
+    for (const [tx, ty, anc] of tries) {
+      const x0 = anc === 'end' ? tx - wd : tx, bx = [x0, ty - 11, x0 + wd, ty + 3];
+      if (bx[0] < 56 || bx[2] > 598 || bx[1] < 24 || bx[3] > 314) continue;
+      if (!on && placed.some((b) => !(bx[2] < b[0] || bx[0] > b[2] || bx[3] < b[1] || bx[1] > b[3]))) continue;
+      placed.push(bx);
+      return `<text x="${tx}" y="${ty}" style="fill:var(--pz-text)" text-anchor="${anc}" font-size="10.5" font-weight="${on ? 700 : 450}">${esc(text.length > 28 ? text.slice(0, 27) + '…' : text)}</text>`;
+    }
+    return '';
+  };
+  // label the selection first so it always wins its place
+  const labels = new Map();
+  for (const g of [selG, ...order.slice().reverse()].filter((g) => g && vis.includes(g))) {
+    if (labels.has(g.id)) continue;
+    const [x, y] = clampXY(g.x, g.y), rad = isNum(g.n_eff) && g.n_eff > 0 ? 3.4 * Math.sqrt(g.n_eff) : 3;
+    labels.set(g.id, labelAt(x, y, rad, g.name, g === selG));
+  }
+  for (const g of order) {
+    const c = stC(g.state), on = g === selG;
+    const [x, y, out] = clampXY(g.x, g.y);
+    const zero = !isNum(g.n_eff) || g.n_eff <= 0, rad = zero ? 3 : 3.4 * Math.sqrt(g.n_eff);
+    if (out) pinned += 1;
+    const tip0 = `${g.name} · ${stT(g.state)} · RS20 ${pct(g.x)} · RS5 ${pct(g.rs5)} · acceleration ${sg(g.y, 1)} pp · E ${nf(g.E)} · breadth ${nf(g.breadth, 0, '%')} · ${zero ? 'no' : nf(g.n_eff, 1)} effective positive contributors${out ? ' · outside the axes, pinned to the edge' : ''}`;
+    s0 += `<g data-group="${esc(g.id)}" tabindex="0" role="button" aria-label="Select ${esc(g.name)}" style="cursor:pointer"><title>${esc(tip0)}</title><circle cx="${x}" cy="${y}" r="${Math.max(13, rad)}" fill="transparent"/>`;
+    if (on) s0 += `<circle cx="${x}" cy="${y}" r="${rad + 4}" style="stroke:${c}" fill="none" stroke-width="1.5"/>`;
+    s0 += zero ? `<circle cx="${x}" cy="${y}" r="3" fill="none" style="stroke:${c}" stroke-width="1.5"/>` : `<circle cx="${x}" cy="${y}" r="${rad}" style="fill:${c}" opacity=".87"/>`;
+    if (out) {
+      const ox = X(g.x) < 55 ? -1 : X(g.x) > 545 ? 1 : 0, oy = Y(g.y) < 25 ? -1 : Y(g.y) > 311 ? 1 : 0, a = Math.atan2(oy, ox), k = 6, bx = x + Math.cos(a) * (rad + 5), by = y + Math.sin(a) * (rad + 5);
+      s0 += `<path d="M${bx + Math.cos(a) * k} ${by + Math.sin(a) * k}L${bx + Math.cos(a + 2.2) * k} ${by + Math.sin(a + 2.2) * k}L${bx + Math.cos(a - 2.2) * k} ${by + Math.sin(a - 2.2) * k}Z" style="fill:${c}"/>`;
+    }
+    s0 += (labels.get(g.id) || '') + '</g>';
+  }
+  s0 += `<text x="300" y="350" style="fill:${M}" font-size="12" text-anchor="middle">20-session relative log return (%) →</text><text transform="translate(13 168) rotate(-90)" style="fill:${M}" font-size="11" text-anchor="middle">Relative acceleration (pp) →</text></svg>`;
+  return { html: s0, hidden, pinned };
 }
-function numCell(x, d) { return h('td', { class: 'r' }, h('b', { text: nf(x) }), h('span', { class: 'rt-d' + (isNum(d) && d > 0 ? ' up' : isNum(d) && d < 0 ? ' down' : ''), text: isNum(d) ? ' ' + sg(d, 0) : '' })); }
+
+/** The prototype's group row: name, state, the raw numbers in one line, and a breadth bar. */
+function groupRow(g) {
+  const c = stC(g.state);
+  return [h('div', { class: 'row' }, h('strong', {}, g.name, g.thin ? h('span', { class: 'pz-thin', text: ' thin' }) : null), h('span', { style: { color: c }, text: stT(g.state) })),
+    h('div', { class: 'small muted', text: `M ${nf(g.M)} · E ${nf(g.E)} · P ${nf(g.P)} · RS5 ${pct(g.rs5)} · RS20 ${pct(g.x)} · breadth ${nf(g.breadth, 0, '%')} (${sg(g.breadth_change_5, 0)} pp)` }),
+    bar(g.breadth, c)];
+}
+function migrationPanel(groups, sel, w) {
+  const r = rvState();
+  const ranked = [...groups].sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
+  const list = h('div', { class: 'pz-ranked' }, ...ranked.map((g) => h('button', { type: 'button', class: 'pz-grow', 'aria-pressed': String(g === sel), onclick: () => set({ sel: g.id }) }, ...groupRow(g))));
+  const g = sel;
+  const insight = g ? h('div', {},
+    h('h4', { text: `${g.name} · ${stT(g.state)}` }),
+    h('div', { class: 'grid', style: 'grid-template-columns:repeat(2,1fr)' },
+      h('div', { class: 'metric' }, h('small', { text: 'Emergence' }), h('b', { style: { color: stC(g.state) }, text: nf(g.E) }), h('small', { text: `pre-market ${nf(g.E_pre)}` })),
+      h('div', { class: 'metric' }, h('small', { text: 'Acceleration' }), h('b', { style: { color: toneC(g.y) }, text: `${sg(g.y, 1)} pp` }), h('small', { text: `pre-market ${sg(g.y_pre, 1)} pp` }))),
+    h('p', { class: 'small', text: `${nf(g.breadth, 0, '%')} of ${g.valid} valid constituents outperform · ${sg(g.breadth_change_5, 0)} pp breadth change · ${isNum(g.n_eff) ? (g.n_eff <= 0 ? 'no' : nf(g.n_eff, 1)) : '–'} effective positive contributors.${g.impulse && isNum(g.impulse.score) ? ` Rotation Impulse today ${nf(g.impulse.score)} (50 = neutral).` : ''}` }),
+    h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => explore(g, w) }, 'Explore group →'))) : null;
+  return h('div', { class: 'panel' }, h('h3', { style: 'margin-top:0', text: 'Leadership migration' }),
+    h('p', { class: 'small muted', text: `Emergence ranked · raw RS and breadth visible · ${ranked.length} ${r.lvl === 'sector' ? 'sectors' : 'industries'}` }), list, h('div', { class: 'line' }), insight);
+}
+function explore(g, w) {
+  if (g.level === 'industry') set({ view: 'explorer', sec: g.parent_id, ind: g.id });
+  else set({ view: 'explorer', sec: g.id, ind: '' });
+}
+function marketSentence(w) {
+  const rg = w.market.regime || {}, secs = w.groups.sector.filter((g) => !g.thin);
+  const byState = (st) => secs.filter((g) => g.state === st).sort((a, b) => (b.E ?? 0) - (a.E ?? 0)).map((g) => g.name);
+  const list = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  const acc = byState('accelerating'), em = byState('emerging'), est = byState('established'), wk = byState('weakening');
+  const bits = [];
+  if (acc.length) bits.push(`${list(acc.slice(0, 4))} ${acc.length === 1 ? 'is' : 'are'} accelerating`);
+  if (em.length) bits.push(`${list(em.slice(0, 4))} ${em.length === 1 ? 'is' : 'are'} emerging`);
+  if (est.length) bits.push(`${list(est.slice(0, 3))} ${est.length === 1 ? 'holds' : 'hold'} established leadership`);
+  if (wk.length) bits.push(`${list(wk.slice(0, 3))} ${wk.length === 1 ? 'is' : 'are'} weakening`);
+  const up = rg.sectors_up_20;
+  return `The market is in ${String(rg.label || 'an unclassified regime').toLowerCase()}, with ${nf(rg.breadth_absolute_20_pct, 0, '%')} of stocks up over 20 sessions and the equal-weight universe ${pct(w.market.today_return_pct, 2)} today. ` +
+    (bits.length ? bits.join('; ') + '. ' : 'No sector is emerging, accelerating or weakening at this reading. ') +
+    (up ? `${up} sectors are ahead over 20 sessions. ` : '') + 'This is a deterministic explanation of the evidence, not a forecast.';
+}
+
+// ---------------------------------------------------------------- 2 · Sector & industry
+function sectorsView(el, d, w) {
+  const r = rvState();
+  const sectors = [...w.groups.sector].sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
+  const sec = sectors.find((g) => g.id === r.sec) || sectors[0];
+  const inds = w.groups.industry.filter((g) => g.parent_id === sec.id).sort((a, b) => (a.thin - b.thin) || ((b.E ?? -1) - (a.E ?? -1)));
+  const ind = inds.find((g) => g.id === r.ind) || null;
+  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'Follow the strongest evidence down the hierarchy' }),
+    h('p', { class: 'muted', text: 'Select a sector, then an industry. Keep raw returns and breadth alongside the scores.' }),
+    h('div', { class: 'controls' },
+      h('select', { 'aria-label': 'Sector', onchange: (e) => set({ sec: e.target.value, ind: '' }) }, ...sectors.map((g) => h('option', { value: g.id, selected: g === sec, text: g.name }))),
+      h('select', { 'aria-label': 'Industry', onchange: (e) => set({ ind: e.target.value }) }, h('option', { value: '', text: 'All industries' }), ...inds.map((g) => h('option', { value: g.id, selected: g === ind, text: g.name })))),
+    h('div', { class: 'panel' }, ...groupRow(sec), h('p', { class: 'small muted', text: `Select an industry below. Group-level scores and raw measurements are independent of the final stock scores. ${sec.valid} of ${sec.eligible} members valid today · ${isNum(sec.n_eff) ? nf(sec.n_eff, 1) : '–'} effective positive contributors.` })),
+    h('div', { class: 'grid' }, ...inds.map((g) => h('button', { type: 'button', class: 'pz-grow', 'aria-pressed': String(g === ind), style: 'text-align:left', onclick: () => set({ ind: g === ind ? '' : g.id }) }, ...groupRow(g)))));
+  const gid = ind ? ind.id : sec.id;
+  const e = load(`/api/rotation/group/${encodeURIComponent(gid)}?${q(r.clk)}`);
+  const list = h('div', { class: 'stocklist' });
+  if (e.error) list.append(h('p', { class: 'muted', text: `The members could not be loaded: ${e.error.message}` }));
+  else if (!e.data) list.append(h('p', { class: 'muted', text: 'Loading the members…' }));
+  else {
+    const rows = bucketRows(w);
+    const members = [...e.data.group.members].sort((a, b) => (b.M ?? -1) - (a.M ?? -1));
+    list.append(...(members.length ? members.map((m) => stockButton(m.symbol, w, rows, m)) : [h('p', { class: 'muted', text: 'No member for this group.' })]));
+  }
+  view.append(list);
+  el.append(view);
+}
+
+// ---------------------------------------------------------------- the prototype's stock button
+const bucketRows = (w) => { const rows = {}; for (const b of Object.keys(w.candidates.buckets)) for (const x of w.candidates.buckets[b]) rows[x.symbol] = x; return rows; };
+function stockButton(sym, w, rows, member = null) {
+  const x = rows[sym] || {}, ix = w.stocks[sym] || {};
+  const M0 = x.momentum ?? ix.momentum ?? member?.M;
+  const rs20 = x.rs20_pct ?? ix.rs20_pct ?? member?.rs20;
+  const P0 = x.participation ?? ix.participation, Q0 = x.entry_quality ?? ix.entry_quality, R0 = x.risk ?? ix.risk;
+  const bk = x.bucket || ix.bucket;
+  const what = bk ? (LABEL[x.label || ix.label] || BUCKET[bk].t) : 'not classified';
+  const setups = (x.setups || ix.setups || []).join(', ');
+  const tags = [];
+  if (x.shortlisted) tags.push(h('span', { class: 'pz-sl', text: `Shortlist #${x.shortlisted}` }));
+  else if (x.cap) tags.push(h('span', { class: 'pz-cap', text: x.cap }));
+  if (member && member.valid === false) tags.push(h('span', { class: 'pz-cap', text: 'not valid today' }));
+  const nums = [`RS20 ${pct(rs20)}`, isNum(P0) ? `P ${nf(P0)}` : null, isNum(Q0) ? `Q ${nf(Q0)}` : null, isNum(R0) ? `R ${nf(R0)}` : null].filter(Boolean).join(' · ');
+  return h('button', { type: 'button', class: 'pz-stock', 'data-sym': sym, 'aria-label': `Open ${sym} stock card`, onclick: () => openStock(sym) },
+    h('div', { class: 'row' }, h('strong', { text: sym }), h('b', { style: { color: isNum(M0) && M0 >= 65 ? G : M }, text: nf(M0) })),
+    h('span', { class: 'small muted', text: `${ix.industry || x.group_name || ''} · ${setups || what}` }),
+    h('span', { class: 'small', text: nums }), tags.length ? h('span', { class: 'small pz-tags' }, ...tags) : null);
+}
+
+// ---------------------------------------------------------------- 3 · Candidates
+function candidatesView(el, d, w) {
+  const r = rvState(), c = w.candidates, rows = bucketRows(w);
+  const sl = shortlistNow(w), max = w.policy.selection.shortlist.max_total;
+  const view = h('div', { class: 'pz-view' }, h('h3', { text: 'From the market to a focused watchlist' }),
+    h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'Two qualifying lists; two monitoring buckets. No forced quota.' }), h('span', { class: 'green', text: `${sl.length} / ${max} shortlisted` })));
+  const exp = new Set(r.exp || []);
+  const col = (b) => {
+    const items = c.buckets[b] || [], short = b === 'emerging' || b === 'leadership', open = exp.has(b), LIM = 6;
+    const shown = open ? items : items.slice(0, LIM);
+    return h('div', { class: 'bucket', style: { borderColor: BUCKET_C[b] } },
+      h('div', { class: 'row' }, h('h4', { style: { color: BUCKET_C[b] }, text: BUCKET[b].t === 'Fading' ? 'Fading / fatigue' : BUCKET[b].t }), h('b', { text: String(items.length) })),
+      h('span', { class: 'sub', text: short ? 'Shortlist · research' : 'Monitor only' }),
+      ...shown.map((x) => stockButton(x.symbol, w, rows)),
+      items.length ? null : h('p', { class: 'small muted', text: b === 'leadership' ? 'None at this reading. Leadership needs the stock’s own group confirmed accelerating or established with 60%+ breadth, which is rare.' : 'None at this reading.' }),
+      items.length > LIM ? h('button', { type: 'button', class: 'pz-more', onclick: () => { open ? exp.delete(b) : exp.add(b); set({ exp: [...exp] }); } }, open ? 'Show fewer' : `Show all ${items.length}`) : null);
+  };
+  view.append(h('div', { class: 'grid pz-buckets' }, ...['emerging', 'leadership', 'extended', 'fading'].map(col)),
+    h('p', { class: 'small muted', text: `Emerging and Leadership are the only shortlisted buckets (at most ${max}, ${w.policy.selection.shortlist.max_per_sector} per sector, ${w.policy.selection.shortlist.max_per_industry} per industry). Extended and Fading remain visible for monitoring, never counted as shortlisted. “Pre-market” is the review workflow, not a mathematical state.` }));
+  // show all, find a symbol (filters in place: typing never re-renders the page)
+  const all = h('div', { class: 'stocklist', hidden: !r.showAll });
+  const syms = Object.keys(w.stocks).sort((a, b) => (w.stocks[b].momentum ?? -1) - (w.stocks[a].momentum ?? -1));
+  const fill = (qq) => { all.replaceChildren(...syms.filter((s1) => s1.toLowerCase().includes(qq)).slice(0, 240).map((s1) => stockButton(s1, w, rows))); if (!all.children.length) all.append(h('p', { text: 'No matching stock.' })); };
+  if (r.showAll) fill('');
+  const btn = h('button', { type: 'button', onclick: () => { r.showAll = !r.showAll; all.hidden = !r.showAll; btn.textContent = r.showAll ? 'Hide all stocks' : 'Show all stocks'; if (r.showAll && !all.children.length) fill(''); } }, r.showAll ? 'Hide all stocks' : 'Show all stocks');
+  const input = h('input', { placeholder: 'Find a symbol', 'aria-label': 'Find a symbol', oninput: (e) => { r.showAll = true; all.hidden = false; btn.textContent = 'Hide all stocks'; fill(e.target.value.trim().toLowerCase()); } });
+  view.append(h('div', { class: 'controls' }, btn, input), all);
+  // the review workflow and the audit trail, folded under the prototype's details
+  view.append(premarketBlock(w, rows), funnelBlock(c.funnel), journalBlock(c.journal, w), earlyBlock(c.buckets.early_observation || [], w, rows));
+  el.append(view);
+  if (r.sym) setTimeout(() => { const b0 = document.querySelector(`.pz [data-sym="${CSS.escape(r.sym)}"]`); if (b0) { b0.scrollIntoView({ block: 'center' }); b0.classList.add('flash'); } }, 0);
+}
+const STATUS = { existing: ['Existing', M], new: ['New', B], strengthening: ['Strengthening', G], deteriorating: ['Deteriorating', A], removed: ['Removed', R], pending: ['Pending', M] };
+function premarketBlock(w, rows) {
+  const c = w.candidates, live = c.live ? c.live.live : null, sl = shortlistNow(w);
+  const line = (sym, i, pre, member) => {
+    const ix = w.stocks[sym] || {}, st0 = member ? STATUS[member.status] : null;
+    const bk = pre ? ix.bucket_pre : ix.bucket, lb = pre ? ix.label_pre : ix.label;
+    return h('div', { class: 'row small pz-line-row' },
+      h('span', {}, h('b', { text: `${i ? i + '. ' : ''}` }), h('a', { href: '#', text: sym, onclick: (e) => { e.preventDefault(); openStock(sym); } }),
+        h('span', { class: 'muted', text: ` · ${ix.industry || ix.sector || ''} · ` }), h('span', { style: { color: bk ? BUCKET_C[bk] : M }, text: bk ? (LABEL[lb] || BUCKET[bk].t) : 'not classified' }),
+        pre ? h('span', { class: 'muted', text: ` · now ${ix.bucket ? (LABEL[ix.label] || BUCKET[ix.bucket].t).toLowerCase() : 'not classified'}` }) : null,
+        st0 ? h('span', { style: { color: st0[1] }, text: ` · ${st0[0]}` }) : null,
+        member && member.reason ? h('span', { class: 'muted', text: ` · ${humanReasons(member.reason)}` }) : null),
+      h('b', { text: pre ? `M ${nf(ix.momentum_pre)} → ${nf(ix.momentum)}` : `M ${nf(ix.momentum)}` }));
+  };
+  const copy = () => {
+    const text = sl.map((x) => 'NSE:' + x).join(',');
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(`Copied ${sl.length} symbol${sl.length === 1 ? '' : 's'} for a watchlist.`)).catch(() => toast(text));
+  };
+  return h('details', { open: true },
+    h('summary', { text: `Pre-market shortlist and ${live ? 'the live shortlist' : 'the shortlist at the close'}` }),
+    h('div', { class: 'two pz-pm' },
+      h('div', {}, h('h4', { text: `Pre-market · frozen at the ${dShort(w.row.pre_session)} close` }),
+        ...(c.premarket_shortlist.length ? c.premarket_shortlist.map((s1, i) => line(s1, i + 1, true)) : [h('p', { class: 'small muted', text: 'No stock qualified at the previous close. There is no minimum: an empty list is a valid answer.' })])),
+      h('div', {}, h('div', { class: 'row' }, h('h4', { text: live ? (w.row.provisional ? 'Live shortlist' : 'Live shortlist as recorded') : 'Shortlist at the close' }),
+        h('button', { type: 'button', disabled: !sl.length, onclick: copy }, 'Copy watchlist')),
+        ...(live ? live.map((m) => line(m.symbol, null, false, m)) : c.shortlist.length ? c.shortlist.map((s1, i) => line(s1, i + 1, false)) : [h('p', { class: 'small muted', text: 'No stock qualifies at this reading.' })]),
+        h('p', { class: 'small muted', text: live ? `A stock enters after qualifying for ${w.policy.transitions.confirm_minutes} minutes and leaves after failing the eased exit test for ${w.policy.transitions.remove_minutes} minutes (at once on a hard failure). Provisional until the close.` : 'Intraday transitions were not recorded for this session.' }))));
+}
+function funnelBlock(f) {
+  const mx = Math.max(1, ...f.map((x) => x.count));
+  return h('details', {}, h('summary', { text: 'From the universe to the shortlist' }),
+    h('p', { class: 'small muted', text: 'Each stage keeps the stocks still in after it (either path: emerging or leadership); the grey figure is how many that stage removed. It reconciles with the classification.' }),
+    ...f.map((x) => h('div', { class: 'pz-fn' }, h('span', { class: 'small', text: x.label }), bar((100 * x.count) / mx, B), h('b', { class: 'small', text: String(x.count) }), h('span', { class: 'small muted', text: x.removed ? `−${x.removed}` : '' }))));
+}
+function journalBlock(items, w) {
+  const list = (items || []).slice().reverse();
+  return h('details', {}, h('summary', { text: `Transition journal${list.length ? ` · ${list.length}` : ''}` }),
+    h('p', { class: 'small muted', text: 'Every change to the live shortlist with its reason, newest first. Earlier decisions are never rewritten.' }),
+    ...(list.length ? list.slice(0, 120).map((e) => h('div', { class: 'small pz-line-row' }, h('span', { class: 'muted', text: tShort(e.at) + ' · ' }),
+      h('a', { href: '#', text: e.symbol, onclick: (ev) => { ev.preventDefault(); openStock(e.symbol); } }),
+      h('span', { style: { color: (STATUS[e.status] || ['', M])[1] }, text: ` · ${e.event.replace(/_/g, ' ')}` }), h('span', { class: 'muted', text: ` · ${humanReasons(e.reason)}` })))
+      : [h('p', { class: 'small muted', text: w.row.provisional ? 'No transitions yet today.' : 'No intraday transitions recorded for this session.' })]));
+}
+function earlyBlock(items, w, rows) {
+  return h('details', {}, h('summary', { text: `Early observation · ${items.length}` }),
+    h('p', { class: 'small muted', text: BUCKET.early_observation.d }),
+    items.length ? h('div', { class: 'stocklist' }, ...items.map((x) => stockButton(x.symbol, w, rows))) : h('p', { class: 'small muted', text: 'None at this reading.' }));
+}
 
 /** Breadth propagation strip: sectors × the last 10 sessions, same cohort rule as the scores. */
 function breadthStrip(w) {
@@ -379,214 +518,6 @@ function breadthStrip(w) {
   return h('section', { class: 'card' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Breadth propagation' }),
     h('p', { text: 'Share of each sector’s valid members beating the equal-weight universe over 20 sessions (%), last 10 sessions. Darker = broader. A dot marks a thin group.' }))),
   h('div', { class: 'rt-tbl-wrap' }, h('table', { class: 'rt-tbl rt-heat-t' }, h('thead', {}, head), body)));
-}
-
-// ---------------------------------------------------------------- the linked group panel
-function groupPanel(gid, w) {
-  const r = rvState();
-  const url = `/api/rotation/group/${encodeURIComponent(gid)}?${q(r.clk)}`;
-  const e = load(url), lvl = gid.split(':')[0];
-  const g = (w.groups[lvl] || []).find((x) => x.id === gid);
-  const box = h('section', { class: 'card rt-gp' });
-  const st0 = GROUP_STATE[g?.state] || GROUP_STATE.neutral;
-  box.append(h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', {}, g ? g.name : gid, ' ', chip(g?.state, GROUP_STATE)),
-    h('p', { text: `${lvl === 'sector' ? 'Sector' : lvl === 'industry' ? 'Industry' : 'Group'} · pre-market (previous close) against now. Group scores are computed from constituent evidence, never averaged from stock scores.` })),
-  h('button', { type: 'button', class: 'iconbtn ghost', 'aria-label': 'Close the group panel', onclick: () => set({ sel: null }) }, icon(ICON.close, 14))));
-  if (g) {
-    const cmp = (k, now, pre, d = 0, unit = '') => h('div', { class: 'rt-cmp' }, h('div', { class: 'rt-tk', text: k }), h('div', { class: 'rt-tv', text: nf(now, d, unit) }),
-      h('div', { class: 'rt-ts' }, `pre-market ${nf(pre, d, unit)} · `, h('b', { class: isNum(now) && isNum(pre) ? (now - pre > 0 ? 'up' : now - pre < 0 ? 'down' : '') : '', text: sg(dch(now, pre), d, unit === '%' ? ' pp' : '') })));
-    box.append(h('div', { class: 'rt-cmps' }, cmp('Emergence E', g.E, g.E_pre), cmp('Momentum M', g.M, g.M_pre), cmp('Participation P', g.P, g.P_pre), cmp('Breadth', g.breadth, g.breadth_pre, 0, '%'),
-      h('div', { class: 'rt-cmp' }, h('div', { class: 'rt-tk', text: 'State' }), h('div', { class: 'rt-tv sm', text: st0.t }), h('div', { class: 'rt-ts', text: g.state_pre && g.state_pre !== g.state ? `pre-market ${(GROUP_STATE[g.state_pre] || {}).t || g.state_pre}` : 'unchanged since pre-market' })),
-      h('div', { class: 'rt-cmp' }, h('div', { class: 'rt-tk', text: 'Impulse' }), h('div', { class: 'rt-tv sm', text: isNum(g.impulse?.score) ? nf(g.impulse.score) : '–' }), h('div', { class: 'rt-ts', text: g.impulse ? g.impulse.note || '50 = neutral; research diagnostic' : (w.impulse?.detail || 'Intraday only (research diagnostic)') }))));
-    box.append(h('p', { class: 'rt-sum', text: groupSentence(g) }));
-  }
-  if (e.error) { box.append(h('p', { class: 'muted pad', text: `The group detail could not be loaded: ${e.error.message}` })); return box; }
-  if (!e.data) { box.append(h('p', { class: 'muted pad', text: 'Loading the group detail…' })); return box; }
-  const gd = e.data.group;
-  const charts = h('div', { class: 'rt-gp-charts' },
-    miniChart('Relative strength (%)', gd.series, [{ k: 'rs20', t: 'RS 20', c: 'price' }, { k: 'rs5', t: 'RS 5', c: 'focus' }], { zero: true, unit: '%' }),
-    miniChart('Breadth (% of valid members beating the universe)', gd.series, [{ k: 'breadth', t: 'Breadth', c: 'accent' }], { min: 0, max: 100, unit: '%' }),
-    miniChart('Emergence and momentum (0–100)', gd.series, [{ k: 'E', t: 'E', c: 'focus' }, { k: 'M', t: 'M', c: 'up' }], { min: 0, max: 100, mid: 50 }));
-  box.append(charts);
-  const conc = gd.concentration || {};
-  const members = h('div', { class: 'rt-contrib' }, h('h3', { text: 'Who carries it: contribution to the group’s 20-session relative strength' }),
-    h('p', { class: 'muted small', text: `Each valid member adds its RS20 ÷ ${conc.valid} (pp). Effective positive contributors ${nf(conc.n_eff, 1)}; the largest positive contributor carries ${isNum(conc.top_share) ? Math.round(conc.top_share * 100) + '%' : '–'} of the positive total.` }),
-    contribBars(gd.members, w));
-  const kids = gd.children && gd.children.length ? h('div', { class: 'rt-kids' }, h('h3', { text: 'Industries in this sector' }),
-    h('table', { class: 'rt-tbl' }, h('thead', {}, h('tr', {}, ...['Industry', 'State', 'E', 'M', 'RS5', 'RS20', 'Breadth', 'Valid'].map((t, i) => h('th', { class: i > 1 ? 'r' : '', text: t })))),
-      h('tbody', {}, ...[...gd.children].sort((a, b) => (b.E ?? -1) - (a.E ?? -1)).map((c) => h('tr', { class: 'rt-row', tabindex: 0, onclick: () => set({ lvl: 'industry', sel: c.id }) },
-        h('td', { class: 'rt-nm', text: c.name }), h('td', {}, chip(c.state, GROUP_STATE)), h('td', { class: 'r', text: nf(c.E) }), h('td', { class: 'r', text: nf(c.M) }),
-        h('td', { class: 'r', text: sg(c.rs5, 1) }), h('td', { class: 'r', text: sg(c.rs20, 1) }), h('td', { class: 'r', text: nf(c.breadth, 0, '%') }), h('td', { class: 'r muted2', text: String(c.valid) + (c.thin ? ' · thin' : '') })))))) : null;
-  box.append(h('div', { class: 'rt-gp-low' }, members, kids));
-  return box;
-}
-function groupSentence(g) {
-  const st0 = (GROUP_STATE[g.state] || {}).t || g.state, bits = [];
-  bits.push(`${g.name} is ${st0.toLowerCase()}`);
-  if (isNum(g.x)) bits.push(`${g.x >= 0 ? 'ahead of' : 'behind'} the equal-weight universe by ${Math.abs(g.x).toFixed(1)}% over 20 sessions`);
-  if (isNum(g.y)) bits.push(`with relative acceleration of ${sg(g.y, 1)} pp`);
-  let t = bits.join(', ') + '.';
-  if (isNum(g.breadth)) t += ` ${Math.round(g.breadth)}% of its ${g.valid} valid members beat the universe${isNum(g.breadth_change_5) ? ` (${sg(g.breadth_change_5, 0)} pp over 5 sessions, same members)` : ''}.`;
-  if (isNum(g.E) && isNum(g.E_pre)) t += ` Emergence ${Math.round(g.E)} against ${Math.round(g.E_pre)} at the previous close.`;
-  return t;
-}
-function contribBars(members, w) {
-  const vals = members.filter((m) => isNum(m.contribution)).map((m) => Math.abs(m.contribution));
-  const mx = Math.max(0.01, ...vals);
-  const list = h('div', { class: 'rt-cb' });
-  for (const m of members) {
-    const c = m.contribution, b = w.stocks[m.symbol];
-    list.append(h('div', { class: 'rt-cb-r' + (m.valid ? '' : ' na') },
-      h('a', { href: '#', class: 'rt-sym', text: m.symbol, onclick: (e) => { e.preventDefault(); openStock(m.symbol); } }),
-      h('span', { class: 'rt-cb-bar' }, isNum(c) ? h('i', { class: c >= 0 ? 'pos' : 'neg', style: { width: (50 * Math.abs(c)) / mx + '%', [c >= 0 ? 'left' : 'right']: '50%' } }) : null),
-      h('span', { class: 'r', text: isNum(c) ? sg(c, 2) : 'not valid' }),
-      h('span', { class: 'r muted2', text: `M ${nf(m.M)}` }),
-      b && b.bucket ? bucketChip(b.bucket, b.label) : h('span', {})));
-  }
-  return list;
-}
-
-/** A small line chart with a crosshair: one axis, a legend for two series, provisional last point hollow. */
-function miniChart(title, series, keys, o = {}) {
-  const W = 320, H = 150, L = 34, R = 8, T = 10, B = 22, pw = W - L - R, ph = H - T - B;
-  const all = series.flatMap((p) => keys.map((k) => p[k.k])).filter(isNum);
-  let lo = o.min ?? Math.min(0, ...all), hi = o.max ?? Math.max(0, ...all);
-  if (o.zero) { const m = Math.max(Math.abs(lo), Math.abs(hi), 0.5); lo = -m * 1.1; hi = m * 1.1; }
-  if (hi - lo < 1e-9) hi = lo + 1;
-  const X = (i) => L + (series.length > 1 ? (i / (series.length - 1)) * pw : pw / 2), Y = (y) => T + (1 - (y - lo) / (hi - lo)) * ph;
-  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rt-mini', role: 'img', 'aria-label': title });
-  for (const t of [lo, (lo + hi) / 2, hi]) { s('line', { x1: L, x2: L + pw, y1: Y(t), y2: Y(t), class: 'rt-gl' }, svg); s('text', { x: L - 5, y: Y(t) + 3, 'text-anchor': 'end', class: 'rt-tick', text: nf(t, Math.abs(hi - lo) < 6 ? 1 : 0) }, svg); }
-  if (o.zero || o.mid != null) { const z = o.zero ? 0 : o.mid; s('line', { x1: L, x2: L + pw, y1: Y(z), y2: Y(z), class: 'rt-zero' }, svg); }
-  [0, series.length - 1].forEach((i) => series[i] && s('text', { x: X(i), y: H - 6, 'text-anchor': i ? 'end' : 'start', class: 'rt-tick', text: dShort(series[i].session) }, svg));
-  for (const k of keys) {
-    let d = '', pen = false;
-    series.forEach((p, i) => { const y = p[k.k]; if (!isNum(y)) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(y).toFixed(1)}`; pen = true; });
-    s('path', { d, fill: 'none', stroke: v(k.c), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
-    const last = series.length - 1;
-    if (isNum(series[last]?.[k.k])) s('circle', { cx: X(last), cy: Y(series[last][k.k]), r: 3.2, fill: v(k.c), stroke: v('surface'), 'stroke-width': 1.5 }, svg);
-  }
-  const cross = s('line', { y1: T, y2: T + ph, class: 'rt-cross', visibility: 'hidden' }, svg);
-  const hit = s('rect', { x: L, y: T, width: pw, height: ph, fill: 'transparent' }, svg);
-  hit.addEventListener('pointermove', (e) => {
-    const bb = svg.getBoundingClientRect(), x = ((e.clientX - bb.left) / bb.width) * W, i = Math.max(0, Math.min(series.length - 1, Math.round(((x - L) / pw) * (series.length - 1))));
-    cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
-    tip.show(e, dShort(series[i].session), keys.map((k) => ({ color: v(k.c), label: k.t, value: nf(series[i][k.k], 1, o.unit || '') })));
-  });
-  hit.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); tip.hide(); });
-  return h('div', { class: 'rt-mini-w' }, h('div', { class: 'rt-mini-h' }, h('b', { text: title }),
-    keys.length > 1 ? h('span', { class: 'rt-mini-lg' }, ...keys.map((k) => h('span', { class: 'rt-lk' }, h('i', { class: 'ln', style: { background: v(k.c) } }), k.t))) : null), svg);
-}
-
-// ---------------------------------------------------------------- 2 · Sector & industry explorer
-function explorerView(el, d, w) {
-  const r = rvState();
-  const open = new Set(r.open || []);
-  const sectors = [...w.groups.sector].sort((a, b) => (b.E ?? -1) - (a.E ?? -1));
-  const inds = w.groups.industry;
-  const tb = h('tbody', {});
-  const cells = (g, ind) => [
-    h('td', { class: 'rt-nm' + (ind ? ' ind' : '') }, ind ? null : h('button', { type: 'button', class: 'rt-fold', 'aria-expanded': String(open.has(g.id)), 'aria-label': (open.has(g.id) ? 'Fold ' : 'Unfold ') + g.name,
-      onclick: (e) => { e.stopPropagation(); open.has(g.id) ? open.delete(g.id) : open.add(g.id); set({ open: [...open] }); } }, open.has(g.id) ? '▾' : '▸'),
-    h('span', { class: 'rt-dot-i', style: { '--c': v((GROUP_STATE[g.state] || GROUP_STATE.neutral).c) } }), g.name, g.thin ? h('span', { class: 'badge', text: 'THIN' }) : null),
-    h('td', {}, chip(g.state, GROUP_STATE)), numCell(g.E, dch(g.E, g.E_pre)), numCell(g.M, dch(g.M, g.M_pre)), numCell(g.P, dch(g.P, g.P_pre)),
-    h('td', { class: 'r', text: sg(g.rs5, 1) }), h('td', { class: 'r', text: sg(g.x, 1) }), h('td', { class: 'r', text: sg(g.y, 1) }),
-    h('td', { class: 'r' }, nf(g.breadth, 0, '%'), h('span', { class: 'rt-d', text: ' ' + sg(g.breadth_change_5, 0) })),
-    h('td', { class: 'r', text: isNum(g.n_eff) ? nf(g.n_eff, 1) : '–' }), h('td', { class: 'r muted2', text: `${g.valid}/${g.eligible}` })];
-  for (const g of sectors) {
-    tb.append(h('tr', { class: 'rt-row' + (g.id === r.sel ? ' on' : ''), tabindex: 0, onclick: () => set({ sel: g.id === r.sel ? null : g.id }) }, ...cells(g, false)));
-    if (open.has(g.id)) for (const c of inds.filter((x) => x.parent_id === g.id).sort((a, b) => (b.E ?? -1) - (a.E ?? -1))) tb.append(h('tr', { class: 'rt-row sub' + (c.id === r.sel ? ' on' : ''), tabindex: 0, onclick: () => set({ sel: c.id === r.sel ? null : c.id }) }, ...cells(c, true)));
-  }
-  const head = h('thead', {}, h('tr', {}, ...['Sector / industry', 'State', 'E', 'M', 'P', 'RS5', 'RS20', 'Acc', 'Breadth', 'N_eff', 'Valid'].map((t, i) => h('th', { class: i > 1 ? 'r' : '', text: t }))));
-  el.append(h('section', { class: 'card' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Sectors and their industries' }),
-    h('p', { text: 'Follow the strongest evidence down the hierarchy. Raw returns and breadth sit beside the scores; changes are against the pre-market reading. Select a row for its trajectory, breadth and members.' })),
-  h('div', { class: 'card-hr' }, h('button', { type: 'button', class: 'btn ghost sm', onclick: () => set({ open: open.size ? [] : sectors.map((g) => g.id) }) }, open.size ? 'Fold all' : 'Unfold all'))),
-  h('div', { class: 'rt-tbl-wrap' }, h('table', { class: 'rt-tbl rt-tree' }, head, tb))));
-  if (r.sel && (w.groups.sector.some((g) => g.id === r.sel) || inds.some((g) => g.id === r.sel))) el.append(groupPanel(r.sel, w));
-}
-
-// ---------------------------------------------------------------- 3 · Candidates
-function candidatesView(el, d, w) {
-  const r = rvState(), c = w.candidates, rows = {};
-  for (const b of Object.keys(c.buckets)) for (const x of c.buckets[b]) rows[x.symbol] = x;
-  const stocks = w.stocks;
-  const live = c.live;
-  const liveRows = live ? live.live : null;
-  const shortNow = liveRows ? liveRows.filter((m) => !['removed', 'pending'].includes(m.status)).map((m) => m.symbol) : c.shortlist;
-  const copy = () => {
-    const text = shortNow.map((x) => 'NSE:' + x).join(',');
-    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast(`Copied ${shortNow.length} symbol${shortNow.length === 1 ? '' : 's'} for a watchlist.`)).catch(() => toast(text));
-  };
-  // the two perspectives
-  const preList = h('div', { class: 'rt-list' }, ...(c.premarket_shortlist.length ? c.premarket_shortlist.map((sym, i) => listRow(sym, i + 1, stocks[sym], null, rows[sym], true)) : [h('p', { class: 'muted small', text: 'No stock qualified at the previous close. There is no minimum: an empty list is a valid answer.' })]));
-  const nowTitle = liveRows ? (w.row.provisional ? 'Live shortlist' : 'Live shortlist as recorded') : 'Shortlist at the close';
-  const nowList = h('div', { class: 'rt-list' }, ...(liveRows ? liveRows.map((m) => listRow(m.symbol, null, stocks[m.symbol], m, rows[m.symbol]))
-    : c.shortlist.length ? c.shortlist.map((sym, i) => listRow(sym, i + 1, stocks[sym], null, rows[sym])) : [h('p', { class: 'muted small', text: 'No stock qualifies at this reading.' })]));
-  el.append(h('div', { class: 'rt-grid2 eq' },
-    h('section', { class: 'card rt-lists' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Pre-market shortlist' }),
-      h('p', { text: `Frozen: the shortlist of the previous completed session (${dShort(w.row.pre_session)} close). Nothing during the day changes it.` }))), preList),
-    h('section', { class: 'card rt-lists' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: nowTitle }),
-      h('p', { text: liveRows ? `Updated at each completed 15-minute reading: a stock enters after qualifying for ${w.policy.transitions.confirm_minutes} minutes and leaves after failing the eased exit test for ${w.policy.transitions.remove_minutes} minutes (at once on a hard failure). Provisional until the close.` : 'The shortlist of this completed reading. Intraday transitions were not recorded for this session.' })),
-    h('div', { class: 'card-hr' }, h('button', { type: 'button', class: 'btn sm', disabled: !shortNow.length, onclick: copy }, icon(ICON.export, 13), 'Copy watchlist'))), nowList)));
-  // funnel and journal
-  el.append(h('div', { class: 'rt-grid2' }, funnel(c.funnel), journal(c.journal, w)));
-  // the four buckets (and early observation)
-  for (const b of ['emerging', 'leadership', 'extended', 'fading', 'early_observation']) el.append(bucketCard(b, c.buckets[b] || [], w));
-  if (r.sym) setTimeout(() => { const row = document.querySelector(`[data-sym="${CSS.escape(r.sym)}"]`); if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('flash'); } }, 0);
-}
-const STATUS = { existing: ['Existing', 'ink3'], new: ['New', 'focus'], strengthening: ['Strengthening', 'up'], deteriorating: ['Deteriorating', 'warn'], removed: ['Removed', 'down'], pending: ['Pending', 'ink3'] };
-function listRow(sym, rank, idx, member, row, pre = false) {
-  const st0 = member ? STATUS[member.status] : null;
-  const nowTxt = pre && idx ? `now: ${idx.bucket ? (LABEL[idx.label] || BUCKET[idx.bucket].t) : 'not classified'}` : null;
-  return h('div', { class: 'rt-lr' + (member && member.status === 'removed' ? ' gone' : '') + (member && member.status === 'pending' ? ' pend' : ''), 'data-sym': sym },
-    h('span', { class: 'rt-rank', text: rank ? String(rank) : '' }),
-    h('a', { href: '#', class: 'rt-sym', text: sym, onclick: (e) => { e.preventDefault(); openStock(sym); } }),
-    idx ? (pre ? bucketChip(idx.bucket_pre, idx.label_pre) : bucketChip(idx.bucket, idx.label)) : null,
-    st0 ? h('span', { class: 'rt-chip', style: { '--c': v(st0[1]) }, title: member.reason || '' }, h('i', { class: 'rt-dot solid' }), st0[0]) : null,
-    h('span', { class: 'rt-lr-g muted2', text: (idx ? (idx.industry || idx.sector) : '') + (nowTxt ? ' · ' + nowTxt : '') }),
-    h('span', { class: 'r', title: pre ? 'Momentum at the pre-market reading, and now' : 'Momentum now (and at entry or the pre-market reading)' },
-      pre ? `M ${nf(idx?.momentum_pre)} → ${nf(idx?.momentum)}` : `M ${nf(idx?.momentum)}`, member && isNum(member.base_momentum) ? h('span', { class: 'rt-d', text: ` from ${nf(member.base_momentum)}` }) : null),
-    member && member.reason ? h('span', { class: 'rt-lr-why muted small', text: humanReasons(member.reason) }) : null);
-}
-function funnel(f) {
-  const max = Math.max(1, ...f.map((x) => x.count));
-  return h('section', { class: 'card' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'From the universe to the shortlist' }),
-    h('p', { text: 'Each stage keeps the stocks still in after it (either path: emerging or leadership). The grey figure is how many that stage removed. It reconciles with the classification.' }))),
-  h('div', { class: 'rt-funnel' }, ...f.map((x) => h('div', { class: 'rt-fn-r' }, h('span', { class: 'rt-fn-l', text: x.label }),
-    h('span', { class: 'rt-fn-b' }, h('i', { style: { width: Math.max(0.6, (100 * x.count) / max) + '%' } })),
-    h('b', { class: 'r', text: String(x.count) }), h('span', { class: 'r muted', text: x.removed ? `−${x.removed}` : '' })))));
-}
-function journal(items, w) {
-  const list = (items || []).slice().reverse();
-  return h('section', { class: 'card' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Transition journal' }),
-    h('p', { text: 'Every change to the live shortlist with its reason, newest first. Earlier decisions are never rewritten.' }))),
-  list.length ? h('div', { class: 'rt-journal' }, ...list.slice(0, 120).map((e) => h('div', { class: 'rt-j' }, h('span', { class: 'muted2', text: tShort(e.at) }),
-    h('a', { href: '#', class: 'rt-sym', text: e.symbol, onclick: (ev) => { ev.preventDefault(); openStock(e.symbol); } }),
-    h('span', { class: 'rt-chip', style: { '--c': v((STATUS[e.status] || ['', 'ink3'])[1]) } }, h('i', { class: 'rt-dot solid' }), e.event.replace(/_/g, ' ')), h('span', { class: 'muted small', text: humanReasons(e.reason) }))))
-    : h('p', { class: 'muted small pad', text: w.row.provisional ? 'No transitions yet today.' : 'No intraday transitions recorded for this session.' }));
-}
-function bucketCard(b, items, w) {
-  const meta = BUCKET[b], r = rvState();
-  const cols = ['Stock', 'Classification', 'Group (E)', 'M', 'Δ pre', 'P', 'Q', 'R', 'C', 'RS5', 'RS20', 'Acc', b === 'extended' ? 'Extension' : 'Setups'];
-  const body = h('tbody', {});
-  for (const x of items) {
-    const tr = h('tr', { class: 'rt-row' + (x.symbol === r.sym ? ' on' : ''), 'data-sym': x.symbol },
-      h('td', { class: 'rt-nm' }, h('a', { href: '#', class: 'rt-sym', text: x.symbol, onclick: (e) => { e.preventDefault(); openStock(x.symbol); } }),
-        x.shortlisted ? h('span', { class: 'rt-sl', title: 'On the shortlist (position)', text: '#' + x.shortlisted }) : x.cap ? h('span', { class: 'rt-cap', title: 'Qualified, but not shortlisted', text: x.cap }) : null),
-      h('td', {}, bucketChip(x.bucket, x.label), ...(x.tags || []).filter((t) => t !== 'accelerating').map((t) => h('span', { class: 'rt-tag', text: t.replace('also_', 'also ') }))),
-      h('td', { class: 'rt-g' }, h('span', { text: x.group_name }), h('span', { class: 'muted2', text: ` ${nf(x.group_emergence)}` }), x.group_fallback ? h('span', { class: 'rt-tag', title: x.group_fallback, text: 'sector' }) : null),
-      h('td', { class: 'r' }, h('b', { text: nf(x.momentum) })), h('td', { class: 'r', text: sg(dch(x.momentum, x.momentum_pre), 0) }),
-      h('td', { class: 'r', text: nf(x.participation) }), h('td', { class: 'r', text: nf(x.entry_quality) }), h('td', { class: 'r', text: nf(x.risk) }), h('td', { class: 'r', text: nf(x.confidence) }),
-      h('td', { class: 'r', text: sg(x.rs5_pct, 1) }), h('td', { class: 'r', text: sg(x.rs20_pct, 1) }), h('td', { class: 'r', text: sg(x.acceleration_pct, 1) }),
-      h('td', { class: b === 'extended' ? 'r' : 'muted2' , text: b === 'extended' ? `${nf(x.extension_atr, 1)} ATR above SMA20` : (x.setups || []).join(', ') || '–' }));
-    const why = (x.reasons || []).filter((t) => (b === 'fading' ? t.startsWith('fading') || t.startsWith('not_') : b === 'extended' ? t.startsWith('extended') : !t.startsWith('not_') || t === 'not_setup'));
-    hover(tr.children[1], () => [`${x.symbol} · ${BUCKET[b].t}`, why.slice(0, 9).map((t) => ({ color: t.startsWith('not_') ? v('down') : v(BUCKET[b].c), label: reasonText(t), value: '' })), BUCKET[b].d]);
-    body.append(tr);
-  }
-  const watch = b === 'extended' || b === 'fading' || b === 'early_observation';
-  return h('section', { class: 'card rt-bucket', style: { '--c': v(meta.c) } }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' },
-    h('h2', {}, h('i', { class: 'rt-dot solid' }), `${meta.t} `, h('span', { class: 'muted2', text: `${items.length}` }), watch ? h('span', { class: 'badge', text: 'WATCH ONLY' }) : null), h('p', { text: meta.d }))),
-  items.length ? h('div', { class: 'rt-tbl-wrap' }, h('table', { class: 'rt-tbl' }, h('thead', {}, h('tr', {}, ...cols.map((t, i) => h('th', { class: i > 2 && i < 12 ? 'r' : '', text: t })))), body))
-    : h('p', { class: 'muted small pad', text: b === 'leadership' ? 'None at this reading. Leadership needs the stock’s own industry (or small-industry sector) to be confirmed accelerating or established with 60%+ breadth, which is rare.' : 'None at this reading.' }));
 }
 
 // ---------------------------------------------------------------- Model & data drawer

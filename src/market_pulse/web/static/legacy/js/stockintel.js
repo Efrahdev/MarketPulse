@@ -2,11 +2,11 @@
 //
 // It reads /api/rotation/stock-intel/<symbol> for the day in the dashboard's date picker (point in time: a past day
 // shows that session's completed reading; today follows the Auto clock). The reply is built from the published
-// generation on the server; nothing here computes a score. Three levels: the reading (insight), "Why?" (evidence:
+// generation on the server; nothing here computes a score. Drawn in the handover prototype's style (.pz, rotation.css). Three levels: the reading (insight), "Why?" (evidence:
 // signed contributions, weights, missing inputs, selection reasons) and the sources (verification).
-import { api, h, s, v, mixc, isNum, tip, icon, ICON, state } from './core.js';
+import { api, h, v, isNum } from './core.js';
 import { openTab } from './links.js';
-import { BUCKET, LABEL, GROUP_STATE, reasonText, bucketChip, chip, sg, nf, pickedDate } from './rotation.js';
+import { BUCKET, LABEL, GROUP_STATE, reasonText, sg, nf, pickedDate, BUCKET_C, toneC, bar, plotSeries } from './rotation.js';
 
 const cache = new Map();   // url -> promise (kept for two minutes: a new generation arrives at most every 15)
 function fetchIntel(sym) {
@@ -33,74 +33,59 @@ export function bucketCapsule(sym) {
   return el;
 }
 
-/** The full-width module placed after the card's chart grid. */
+/** The full-width module placed after the card's chart grid, drawn as the prototype's stock intelligence block. */
 export function intelModule(sym) {
-  const box = h('section', { class: 'bx rt-intel', 'aria-label': `${sym} momentum intelligence` }, h('div', { class: 'rt-in-h' }, h('b', { text: 'Momentum intelligence' }), h('span', { class: 'muted small', text: 'Loading the rotation reading…' })));
+  const box = h('section', { class: 'pz pz-intel', 'aria-label': `${sym} momentum intelligence` }, h('div', { class: 'eyebrow', text: 'Momentum & relative strength' }), h('p', { class: 'small muted', text: 'Loading the rotation reading…' }));
   fetchIntel(sym).then((j) => fill(box, j)).catch((e) => {
-    box.replaceChildren(h('div', { class: 'rt-in-h' }, h('b', { text: 'Momentum intelligence' }),
-      h('span', { class: 'muted small', text: e.status === 404 ? `${sym} is not in the rotation universe, or this day is outside the sessions kept in memory.` : e.status === 503 ? 'The rotation engine has not published yet.' : `Not available: ${e.message}` })));
+    box.replaceChildren(h('div', { class: 'eyebrow', text: 'Momentum & relative strength' }),
+      h('p', { class: 'small muted', text: e.status === 404 ? `${sym} is not in the rotation universe, or this day is outside the sessions kept in memory.` : e.status === 503 ? 'The rotation engine has not published yet.' : `Not available: ${e.message}` }));
   });
   return box;
 }
 
+const HEAT = (val) => (val >= 80 ? '#15775e' : val >= 65 ? '#285f57' : val >= 50 ? '#465b67' : val >= 40 ? '#675060' : '#914652');
 function fill(box, j) {
-  const x = j.stock, sc = x.scores, rel = x.relative, grp = x.group, cl = x.classification;
-  const prov = x.provisional;
-  const head = h('div', { class: 'rt-in-h' }, h('b', { text: 'Momentum intelligence' }),
-    prov ? h('span', { class: 'rt-prov', text: 'PROVISIONAL' }) : h('span', { class: 'rt-final', text: 'COMPLETED' }),
-    h('span', { class: 'muted small', text: `${prov ? 'Intraday reading to ' + (x.as_of || '').slice(11, 16) + ' IST' : 'Close of ' + x.session} · confidence ${nf(sc.C)} (input reliability, not a probability)` }),
-    h('span', { class: 'grow' }), bucketChip(cl.bucket, cl.label), cl.shortlisted ? h('span', { class: 'rt-sl', text: `shortlist #${cl.shortlisted}` }) : cl.cap ? h('span', { class: 'rt-cap', text: cl.cap }) : null);
-  const mBlock = h('div', { class: 'rt-in-m' },
-    h('div', { class: 'rt-tk', text: 'Momentum M' }), h('div', { class: 'rt-in-big', text: nf(sc.M) }),
-    h('div', { class: 'rt-ts' }, `pre-market ${nf(sc.M_pre)} · today `, h('b', { class: tone(sc.M_change_today), text: sg(sc.M_change_today, 0) }), ' · 5 sessions ', h('b', { class: tone(sc.M_change_5), text: sg(sc.M_change_5, 0) })),
-    spark(x.momentum_history, prov));
-  const relB = h('div', { class: 'rt-in-rel' }, h('div', { class: 'rt-tk', text: `Relative strength vs the ${rel.benchmark}` }),
-    h('div', { class: 'rt-rs' }, ...[['Today', rel.today_pct], ['5 sessions', rel.rs5_pct], ['20 sessions', rel.rs20_pct], ['60 sessions', rel.rs60_pct], [`Peer (${rel.peer_benchmark || '–'}) 20`, rel.peer_rs20_pct], ['Acceleration', rel.acceleration_pct]].map(([k, val]) =>
-      h('div', { class: 'rt-rs-c' }, h('span', { class: 'muted2', text: k }), h('b', { class: tone(val), text: isNum(val) ? sg(val, 1, k === 'Acceleration' ? ' pp' : '%') : 'n/a' })))));
-  const ind = (k, val, note, invert) => h('div', { class: 'rt-ind' }, h('span', { class: 'muted2', text: k }), h('b', { text: nf(val) }),
-    h('span', { class: 'rt-ind-bar' }, isNum(val) ? h('i', { style: { width: val + '%', background: v(invert ? (val >= 60 ? 'warn' : 'ink3') : val >= 65 ? 'up' : 'ink3') } }) : null), h('span', { class: 'muted small', text: note }));
-  const inds = h('div', { class: 'rt-in-ind' }, ind('Participation P', sc.P, 'higher = more volume, OI and delivery support'), ind('Entry quality Q', sc.Q, 'higher is better'), ind('Risk R', sc.R, 'higher is worse', true), ind('Confidence C', sc.C, 'input reliability'));
-  const gB = h('div', { class: 'rt-in-g' }, h('div', { class: 'rt-tk', text: `Its group: ${grp.level === 'industry' ? 'industry' : 'sector'}` }),
-    h('div', {}, h('b', { text: grp.name }), ' ', chip(grp.state, GROUP_STATE)),
-    h('div', { class: 'rt-ts' }, `Group emergence E ${nf(grp.emergence)} · group momentum ${nf(grp.momentum)}`),
-    h('div', { class: 'muted small', text: grp.fallback ? `${grp.fallback}. Industry: ${grp.industry}.` : `Sector: ${grp.sector}.` }),
-    h('div', { class: 'muted small', text: grp.note }));
-  const sum = h('p', { class: 'rt-sum', text: sentence(x) });
-  const imp = impulseLine(x);
-  const why = h('details', { class: 'rt-why' }, h('summary', {}, 'Why? Contributions, reasons and sources'), whyBody(x));
-  box.replaceChildren(head, h('div', { class: 'rt-in-grid' }, mBlock, relB, gB, inds), imp, sum, why);
+  const x = j.stock, sc = x.scores, rel = x.relative, grp = x.group, cl = x.classification, prov = x.provisional;
+  const bc = cl.bucket ? BUCKET_C[cl.bucket] : 'var(--pz-muted)';
+  const bucketName = cl.bucket ? (LABEL[cl.label] || (cl.bucket === 'fading' ? 'Fading / fatigue' : BUCKET[cl.bucket].t)) : 'Not classified';
+  const mC = isNum(sc.M) && sc.M >= 65 ? 'var(--pz-green)' : 'var(--pz-muted)';
+  const when = prov ? `provisional intraday to ${(x.as_of || '').slice(11, 16)} IST` : `completed session ${x.session}`;
+  const hist = (x.momentum_history || []).slice(-8), vals = hist.map((p) => p[1]);
+  const labels = hist.map((_, i) => (i === hist.length - 1 ? 'Now' : '−' + (hist.length - 1 - i)));
+  const chart = h('div', { html: plotSeries([{ v: vals, c: toneC(sc.M_change_5) === 'var(--pz-muted)' ? 'var(--pz-blue)' : toneC(sc.M_change_5) }], { labels, hollowLast: prov }) });
+  const heat = h('div', { class: 'heat' }, ...hist.map(([day, val]) => h('span', { style: { background: isNum(val) ? HEAT(val) : 'var(--pz-track)' }, title: `${day}: momentum ${nf(val, 1)}`, text: nf(val) })));
+  const rsTile = (n, val, unit = '%') => h('div', { class: 'metric' }, h('small', { text: n }), h('b', { style: { fontSize: '23px', color: toneC(val) }, text: isNum(val) ? sg(val, 1, unit) : 'n/a' }));
+  const ind = (n, val, c) => h('div', { class: 'metric' }, h('small', { text: n }), h('b', { style: { fontSize: '23px', color: c }, text: nf(val) }), bar(val, c));
+  const setupTxt = (cl.setups && cl.setups.length ? cl.setups.join(', ') : 'No qualifying setup');
+  box.replaceChildren(...[
+    h('div', { class: 'row' },
+      h('div', {}, h('div', { class: 'eyebrow', text: `Momentum & relative strength · ${when}` }),
+        h('h3', { style: { margin: '5px 0', color: bc }, text: bucketName + (cl.shortlisted ? ` · shortlist #${cl.shortlisted}` : '') }),
+        h('p', { class: 'small', text: `${setupTxt} · ${grp.name} E ${nf(grp.emergence)} · ${(GROUP_STATE[grp.state] || {}).t || grp.state || 'unmeasured'}${cl.cap && !cl.shortlisted ? ' · not shortlisted: ' + cl.cap : ''}` })),
+      h('div', { style: 'text-align:right' }, h('span', { class: 'label', text: 'Momentum' }), h('div', { class: 'pz-mbig', style: { color: mC }, text: nf(sc.M) }),
+        h('span', { style: { color: toneC(sc.M_change_5) }, text: `${sg(sc.M_change_5, 0)} pts / 5D` }),
+        h('div', { class: 'small muted', text: `pre-market ${nf(sc.M_pre)} · today ${sg(sc.M_change_today, 0)}` }))),
+    h('div', { class: 'two' },
+      h('div', {}, h('div', { class: 'small muted', text: `${hist.length === 8 ? 'Eight' : hist.length}-session score trajectory · 50 neutral${prov ? ' · last point provisional' : ''}` }), chart, heat),
+      h('div', {}, h('div', { class: 'grid', style: 'grid-template-columns:repeat(2,1fr)' },
+        rsTile('RS 5D', rel.rs5_pct), rsTile('RS 20D', rel.rs20_pct), rsTile('RS 60D', rel.rs60_pct), rsTile(`Peer RS 20D${rel.peer_benchmark ? ' · ' + rel.peer_benchmark : ''}`, rel.peer_rs20_pct)),
+      h('p', { class: 'small muted', text: `Relative log return · ${rel.benchmark || 'universe equal weight'}; peer benchmark excludes self where supported. Today ${sg(rel.today_pct, 1, '%')} · acceleration ${sg(rel.acceleration_pct, 1, ' pp')}.` }))),
+    h('div', { class: 'grid', style: 'grid-template-columns:repeat(4,minmax(0,1fr))' },
+      ind('Participation', sc.P, 'var(--pz-green)'), ind('Entry quality', sc.Q, isNum(sc.Q) && sc.Q >= 65 ? 'var(--pz-green)' : 'var(--pz-amber)'),
+      ind('Risk · lower better', sc.R, isNum(sc.R) && sc.R >= 60 ? 'var(--pz-red)' : 'var(--pz-muted)'), ind('Confidence', sc.C, 'var(--pz-muted)')),
+    impulseLine(x),
+    h('p', { class: 'callout', style: { borderLeftColor: bc }, text: sentence(x) }),
+    h('details', {}, h('summary', { text: 'Why? Momentum factor anatomy' }), whyBody(x)),
+    h('p', { class: 'small muted', text: `${prov ? 'Provisional intraday reading' : 'Completed-session reading'} · model ${x.sources.model} · confidence is input reliability, not a probability · research evidence, no trading instruction` })].filter(Boolean));
 }
 const IMP = { relative_today: 'relative today', persistence_today: 'persistence', directional_volume: 'directional volume', acceleration: 'intraday acceleration', price_oi: 'price and OI', breadth_today: 'breadth today' };
 /** Today's Rotation Impulse (intraday research diagnostic, 50 = neutral), with its components; absent on completed days. */
 function impulseLine(x) {
   const st = x.impulse_status, imp = x.impulse;
   if (!x.provisional) return null;
-  if (!imp || imp.score == null) return h('p', { class: 'rt-imp muted small', text: `Rotation Impulse: ${imp?.note || st?.detail || 'not available for this reading'}.` });
+  if (!imp || imp.score == null) return h('p', { class: 'small muted', text: `Rotation Impulse: ${imp?.note || st?.detail || 'not available for this reading'}.` });
   const comps = Object.entries(imp.components).map(([k, c]) => `${IMP[k] || k} ${c.score == null ? 'n/a' : Math.round(c.score)}`).join(' · ');
-  return h('p', { class: 'rt-imp small' }, h('b', { text: `Rotation Impulse ${nf(imp.score)}` }), h('span', { class: 'muted2', text: `  (50 = neutral; same-time calibration over ${st?.history_sessions ?? '–'} sessions, slot ${st?.slot ?? '–'}). ${comps}${imp.note ? ' · ' + imp.note : ''}. A diagnostic, not part of any score.` }));
-}
-const tone = (x) => (isNum(x) ? (x > 0 ? 'up' : x < 0 ? 'down' : '') : '');
-
-/** Momentum on its fixed 0–100 scale over the last 20 sessions; the provisional point is hollow. */
-function spark(hist, prov) {
-  const W = 220, H = 54, P = 3, n = hist.length;
-  const X = (i) => P + (n > 1 ? (i / (n - 1)) * (W - 2 * P) : 0), Y = (y) => P + (1 - y / 100) * (H - 2 * P);
-  const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rt-spark', role: 'img', 'aria-label': 'Momentum, last 20 sessions, 0 to 100' });
-  s('rect', { x: P, y: Y(100), width: W - 2 * P, height: Y(0) - Y(100), class: 'rt-spark-bg' }, svg);
-  s('line', { x1: P, x2: W - P, y1: Y(50), y2: Y(50), class: 'rt-zero' }, svg);
-  s('line', { x1: P, x2: W - P, y1: Y(65), y2: Y(65), class: 'rt-gl' }, svg);
-  let d = '', pen = false;
-  hist.forEach(([, y], i) => { if (!isNum(y)) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(y).toFixed(1)}`; pen = true; });
-  s('path', { d, fill: 'none', stroke: v('price'), 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
-  const last = hist[n - 1];
-  if (last && isNum(last[1])) s('circle', { cx: X(n - 1), cy: Y(last[1]), r: 3.4, fill: prov ? v('surface') : v('price'), stroke: v('price'), 'stroke-width': 1.6 }, svg);
-  const hit = s('rect', { x: 0, y: 0, width: W, height: H, fill: 'transparent' }, svg);
-  hit.addEventListener('pointermove', (e) => {
-    const bb = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - bb.left) / bb.width) * (n - 1))));
-    tip.show(e, hist[i][0] + (prov && i === n - 1 ? ' (provisional)' : ''), [{ color: v('price'), label: 'Momentum M', value: nf(hist[i][1], 1) }], 'Fixed 0–100 scale; the dashed line is 50 (neutral), the faint one 65.');
-  });
-  hit.addEventListener('pointerleave', () => tip.hide());
-  return svg;
+  return h('p', { class: 'small' }, h('b', { text: `Rotation Impulse ${nf(imp.score)}` }), h('span', { class: 'muted', text: `  (50 = neutral; same-time calibration over ${st?.history_sessions ?? '–'} sessions, slot ${st?.slot ?? '–'}). ${comps}${imp.note ? ' · ' + imp.note : ''}. A diagnostic, not part of any score.` }));
 }
 
 /** A deterministic summary of the evidence. No forecast, no claim about who is buying. */
@@ -123,24 +108,26 @@ const NAME = {
 };
 const SCORE = { momentum: 'Momentum M', participation: 'Participation P', entry_quality: 'Entry quality Q', risk: 'Risk R' };
 function whyBody(x) {
-  const wrap = h('div', { class: 'rt-why-b' });
+  const wrap = h('div', {});
+  wrap.append(h('p', { class: 'small muted', text: 'Signed contributions from the engine (not recomputed here): each score is 50 plus the sum of its weighted parts; missing inputs are left out and the rest reweighted. For Risk, higher is worse.' }));
   for (const [k, wf] of Object.entries(x.waterfall)) {
     const parts = wf.parts, mx = Math.max(1, ...parts.map((p) => Math.abs(p.contribution || 0)));
     const total = parts.reduce((a, p) => a + (p.contribution || 0), 0);
-    wrap.append(h('div', { class: 'rt-wf' }, h('div', { class: 'rt-wf-h' }, h('b', { text: SCORE[k] || k }), h('span', { class: 'muted small', text: `${nf(wf.score, 1)} = 50 ${total >= 0 ? '+' : '−'} ${Math.abs(total).toFixed(1)} (signed contributions; missing inputs are left out and the rest reweighted)` })),
-      ...parts.map((p) => h('div', { class: 'rt-wf-r' + (p.contribution == null ? ' na' : '') },
-        h('span', { text: NAME[p.name] || p.name.replace(/_/g, ' ') }), h('span', { class: 'muted2 r', text: `${Math.round(p.weight * 100)}%` }), h('span', { class: 'muted2 r', text: p.score == null ? 'missing' : nf(p.score) }),
-        h('span', { class: 'rt-cb-bar' }, isNum(p.contribution) ? h('i', { class: (p.contribution >= 0) !== (k === 'risk') ? 'pos' : 'neg', style: { width: (50 * Math.abs(p.contribution)) / mx + '%', [p.contribution >= 0 ? 'left' : 'right']: '50%' } }) : null),
-        h('b', { class: 'r', text: p.contribution == null ? '–' : sg(p.contribution, 2) })))));
+    wrap.append(h('div', { class: 'row pz-wf-h' }, h('strong', { text: SCORE[k] || k }), h('span', { class: 'small muted', text: `${nf(wf.score, 1)} = 50 ${total >= 0 ? '+' : '−'} ${Math.abs(total).toFixed(2)}` })));
+    for (const p of parts) {
+      const c = p.contribution, good = isNum(c) && ((c >= 0) !== (k === 'risk')), col = !isNum(c) || c === 0 ? 'var(--pz-muted)' : good ? 'var(--pz-green)' : 'var(--pz-red)';
+      wrap.append(h('div', { class: 'row small' }, h('span', { text: `${NAME[p.name] || p.name.replace(/_/g, ' ')} · ${Math.round(p.weight * 100)}% · input ${p.score == null ? 'missing' : nf(p.score)}` }), h('b', { style: { color: col }, text: isNum(c) ? sg(c, 2) : '–' })),
+        bar(isNum(c) ? (100 * Math.abs(c)) / mx : 0, col));
+    }
   }
   const cl = x.classification;
-  wrap.append(h('div', { class: 'rt-wf' }, h('div', { class: 'rt-wf-h' }, h('b', { text: 'Selection tests' }), h('span', { class: 'muted small', text: x.sources.selection })),
-    h('ul', { class: 'rt-ul' }, ...(cl.reasons || []).map((r) => h('li', { class: r.startsWith('not_') ? 'no' : 'yes', text: reasonText(r) }))),
-    cl.setups && cl.setups.length ? h('p', { class: 'small', text: 'Qualifying setups: ' + cl.setups.join(', ') }) : null));
+  wrap.append(h('div', { class: 'row pz-wf-h' }, h('strong', { text: 'Selection tests' }), h('span', { class: 'small muted', text: x.sources.selection })),
+    h('ul', { class: 'pz-ul small' }, ...(cl.reasons || []).map((r) => h('li', { class: r.startsWith('not_') ? 'no' : 'yes', text: (r.startsWith('not_') ? '✕ ' : '✓ ') + reasonText(r) }))),
+    cl.setups && cl.setups.length ? h('p', { class: 'small', text: 'Qualifying setups: ' + cl.setups.join(', ') }) : null);
   const src = x.sources;
-  wrap.append(h('div', { class: 'rt-wf' }, h('div', { class: 'rt-wf-h' }, h('b', { text: 'Sources' })),
-    h('ul', { class: 'rt-ul' }, h('li', { text: `Prices: ${src.prices}` }), h('li', { text: `Delivery: NSE, observation of ${src.delivery || '–'}${src.lagged && src.lagged.length ? ' (lagged on the intraday reading: published after the close)' : ''}` }),
-      h('li', { text: `Model ${src.model}; ${src.selection}` }), h('li', { text: `Extension ${isNum(x.relative.extension_atr) ? x.relative.extension_atr.toFixed(1) + ' ATR above SMA20' : 'n/a'}` }))));
+  wrap.append(h('div', { class: 'row pz-wf-h' }, h('strong', { text: 'Sources' })),
+    h('ul', { class: 'pz-ul small' }, h('li', { text: `Prices: ${src.prices}` }), h('li', { text: `Delivery: NSE, observation of ${src.delivery || '–'}${src.lagged && src.lagged.length ? ' (lagged on the intraday reading: published after the close)' : ''}` }),
+      h('li', { text: `Model ${src.model}; ${src.selection}` }), h('li', { text: `Extension ${isNum(x.relative.extension_atr) ? x.relative.extension_atr.toFixed(1) + ' ATR above SMA20' : 'n/a'}` })));
   if (x.live) wrap.append(h('p', { class: 'small', text: `Live shortlist: ${x.live.status}${x.live.reason ? ' · ' + x.live.reason : ''}${x.live.entered_at ? ' · entered ' + x.live.entered_at.slice(11, 16) : ''}` }));
   return wrap;
 }
