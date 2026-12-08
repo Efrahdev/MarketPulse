@@ -751,7 +751,7 @@ export function candleBars(el, o) {
   const slot = W / K, bw = clamp(slot * 0.62, 1.5, 12), X = (i) => slot * (i + 0.5);
   if (o.win) {
     const from = Math.max(0, K - o.win);
-    s('rect', { x: slot * from, y: 0, width: slot * (K - from), height: y0 + 1, rx: 4, style: `fill:${mixc(hue, 9)}` }, svg);
+    s('rect', { x: slot * from, y: 0, width: slot * (K - from), height: y0 + 1, rx: o.archival ? 0 : 4, style: `fill:${mixc(hue, 9)}` }, svg);
   }
   s('line', { x1: 0, y1: y0 + 0.5, x2: W, y2: y0 + 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
   ev.cells.forEach((x, i) => {
@@ -759,8 +759,8 @@ export function candleBars(el, o) {
     if (x == null) { s('rect', { x: x0 + 0.5, y: Y(1), width: Math.max(1, bw - 1), height: y0 - Y(1), rx: 1.5, style: `fill:none;stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 2` }, svg); return; }
     const r = x / 100;
     if (r <= 0) return;
-    s('path', { d: roundTop(x0, Y(r), bw, y0 - Y(r), Math.min(2, bw / 2)), style: `fill:${oiShade(hue, x, o.big)}` }, svg);
-    if (r > hi) s('rect', { x: x0, y: top - 4, width: bw, height: 1.6, rx: 0.8, style: `fill:${v('ink')}` }, svg);
+    s('path', { d: roundTop(x0, Y(r), bw, y0 - Y(r), Math.min(2, bw / 2)), style: `fill:${o.archival ? (x > ev.thr ? v(hue) : v('line2')) : oiShade(hue, x, o.big)}` }, svg);
+    if (r > hi || (o.archival && x > ev.thr)) s('rect', { x: x0, y: o.archival ? Math.max(0, Y(r) - 1.5) : top - 4, width: bw, height: 1.6, rx: 0.8, style: `fill:${v('ink')}` }, svg);
   });
   s('line', { x1: 0, y1: Y(1), x2: W, y2: Y(1), style: `stroke:${v('ink3')};stroke-width:1;stroke-dasharray:3 3;opacity:.8` }, svg);
   for (let i = 0; i < K; i++) {
