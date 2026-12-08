@@ -183,3 +183,11 @@ export const ICON = {
   search: 'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM14 14l-3.5-3.5', upload: 'M8 11V2.5m0 0-3.5 3.5M8 2.5l3.5 3.5M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11',
   trash: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5', download: 'M8 2.5V11m0 0-3.5-3.5M8 11l3.5-3.5M2.5 13.5h11',
 };
+
+/** Compact, keyboard-accessible source notes. Native popover handles Escape and outside-click dismissal. */
+export function pulseInfo(id, label, ...content) {
+  return h('span', { class: 'pulse-info' },
+    h('button', { type: 'button', class: 'pulse-info-btn', popovertarget: id, 'aria-label': label, title: label, onclick: e => e.stopPropagation() }, 'i'),
+    h('div', { id, popover: 'auto', class: 'pulse-info-pop', role: 'note', 'aria-label': label, onclick: e => e.stopPropagation() },
+      h('strong', { text: label }), ...content.map(c => typeof c === 'string' ? h('p', { text: c }) : c)));
+}
