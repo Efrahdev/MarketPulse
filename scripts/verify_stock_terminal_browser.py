@@ -26,7 +26,7 @@ def contrast(a,b):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--base",default="http://127.0.0.1:8766")
-    p.add_argument("--out",default="runtime/performance/all_stocks_v4")
+    p.add_argument("--out",default="runtime/performance/all_stocks_v5")
     p.add_argument("--channel",default="chrome")
     args=p.parse_args()
     out=Path(args.out);out.mkdir(parents=True,exist_ok=True)
@@ -85,6 +85,10 @@ def main():
                         rowHeight:row.getBoundingClientRect().height,
                         valueFont:parseFloat(getComputedStyle(row.children[3]).fontSize),
                         symbolFont:parseFloat(getComputedStyle(row.querySelector(".sym")).fontSize),
+                        sectorFont:parseFloat(getComputedStyle(row.querySelector(".sym-cell .sub")).fontSize),
+                        clocksInToolbar:!!t.querySelector(".mp-terminal-tools .mp-clocks .mp-rotation-clock"),
+                        noLargeTitle:!t.querySelector(".mp-terminal-title"),
+                        oiRed:css.getPropertyValue("--mp-oi-negative").trim(),
                         pulseCoverage:row.querySelector(".mp-oi-plot").getBoundingClientRect().width/row.querySelector(".oid").getBoundingClientRect().width,
                         pulseColumnShare:row.querySelector(".oid").getBoundingClientRect().width/row.getBoundingClientRect().width,
                         openCloseBackground:getComputedStyle(row.children[4]).backgroundColor,
@@ -110,15 +114,18 @@ def main():
                     check(info["rowHeight"]==46,f"{mode} {width}: consistent desktop row height")
                     check(max(info["compactWidths"])<=140,f"{mode} {width}: proportionate numeric columns")
                     check(info["pulseCoverage"]>=.95 and info["pulseColumnShare"]<=.25,f"{mode} {width}: no oversized or empty OI column")
-                    check(info["valueFont"]>=13 and info["symbolFont"]>=13,f"{mode} {width}: readable values and symbols")
+                    check(info["valueFont"]>=13 and abs(info["symbolFont"]-info["valueFont"]+1)<0.2,f"{mode} {width}: readable values, slightly smaller symbols")
                     if width>=1880:
-                        check(info["valueFont"]>=15.5 and info["symbolFont"]>=15.5,f"{mode} {width}: wide-screen type scales up")
+                        check(info["valueFont"]>=15.5 and info["symbolFont"]>=14.5,f"{mode} {width}: wide-screen type scales up")
                     check(info["openCloseBackground"] in ["rgba(0, 0, 0, 0)","transparent"],f"{mode} {width}: unshaded O-to-C")
                     check(info["numericAlignment"],f"{mode} {width}: right-aligned numeric cells")
                     check(info["categoricalAlignment"],f"{mode} {width}: centred categorical cells")
                 else:
                     check(info["rowHeight"]==180,f"{mode} {width}: compact mobile row height")
                     check(info["mobileLabels"] and info["mobileSortVisible"],f"{mode} {width}: mobile labels and sorting")
+                check(info["sectorFont"]>=11.5,f"{mode} {width}: sector description remains legible")
+                check(info["clocksInToolbar"] and info["noLargeTitle"],f"{mode} {width}: compact toolbar contains both clocks")
+                check(info["oiRed"] in ["#972c42","#d07889"],f"{mode} {width}: maroon OI reductions")
                 check(info["squareGeometry"],f"{mode} {width}: square glyphs retain equal aspect ratio")
                 check(info["pulsePathBound"],f"{mode} {width}: at most seven SVG paths per instrument")
                 check(info["pulseLabelCount"]==7,f"{mode} {width}: complete OI legend")
