@@ -14,6 +14,8 @@ import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 
 export function renderPulse(el, later) {
+  const uiKey = String(state.dayKey) + '|' + state.scope;
+  if (oiUi.key !== uiKey) { oiUi.key = uiKey; oiUi.expanded.clear(); oiUi.sector = ''; }
   const a = A();
   el.replaceChildren(
     kick(1, 'Vital signs', vitalsHow(), h('span', { class: 'pc-sub', text: D().scans[a].eod ? 'Official NSE end-of-day figures' : winPicks() ? `Figures: the picked candle${isMulti() ? 's' : ''} only · lines: the day in grey, picked scans in colour` : `From the ${cfg().market_open} open to the selected scan · click a line to view that scan` }),
@@ -55,6 +57,7 @@ function oscColumns(groups) {
 }
 
 // Visual encodings only: all membership is decided upstream.
+const oiUi = { key: '', expanded: new Set(), sector: '' };
 const OI_TIERS = {
   up: ['#E3F3EC', '#9FDCC6', '#1A9E75', '#066347'],
   dn: ['#FBE6E5', '#F2ABA7', '#D93838', '#9E1919'],
@@ -89,15 +92,22 @@ function spineBody(o) {
     const all = [...c.up, ...c.dn].sort((a,b) => b.score-a.score || String(a.symbol).localeCompare(String(b.symbol)));
     const peak = all[0];
     const details = h('details',{class:'oi-spine-sector'});
-    const btn = h('button',{type:'button',class:'oi-sector-id','aria-expanded':'false',title:c.label,
-      onclick: () => { details.open = !details.open; }},
+    details.open = oiUi.expanded.has(c.key);
+    const toggle = () => {
+      details.open = !details.open;
+      if (details.open) oiUi.expanded.add(c.key); else oiUi.expanded.delete(c.key);
+    };
+    const btn = h('button',{type:'button',class:'oi-sector-id','aria-expanded':String(details.open),title:c.label,
+      onclick: toggle},
       h('strong',{text:c.code}), h('small',{text:c.label}), h('span',{class:'oi-sector-count'}, 
         h('b',{class:'oi-short-label',text:String(c.dn.length)}), ' / ', h('b',{class:'oi-long-label',text:String(c.up.length)})));
     details.addEventListener('toggle', () => btn.setAttribute('aria-expanded',String(details.open)));
     const wing = (items, dir) => h('div',{class:'oi-wing '+(dir>0?'oi-wing-up':'oi-wing-down')},
       ...items.slice(0,2).map(x=>chip(x,dir)),
-      items.length>2?h('button',{type:'button',class:'oi-more',text:'+'+(items.length-2),
-        title:'Show all '+items.length+' names',onclick:()=>{details.open=!details.open;}}):null,
+      items.length>1?h('button',{type:'button',class:'oi-more'+(items.length===2?' oi-more-mobile':''),
+        title:'Show all '+items.length+' names',onclick:toggle},
+        h('span',{class:'oi-more-wide',text:'+'+(items.length-2)}),
+        h('span',{class:'oi-more-narrow',text:'+'+(items.length-1)})):null,
       !items.length?h('span',{class:'oi-quiet',text:'·'}):null);
     // The row is outside <details>: stock links never toggle the drawer.
     const row = h('div',{class:'oi-spine-row'},btn,wing(c.dn,-1),wing(c.up,1),
@@ -159,13 +169,15 @@ function compassBody(o) {
     h('option',{value:'',text:'All sectors · top window readings'}),
     ...cols.map(c=>h('option',{value:c.key,text:c.label+'  +'+c.up.length+' / −'+c.dn.length})));
   const ledger=h('div',{class:'oi-ledger','aria-live':'polite'});
-  const marks=new Map(), labels=new Map();
+  const marks=new Map(), labels=new Map(), rows=new Map();
   const signals=cols.flatMap(c=>[...c.up.map(q=>({q,dir:1,c})),...c.dn.map(q=>({q,dir:-1,c}))]);
   const compare=(a,b)=>(b.q.x??-Infinity)-(a.q.x??-Infinity)||a.q.sym.localeCompare(b.q.sym)||b.dir-a.dir;
   const keyOf=(q,dir)=>q.sym+'|'+dir;
   const markActive=(q,dir,on)=>marks.get(keyOf(q,dir))?.classList.toggle('oi-active',on);
   const inspect=(key)=>{
+    oiUi.sector=key;
     select.value=key;
+    rows.clear();
     const c=cols.find(x=>x.key===key);
     for(const [k,l] of labels)l.classList.toggle('oi-selected',!!c&&k===c.key);
     const data=signals.filter(x=>!c||x.c.key===c.key).sort(compare);
@@ -178,7 +190,9 @@ function compassBody(o) {
         chip.addEventListener('pointerleave',()=>{resetHUD();markActive(q,dir,false);});
         chip.addEventListener('focus',()=>{showSignal(q,dir);markActive(q,dir,true);});
         chip.addEventListener('blur',()=>{resetHUD();markActive(q,dir,false);});
-        return h('div',{class:'oi-ledger-row'},chip,h('span',{text:sector.code}),h('span',{text:isNum(q.x)?(q.x/100).toFixed(1)+'×':'—',title:'Selected-window OI reading / own average'}));
+        const row=h('div',{class:'oi-ledger-row'},chip,h('span',{text:sector.code}),h('span',{text:isNum(q.x)?(q.x/100).toFixed(1)+'×':'—',title:'Selected-window OI reading / own average'}));
+        rows.set(keyOf(q,dir),row);
+        return row;
       }),!visible.length?h('p',{class:'osc-empty',text:'No qualifying signals in this selection.'}):null);
   };
   select.addEventListener('change',()=>inspect(select.value));
@@ -195,11 +209,14 @@ function compassBody(o) {
           onclick:()=>{tip.hide();openStock(q.sym);},
           onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();tip.hide();openStock(q.sym);}}},svg);
         tint(mark,dir,frequencyTier(q.k));
+        mark.style.setProperty('--oi-arc-stroke',Math.min(.65,pitch*.16)+'px');
         s('title',{text:q.sym+' · '+(q.k??'—')+' events today · '+(isNum(q.x)?(q.x/100).toFixed(1)+'× usual':'window reading n/a')},mark);
-        mark.addEventListener('pointerenter',()=>showSignal(q,dir));
-        mark.addEventListener('pointerleave',resetHUD);
-        mark.addEventListener('focus',()=>showSignal(q,dir));
-        mark.addEventListener('blur',resetHUD);
+        const enter=()=>{showSignal(q,dir);rows.get(keyOf(q,dir))?.classList.add('oi-active-row');};
+        const leave=()=>{resetHUD();rows.get(keyOf(q,dir))?.classList.remove('oi-active-row');};
+        mark.addEventListener('pointerenter',enter);
+        mark.addEventListener('pointerleave',leave);
+        mark.addEventListener('focus',enter);
+        mark.addEventListener('blur',leave);
         marks.set(keyOf(q,dir),mark);
       });
     }
@@ -214,10 +231,10 @@ function compassBody(o) {
   }
   // Keep the HUD above the sector hairlines.
   svg.append(hud);
-  inspect('');
+  inspect(cols.some(c=>c.key===oiUi.sector)?oiUi.sector:'');
   const legend=h('div',{class:'oi-compass-legend'},
     h('span',{text:'EVENTS TODAY'}), ...[0,1,2,3].map((tier)=>h('span',{class:'oi-legend-pair'},
-      h('i',{style:{background:OI_TIERS.up[tier]}}),h('i',{style:{background:OI_TIERS.dn[tier]}}),['1–4','5–9','10–14','15+'][tier])),
+      h('i',{style:{background:OI_TIERS.up[tier]}}),h('i',{style:{background:OI_TIERS.dn[tier]}}),['0–4','5–9','10–14','15+'][tier])),
     h('span',{text:'Grey = unavailable'}));
   return h('div',{class:'oi-compass-body'},svg,legend,select,ledger);
 }

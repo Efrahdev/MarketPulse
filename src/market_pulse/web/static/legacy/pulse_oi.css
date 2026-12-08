@@ -63,6 +63,7 @@
 .osc-wrap .osc-k {font:700 9px/1 var(--M);flex:none;color:inherit;background:transparent;padding:0 1px;min-width:0}
 .oi-slab {flex:0 1 var(--slab-width);max-width:var(--slab-width)}
 .oi-wing .oi-slab {min-width:0}
+ .oi-more-mobile,.oi-more-narrow {display:none}
 .oi-more {flex:none;background:none;border:1px solid var(--oi-rule);border-radius:2px;color:var(--oi-muted);padding:3px;font:700 9px/1 var(--M);cursor:pointer}
 .oi-peak {min-width:0;display:grid;align-content:center;justify-items:end;gap:3px;padding:3px 0 3px 5px;border-left:1px solid var(--oi-line);font:500 10px/1 var(--M);color:var(--oi-muted)}
 .oi-peak strong {font:700 12px/1 var(--M);color:var(--oi-ink)}
@@ -82,7 +83,7 @@
 .oi-ring-grid {stroke-dasharray:2 3}
 .oi-ring-zero {stroke:var(--oi-ink);stroke-width:1.4}
 .oi-radial-line {stroke:var(--oi-line);stroke-width:.75}
-.oi-arc {fill:var(--signal,var(--oi-muted));stroke:var(--oi-paper);stroke-width:.65;cursor:pointer;transition:stroke .12s ease}
+.oi-arc {fill:var(--signal,var(--oi-muted));stroke:var(--oi-paper);stroke-width:var(--oi-arc-stroke,.65px);cursor:pointer;transition:stroke .12s ease}
 .oi-arc:hover,.oi-arc:focus,.oi-arc.oi-active {stroke:var(--oi-ink);stroke-width:1.6;outline:none}
 .oi-hud-disc {fill:var(--oi-ground);stroke:var(--oi-rule);stroke-width:1}
 .oi-hud-label,.oi-hud-small {fill:var(--oi-muted);font:600 9px var(--M)}
@@ -104,6 +105,7 @@
 .oi-ledger-head>span {font:500 9px/1.3 var(--M);color:var(--oi-muted)}
 .oi-ledger-row {display:grid;grid-template-columns:minmax(0,1fr) 42px 46px;gap:8px;align-items:center;font:600 10px/1 var(--M);color:var(--oi-muted)}
 .oi-ledger-row>span:last-child {text-align:right}
+.oi-ledger-row.oi-active-row .osc-chip {outline:1px solid var(--oi-ink)}
 .osc-wrap :is(button,a,select):focus-visible {outline:2px solid var(--oi-ink);outline-offset:2px}
 @media (min-width:1051px) and (max-width:1300px) {
   .oi-instrument {padding:12px 10px 10px}
@@ -120,6 +122,8 @@
   .oi-spine-row {grid-template-columns:minmax(66px,.8fr) minmax(0,1fr) minmax(0,1fr) 36px}
   .oi-wing {gap:2px;padding-inline:2px}
   .oi-wing .oi-slab:nth-of-type(2) {display:none}
+  .oi-more-mobile,.oi-more-narrow {display:inline-block}
+  .oi-more-wide {display:none}
   .oi-wing .oi-slab {flex:1 1 auto;max-width:none}
   .oi-sector-id small {font-size:8px}
   .oi-peak small {display:none}
