@@ -140,8 +140,20 @@ def workspace(result, t, extras=None, cfg=None, selected=None, selected_pre=None
     # group_emergence, rs20_pct, rs5_pct: the Stocks tab's table columns (8 Dec 2026)
     stocks_index = {r["symbol"]: {k: r[k] for k in ("bucket", "label", "momentum", "group_id", "sector", "industry",
                                                      "bucket_pre", "label_pre", "momentum_pre", "group_emergence",
-                                                     "group_name", "group_state", "rs20_pct", "rs5_pct")}
+                                                     "group_name", "group_state", "rs20_pct", "rs5_pct",
+                                                     "participation", "entry_quality", "risk", "confidence", "setups")}
                     for r in now["rows"]}
+    # Actual stock trajectories for the current shortlist only, with the same
+    # RS20 and acceleration features used by selection. Null gaps are retained.
+    live = (extras.get("live") or {}).get("live") or []
+    plotted = set(now["shortlist"]) | {m["symbol"] for m in live if m.get("status") not in ("removed", "pending")}
+    lo = max(0, t - cfg["radar"]["trail_sessions"])
+    fv = result.feats.values
+    candidate_paths = {
+        sym: [[p.sessions[k].isoformat(), pct(fv["rs_market_20"][k, j]), pct(fv["acceleration"][k, j])]
+              for k in range(lo, t + 1)]
+        for j, sym in enumerate(p.symbols) if sym in plotted
+    }
     return {
         "row": {"session": p.sessions[t].isoformat(), "provisional": bool(p.provisional and t == p.T - 1),
                 "pre_session": p.sessions[t - 1].isoformat() if t >= 1 else None},
@@ -160,6 +172,7 @@ def workspace(result, t, extras=None, cfg=None, selected=None, selected_pre=None
             "shortlist": now["shortlist"], "capped": now["capped"], "funnel": now["funnel"], "counts": now["counts"],
             "premarket_shortlist": pre["shortlist"] if pre else [],
             "buckets": buckets, "live": extras.get("live"), "journal": extras.get("journal", []),
+            "paths": candidate_paths,
         },
         "stocks": stocks_index,
         "snapshot": extras.get("snapshot"),
