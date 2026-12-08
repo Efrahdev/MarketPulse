@@ -7,7 +7,7 @@ import {
 import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
-import { bucketCapsule, intelModule } from './stockintel.js';
+import { bucketCapsule, intelModule, compactIntelTiles } from './stockintel.js';
 import { pickedDate } from './rotation.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
@@ -285,8 +285,8 @@ const pxS = (x) => (isNum(x) ? x.toLocaleString('en-IN', { minimumFractionDigits
 
 function detailCard(m, later) {
   const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr();
-  const sg = signal(m, a), rv = val(m, 'rvol_pct', a), oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a), l = m.d.loc[a];
-  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a), oikOn = hasOIK(a);
+  const sg = signal(m, a), oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a);
+  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
   const cl = val(m, 'close', a), oc = ocPct(m, a);
@@ -295,27 +295,23 @@ function detailCard(m, later) {
   const kpi = (area, label, main, sub, title) => h('div', { class: `bx kpi ${area}`, title: title || null },
     h('span', { class: 'bx-l', text: label }), h('span', { class: 'bx-v' }, ...[].concat(main)), sub ? h('span', { class: 'bx-s', text: sub }) : null);
   const tone = (x, up = 'c-up', dn = 'c-down') => (!isNum(x) ? 'muted' : x > 0 ? up : x < 0 ? dn : '');
-  const nowRow = (label, ev, hue) => {
-    const x = ev.now, hot = isNum(x) && x > thrE;
-    return h('span', { class: 'bx-now' }, h('i', { style: { background: isNum(x) && x > 0 ? oiShade(hue, x, pats().shock_min) : v('line2') } }), h('span', { class: 'bx-nl', text: label }),
-      h('b', { class: hot ? 'hot' : isNum(x) && x > 0 ? '' : 'muted', text: pctTxt(x) }));
-  };
-  // ---- left: six small tiles (price, open to close with where it sits against yesterday, net OI; RVOL, this
-  // candle's ΔOI, steady build-up), then the key moments
+  // Six tiles: price with open-to-current-close, rotation quality, net OI; momentum, RS5/RS20,
+  // steady OI build-up. Rotation tiles use the published session snapshot, not a selected candle.
+  const intel = compactIntelTiles(m.sym);
   const tiles = [
-    kpi('k-p', 'Price %', [h('span', { class: tone(p), text: fmtPx(p) }), arrow(p)], mNow(m, 'dprice', a) != null && step ? `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : 'vs previous close'),
-    h('div', { class: 'bx kpi k-o' }, h('span', { class: 'bx-l', text: 'Open → close' }),
-      h('span', { class: 'bx-v' }, h('span', { class: tone(oc), text: isNum(oc) ? fmtPx(oc) : '–' }), pdLoc(m, a)),
-      h('span', { class: 'bx-s', text: isNum(oc) ? `open ${fmt(op, 2)} · close ${fmt(cl, 1)}` : 'needs today’s open (column 17)', title: l == null ? null : LOC_WORDS[l] })),
+    h('div', { class: 'bx kpi k-p', title: 'Price change against the previous session close; open-to-close is the change from today’s open to the selected reading.' },
+      h('span', { class: 'bx-l', text: 'Price' }),
+      h('span', { class: 'sc2-price-actual', text: isNum(cl) ? '₹' + pxS(cl) : '–' }),
+      h('span', { class: 'sc2-price-change' }, h('b', { class: tone(p), text: fmtPx(p) }), h('span', { class: 'muted', text: 'vs prev. close' })),
+      h('span', { class: 'sc2-price-change sc2-price-oc' }, h('b', { class: tone(oc), text: isNum(oc) ? fmtPx(oc) : '–' }), h('span', { class: 'muted', text: 'open → close' })),
+      pdLoc(m, a, { compact: true }),
+      h('span', { class: 'bx-s' }, isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable',
+        mNow(m, 'dprice', a) != null && step ? ` · ${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : null)),
+    intel.quality,
     kpi('k-n', 'Net OI', h('span', { class: tone(oi, 'c-add', 'c-red'), text: fmtSigned(oi, 2, '%') }), mNow(m, 'doi', a) != null && step ? `${fmtAdapt(mNow(m, 'doi', a))} pts ${step}` : 'vs the previous session'),
-    kpi('k-r', 'RVOL', [h('span', { class: 'c-rvol', text: fmt(rv, 0) }), isNum(rv) ? h('span', { class: 'of', text: `${(rv / 100).toFixed(1)}×` }) : null], !isNum(rv) ? '' : rv > thr ? 'busier than usual for this time' : 'at or below usual volume'),
+    intel.momentum,
+    intel.relative,
   ];
-  // ΔOI on this candle: the change in shares (Screener 2's ΔOI column, in thousands) and each side against its own average
-  const dk = oikOn ? val(m, 'doi_k', a) : null;
-  tiles.push(h('div', { class: 'bx kpi k-c' }, h('span', { class: 'bx-l', text: isMulti() ? 'ΔOI, latest picked candle' : 'ΔOI this candle' }),
-    oikOn ? h('span', { class: 'bx-v' }, h('span', { class: !isNum(dk) ? 'muted' : dk > 0 ? 'c-add' : dk < 0 ? 'c-red' : '', text: isNum(dk) ? fmtQty(dk * 1000, true) : 'n/a' })) : null,
-    h('span', { class: 'bx-nows' }, nowRow('added', ea, 'oiadd'), nowRow('reduced', er, 'oired')),
-    h('span', { class: 'bx-s', text: oikOn && !isNum(dk) ? 'ΔOI not valid in this scan · % of each one’s own average' : '% of each one’s own average' })));
   // steady build-up: candles that added OI above their own average, out of the candles read so far
   const stOn = patOnAt(m, 'steady', a), k0 = ea.total ?? 0, den = ea.den || 0, P0 = pats();
   const stTile = h('div', { class: 'bx kpi k-s' + (stOn ? ' on' : '') },
