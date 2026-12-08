@@ -3621,12 +3621,43 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   .mp-terminal .mp-terminal-footer { padding:8px 10px; }
 }
 
-/* Rotation context on Pulse top-sector rows: a compact, independently timestamped third line. */
-.mv-row.v3 { grid-template-areas: 'rk name br px ov' '. oc split split obar' '. rt rt rt rt'; }
-.mv-rt { grid-area: rt; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; padding-top: 3px; border-top: 1px solid var(--line); font: 500 11px/1.35 var(--I); color: var(--ink3); }
-.mv-rt b { font-weight: 650; font-variant-numeric: tabular-nums; }
-.mv-rt .mv-rt-score { white-space: nowrap; }
-.mv-rt .mv-rt-score b { color: var(--ink); }
-.mv-rt .mv-rt-score .up { color: var(--up); }
-.mv-rt .mv-rt-score .down { color: var(--down); }
-.mv-rt-clock { grid-column: 1 / -1; margin: 0; font: 400 11.5px/1.45 var(--I); color: var(--ink3); }
+
+/* Pulse: use the entire two-panel width, not the former three-panel track. */
+.view-pulse .ptop.solo { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: auto auto auto; }
+.view-pulse .ptop.solo .mv { min-width:0; }
+.view-pulse .ptop.solo .mv-f { grid-row:auto; }
+.mv-rt-clock { grid-column:1 / -1; margin:0; font:400 11.5px/1.45 var(--I); color:var(--ink3); }
+.mv-row.v3, .mv-hd.v3 { grid-template-columns:16px minmax(110px,1fr) minmax(70px, .48fr) minmax(55px,.36fr) minmax(48px,.33fr) minmax(72px,.48fr) minmax(72px,.48fr); column-gap:8px; }
+.mv-row.v3 { grid-template-areas:'rk name br px ov emergence momentum' '. oc split split obar emergence momentum'; row-gap:5px; padding:9px 8px; }
+.mv-hd.v3 { letter-spacing:.035em; font-size:10px; }
+.mv-sector-name { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.mv-sector-name b { font-weight:650; overflow:hidden; text-overflow:ellipsis; }
+.mv-sector-name small { font:500 11px/1.2 var(--I); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mv-rt-metric { display:flex; flex-direction:column; align-items:flex-end; justify-content:center; gap:4px; min-width:0; padding-left:6px; border-left:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.mv-rt-e { grid-area:emergence; }
+.mv-rt-m { grid-area:momentum; }
+.mv-rt-metric b { color:var(--ink); font:650 16px/1 var(--IT); }
+.mv-rt-metric small { font:500 11px/1 var(--M); color:var(--ink3); }
+.mv-rt-metric small.up { color:var(--up); }
+.mv-rt-metric small.down { color:var(--down); }
+/* OI and cash price share an identical horizontal candle grid. */
+.oc-pulse .oc-row .oc-ch { display:grid; grid-template-rows:32px 30px; gap:3px; height:65px; min-width:0; }
+.oc-pulse .oc-oi-track, .oc-pulse .oc-price-track { min-width:0; width:100%; }
+.oc-pulse .oc-price-track { border-top:1px solid var(--line); }
+.oc-pulse .oc-ch svg { width:100%; height:100%; }
+.oc-pulse .oc-row .oc-l1 { flex-wrap:wrap; row-gap:4px; }
+.oc-pulse .oc-row .oc-stk { align-self:center; }
+.oc-pulse .oc-row { min-height:79px; }
+.oc-pulse .oc-row:hover { transform:none; }
+@media(max-width:1200px) {
+  .view-pulse .ptop.solo { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; }
+  .view-pulse .ptop.solo .mv { grid-row:auto; }
+}
+@media(max-width:590px) {
+  .mv-hd.v3 { display:none; }
+  .mv-row.v3 { grid-template-columns:14px repeat(4,minmax(0,1fr)); grid-template-areas:'rk name name name name' '. br px ov oc' '. split split obar .' '. emergence emergence momentum momentum'; row-gap:6px; column-gap:8px; }
+  .mv-row.v3 [data-l]::before { content:attr(data-l); font:500 9px/1.1 var(--I); color:var(--ink3); }
+  .mv-row.v3 .mv-br,.mv-row.v3 .mv-ov,.mv-row.v3 .mv-px { display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
+  .mv-row.v3 .mv-rt-metric { align-items:flex-start; padding-left:0; border-left:0; padding-top:5px; border-top:1px solid var(--line); }
+  .mv-row.v3 .mv-oc { align-self:end; }
+}
