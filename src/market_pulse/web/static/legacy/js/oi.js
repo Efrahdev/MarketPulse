@@ -166,10 +166,10 @@ function patternCards(later, order, onPulse = false, rotation = null) {
   // one record per stock and card: every number a cell shows, and every value a column sorts by
   const rec = (m, id) => {
     const recentRow = recent.get(m);
-    const kind = META[id].kind, ev = id === 'conv' ? recentRow.ev : eventCells(m, kind, a), k = m.d[kind + '_k'][a] ?? 0, N = ev.den || 0;
+    const kind = META[id].kind, ev = id === 'conv' ? recentRow.ev : eventCells(m, kind, a, onPulse ? tf : null), k = m.d[kind + '_k'][a] ?? 0, N = ev.den || 0;
     const op = openAt(m, a), cl = val(m, 'close', a);
     // the peak candle's own ΔOI and the average it was measured against, from the scan that read that candle
-    const tp = ev.peakAt >= 0 ? d.scans.findIndex((x, t) => t <= a && m.pres[t] && x.candles === ev.peakAt + 1) : -1;
+    const tp = ev.peakAt >= 0 ? d.scans.findIndex((x, t) => t <= a && m.pres[t] && (!onPulse || x.tf === tf) && x.candles === ev.peakAt + 1) : -1;
     const from = id === 'div' ? divFrom(m) : null;
     return { m, id, kind, ev, k, N, rt: rotation?.stock(m.sym) ?? null, sectorRt: rotation?.sector(m.sector) ?? null, loc: m.d.loc[a], pkdk: tp >= 0 ? val(m, 'doi_k', tp) : null, pkavk: tp >= 0 ? val(m, 'avg_oi_added_k', tp) : null,
       from, runN: from == null ? null : a - from + 1, share: N ? k / N : null, dd: id === 'conv' ? recentRow.count : id === 'unw' ? m.d.win_dred[a] : null,
@@ -332,7 +332,6 @@ function patternCards(later, order, onPulse = false, rotation = null) {
           h('button', { type: 'button', class: 'oc-x' + (closed ? '' : ' open'), 'aria-expanded': closed ? 'false' : 'true', 'aria-controls': `oc-b-${id}`,
             title: closed ? `Show ${PAT_NAME[id]}` : `Fold ${PAT_NAME[id]} away`, onclick: (e) => { e.stopPropagation(); toggle(); } }, icon(ICON.chevD, 15)))),
       closed ? null : h('div', { class: 'oc-b', id: `oc-b-${id}` },
-        onPulse && L.length ? h('p', { class: 'oc-rotation-clock', text: rotation?.label || 'Rotation unavailable' }) : null,
         L.length ? h('div', { class: 'oc-cols', role: 'toolbar', 'aria-label': `Sort ${PAT_NAME[id]}` }, ...head(id)) : null,
         L.length ? h('div', { class: 'oc-list' }, ...shown.map(row)) : h('p', { class: 'oc-empty', text: 'None at this scan.' }),
         more));
@@ -343,7 +342,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     h('span', {}, h('i', { class: 'ln' }), '100% = its own average'),
     h('span', { class: 'oc-dvk' }, h('i', { class: 'pl' }), 'Divergence: price', h('i', { class: 'ol' }), 'net OI', h('i', { class: 'bd' }), `OI within ±${PAT_DEF.div_oi_max}%`),
     h('span', { class: 'oc-lnote', text: 'Peak, Latest and OV are % of their own average · Open → close is today\'s open to this candle\'s close · Patterns may overlap, so the counts do not add up · Click a column to sort, a title to fold the card, a row to open the stock card' }));
-  return h('div', { class: 'oc-stack' }, ...order.map(card), legend || null);
+  return h('div', { class: 'oc-stack' }, onPulse ? h('p', { class: 'oc-rotation-clock', role: 'status', text: rotation?.label || 'Rotation unavailable' }) : null, ...order.map(card), legend || null);
 }
 
 // ---------------------------------------------------------------- OI heat map (treemap)
