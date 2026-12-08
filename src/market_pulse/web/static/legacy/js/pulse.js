@@ -26,11 +26,6 @@ export function renderPulse(el, later) {
     kick(2, 'OI by sector', h('span', { class: 'pc-sub', text: `Sectors in a fixed order · Unusual: ${isMulti() ? 'the picked candles' : 'the selected candle'} · Steady: the whole day, newest Short-term run · largest next to the strip` })),
     h('div', { class: 'osc-wrap' }, unusualBySector(a, later), steadyBySector(later)),
     // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
-    kick(3, 'Top sectors', topSectorSwitch(a),
-      pulseInfo('pulse-sector-info', 'Sector ranking and Rotation source',
-        (majorEnabled() ? 'Major sectors only. ' : 'All non-thin mapped sectors. ') + 'Ranked by breadth (the share of names up), then the median price %.',
-        rt.label, h('a', { href: '#sectors', onclick: ev => { ev.preventDefault(); go('sectors'); } }, 'Sector scorecard'))),
-    h('section', { class: 'ptop solo', 'aria-label': 'Top sectors up and down' }, sectorMovers(a, rt)),
     pulsePatterns(later, rt),
   );
 }
