@@ -85,7 +85,7 @@ test('Pulse uses one context with stock and sector readings from the same publis
 });
 test('all three buildup panels have four published Rotation columns and retain existing evidence',()=>{
   const oi=js('oi.js'), rot=js('rotation.js');
-  const layouts=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatterns').replace('export const','const')+';return pulsePatternLayout;')();
+  const layouts=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatterns').replaceAll('export const','const')+';return pulsePatternLayout;')();
   for(const id of ['conv','steady','shock']){
     const keys=layouts(id);
     const net = keys.indexOf('net');
