@@ -34,7 +34,7 @@ test('ledger excludes RVOL and has RS5 before RS20',()=>{
   const s=js('stocks.js').split('function colDefs(')[1].split('function pdPts(')[0];
   assert.doesNotMatch(s, /key: 'rvol'/);
   assert.ok(s.indexOf("key: 'rs5'")<s.indexOf("key: 'rs20'"));
-  assert.match(s,/w: 144, fixed: true/);
+  assert.match(s,/w: 184, fr: 1/);
   assert.match(s,/w: 154, fixed: true/);
 });
 test('canonical route and list-only renderer wiring',()=>{
@@ -94,4 +94,16 @@ test('a forming close cannot expose the same day completed snapshot',()=>{
   assert.throws(()=>readRotation(payload,req));
   payload.workspace.row.provisional=true;
   assert.equal(readRotation(payload,req).map.ABB.momentum,72.6);
+});
+
+test('compact numerical tracks and distance-free location are ledger-only',()=>{
+  const s=js('stocks.js'), cols=s.split('function colDefs(')[1].split('function pdPts(')[0];
+  for(const key of ['price','oc','oi','rs5','rs20']){
+    const line=cols.split('\n').find(x=>x.includes("key: '"+key+"'"));
+    assert.match(line,/w: 6[0-8], fixed: true/);
+  }
+  assert.match(cols,/key: 'loc'.*w: 76, max: 90/);
+  assert.match(s,/const locCell = \(m,a\)=>pdLoc\(m,a,\{compact:true\}\)/);
+  assert.match(s,/mp-num-head/);
+  assert.match(s,/mp-cat-head/);
 });
