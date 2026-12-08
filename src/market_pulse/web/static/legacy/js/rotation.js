@@ -153,7 +153,7 @@ function listen() {
  * prior completed session; latest live and completed scans use their own session when available. */
 export function sectorRotationContext() {
   const day = RD(), scan = day?.scans?.[RA()], date = day?.date;
-  const empty = (label) => ({ label, sector: () => null, industry: () => null });
+  const empty = (label) => ({ label, sector: () => null, industry: () => null, stock: () => null });
   if (!scan) return empty('Rotation · no market scan.');
   const liveLatest = date === state.meta?.today_ist && state.follow && !winPicks() && RA() === day.T - 1;
   const atClose = !!(scan.eod || (!scan.forming && scan.candles * scan.tf >= day.close - day.open));
@@ -198,11 +198,22 @@ export function sectorRotationContext() {
   };
   const sectors = unique(w.groups.sector, (g) => norm(g.name));
   const industries = unique(w.groups.industry, (g) => JSON.stringify([g.parent_id, norm(g.name)]));
+  // The workspace already carries every stock's published reading. Index once per
+  // context, never fetch stock-by-stock or derive a classification from the scores.
+  const stocks = new Map();
+  if (w.stocks && typeof w.stocks === 'object' && !Array.isArray(w.stocks)) {
+    for (const [symbol, reading] of Object.entries(w.stocks)) {
+      const key = norm(symbol);
+      if (key && reading && typeof reading === 'object' && !Array.isArray(reading))
+        stocks.set(key, stocks.has(key) ? null : reading);
+    }
+  }
   const prior = row.session !== date;
   return {
     label: 'Rotation · ' + row.session + (row.provisional ? ' · ' + (asOf ? asOf + ' IST' : 'as-of unavailable') + ' · provisional' : ' · completed session') +
       (prior ? ' · prior-session context, not today’s score' : '') + ' · Δ vs that reading’s pre-market · separate from scan time',
     sector: (name) => sectors.get(norm(name)) || null,
+    stock: (symbol) => stocks.get(norm(symbol)) || null,
     industry: (sector, name) => {
       const parent = sectors.get(norm(sector));
       return parent ? industries.get(JSON.stringify([parent.id, norm(name)])) || null : null;
