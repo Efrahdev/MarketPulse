@@ -24,6 +24,19 @@ export function liveRun() {
   return { live: c.data ? c.data.intraday || null : null, ready: !!c.data, error: c.error || null };
 }
 
+// Pulse reads the selected trading session, including after midnight and historical days.
+// Reuse the existing strategy cache for today; older sessions have independent keys.
+export function sessionLiveRun() {
+  const day = String(state.dayKey || '').split('|')[1];
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { live: null, ready: false, error: 'No trading session selected' };
+  const today = day === state.meta?.today_ist;
+  const key = today ? 'strategy' : 'strategy-session:' + day;
+  const path = today ? '/api/strategy' : '/api/strategy?day=' + encodeURIComponent(day);
+  load(key, path, today ? 20000 : 300000);
+  const c = cache[key] || {};
+  return { live: c.data?.intraday || null, ready: !!c.data, error: c.error || null };
+}
+
 export const n = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? '–' : Number(x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
 export const pct = (x) => (x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`);
 export const symLink = (k) => h('a', { href: '#', class: 'mq-symlink', title: 'Open the stock card', text: k.symbol, onclick: (ev) => { ev.preventDefault(); openStock(k.tv_symbol || k.symbol, { page: true }); } });
