@@ -4,7 +4,7 @@
 import { s, h, svgEl, v, mixc, isNum, clamp, hhmm, fmtSigned, rawSigned, fmtPx, tip, hover } from './util.js';
 
 const MONO = 'Rubik, Inter, sans-serif';
-export const widthOf = (el, fallback = 600) => Math.max(120, Math.floor(el.clientWidth || el.getBoundingClientRect().width || fallback));
+export const widthOf = (el, fallback = 600, minWidth = 120) => Math.max(minWidth, Math.floor(el.clientWidth || el.getBoundingClientRect().width || fallback));
 function text(parent, x, y, str, style = {}, attrs = {}) {
   const t = s('text', { x, y, ...attrs }, parent);
   t.textContent = str;
@@ -743,7 +743,7 @@ export function sectorOiChart(el, o) {
  * Coloured above the dashed 1x line, grey below it, a dashed slot where no scan read the candle.
  * o.win shades the last o.win candles (the Recent cards). */
 export function candleBars(el, o) {
-  const ev = o.ev, K = Math.max(1, ev.K), W = widthOf(el, 260), H = o.height || 44, top = 5, bot = 2;
+  const ev = o.ev, K = Math.max(1, ev.K), W = widthOf(el, 260, o.minWidth ?? 120), H = o.height || 44, top = 5, bot = 2;
   const hue = o.kind === 'add' ? 'oiadd' : 'oired', word = o.kind === 'add' ? 'addition' : 'reduction';
   const vals = ev.cells.filter(isNum).map((x) => x / 100), hi = clamp(Math.ceil(Math.max(2, ...vals) * 2) / 2, 2, 4);
   const Y = (r) => top + (1 - Math.min(r, hi) / hi) * (H - top - bot), y0 = Y(0);
@@ -787,7 +787,7 @@ export function sessionPriceSlots(scans, closes, present, cutoff, tf, count) {
 /** Pure cash-price trace: compact shaded area, with one pointer surface and candle cursor.
  * Missing candles break both the line and its fill. No OI or future samples. */
 export function sessionPriceChart(el, { prices, openPrice, open, close, tf, height = 36 }) {
-  const K = Math.max(1, prices.length), W = widthOf(el, 160), H = height;
+  const K = Math.max(1, prices.length), W = widthOf(el, 160, 1), H = height;
   const valid = prices.filter(x => isNum(x) && x > 0);
   const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices through the selected scan' });
   if (!valid.length) { text(svg, W / 2, H / 2 + 3, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
