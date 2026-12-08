@@ -49,9 +49,9 @@ test('OI squares use theme-specific direction and opacity tokens',()=>{
   assert.match(css,/\.mp-light \.mp-terminal \{[^}]*--mp-positive:/);
   assert.match(css,/\.mp-dark \.mp-terminal \{[^}]*--mp-positive:/);
   assert.match(css,/\.mp-oi-add \{ --mp-swatch:var\(--mp-positive\); --mp-opacity:1/);
-  assert.match(css,/\.mp-oi-red \{ --mp-swatch:var\(--mp-negative\); --mp-opacity:1/);
+  assert.match(css,/\.mp-oi-red \{ --mp-swatch:var\(--mp-oi-negative\); --mp-opacity:1/);
   assert.match(css,/\.mp-oi-add-soft \{ --mp-swatch:var\(--mp-positive\); --mp-opacity:var\(--mp-oi-soft\)/);
-  assert.match(css,/\.mp-oi-red-soft \{ --mp-swatch:var\(--mp-negative\); --mp-opacity:var\(--mp-oi-soft\)/);
+  assert.match(css,/\.mp-oi-red-soft \{ --mp-swatch:var\(--mp-oi-negative\); --mp-opacity:var\(--mp-oi-soft\)/);
   assert.match(css,/\.mp-oi-plot \.mp-oi-missing \{ fill:none; stroke:var\(--mp-missing\)/);
   assert.match(js('stocks.js'),/preserveAspectRatio:'xMinYMid meet'/);
 });
@@ -148,5 +148,14 @@ test('all tracks share width, pulse is uncapped horizontally and O-to-C is plain
   assert.match(s,/minmax\(\$\{c.w\}px, \$\{c.fr\}fr\)/);
   assert.doesNotMatch(s,/maxWidth:total\*11/);
   assert.match(s,/class:'r b mp-oc '/);
+  assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
+});
+test('final refinements preserve numeric and sector typography and place clocks before export',()=>{
+  const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');
+  assert.doesNotMatch(s,/class:'mp-terminal-title'/);
+  assert.match(s,/render:redrawStocks\}\),clocks,exp,mobileSort/);
+  assert.match(css,/--mp-symbol-size:calc\(var\(--mp-value-size\) - 1px\)/);
+  assert.match(css,/--mp-location-size:calc\(var\(--mp-value-size\) - 1px\)/);
+  assert.match(css,/\.mp-terminal \.sym-cell \.sub \{[^}]*font:450 var\(--mp-secondary-size\)/);
   assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
 });
