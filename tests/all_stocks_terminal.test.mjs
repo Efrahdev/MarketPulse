@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../src/market_pulse/web/static/legacy');
 const js=f=>fs.readFileSync(path.join(root,'js',f),'utf8');
 const mod=await import('data:text/javascript;base64,'+Buffer.from(js('stockfilters.js')).toString('base64'));
-const {matchesRanges,parseRange,rotationQuery,readRotation,virtualRange}=mod;
+const {matchesRanges,parseRange,rotationQuery,readRotation,virtualRange,oiPulseState,oiPulsePaths}=mod;
 const getters={m:r=>r.m,rs:r=>r.rs,loc:r=>r.loc,ss:r=>r.ss};
 test('compound ranges, inclusive endpoints, negative relative strength',()=>{
   const rule={m:{min:70,max:90},rs:{min:null,max:0}};
@@ -44,14 +44,47 @@ test('canonical route and list-only renderer wiring',()=>{
   assert.doesNotMatch(render,/detailCard\(/);
   assert.match(js('app.js'),/stock: renderStockPage/);
 });
-test('OI paths share baseline and theme-specific colours',()=>{
+test('OI squares use theme-specific direction and opacity tokens',()=>{
   const css=fs.readFileSync(path.join(root,'app.css'),'utf8');
   assert.match(css,/\.mp-light \.mp-terminal \{[^}]*--mp-positive:/);
   assert.match(css,/\.mp-dark \.mp-terminal \{[^}]*--mp-positive:/);
-  assert.match(css,/\.mp-oi-add \{ stroke:var\(--mp-positive\)/);
-  assert.match(css,/\.mp-oi-red \{ stroke:var\(--mp-negative\)/);
-  assert.match(js('stocks.js'),/top=cls==='add'\|\|cls==='red'\?2:/);
-  assert.match(js('stocks.js'),/paths\[cls\]\+='M'\+xx\+' 15V'\+top/);
+  assert.match(css,/\.mp-oi-add \{ --mp-swatch:var\(--mp-positive\); --mp-opacity:1/);
+  assert.match(css,/\.mp-oi-red \{ --mp-swatch:var\(--mp-negative\); --mp-opacity:1/);
+  assert.match(css,/\.mp-oi-add-soft \{ --mp-swatch:var\(--mp-positive\); --mp-opacity:var\(--mp-oi-soft\)/);
+  assert.match(css,/\.mp-oi-red-soft \{ --mp-swatch:var\(--mp-negative\); --mp-opacity:var\(--mp-oi-soft\)/);
+  assert.match(css,/\.mp-oi-plot \.mp-oi-missing \{ fill:none; stroke:var\(--mp-missing\)/);
+  assert.match(js('stocks.js'),/preserveAspectRatio:'xMinYMid meet'/);
+});
+test('OI direction and strict threshold classification are not price signals',()=>{
+  assert.equal(oiPulseState(101,0,100),'add');
+  assert.equal(oiPulseState(0,101,100),'red');
+  assert.equal(oiPulseState(100,0,100),'add-soft');
+  assert.equal(oiPulseState(0,100,100),'red-soft');
+  assert.equal(oiPulseState(10,0,100),'add-soft');
+  assert.equal(oiPulseState(0,10,100),'red-soft');
+  assert.equal(oiPulseState(0,0,100),'flat');
+  assert.equal(oiPulseState(null,null,100),'missing');
+  assert.equal(oiPulseState(0,null,100),'missing');
+  assert.equal(oiPulseState(null,0,100),'missing');
+  assert.equal(oiPulseState(NaN,Infinity,100),'missing');
+  assert.equal(oiPulseState(200,0,100,false),'future');
+});
+test('square path geometry preserves one equal-sized glyph per candle',()=>{
+  const paths=oiPulsePaths(['add','red-soft','missing','add','future']);
+  assert.equal(paths.add,'M1 1h8v8h-8ZM31 1h8v8h-8Z');
+  assert.equal(paths['red-soft'],'M11 1h8v8h-8Z');
+  assert.equal(paths.missing,'M21 1h8v8h-8Z');
+  assert.equal(paths.future,'M41 1h8v8h-8Z');
+  assert.equal(Object.values(paths).join('').split('Z').length-1,5);
+});
+test('mobile view changes virtual row height and keeps all metrics available',()=>{
+  const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');
+  assert.match(s,/compactLedger=\(\)=>matchMedia\('\(max-width:760px\)'\)/);
+  assert.match(s,/side==='all'\?180:214/);
+  assert.match(s,/aria-label':'Mobile sort metric'/);
+  assert.match(css,/grid-template-columns:repeat\(4,minmax\(0,1fr\)\)!important/);
+  assert.match(css,/content:attr\(data-label\)/);
+  assert.equal(virtualRange(218,0,540,180,2).end,5);
 });
 test('prior completed session fallback accepts supplied actual readings',()=>{
   const req=rotationQuery({date:'2026-12-08',today:'2026-12-08',liveLatest:true,complete:false});
