@@ -774,6 +774,34 @@ export function candleBars(el, o) {
   }
   el.replaceChildren(svg);
 }
+/** Pure cash-price trace, on the same candle centres as the OI strip.
+ * Missing candles break the line. No OI, invented interpolation, or future samples. */
+export function sessionPriceChart(el, { prices, openPrice, open, close, tf }) {
+  const K = Math.max(1, prices.length), W = widthOf(el, 260), H = 30;
+  const valid = prices.filter(x => isNum(x) && x > 0);
+  const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday cash closing prices, through the selected scan' });
+  if (!valid.length) { text(svg, W / 2, 17, 'Price unavailable', {}, {'text-anchor':'middle'}); el.replaceChildren(svg); return; }
+  const base = isNum(openPrice) && openPrice > 0 ? openPrice : null;
+  const bounds = base == null ? valid : [...valid, base];
+  const lo = Math.min(...bounds), hi = Math.max(...bounds), pad = Math.max((hi - lo) * .08, hi * .0002);
+  const y = x => 3 + (hi + pad - x) / (hi - lo + 2 * pad) * (H - 6);
+  const slot = W / K, X = i => slot * (i + .5);
+  const pts = prices.map((x,i) => isNum(x) && x > 0 ? [X(i), y(x)] : null);
+  if (base != null) s('line',{x1:0,x2:W,y1:y(base),y2:y(base),style:`stroke:${v('line2')};stroke-width:1;stroke-dasharray:3 3`},svg);
+  lineOf(svg, pts, v('ink2'), 1.6);
+  pts.forEach((p,i) => { if (p && !pts[i-1] && !pts[i+1]) s('circle',{cx:p[0],cy:p[1],r:1.7,style:`fill:${v('ink2')}`},svg); });
+  const last = lastPt(pts);
+  if (last) s('circle',{cx:last[0],cy:last[1],r:2.2,style:`fill:${v('ink')}`},svg);
+  prices.forEach((price,i) => {
+    const hit=s('rect',{x:i*slot,y:0,width:slot,height:H,style:'fill:transparent'},svg);
+    hit.addEventListener('pointermove',e=>tip.show(e,`${hhmm(open+i*tf)}–${hhmm(Math.min(close,open+(i+1)*tf))}`,[
+      {label:'Cash close',value:isNum(price)&&price>0?price.toFixed(2):'Unavailable'},
+      {label:'From session open',value:base!=null&&isNum(price)&&price>0?fmtPx(100*(price/base-1)):'–'}
+    ],'Price only · no interpolation across missing candles.'));
+    hit.addEventListener('pointerleave',()=>tip.hide());
+  });
+  el.replaceChildren(svg);
+}
 /** OI–price divergence through the day: the price move (from the open) and net OI on one % scale, scan by scan.
  * The shaded band is the OI limit (±o.band), the dashed lines the price threshold (±o.pmin), and the tinted stretch
  * on the right the unbroken run that ends at this scan (from o.from). Price runs away while OI stays in the band. */
