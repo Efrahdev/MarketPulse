@@ -579,7 +579,7 @@ function migrationPanel(groups, sel, w) {
     const leaders=entry.data?.group?.members?.filter(m=>m.valid && isNum(m.contribution) && m.contribution>0).slice().sort((a,b)=>b.contribution-a.contribution).slice(0,3);
     return h('div',{class:'orb-drivers'},
       h('div',{class:'row'},h('strong',{text:'Positive constituent drivers'}),h('small',{text:'Contribution · pp'})),
-      ...(leaders ? (leaders.length ? leaders.map(m=>h('div',{class:'row orb-driver'},h('button',{type:'button',onclick:()=>openStock(m.symbol),title:`Open ${m.symbol} stock card`},m.symbol),h('b',{text:sg(m.contribution,3)}))) : [h('small',{text:'No measured positive contributor.'})]) : [h('small',{role:'status',text:entry.error?'Constituents unavailable':'Loading constituents…'})]),
+      ...(leaders ? (leaders.length ? leaders.map(m=>h('div',{class:'row orb-driver'},h('button',{type:'button',onclick:()=>rotationStock(m.symbol,w),title:`Open ${m.symbol} stock card`},m.symbol),h('b',{text:sg(m.contribution,3)}))) : [h('small',{text:'No measured positive contributor.'})]) : [h('small',{role:'status',text:entry.error?'Constituents unavailable':'Loading constituents…'})]),
       h('button',{type:'button',onclick:()=>explore(g,w)},'Explore group →'));
   };
   const fill = query => {
@@ -660,6 +660,39 @@ function sectorsView(el, d, w) {
 
 // ---------------------------------------------------------------- the prototype's stock button
 const bucketRows = (w) => { const rows = {}; for (const b of Object.keys(w.candidates.buckets)) for (const x of w.candidates.buckets[b]) rows[x.symbol] = x; return rows; };
+// A historical selection must never silently open today's stock card.
+function rotationStock(sym,w) {
+  const day=w.row.session, current=state.dayKey?.split('|')[1];
+  if (day===current || (!current && day===state.meta?.today_ist)) { openStock(sym); return; }
+  const days=(state.meta?.days || []).filter(x=>x.date===day);
+  const item=days.find(x=>x.dataset===state.dayKey?.split('|')[0]) || days[0];
+  if (!item) { toast(`No stored dashboard session for ${day}; stock card not opened.`); return; }
+  const url=new URL(linkTo('stock',{sym,day:`${item.dataset}|${item.date}`}),location.href);
+  const [tab,query='']=url.hash.slice(1).split('?'), params=new URLSearchParams(query);
+  for (const k of ['at','w','p','live']) params.delete(k);
+  url.hash=tab+'?'+params.toString();
+  const win=window.open(url.href,'_blank'); if(win)try{win.opener=null;}catch{}
+}
+function candidateMini(sym,w) {
+  const paths=w.candidates.paths || {}, path=paths[sym];
+  if (!Array.isArray(path)||!path.length) return null;
+  const valid=p=>p&&isNum(p[1])&&isNum(p[2]);
+  const points=Object.values(paths).flat().filter(valid);
+  if (!points.length) return null;
+  const rx=Math.max(2,...points.map(p=>Math.abs(p[1])))*1.06;
+  const ry=Math.max(1,...points.map(p=>Math.abs(p[2])))*1.06;
+  const X=x=>42+37*x/rx,Y=y=>29-24*y/ry,last=path[path.length-1];
+  const col=valid(last)?orbitalColour({x:last[1],y:last[2]}):M;
+  let svg='<svg viewBox="0 0 84 58" role="img" aria-label="Stock relative-strength trajectory; shared shortlist scale"><title>RS20 versus relative acceleration, actual observed sessions; shared scale</title>';
+  svg+='<rect x="5" y="5" width="37" height="24" style="fill:var(--pz-blue)" opacity=".08"/><rect x="42" y="5" width="37" height="24" style="fill:var(--pz-green)" opacity=".08"/><rect x="5" y="29" width="37" height="24" style="fill:var(--pz-red)" opacity=".08"/><rect x="42" y="29" width="37" height="24" style="fill:var(--pz-amber)" opacity=".08"/><path d="M5 29H79 M42 5V53" style="stroke:var(--pz-grid)" fill="none" stroke-width=".6"/>';
+  for(let i=1;i<path.length;i++) {
+    const a=path[i-1],b=path[i];
+    if(!valid(a)||!valid(b))continue;
+    svg+=`<line x1="${X(a[1])}" y1="${Y(a[2])}" x2="${X(b[1])}" y2="${Y(b[2])}" style="stroke:${col}" stroke-width="1.3" opacity="${.25+.75*i/(path.length-1)}" stroke-linecap="round"/>`;
+  }
+  if(valid(last))svg+=`<circle cx="${X(last[1])}" cy="${Y(last[2])}" r="2.8" style="fill:${col}"><title>${esc(last[0])} · RS20 ${pct(last[1])} · acceleration ${sg(last[2],1)} pp</title></circle>`;
+  return h('span',{class:'orb-mini',html:svg+'</svg>'});
+}
 function stockButton(sym, w, rows, member = null) {
   const x = rows[sym] || {}, ix = w.stocks[sym] || {};
   const M0 = x.momentum ?? ix.momentum ?? member?.M;
@@ -672,11 +705,13 @@ function stockButton(sym, w, rows, member = null) {
   if (x.shortlisted) tags.push(h('span', { class: 'pz-sl', text: `Shortlist #${x.shortlisted}` }));
   else if (x.cap) tags.push(h('span', { class: 'pz-cap', text: x.cap }));
   if (member && member.valid === false) tags.push(h('span', { class: 'pz-cap', text: 'not valid today' }));
-  const nums = [`RS5 ${pct(x.rs5_pct ?? ix.rs5_pct)}`, `RS20 ${pct(rs20)}`, isNum(P0) ? `P ${nf(P0)}` : null, isNum(Q0) ? `Q ${nf(Q0)}` : null, isNum(R0) ? `R ${nf(R0)}` : null].filter(Boolean).join(' · ');
-  return h('button', { type: 'button', class: 'pz-stock', 'data-sym': sym, 'aria-label': `Open ${sym} stock card`, onclick: () => openStock(sym) },
+  const nums = [`RS5 ${pct(x.rs5_pct ?? ix.rs5_pct)}`, `RS20 ${pct(rs20)}`, `P ${nf(P0)}`, `Q ${nf(Q0)}`, `R ${nf(R0)}`].join(' · ');
+  const groupE=x.group_emergence ?? ix.group_emergence;
+  const mini=candidateMini(sym,w);
+  return h('button', { type: 'button', class: 'pz-stock', 'data-sym': sym, 'aria-label': `Open ${sym} stock card`, onclick: () => rotationStock(sym,w) },
     h('div', { class: 'row' }, h('strong', { text: sym }), h('b', { style: { color: isNum(M0) && M0 >= 65 ? G : M }, text: nf(M0) })),
     h('span', { class: 'small muted', text: `${ix.industry || x.group_name || ''} · ${setups || what}` }),
-    h('span', { class: 'small', text: nums }), tags.length ? h('span', { class: 'small pz-tags' }, ...tags) : null);
+    h('div',{class:'orb-stock-evidence'},h('div',{},h('span',{class:'small',text:nums}),h('span',{class:'small muted',text:`Group E ${nf(groupE)} · C ${nf(x.confidence ?? ix.confidence)}` })),mini), tags.length ? h('span', { class: 'small pz-tags' }, ...tags) : null);
 }
 
 // ---------------------------------------------------------------- 3 · Candidates
@@ -719,7 +754,7 @@ function premarketBlock(w, rows) {
     const ix = w.stocks[sym] || {}, st0 = member ? STATUS[member.status] : null;
     const bk = pre ? ix.bucket_pre : ix.bucket, lb = pre ? ix.label_pre : ix.label;
     return h('div', { class: 'row small pz-line-row' },
-      h('span', {}, h('b', { text: `${i ? i + '. ' : ''}` }), h('a', { href: '#', text: sym, onclick: (e) => { e.preventDefault(); openStock(sym); } }),
+      h('span', {}, h('b', { text: `${i ? i + '. ' : ''}` }), h('a', { href: '#', text: sym, onclick: (e) => { e.preventDefault(); rotationStock(sym,w); } }),
         h('span', { class: 'muted', text: ` · ${ix.industry || ix.sector || ''} · ` }), h('span', { style: { color: bk ? BUCKET_C[bk] : M }, text: bk ? (LABEL[lb] || BUCKET[bk].t) : 'not classified' }),
         pre ? h('span', { class: 'muted', text: ` · now ${ix.bucket ? (LABEL[ix.label] || BUCKET[ix.bucket].t).toLowerCase() : 'not classified'}` }) : null,
         st0 ? h('span', { style: { color: st0[1] }, text: ` · ${st0[0]}` }) : null,
@@ -751,7 +786,7 @@ function journalBlock(items, w) {
   return h('details', {}, h('summary', { text: `Transition journal${list.length ? ` · ${list.length}` : ''}` }),
     h('p', { class: 'small muted', text: 'Every change to the live shortlist with its reason, newest first. Earlier decisions are never rewritten.' }),
     ...(list.length ? list.slice(0, 120).map((e) => h('div', { class: 'small pz-line-row' }, h('span', { class: 'muted', text: tShort(e.at) + ' · ' }),
-      h('a', { href: '#', text: e.symbol, onclick: (ev) => { ev.preventDefault(); openStock(e.symbol); } }),
+      h('a', { href: '#', text: e.symbol, onclick: (ev) => { ev.preventDefault(); rotationStock(e.symbol,w); } }),
       h('span', { style: { color: (STATUS[e.status] || ['', M])[1] }, text: ` · ${e.event.replace(/_/g, ' ')}` }), h('span', { class: 'muted', text: ` · ${humanReasons(e.reason)}` })))
       : [h('p', { class: 'small muted', text: w.row.provisional ? 'No transitions yet today.' : 'No intraday transitions recorded for this session.' })]));
 }
