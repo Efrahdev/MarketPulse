@@ -98,7 +98,7 @@ test('all three buildup panels have four published Rotation columns and retain e
   assert.ok(layouts('shock').includes('pkoi'));
   const classification=new Function(
     slice(rot,'export const BUCKET =','const REASON =').replaceAll('export const','const')+
-    slice(oi,'function rotationStage','// Shared physical slots')+';return rotationStage;')();
+    slice(oi,'function rotationStage','// All non-chart tracks')+';return rotationStage;')();
   assert.equal(classification(stockReading),'Emerging recovery');
   assert.equal(classification({bucket:'leadership',label:'established_leadership'}),'Established leadership');
   assert.equal(classification({bucket:'fading'}),'Fading');
@@ -111,11 +111,11 @@ test('Pulse price and OI share one stacked session column and candle cursor',()=
   const oi=js('oi.js'), css=read('app.css');
   assert.match(oi,/class: 'oc-session-pair' \}, bars, price/);
   assert.match(oi,/pair\.style\.setProperty\('--candle-x'/);
-  assert.match(css,/grid-template-columns:minmax\(155px,1\.45fr\) minmax\(170px,220px\)/);
+  assert.match(oi,/ch:'minmax\(180px,1fr\)'/);
   assert.match(oi,/eventCells\(m, kind, a, onPulse \? tf : null\)/);
   assert.match(css,/grid-template-rows:25px 27px/);
   assert.match(css,/\.oc-session-pair\.tracking::after/);
-  assert.match(css,/clamp\(13\.5px,\.94cqw,16\.5px\)/);
+  assert.match(css,/\.oc-pulse \.oc-row \.oc-v,\.oc-pulse \.oc-rvol \.rvb b \{ font-size:13\.5px/);
 });
 test('shaded price chart breaks at missing candles and hover reports actual cash prices',()=>{
   const c=js('charts.js');
@@ -163,24 +163,25 @@ test('compact Pulse rows keep capsules on one line and preserve aligned chart he
   assert.match(charts,/W = widthOf\(el, 160\), H = height/);
 });
 
-test('all desktop buildup grids share exact physical slots and numeric header alignment',()=>{
+test('desktop buildup grids reserve spare width for charts and centre every column',()=>{
   const oi=js('oi.js'), css=read('app.css');
-  const areas=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replace('export const','const')+';return PULSE_PATTERN_AREAS;')();
+  const {areas,tracks}=new Function(slice(oi,'export const PULSE_PATTERN_AREAS','export function pulsePatternLayout').replaceAll('export const','const')+';return {areas:PULSE_PATTERN_AREAS,tracks:PULSE_TRACKS};')();
   for(const id of ['conv','steady','shock']){
     const a=areas[id];
-    assert.equal(a.length,13);
+    assert.equal(a.length,new Set(a).size);
     assert.deepEqual(a.slice(4,9),['net','mom','stage','rs5','rs20']);
-    assert.equal(a[11],'rvol');
-    assert.equal(a[12],'chev');
+    assert.deepEqual(a.slice(-2),['rvol','chev']);
+    assert.equal(a.filter(k=>tracks[k].includes('fr')).join(','),'ch');
+    assert.ok(a.every(k=>k in tracks));
   }
-  assert.equal(areas.conv[10],'doi');
-  assert.equal(areas.shock[10],'pkoi');
-  assert.equal(areas.steady[10],'loc');
-  assert.equal(areas.conv[9],'doi');
-  assert.equal(areas.shock[9],'loc');
-  assert.match(oi,/onPulse \? PULSE_PATTERN_AREAS\[id\]/);
-  assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:/);
-  assert.match(css,/\.oc-pulse \.oc-sh\.r \{ justify-self:stretch; justify-content:flex-end; text-align:right/);
+  assert.equal(areas.conv.at(-3),'doi');
+  assert.equal(areas.shock.at(-3),'pkoi');
+  assert.equal(areas.steady.at(-3),'loc');
+  assert.match(oi,/PULSE_PATTERN_AREAS\[id\]\.map\(k => PULSE_TRACKS\[k\]\)/);
+  assert.match(css,/\.oc-pulse \.oc-cols, \.oc-pulse \.oc-row \{\s*grid-template-columns:var\(--occ\)/);
+  assert.match(css,/\.oc-pulse \.oc-sh, \.oc-pulse \.oc-sh\.r \{\s*position:relative; justify-self:stretch; text-align:center;\s*justify-content:center/);
+  assert.match(css,/\.oc-pulse \.oc-row > \*, \.oc-pulse \.oc-row > \.r \{ justify-self:stretch; text-align:center/);
+  assert.match(css,/\.oc-pulse \.oc-rot, \.oc-pulse \.oc-rot\.r, \.oc-pulse \.oc-row \.oc-peak \{ align-items:center/);
 });
 test('verbose Pulse notes are accessible in click popovers rather than dashboard rows',()=>{
   const pulse=js('pulse.js'), oi=js('oi.js'), util=js('util.js');
