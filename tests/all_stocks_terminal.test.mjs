@@ -87,3 +87,11 @@ test('stock ledger root is retained and independent rotation cells patched',()=>
   assert.match(js('stocks.js'),/function patchRotationCells\(/);
   assert.match(js('stocks.js'),/virtualRange\(rows.length/);
 });
+
+test('a forming close cannot expose the same day completed snapshot',()=>{
+  const req=rotationQuery({date:'2026-12-08',liveLatest:true,complete:false,atClose:false});
+  const payload={workspace:{row:{session:'2026-12-08',provisional:false},stocks:{ABB:{momentum:72.6}}}};
+  assert.throws(()=>readRotation(payload,req));
+  payload.workspace.row.provisional=true;
+  assert.equal(readRotation(payload,req).map.ABB.momentum,72.6);
+});
