@@ -11,42 +11,40 @@ import { bucketCapsule, intelModule, compactIntelTiles } from './stockintel.js';
 import { pickedDate } from './rotation.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
-import { VF, vfLabel, viewKey } from './links.js';
+import { VF, vfLabel, viewKey, linkTo } from './links.js';
+import { renderTray } from './tray.js';
+import { matchesRanges, rangeControls, rangeChips } from './stockfilters.js';
 
 export function renderStocks(el, later) {
   const d = D(), a = A(), f = state.stocks, thr = cfg().rvol_active;
-  const base = present(a), match = matcher(a), pool = base.filter(match);
-  const side = f.side;
-  let rows = pool.filter((m) => side === 'all' || m.d[side][a]);
-  rows = sortRows(rows, a, side);
-  if (!f.sel || !d.stockBy[f.sel] || !d.stockBy[f.sel].pres[a]) f.sel = rows[0]?.sym || base[0]?.sym || null;
-  // a tight heading: just the name, with the quick filters beside it while a stock card sits between them and the list
-  // (the list carries its own full filter bar, so with no card open the heading needs none)
-  const head = pageHead('Stocks', null, f.panel && f.sel ? filterBar(base, pool, a, 'head') : null);
+  rotScores();
+  const base = present(a), side = f.side, cols = colDefs(a, side);
+  const getters = Object.fromEntries(cols.map(c => [c.key, c.get]));
+  const pool = base.filter(matcher(a)).filter(m => matchesRanges(m, f.ranges, getters));
+  const rows = sortRows(pool.filter(m => side === 'all' || m.d[side][a]), a, side);
+  const head = pageHead('All Stocks', 'Market-wide equity monitor', null);
   head.classList.add('tight');
-  el.replaceChildren(head);
-  // the Conviction Map lives on Pulse now; the stock detail takes the full width here
-  const top = h('div', { class: 'stk-top full' });
-  const card = f.panel && f.sel ? detailCard(d.stockBy[f.sel], later) : null;
-  if (card) top.append(card);
   const table = tableCard(rows, a, side, thr, filterBar(base, pool, a, 'table'));
-  el.append(...(card ? [top] : []), table);   // no empty block (and no extra gap) when no card is open
-  // where a query from elsewhere lands: one stock on its card, a group of stocks on the table
+  el.replaceChildren(head, table);
   const jump = f.jump; f.jump = null;
-  // 'card~' (a pick on this page) scrolls smoothly, and only when the card's top is out of easy view
-  if (jump) later.push(() => requestAnimationFrame(() => {
-    const smooth = jump.endsWith('~'), tgt = jump.startsWith('table') ? table : card || table;
-    if (smooth) { const r = tgt.getBoundingClientRect(), hdr = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0; if (r.top >= hdr && r.top < innerHeight * 0.45) return; }
-    tgt.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
-    // a jump from the top of the page sticks the scan rail as it scrolls, and the stuck rail would cover the card's
-    // name: once it has stuck, step back by its height
-    if (!smooth) requestAnimationFrame(() => requestAnimationFrame(() => {
-      const st = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--stick-top')) || 0, r = tgt.getBoundingClientRect();
-      if (r.top < st + 2) window.scrollBy({ top: r.top - st - 8 });
-    }));
-    if (jump === 'table') { const hd = document.getElementById('all-stocks-h'); if (hd) hd.focus({ preventScroll: true }); }
-  }));
+  if (jump) later.push(() => requestAnimationFrame(() => table.scrollIntoView({block:'start', behavior:jump.endsWith('~')?'smooth':'auto'})));
 }
+
+export function renderStockPage(el, later) {
+  const d = D(), a = A(), sym = state.stock.sym, m = d?.stockBy?.[sym];
+  const head = pageHead(sym || 'Stock', 'Individual stock intelligence', null);
+  if (!sym) { el.replaceChildren(head, h('p', {class:'muted',text:'Choose a stock from any market view.'})); return; }
+  if (m && m.pres[a]) { el.replaceChildren(head, h('div', {class:'stk-top full'}, detailCard(m,later))); return; }
+  const body = h('div', {class:'card pad'}, h('p', {class:'muted',text:'No intraday observation for this stock at the selected time.'}));
+  el.replaceChildren(head, body);
+  // /api/card is latest-only: never silently mix it into historical or fixed-candle views.
+  if (d && state.follow && d.date === state.meta.today_ist && state.win.mode !== 'snap' && a === d.T-1) {
+    const weeklyHead = h('div', {}), weeklyBody = h('div', {});
+    body.append(weeklyHead, weeklyBody);
+    later.push(() => renderTray(sym, weeklyBody, weeklyHead, {standalone:true}));
+  }
+}
+
 /** OI pattern filters: the four readings of Screener 2's OI columns, plus this candle's unusual addition or reduction. */
 const PAT_FILTERS = [['', 'Any OI pattern'], ['shock', 'Big spike'], ['steady', 'Steady build-up'], ['conv', 'Recent build-up'], ['unw', 'Recent reductions'],
   ['addnow', 'Unusual addition, this candle'], ['rednow', 'Unusual reduction, this candle']];
@@ -69,20 +67,20 @@ function filterBar(base, pool, a, where) {
   const nb = pool.filter((m) => m.d.bull[a]).length, ns = pool.filter((m) => m.d.bear[a]).length;
   const secs = [...new Set(base.map((m) => m.sector))].sort();
   const inds = f.sector ? [...new Set(base.filter((m) => m.sector === f.sector).map((m) => m.industry))].sort() : [];
-  const pick = (aria, value, opts, on, extra = {}) => h('select', { class: 'select' + (value ? ' set' : ''), 'aria-label': aria, onchange: (e) => { on(e.target.value); f.showAll = false; if (full) f.jump = 'table~'; hooks.render(); }, ...extra },
+  const pick = (aria, value, opts, on, extra = {}) => h('select', { class: 'select' + (value ? ' set' : ''), 'aria-label': aria, onchange: (e) => { on(e.target.value); f.showAll = true; if (full) f.jump = 'table~'; hooks.render(); }, ...extra },
     ...opts.map(([v0, t]) => h('option', { value: v0, text: t, selected: v0 === value })));
   const search = h('label', { class: 'search' }, icon(ICON.search, 14), h('input', { type: 'search', placeholder: 'Symbol or name', value: f.q, 'aria-label': 'Search symbol or name', 'data-sk': where,
     oninput: (ev) => { f.q = ev.target.value; clearTimeout(renderStocks.tm); renderStocks.tm = setTimeout(() => { hooks.render(); const i = document.querySelector(`.search input[data-sk="${where}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200); } }));
-  const any = f.sector || f.industry || f.pat || f.ty || f.q || f.vf;
+  const any = f.sector || f.industry || f.pat || f.ty || f.q || f.vf || Object.keys(f.ranges || {}).length;
   return h('div', { class: 'ctrls fbar ' + where },
     seg([{ v: 'bull', t: 'Bullish', n: nb, dot: v('up') }, { v: 'bear', t: 'Bearish', n: ns, dot: v('down') }, { v: 'all', t: 'All stocks', n: pool.length }], f.side,
-      (k) => { f.side = k; f.showAll = k === 'all'; f.sort = null; store.set('side', k); if (full) f.jump = 'table~'; hooks.render(); }, 'Signal list', full ? '' : 'lg'),
+      (k) => { f.side = k; f.showAll = true; f.sort = null; store.set('side', k); if (full) f.jump = 'table~'; hooks.render(); }, 'Signal list', full ? '' : 'lg'),
     pick('Sector filter', f.sector, [['', 'All sectors'], ...secs.map((x) => [x, x])], (x) => { f.sector = x; f.industry = ''; }),
     f.sector || full ? pick('Industry filter', f.industry, [['', f.sector ? 'All industries' : 'Industry: pick a sector'], ...inds.map((x) => [x, x])], (x) => { f.industry = x; }, { disabled: !f.sector }) : null,
     full ? pick('OI pattern filter', f.pat, PAT_FILTERS, (x) => { f.pat = x; }) : null,
     full ? pick('Build-up filter', f.ty, [['', 'Any build-up'], ...TYPES.map((x) => [x, x])], (x) => { f.ty = x; }) : null,
     search,
-    any ? h('button', { type: 'button', class: 'linkbtn fclear', onclick: () => { f.sector = ''; f.industry = ''; f.pat = ''; f.ty = ''; f.q = ''; f.vf = ''; f.want = null; if (full) f.jump = 'table~'; hooks.render(); } }, icon(ICON.close, 12), 'Clear filters') : null);
+    any ? h('button', { type: 'button', class: 'linkbtn fclear', onclick: () => { f.sector = ''; f.industry = ''; f.pat = ''; f.ty = ''; f.q = ''; f.vf = ''; f.want = null; f.ranges = {}; if (full) f.jump = 'table~'; hooks.render(); } }, icon(ICON.close, 12), 'Clear filters') : null);
 }
 function sortRows(rows, a, side) {
   const f = state.stocks;
@@ -540,7 +538,7 @@ function detailCard(m, later) {
         sg ? h('span', { class: 'sigpill', style: { background: mixc(sg.sg > 0 ? 'up' : 'down', 20), borderColor: mixc(sg.sg > 0 ? 'up' : 'down', 40) } }, h('i', { style: { background: sg.sg > 0 ? v('up') : v('down') } }), sg.long)
           : h('span', { class: 'sigpill none' }, h('i', {}), 'No signal'),
         run.now ? h('span', { class: 'sigpill ty-pill', style: { background: TYPE_TINT[run.now], borderColor: mixc(TYPE_COLOR[run.now], 45) } }, h('i', { style: { background: TYPE_COLOR[run.now] } }), `${run.now} since ${run.since}`) : null,
-        h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Close stock card', title: 'Close stock card', onclick: () => { state.stocks.panel = false; hooks.render(); } }, icon(ICON.close, 15)))),
+        h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Return to All Stocks', title: 'Return to All Stocks', onclick: () => { go('stocks'); } }, icon(ICON.close, 15)))),
     readLine(m, a, run, ea),
     grid,
     // full width, after the whole chart grid (7 Dec 2026, Arhaan): the rotation reading for the day in view
@@ -558,7 +556,11 @@ function detailCard(m, later) {
  * the table paints without them and repaints once they arrive. Nothing here computes a score. */
 const ROT = { url: null, at: 0, map: null, busy: false, clock: null };
 function rotScores() {
-  const d = pickedDate(), url = `/api/rotation/workspace?clock=auto${d ? '&date=' + d : ''}`;
+  const day = D(), a = A(), date = day?.date;
+  // A published session snapshot is not a historical candle snapshot.
+  const eligible = day && day.dataset !== 'demo' && state.win.mode !== 'snap' && a === day.T - 1 && (day.scans[a].eod || (state.follow && date === state.meta.today_ist));
+  const url = eligible ? `/api/rotation/workspace?clock=${day.scans[a].eod?'daily':'auto'}&date=${encodeURIComponent(date)}` : null;
+  if (!url) { ROT.url = null; ROT.map = null; ROT.at = 0; ROT.clock = null; return null; }
   if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.at = 0; ROT.clock = null; }
   if (!ROT.busy && Date.now() - ROT.at > 120000) {
     ROT.busy = true;
@@ -572,14 +574,7 @@ function rotScores() {
         if (g && !isNum(r.group_emergence)) Object.assign(r, { group_emergence: g.E, group_name: g.name, group_state: g.state });
       }
       ROT.map = map; ROT.clock = j.clock || null; ROT.at = Date.now(); hooks.render();
-      // ... nor RS 5 / RS 20: /api/rotation/opportunities has them for every stock of the newest snapshot
-      const anyRs = Object.values(map).some((r) => isNum(r.rs20_pct));
-      if (!anyRs) api('/api/rotation/opportunities').then((o) => {
-        // only when it is the same session as the table's reading (it serves the newest snapshot)
-        if (ROT.url !== url || (o.meta?.session && o.meta.session !== (j.workspace?.row?.session || o.meta.session))) return;
-        for (const x of o.stocks || []) { const r = map[x.id]; if (r) { r.rs20_pct = x.rs_20_pct; r.rs5_pct = x.rs_5_pct; } }
-        hooks.render();
-      }).catch(() => {});
+
     })
       .catch(() => { if (ROT.url === url) { ROT.map = ROT.map || {}; ROT.at = Date.now(); } })
       .finally(() => { ROT.busy = false; });
@@ -589,14 +584,14 @@ function rotScores() {
 const rot = (m, k) => { const r = ROT.map && ROT.map[m.sym]; return r && isNum(r[k]) ? r[k] : null; };
 /** A 0-100 score: the number over a thin meter, green from 60, red under 40. */
 function scoreCell(x, title) {
-  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map ? 'No rotation reading for this stock' : 'Loading the rotation reading…', text: ROT.map ? '–' : '…' });
+  if (!isNum(x)) return h('span', { class: 'r muted', title: ROT.map || !ROT.url ? 'No rotation reading for this time' : 'Loading the rotation reading…', text: ROT.map || !ROT.url ? '–' : '…' });
   const tone = x >= 60 ? 'up' : x < 40 ? 'dn' : 'mid';
   return h('span', { class: 'rsc ' + tone, title },
     h('b', { text: fmt(x, 0) }), h('span', { class: 'rsc-m' }, h('i', { style: { width: Math.max(2, Math.min(100, x)) + '%' } })));
 }
 function rsCell(x, n) {
   return h('span', { class: 'r b ' + (!isNum(x) || x === 0 ? 'muted' : x > 0 ? 'c-up' : 'c-dn'),
-    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? fmtSigned(x, 1, '%') : (ROT.map ? '–' : '…') });
+    title: `${n}-session return relative to the tracked-universe equal-weight index`, text: isNum(x) ? fmtSigned(x, 1, '%') : (ROT.map || !ROT.url ? '–' : '…') });
 }
 /** Does this scan carry previous-day level prices, so the location can show points? */
 const hasPts = (a) => present(a).some((m) => isNum(val(m, 'close', a)) && isNum(val(m, 'pd_high', a)));
@@ -608,22 +603,19 @@ function colDefs(a, side) {
   // width is shared out. Unusual adds / cuts, Avg OI add, Actual ΔOI and OV % of avg left the table on 8 Dec 2026
   // (Arhaan); they stay in the CSV.
   const cols = [
-    { key: 'sym', label: 'Symbol · sector', w: 132, fr: 1.4, get: (m) => m.sym },
-    { key: 'ssc', label: 'Sector score', w: 112, get: (m) => sc(m, 'sector') },
-    { key: 'isc', label: 'Industry score', w: 112, get: (m) => sc(m, 'industry') },
+    { key: 'sym', label: 'Symbol · sector', w: 142, fr: 1.4, get: (m) => m.sym },
+    { key: 'ssc', label: 'Sector score', w: 92, get: (m) => sc(m, 'sector') },
+    { key: 'isc', label: 'Industry score', w: 92, get: (m) => sc(m, 'industry') },
     { key: 'price', label: 'Price %', r: true, w: 72, get: (m) => val(m, 'price_pct', a) },
     { key: 'oc', label: 'O→C %', r: true, w: 64, get: (m) => ocPct(m, a) },
-    { key: 'rvol', label: 'RVOL %', r: true, w: 62, get: (m) => val(m, 'rvol_pct', a) },
-    { key: 'oi', label: 'OI %', r: true, w: 72, get: (m) => val(m, 'oi_pct', a) },
-    { key: 'gem', label: 'Emergence (group)', r: true, w: 92, get: (m) => rot(m, 'group_emergence') },
+    { key: 'oi', label: 'Net OI %', r: true, w: 72, get: (m) => val(m, 'oi_pct', a) },
+    { key: 'gem', label: 'Emergence', r: true, w: 92, get: (m) => rot(m, 'group_emergence') },
     { key: 'mom', label: 'Momentum', r: true, w: 84, get: (m) => rot(m, 'momentum') },
-    { key: 'rs20', label: 'RS20 %', r: true, w: 66, get: (m) => rot(m, 'rs20_pct') },
     { key: 'rs5', label: 'RS5 %', r: true, w: 62, get: (m) => rot(m, 'rs5_pct') },
-    hasOV(a) && { key: 'ovf', label: 'OV % fut', r: true, w: 64, get: (m) => val(m, 'ov_fut_pct', a) },
-    hasOV(a) && { key: 'ovc', label: 'OV % cash', r: true, w: 66, get: (m) => val(m, 'ov_cash_pct', a) },
+    { key: 'rs20', label: 'RS20 %', r: true, w: 66, get: (m) => rot(m, 'rs20_pct') },
     { key: 'loc', label: 'Last location', w: hasPts(a) ? 128 : 112, get: (m) => m.d.loc[a] },
     // 8 Dec 2026 (Arhaan): the long/short Build-up column gave way to the day's OI strip, sorted by unusual adds minus cuts
-    { key: 'oid', label: 'OI build-up · through the day', w: 280, fr: 2, get: (m) => (m.d.add_k[a] ?? 0) - (m.d.red_k[a] ?? 0) },
+    { key: 'oid', label: 'OI build-up · through the day', w: 132, get: (m) => isNum(m.d.add_k[a]) && isNum(m.d.red_k[a]) ? m.d.add_k[a] - m.d.red_k[a] : null },
   ].filter(Boolean);
   if (side !== 'all') cols.push({ key: 'tier', label: 'Tier · held', w: 82, get: (m) => m.d[side][a] * 1000 + m.d[side + '_streak'][a] });
   cols.N = N;
@@ -673,11 +665,11 @@ function oiDayCell(m, a) {
     }
     cells.push(h('i', { class: cls, title: `${candleLabel(c + 1, tf)}: ${what}` }));
   }
-  return h('span', { class: 'oid', title: `One square per ${tf}-minute candle from the open, oldest on the left. Green: OI added above its own average. Red: OI reduced above its own average (${thr} = average).` },
+  return h('span', { class: 'oid', title: `One microbar per ${tf}-minute candle from the open, oldest on the left. Green: OI added above its own average. Red: OI reduced above its own average (${thr} = average).` },
     h('span', { class: 'oid-run', style: { gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` } }, ...cells),
     h('span', { class: 'oid-s' },
-      h('b', { class: 'oid-n add', text: `+${nAdd}` }), h('span', { text: ' build-ups' }), h('span', { class: 'oid-dot', text: '·' }),
-      h('b', { class: 'oid-n red', text: String(nRed) }), h('span', { text: ' reductions' }),
+      h('b', { class: 'oid-n add', text: `+${nAdd}` }), h('span', {class:'sr-only',text:' qualifying additions'}), h('span', { class: 'oid-dot', text: '·' }),
+      h('b', { class: 'oid-n red', text: `−${nRed}` }), h('span', {class:'sr-only',text:' qualifying reductions'}),
       steady ? h('span', { class: 'oid-tag', title: 'Also in the Steady build-up card: repeated qualifying additions through the day' , text: 'Steady' }) : null));
 }
 /** A Pulse figure opened here: the list must hold exactly the names the figure counted. While the view (day, scan,
@@ -688,7 +680,7 @@ function vfCheck(a) {
   if (!f.vf || !VF[f.vf]) return null;
   const n = present(a).filter((m) => VF[f.vf].test(m, a)).length;
   const same = w && w.key === viewKey() && isNum(w.n);
-  const narrowed = f.sector || f.industry || f.pat || f.ty || f.q || f.side !== 'all';
+  const narrowed = f.sector || f.industry || f.pat || f.ty || f.q || f.side !== 'all' || Object.keys(f.ranges || {}).length;
   if (same && !narrowed && n !== w.n) return h('span', { class: 'fchk warn', title: 'Please tell Claude: the list and the Pulse figure should always agree.' }, `Pulse showed ${w.n}; ${n} match here`);
   return h('span', { class: 'fchk', title: same ? 'The same count as the figure you clicked on Pulse' : 'Names that pass this filter at the scan in view' },
     h('b', { text: String(n) }), ` name${n === 1 ? '' : 's'}${same && !narrowed ? ' · matches Pulse' : ''}`);
@@ -717,28 +709,26 @@ function tableCard(rows, a, side, thr, bar) {
     return h('button', { type: 'button', class: 'th' + (c.r ? ' r' : '') + (on ? ' on' : ''), onclick: () => { f.sort = { key: c.key, dir: srt && srt.key === c.key ? -srt.dir : c.key === 'sym' || c.key === 'ty' ? 1 : -1 }; hooks.render(); } },
       c.r ? (on ? (dir < 0 ? '↓ ' : '↑ ') : '') + c.label : c.label + (on ? (dir < 0 ? ' ↓' : ' ↑') : ''));
   }));
-  const shown = f.showAll ? rows : rows.slice(0, 12);
+  const shown = rows;
   const body = shown.map((m) => {
     const p = val(m, 'price_pct', a), l = m.d.loc[a], oi = val(m, 'oi_pct', a);
     const tier = side !== 'all'
       ? h('span', {}, h('b', { text: m.d[side][a] === 2 ? 'Strong' : 'Base' }), h('span', { class: 'muted', text: ` · ${m.d[side + '_streak'][a]}` }))
       : null;
-    const rv = val(m, 'rvol_pct', a);
     // every stock opens its card in a new browser tab (1 Dec 2026, Arhaan), on this same scan and window
-    return h('a', { class: 'hrow st-row' + (f.panel && m.sym === f.sel ? ' sel' : ''), href: '#', style: { gridTemplateColumns: TBL }, 'aria-label': `${m.sym}: open its stock card in a new tab`,
-      onclick: (ev) => { ev.preventDefault(); openStock(m.sym); } },
-      h('span', { class: 'sym-cell' }, h('span', { class: 'sym', text: m.sym }), h('span', { class: 'sub' }, h('span', { text: m.sector }))),
+    return h('div', { class: 'hrow st-row', style: { gridTemplateColumns: TBL }, role:'row', onclick: ev => { if (!ev.target.closest('a,button')) openStock(m.sym); } },
+      h('span', {class:'sym-cell'}, h('span',{class:'mp-symbol-line'},
+        h('a',{class:'sym',href:linkTo('stock',{sym:m.sym}),target:'_blank',rel:'noopener',text:m.sym}),
+        h('a',{class:'mp-chart-link',href:'/chart?'+new URLSearchParams({instrument:'NSE:'+m.sym,interval:d.tf,...(state.follow&&state.win.mode!=='snap'&&d.date===state.meta.today_ist&&a===d.T-1?{}:{day:d.date,...(d.scans[a].eod?{}:{slot:d.scans[a].candles-1})})}),target:'_blank',rel:'noopener',title:'Open full chart','aria-label':'Open '+m.sym+' chart'},icon('M2 2v12h12M4 10l3-4 3 2 4-5',14))),
+        h('span',{class:'sub',text:m.sector})),
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'sector'), a), `${m.sector} (sector)`, { sm: true })),
       h('span', {}, m.klass === 'unmapped' ? h('span', { class: 'muted small', text: 'n/a' }) : pill(st(groupOf(m, 'industry'), a), `${m.industry} (industry)`, { sm: true })),
       h('span', { class: 'r b ' + (!isNum(p) || p === 0 ? '' : p > 0 ? 'c-up' : 'c-dn'), title: mNow(m, 'dprice', a) == null ? '' : `${rawSigned(mNow(m, 'dprice', a), 1)} pts ${isMulti() ? 'over the picked candles' : 'in the last candle'}`, text: fmtPx(p) }),
       (() => { const q = ocPct(m, a); return h('span', { class: 'r', title: 'Open → close: today’s open to this scan’s close' }, isNum(q) ? h('span', { class: 'ocv ' + (q > 0.05 ? 'up' : q < -0.05 ? 'down' : ''), text: fmtPx(q) }) : '–'); })(),
-      h('span', { class: 'r', text: isNum(rv) ? fmt(rv, 0) : '–' }),
       h('span', { class: 'r b', text: fmtSigned(oi, 2, '%') }),
       (() => { const r = ROT.map && ROT.map[m.sym]; return scoreCell(rot(m, 'group_emergence'), r ? `Emergence of ${r.group_name || 'its group'}${r.group_state ? ` (${String(r.group_state).replace(/_/g, ' ')})` : ''}: the group's score, not the stock's` : ''); })(),
       scoreCell(rot(m, 'momentum'), 'Stock momentum score (0 to 100)'),
-      rsCell(rot(m, 'rs20_pct'), 20), rsCell(rot(m, 'rs5_pct'), 5),
-      ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_fut_pct', a), 1, '%') }) : null,
-      ov ? h('span', { class: 'r', text: fmtSigned(val(m, 'ov_cash_pct', a), 1, '%') }) : null,
+      rsCell(rot(m, 'rs5_pct'), 5), rsCell(rot(m, 'rs20_pct'), 20),
       locCell(m, a),
       oiDayCell(m, a),
       tier);
@@ -759,14 +749,15 @@ function tableCard(rows, a, side, thr, bar) {
     downloadCSV(`${side}_${d.date}_${d.scans[a].label.replace(':', '')}.csv`, out);
   } }, icon(ICON.grid), 'Export CSV');
   const order = side === 'all' ? 'sorted by Price %' : 'Strong first, then the longest run, then the largest move';
-  const filtered = f.sector || f.industry || f.pat || f.ty || f.q || f.vf;
+  const filtered = f.sector || f.industry || f.pat || f.ty || f.q || f.vf || Object.keys(f.ranges || {}).length;
   const chips = activeChips(a);
   const card = section(title, rules[side], null,
     h('div', { class: 'tbl-bar' }, bar, exp),
-    chips,
+    rangeControls({h, f, cols, store, render:hooks.render, rotationAvailable:!!ROT.map}),
+    chips, rangeChips({h,f,cols,render:hooks.render}),
     h('div', { class: 'st-scroll' }, h('div', { class: 'st', style: { minWidth: `${cols.reduce((q, c) => q + c.w, 0) + 8 * (cols.length - 1) + 24}px` } }, head, ...body, rows.length ? null : h('div', { class: 'empty-row', text: filtered ? 'No stocks match these filters.' : side === 'all' ? 'No stocks in this scan.' : `No ${side === 'bull' ? 'bullish' : 'bearish'} stocks at the ${d.scans[a].label} candle.` }))),
     h('div', { class: 'card-f' }, h('span', { text: `Showing ${shown.length} of ${rows.length} ${side === 'bull' ? 'bullish' : side === 'bear' ? 'bearish' : ''} name${rows.length === 1 ? '' : 's'}${f.sort ? '' : ' · ' + order}` }),
-      rows.length > 12 ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { f.showAll = !f.showAll; hooks.render(); } }, f.showAll ? 'Show the first 12' : `Show all ${rows.length}`) : null));
+      null));
   card.id = 'all-stocks';
   const ttl = card.querySelector('h2'); if (ttl) { ttl.tabIndex = -1; ttl.id = 'all-stocks-h'; }
   card.classList.add('stk-tbl');
