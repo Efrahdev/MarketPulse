@@ -19,6 +19,7 @@ const PRESETS = {
   'Established leaders': {mom:{min:70,max:null},rs5:{min:0,max:null},rs20:{min:0,max:null}},
   'Early improvement': {rs5:{min:1,max:null},rs20:{min:null,max:0}},
   'Short build-up': {price:{min:null,max:0},oi:{min:2,max:null}},
+  'Steady OI': {steady:{values:['1']}},
 };
 export function rangeChips({h,f,cols,render}) {
   const chips = Object.entries(f.ranges || {}).map(([key,r]) => {
@@ -29,16 +30,30 @@ export function rangeChips({h,f,cols,render}) {
   return chips.length ? h('div',{class:'fchips'},...chips) : null;
 }
 export function rangeControls({h,f,cols,store,render,rotationAvailable}) {
-  const saved=store.get('stockScreens',{}) || {}, options=cols.filter(c=>c.key!=='tier');
+  const saved=store.get('stockScreens',{}) || {}, options=cols.filter(c=>c.key!=='loc');
   const select=h('select',{class:'select','aria-label':'Filter metric'},...options.map(c=>h('option',{value:c.key,text:c.label})));
   const lo=h('input',{type:'number',step:'any',placeholder:'Min','aria-label':'Minimum'});
   const hi=h('input',{type:'number',step:'any',placeholder:'Max','aria-label':'Maximum'});
   const txt=h('input',{type:'text',placeholder:'Symbol contains','aria-label':'Filter text'});
   const error=h('span',{class:'muted',role:'status'});
+  const locations=['Above PDH','Above PDV','Below PDV','Below PDL'];
+  const loc=h('select',{class:'select',multiple:true,'aria-label':'Price locations'},...locations.map(k=>h('option',{value:k,text:k})));
+  const categorical=h('select',{class:'select','aria-label':'Score or steady category'});
+  const groups=[[-2,'Strong down'],[-1,'Down'],[0,'Mixed'],[1,'Up'],[2,'Strong up']];
   const field=h('span',{class:'mp-range-fields'},lo,hi);
-  const update=()=>{field.replaceChildren(...(select.value==='sym'?[txt]:[lo,hi]));error.textContent='';};
+  const update=()=>{
+    const key=select.value, r=f.ranges?.[key];
+    lo.value=r?.min??'';hi.value=r?.max??'';txt.value=r?.text??'';
+    if(key==='location'){for(const o of loc.options)o.selected=!!r?.values?.includes(o.value);field.replaceChildren(loc);}
+    else if(key==='ss' || key==='ssc' || key==='isc' || key==='steady'){
+      const choices=key==='steady'?[[0,'Not steady'],[1,'Steady']]:groups;
+      categorical.replaceChildren(...choices.map(([v,t])=>h('option',{value:String(v),text:t})));
+      categorical.multiple=true;for(const o of categorical.options)o.selected=!!r?.values?.includes(o.value);field.replaceChildren(categorical);
+    } else field.replaceChildren(...(key==='sym'?[txt]:[lo,hi]));
+    error.textContent='';
+  };
   select.addEventListener('change',update);select.value=options.some(c=>c.key==='mom')?'mom':options[0]?.key;update();
-  const apply=()=>{const key=select.value;const rule=key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};render();};
+  const apply=()=>{const key=select.value;const chosen=key==='location'?loc:key==='ssc'||key==='isc'||key==='steady'?categorical:null;const values=chosen?Array.from(chosen.selectedOptions,o=>o.value):null;const rule=chosen?(values.length?{values}:null):key==='sym'?(txt.value.trim()?{text:txt.value.trim()}:null):parseRange(lo.value,hi.value);if(!rule){error.textContent='Enter a valid range or text.';return;}f.ranges={...f.ranges,[key]:rule};render();};
   const screen=h('select',{class:'select','aria-label':'Saved screen'},h('option',{value:'',text:'Quick screens'}),...Object.keys(PRESETS).map(k=>h('option',{value:'p:'+k,text:k})),...Object.keys(saved).map(k=>h('option',{value:'s:'+k,text:k})));
   screen.addEventListener('change',()=>{const k=screen.value.slice(2);if(!k)return;const r=screen.value.startsWith('p:')?PRESETS[k]:saved[k];if(r){f.ranges=JSON.parse(JSON.stringify(r));render();}});
   const name=h('input',{type:'text',placeholder:'Screen name','aria-label':'Screen name',maxLength:60});
