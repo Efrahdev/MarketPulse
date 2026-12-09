@@ -165,7 +165,7 @@ function hoverCard(o, i, title, rv, pctAvg) {
  * opens as a pop-out card (oiRvolChart). */
 export function dayChart(el, o) {
   const W = Math.max(260, widthOf(el, 560)), ml = 46, mr = 52;
-  const PT = 4, PH = 112, G = 8, OB = 36, AX = 14;
+  const PT = 12, PH = 206, G = 12, OB = 44, AX = 20;
   const PB = PT + PH;                                // the foot of the price pane
   const BT = PB + G, mid = BT + OB + 2, BB = mid + OB + 2, H = BB + AX;
   const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday: candles with yesterday’s high, low and VWAP, the OIC step line, and each candle’s OI added and reduced below' });
@@ -199,6 +199,7 @@ export function dayChart(el, o) {
   const step = niceStep(hi - lo, 4), dp = Math.abs(step) < 1 ? 1 : 0;
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) {
     const tt = Number(t.toFixed(6));
+    s('line', { x1: ml, y1: Yp(tt), x2: W - mr, y2: Yp(tt), style: `stroke:${mixc('ink3', 18)};stroke-width:1;opacity:.45` }, svg);
     text(svg, ml - 7, Yp(tt) + 3, tt === 0 ? '0' : rawSigned(tt, dp, '%'), { textAnchor: 'end' });
   }
   const used = [];
@@ -346,9 +347,9 @@ export function dailyPair(els, heads, data, o = {}) {
   // same width for every day, and every column stands on a strip just tall enough for its figure, so even a quiet day
   // holds it. The 20-session average delivered is a very faint dotted line.
   {
-    const H = 120, PT = 16, AX = 13, PH = H - PT - AX, svg = svgEl(W, H, { role: 'img', 'aria-label': 'Cash volume with the delivered part inside it, last 20 sessions, with the delivery % inside each day’s delivered column' });
+    const H = 194, PT = 18, AX = 17, PH = H - PT - AX, svg = svgEl(W, H, { role: 'img', 'aria-label': 'Cash volume with the delivered part inside it, last 20 sessions, with the delivery % inside each day’s delivered column' });
     // the font and widths: the widest figure (in characters) must fit the inner column with 2 px either side
-    const chars = Math.max(1, ...days.map((d) => (isNum(d.dp) ? String(Math.round(d.dp)).length : 0)));
+    const chars = Math.max(1, ...days.map((d) => (isNum(d.dp) ? String(Math.round(d.dp)).length + 1 : 0)));
     const room = f.slot - 4, fs = chars * 5.6 + 4 <= room * 0.8 ? 8.5 : 7.5, cw0 = fs * 0.6;
     const iw = Math.round(Math.min(room - 2, Math.max(chars * cw0 + 5, f.slot * 0.62))) | 1;
     const ow = Math.round(Math.min(room, Math.max(iw + 4, f.slot * 0.86))) | 1, FS = Math.ceil(fs + 5);
@@ -365,7 +366,7 @@ export function dailyPair(els, heads, data, o = {}) {
       const y = Math.round(Y(d.dq));
       s('rect', { x: xc - (iw - 1) / 2, y, width: iw, height: base - y, style: `fill:${v('dlvc')}`, ...crisp }, svg);
       if (!hasP) return;
-      const t = text(svg, xc + 0.5, base - 3.5, String(Math.round(d.dp)), { textAnchor: 'middle', font: `400 ${fs}px/1 ${MONO}`, fill: '#FFFFFF' });
+      const t = text(svg, xc + 0.5, base - 3.5, String(Math.round(d.dp)) + '%', { textAnchor: 'middle', font: `400 ${fs}px/1 ${MONO}`, fill: '#FFFFFF' });
       t.setAttribute('aria-hidden', 'true');
     });
     s('line', { x1: ML, y1: base + 0.5, x2: W - MR, y2: base + 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
@@ -381,7 +382,7 @@ export function dailyPair(els, heads, data, o = {}) {
   // addition (addition days only) and the average cut (cut days only) over these sessions as two faint dotted lines. An
   // expiry day is shaded and left out of both averages: the expiring month's OI leaves that day, so its cut is mechanical.
   {
-    const H = 178, PT = 16, LH = 86, G = 8, BH = 54, AX = 14, BT = PT + LH + G;
+    const H = 240, PT = 18, LH = 128, G = 12, BH = 62, AX = 18, BT = PT + LH + G;
     const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Daily price with the OIC step line, and each day’s futures OI change, last 20 sessions' });
     days.forEach((d, i) => { if (d.expiry) s('rect', { x: f.X(i) - f.slot / 2, y: PT, width: f.slot, height: BT + BH - PT, style: `fill:${mixc('amber', 7)}` }, svg); });
     const ohl = !!data.has_ohl && o.pxMode !== 'line';
