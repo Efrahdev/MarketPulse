@@ -68,7 +68,7 @@ export function compactIntelTiles(sym) {
       t.body.replaceChildren(h('span', { class: 'bx-v muted', text: '–' }), h('span', { class: 'bx-s', text: msg }));
     }
   });
-  return { momentum: m.node, relative: r.node, quality: q.node };
+  return { momentum: m.node, relative: r.node, quality: q.node, snapshot: fetchIntel(sym) };
 }
 
 /** The bucket capsule in the card's header (it replaced the PWM capsule): opens Rotation's candidates on this stock. */
