@@ -11,7 +11,7 @@ const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--po
 const n=v=>isNum(v)?String(v):'—';
 const percent=v=>isNum(v)?fmtSigned(v,2,'%'):'—';
 const sign=v=>isNum(v)?fmtSigned(v,0):'—';
-const UI={day:null,mode:'steady',filter:'all',search:'',sort:{key:'share',dir:-1},expanded:{steady:new Set(),unusual:new Set()}};
+const UI={day:null,mode:'steady',filter:null,search:'',sort:{key:'share',dir:-1},expanded:{steady:new Set(),unusual:new Set()}};
 let activeObserver=null, activeHost=null, activePaletteCallback=null;
 function node(tag,attrs={},...children){
   const el=document.createElement(tag);
