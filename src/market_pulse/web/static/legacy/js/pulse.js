@@ -3,7 +3,7 @@
 // sectors up and down (ranked as the Sector scorecard ranks them).
 import {
   state, D, A, RD, RA, winPicks, realOf, isMulti, gNow, evCount, evRead, windowLabel, cfg, st, val, mkt, candleLabel, idxs, series, xsNow, present, sectorRows, thinN, code, pill, intervalStreak, vitals,
-  section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
+  inScope, section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
 } from './core.js';
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
 import { LOCB, LOC_BAND, pulseInfo } from './util.js';
@@ -126,7 +126,7 @@ function lineDay() {
 }
 /** Vital signs as a strip of four cards (Direction, Momentum, Location, Participation), each built the same way: name and status, three figures, the day's line. */
 function vitalsStrip(a, later) {
-  const M = mkt(), x = gNow(M, a), vs = vitals(a), thr = cfg().rvol_active;
+  const M = mkt(), x = gNow(M, a), vs = vitals(a);
   const run = intervalStreak(M, a), roi = roiNow(a);
   const L = lineDay(), S = (t) => st(L.M, t), many = isMulti();
   const num = (q) => (isNum(q) ? String(q) : '–');
@@ -145,7 +145,7 @@ function vitalsStrip(a, later) {
       : [fig('–', 'Rose'), fig('–', 'Fell'), fig('–', 'In a row')],
     // Participation (8 Dec 2026, Arhaan): the old Participation and Positioning cards in one; median RVOL left the
     // figures (it stays on the line), so median OI is shown once
-    par: [fig(fmtSigned(x.oi_med, 2, '%'), 'OI median', 'ink', 'Median net OI change since yesterday (near + next futures): the black line. Click for every name, highest net OI first', 'oimed'),
+    par: [fig(fmtSigned(x.oi_med, 2, '%'), 'OI median', 'ink', 'Median net OI change since yesterday (near + next futures). Click for every name, highest net OI first', 'oimed'),
       fig(num(x.oi_up), `OI up /${x.oi_n ?? '–'}`, '', 'Stocks with net OI up since yesterday', 'oiup'),
       // unusual OI: additions and reductions each in their own block (8 Dec 2026, Arhaan)
       fig(`+${x.add_new ?? 0}`, 'Unusual +', 'up', `Unusual OI additions in ${many ? 'the picked candles' : 'this candle'}${isNum(roi.v) ? ` · ROI ${roi.v}: ${roi.now} additions against ${fmt(roi.med, roi.med % 1 ? 1 : 0)} in the median candle today (100 = typical)` : ''}`, 'add'),
@@ -159,29 +159,31 @@ function vitalsStrip(a, later) {
       tip: (t) => [scanName(t), [{ color: v('up'), label: 'Names up', value: `${S(t).up ?? '–'} · ${pcs(S(t).up, S(t).n)}` }, { color: v('down'), label: 'Names down', value: `${S(t).down ?? '–'}` }, { label: 'A/D ratio', value: S(t).ad != null ? S(t).ad.toFixed(2) : '–' }], note] },
     mom: { ...base, kind: 'cols', cols: L.ts.map((t) => (S(t).i_n ? [S(t).i_up, S(t).i_down] : null)), label: 'Last-candle breadth through the day: names that rose above the line, fell below it',
       tip: (t) => [scanName(t), S(t).i_n ? [{ color: v('up'), label: 'Rose in the candle', value: String(S(t).i_up) }, { color: v('down'), label: 'Fell in the candle', value: String(S(t).i_down) }] : [{ label: 'Last candle', value: 'first scan: nothing to compare' }], note] },
-    par: { ...base, height: 100, kind: 'dual',
-      // the rich crosshair (8 Dec 2026, Arhaan): time capsule + three readings, RVOL with its change since the previous scan
-      read: (t, i) => {
-        const sc = L.R.scans[t], q = S(t), p0 = i > 0 ? S(L.ts[i - 1]).rvol_med : null, rv = q.rvol_med;
-        const d = isNum(rv) && isNum(p0) ? Math.round(rv) - Math.round(p0) : null;
-        return { time: `${sc.range || sc.label}${L.picks && !L.picks.has(t) ? ' · not picked' : ''}`, rows: [
-          { label: 'Unusual adds', value: `+${q.add_new ?? 0}`, tone: 'up' },
-          { label: 'Unusual cuts', value: `−${q.red_new ?? 0}`, tone: 'dn' },
-          { label: 'RVOL', value: isNum(rv) ? fmt(rv, 0) : '–', tone: 'rv',
-            delta: d == null ? null : d === 0 ? '0' : `${d > 0 ? '▲' : '▼'}${Math.abs(d)}`, deltaTone: d > 0 ? 'up' : d < 0 ? 'dn' : '' }] };
-      }, rvol: L.ts.map((t) => S(t).rvol_med ?? null), oi: L.ts.map((t) => S(t).oi_med ?? null), ref: thr, label: 'Median RVOL (violet) and median net OI % (black) through the day',
-      tip: (t) => [scanName(t), [{ color: v('rvol'), label: 'Median RVOL', value: isNum(S(t).rvol_med) ? fmt(S(t).rvol_med, 0) : '–' }, { color: v('ink'), label: 'Median net OI', value: fmtSigned(S(t).oi_med, 2, '%') },
-        { color: v('oiadd'), label: 'Unusual OI adds · cuts', value: `+${S(t).add_new ?? 0} · −${S(t).red_new ?? 0}` }], note] },
+    par: { ...base, height: 140, kind: 'oi-combo',
+      // Same underlying market-series fields as sectorOiChart. Counts, not OI contract volume.
+      price: L.ts.map(t => S(t).med ?? null), oi: L.ts.map(t => S(t).oi_med ?? null),
+      cols: L.ts.map(t => {
+        const q = S(t), sc = L.R.scans[t];
+        return sc.candles > 0 && !sc.eod && (isNum(q.add_new) || isNum(q.red_new)) ? [q.add_new ?? null, q.red_new ?? null] : null;
+      }),
+      label: 'Market median price and median net OI change, with unusual OI additions and reductions per candle',
+      read: (t) => {
+        const sc = L.R.scans[t], q = S(t);
+        // Read the raw scan, not the window-combined data: hover on a bucket never borrows another candle.
+        const names = L.R.stocks.filter(m => inScope(m) && m.pres[t]);
+        const eventNames = kind => names.filter(m => m.d[kind + '_new']?.[t] > 0)
+          .sort((p, r) => (val(r, kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct', t) ?? 0) - (val(p, kind === 'add' ? 'oi_added_pct' : 'oi_reduced_pct', t) ?? 0) || p.sym.localeCompare(r.sym)).map(m => m.sym);
+        const eventValue = (k, sign) => sc.candles > 0 && !sc.eod && isNum(k) ? (k ? sign + k : '0') : '–';
+        return { time: scanName(t), rows: [
+          { label: 'Median price', value: fmtPx(q.med), tone: 'price' },
+          { label: 'Median net OI', value: fmtSigned(q.oi_med, 2, '%'), tone: 'netoi' },
+          { label: 'OI rising', value: isNum(q.oi_up) && q.oi_n ? q.oi_up + '/' + q.oi_n : '–' },
+          { label: 'Unusual adds', value: eventValue(q.add_new, '+'), tone: 'oiadd' },
+          { label: 'Unusual cuts', value: eventValue(q.red_new, '−'), tone: 'oired' }],
+          groups: sc.candles > 0 && !sc.eod ? [{label:'Additions',tone:'add',names:eventNames('add')},{label:'Reductions',tone:'red',names:eventNames('red')}] : [] };
+      } },
   };
-  // RVOL > 100 (8 Dec 2026, Arhaan): a small index on the legend line, where the 'dashed: RVOL 100' note was
-  const rvIdx = () => {
-    const lab = `RVOL > ${thr}`, val0 = num(x.rvol_k), t0 = `Stocks busier than usual for this time of day, of ${x.rvol_n ?? '–'} · median RVOL ${isNum(x.rvol_med) ? fmt(x.rvol_med, 0) : '–'} (dashed line = ${thr})`;
-    const inner = [h('span', { text: lab }), h('b', { text: val0 })];
-    const n = vfOk('rvol') ? vfCount('rvol') : null;
-    return isNum(n) ? h('button', { type: 'button', class: 'vt-lg-n vt-rv', 'aria-label': `${t0} · open ${n === 1 ? 'this stock' : `these ${n} stocks`} in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital('rvol'); } }, ...inner)
-      : h('span', { class: 'vt-lg-n vt-rv', 'aria-label': t0 }, ...inner);
-  };
-  const legend = { par: h('div', { class: 'vt-lg' }, legendKey(v('rvol'), 'RVOL', 'ln'), legendKey(v('ink'), 'Net OI', 'ln'), rvIdx()) };
+  const legend = { par: h('div', { class: 'vt-lg vt-oi-lg' }, legendKey(v('price'), 'Price %', 'ln'), legendKey(v('ink'), 'Net OI %', 'ln'), legendKey(v('oiadd'), 'Adds'), legendKey(v('oired'), 'Cuts')) };
   const strip = h('div', { class: 'vstrip v3 v4' });
   for (const r of vs) {
     const status = h('span', { class: 'vs-s', style: { background: mixc(r.hue, 13), boxShadow: `inset 0 0 0 1px ${mixc(r.hue, 30)}` } },
@@ -196,7 +198,7 @@ function vitalsStrip(a, later) {
       strip.append(cell);
       continue;
     }
-    const box = h('div', { class: 'vt-ch' });
+    const box = h('div', { class: 'vt-ch' + (r.key === 'par' ? ' vt-oi-combo' : '') });
     later.push(() => vitalChart(box, opts[r.key]));
     const cell = h('div', { class: 'vtile card vt-' + r.key },
       h('div', { class: 'vt-h' }, h('span', { class: 'vs-l', text: r.label }), status),
@@ -208,7 +210,7 @@ function vitalsStrip(a, later) {
   }
   return h('section', { class: 'vwrap', 'aria-label': 'Vital signs' },
     state.howOpen ? h('div', { class: 'how card' }, ...vs.map((r) => h('div', {}, h('b', { text: r.label + ': ' }), r.rule)),
-      h('div', {}, h('b', { text: 'Participation line: ' }), `median RVOL (violet, dashed at ${thr} = usual volume) and median net OI % since yesterday (black), each on its own scale.`),
+      h('div', {}, h('b', { text: 'Participation chart: ' }), 'Median price % since yesterday and median net OI % since yesterday use separate zero-referenced lanes. The lower bars count stocks with unusual OI additions and reductions in each candle, on one symmetric count scale. They are not contract volumes.'),
       h('div', {}, h('b', { text: 'ROI (hover Unusual + in Participation): ' }), 'stocks with an unusual OI addition in the candle in view, against the median candle of the day so far. 100 = a typical candle today.'),
       h('div', {}, h('b', { text: 'Snapshot: ' }), 'the figures use the picked candles only; the lines show the day to the scan in view in grey, with the picked scans in colour.'),
       h('div', { class: 'muted', text: 'Every threshold lives under "vitals" in reference/config.json.' })) : null,

@@ -1064,7 +1064,7 @@ export function oiRvolChart(el, o) {
  *      values[] (share/line) | cols[] [up, down] | oi[] + rvol[] (dual), color, ref, minSpan, picks (Set|null),
  *      height, label, tip(t) -> [title, rows, note], onPick(t) } */
 export function vitalChart(el, o) {
-  const W = widthOf(el, 240), H = o.height || 64, AX = 13, PT = 4, PB = AX + 3, PH = H - PT - PB, PL = 2, PR = 2;
+  const W = widthOf(el, 240), H = o.height || 64, AX = 13, PT = 4, PB = AX + 3, PH = H - PT - PB, PL = o.kind === 'oi-combo' ? 46 : 2, PR = 2;
   const svg = svgEl(W, H, { class: 'vchart', role: 'img', 'aria-label': o.label || '' });
   svg.style.overflow = 'visible';
   const span = Math.max(o.tf || 15, o.close - o.open);
@@ -1074,8 +1074,11 @@ export function vitalChart(el, o) {
   const ghost = !!o.picks;
   const GH = 0.28;
   // the time axis: hour labels along the bottom (no grid lines)
+  let lastTick = -Infinity;
   for (const m of hourTicks(o.open, o.open + span).filter((x) => x % 60 === 0)) {
-    text(svg, X(m), H - 2, hhmm(m), { textAnchor: 'middle', font: `500 8.5px/1 ${MONO}` });
+    if (o.kind === 'oi-combo' && X(m) - lastTick < 34) continue;
+    text(svg, X(m), H - 2, hhmm(m), { textAnchor: 'middle', font: `500 ${o.kind === 'oi-combo' ? 10.5 : 8.5}px/1 ${MONO}` });
+    lastTick = X(m);
   }
   const n = o.ts.length;
   const ys = [];   // [values, Y, color] of each drawn series, for the crosshair dots
@@ -1090,6 +1093,45 @@ export function vitalChart(el, o) {
       const hu = (q[0] / m) * hh, hd = (q[1] / m) * hh;
       if (hu > 0) s('path', { d: roundTop(x, mid - 0.5 - hu, bw, hu, r), style: `fill:${upMaj ? v('up') : mixc('up', 38, v('surface'))}` }, g);
       if (hd > 0) s('path', { d: roundBottom(x, mid + 0.5, bw, hd, r), style: `fill:${!upMaj ? v('down') : mixc('down', 38, v('surface'))}` }, g);
+    });
+  } else if (o.kind === 'oi-combo') {
+    // Three non-overlapping lanes on the same candle axis: price, net OI, diverging event counts.
+    const lineH = Math.floor(PH * .22), gap = 6, barsTop = PT + 2 * (lineH + gap);
+    const mid = (barsTop + PT + PH) / 2, half = Math.max(1, (PT + PH - barsTop) / 2 - 1);
+    const label = (name, y, color = v('ink2')) => text(svg, 0, y, name, { fill: color, font: `600 11.5px/1 ${MONO}` });
+    const lane = (arr, top, color, name) => {
+      label(name, top + 11, color);
+      const q = arr.filter(isNum);
+      if (!q.length) { text(svg, PL + 4, top + 11, 'Unavailable', {font: `500 11px/1 ${MONO}`}); return; }
+      let lo = Math.min(0, ...q), hi = Math.max(0, ...q);
+      const span0 = Math.max(.6, hi - lo), c = (hi + lo) / 2;
+      lo = c - span0 * .6; hi = c + span0 * .6;
+      const Y = x => top + (1 - (x - lo) / (hi - lo)) * lineH;
+      s('line', { x1: PL, y1: Y(0), x2: W - PR, y2: Y(0), style: `stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 3` }, svg);
+      const pts = arr.map((x, i) => isNum(x) ? [XT(i), Y(x)] : null);
+      const live = pts.map((p, i) => on(i) ? p : null);
+      if (ghost) lineOf(fadeGroup(), pts, v('ink3'), 1.5);
+      lineOf(svg, live, color, 1.8);
+      if (ghost) live.forEach(p => { if (p) s('circle', {cx:p[0], cy:p[1], r:2.3, style:`fill:${color}`}, svg); });
+      const e = lastPt(live);
+      if (e) s('circle', {cx:e[0],cy:e[1],r:2.8,style:`fill:${color};stroke:${v('surface')};stroke-width:1.1`}, svg);
+      ys.push([arr,Y,color]);
+    };
+    lane(o.price, PT, v('price'), 'Price %');
+    lane(o.oi, PT + lineH + gap, v('ink'), 'Net OI %');
+    const max = Math.max(1, ...o.cols.flatMap(q => q ? q.filter(isNum) : []));
+    const slot = ((o.tf || 15) / span) * (W - PL - PR), bw = clamp(slot * .66, 1.5, 16);
+    // The footer identifies event counts; keep the left axis clear of overlapping text.
+    text(svg, PL - 3, mid + 3, '0', {textAnchor:'end'});
+    text(svg, PL - 3, barsTop + 6, '+' + max, {textAnchor:'end'});
+    text(svg, PL - 3, PT + PH, '−' + max, {textAnchor:'end'});
+    s('line', {x1:PL,y1:mid,x2:W-PR,y2:mid,style:`stroke:${v('line2')};stroke-width:1`}, svg);
+    o.cols.forEach((q,i) => {
+      if (!q) return;
+      const x = XT(i)-bw/2, g = on(i) ? svg : fadeGroup(), radius = Math.min(1.5,bw/2);
+      const u = q[0], d = q[1], hu = isNum(u) ? u/max*half : 0, hd = isNum(d) ? d/max*half : 0;
+      if (hu > 0) s('path',{d:roundTop(x,mid-.5-hu,bw,hu,radius),style:`fill:${on(i)?v('oiadd'):v('ink3')}`},g);
+      if (hd > 0) s('path',{d:roundBottom(x,mid+.5,bw,hd,radius),style:`fill:${on(i)?v('oired'):v('ink3')}`},g);
     });
   } else if (o.kind === 'dual') {
     const scale = (arr, minSpan, ref) => {
@@ -1149,6 +1191,8 @@ export function vitalChart(el, o) {
   // o.read(t, i) -> { time, rows: [{ label, value, tone, delta?, deltaTone? }] }
   if (o.read && n) {
     const xg = s('g', { style: 'opacity:0;pointer-events:none;transition:opacity .12s' }, svg);
+    const bandWidth = Math.max(5, ((o.tf || 15) / span) * (W - PL - PR));
+    const band = o.kind === 'oi-combo' ? s('rect',{ y: PT, width:bandWidth, height:PH, style:`fill:${v('ink')};opacity:.06` },xg) : null;
     const xl = s('line', { y1: PT - 2, y2: PT + PH + 1, style: `stroke:${v('ink')};stroke-width:1;opacity:.55` }, xg);
     const dots = ys.map(([, , c]) => s('circle', { r: 4, style: `fill:${c};stroke:${v('surface')};stroke-width:2` }, xg));
     const halo = ys.map(([, , c]) => s('circle', { r: 8, style: `fill:${c};opacity:.16` }, xg));
@@ -1156,6 +1200,7 @@ export function vitalChart(el, o) {
     const cap = h('div', { class: 'vx-time', 'aria-hidden': 'true' });
     let card = document.getElementById('vx-read');
     if (!card) { card = h('div', { id: 'vx-read', class: 'vx-read', role: 'status', 'aria-live': 'polite' }); document.body.append(card); window.addEventListener('scroll', () => card.classList.remove('on'), { passive: true }); }
+    card.classList.remove('on');
     const host = el.closest('.vtile') || el;
     const hit = s('rect', { x: 0, y: 0, width: W, height: H, style: `fill:transparent;cursor:${o.onPick ? 'pointer' : 'crosshair'}` }, svg);
     const near = (ev) => {
@@ -1172,12 +1217,15 @@ export function vitalChart(el, o) {
     };
     const placeCard = (px) => {     // the readout: under the card, centred on the crosshair, kept inside the card's width
       const hr = host.getBoundingClientRect(), er = el.getBoundingClientRect(), w = card.offsetWidth;
-      const cx = er.left + px, left = clamp(cx - w / 2, hr.left, Math.max(hr.left, hr.right - w));
-      card.style.left = `${left}px`; card.style.top = `${hr.bottom + 10}px`;
-      card.style.setProperty('--ax', `${clamp(cx - left, 12, w - 12)}px`);   // where the notch points up
+      const cx = er.left + px, left = clamp(cx - w / 2, Math.max(8,hr.left), Math.max(Math.max(8,hr.left),Math.min(window.innerWidth-w-8,hr.right-w)));
+      const above = hr.bottom + 10 + card.offsetHeight > window.innerHeight - 8 && hr.top > card.offsetHeight + 18;
+      card.classList.toggle('above',above);
+      card.style.left = `${left}px`; card.style.top = `${above ? hr.top-card.offsetHeight-10 : hr.bottom+10}px`;
+      card.style.setProperty('--ax', `${clamp(cx - left, 12, w - 12)}px`);
     };
     const show = (i) => {
       const x = XT(i), px = (x / W) * el.clientWidth;
+      if (band) band.setAttribute('x', x - bandWidth / 2);
       xl.setAttribute('x1', x); xl.setAttribute('x2', x);
       ys.forEach(([arr, Y], k) => {
         const q = arr[i], ok = isNum(q);
@@ -1188,9 +1236,15 @@ export function vitalChart(el, o) {
         last = i; card.dataset.owner = String(uid);
         const r = o.read(o.ts[i], i);
         cap.textContent = r.time;
-        card.replaceChildren(...r.rows.map((q) => h('div', { class: 'vx-row ' + (q.tone || '') },
-          h('i'), h('span', { class: 'vx-l', text: q.label }), h('b', { text: q.value }),
-          q.delta ? h('em', { class: q.deltaTone || '', text: q.delta }) : null)));
+        card.classList.toggle('oi-combo-read',o.kind === 'oi-combo');
+        card.replaceChildren(...(o.kind === 'oi-combo' ? [h('div',{class:'vx-heading',text:r.time})] : []),
+          ...r.rows.map((q) => h('div', { class: 'vx-row ' + (q.tone || '') },
+            h('i'), h('span', { class: 'vx-l', text: q.label }), h('b', { text: q.value }),
+            q.delta ? h('em', { class: q.deltaTone || '', text: q.delta }) : null)),
+          ...(r.groups || []).filter(g => g.names.length).map(g => h('div',{class:'vx-stock-group'},
+            h('span',{class:'vx-stock-title',text:g.label}),
+            h('div',{class:'lx-names '+g.tone},...g.names.slice(0,4).map(sym=>h('span',{text:sym})),
+              g.names.length>4?h('em',{text:'+'+(g.names.length-4)}):null))).filter(Boolean));
       }
       cap.classList.add('on'); card.classList.add('on');
       place(cap, px); placeCard(px);

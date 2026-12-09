@@ -378,7 +378,7 @@ export function buildupScores(a = A(), mode = 'build', source = null) {
 
 // ---------------------------------------------------------------- vital signs
 export function vitals(a = A()) {
-  const M = mkt(), x = gNow(M, a), vc = cfg().vitals || {}, thr = cfg().rvol_active, many = isMulti();
+  const M = mkt(), x = gNow(M, a), vc = cfg().vitals || {}, many = isMulti();
   const share = x.n ? x.up / x.n : null, ishare = x.i_n ? x.i_up / x.i_n : null, run = intervalStreak(M, a);
   const rows = [];
   rows.push({ key: 'dir', label: 'Direction',
@@ -398,17 +398,14 @@ export function vitals(a = A()) {
     bigText: weak ? [String(x.pdl_k), '≤ PD low'] : [String(x.pdh_k ?? '–'), '> PD high'],
     desc: `${pcs(x.pdh_k, x.pdh_n)} above yesterday’s high · ${x.vwap_k} above PD VWAP · ${x.pdl_k} at or below PD low`,
     rule: `Strong when at least ${Math.round(ls0 * 100)}% of names close above yesterday’s high (and more than sit at or below its low); Weak in the mirror case; otherwise Inside.` });
-  // Participation (8 Dec 2026, Arhaan): the old Participation (RVOL) and Positioning (OI) cards merged into one.
-  // The status word is the OI reading (Building / Flat / Unwinding) with the volume reading (Light / Normal / Heavy) after it.
-  const rv = x.rvol_med, light = vc.participation_light_below, heavy = vc.participation_heavy_above;
+  // Participation is now OI-only; preserve the established OI status thresholds.
   const om = x.oi_med, b0 = vc.positioning_building_pct, u0 = vc.positioning_unwinding_pct;
-  const oiWord = !isNum(om) ? null : om >= b0 ? 'Building' : om <= u0 ? 'Unwinding' : 'Flat';
-  const volWord = !isNum(rv) ? null : rv < light ? 'light vol' : rv > heavy ? 'heavy vol' : 'normal vol';
-  rows.push({ key: 'par', label: 'Participation', status: oiWord ? (volWord ? `${oiWord} · ${volWord}` : oiWord) : volWord ? volWord[0].toUpperCase() + volWord.slice(1) : '–',
-    hue: !isNum(om) ? 'rvol' : om >= b0 ? 'oiadd' : om <= u0 ? 'oired' : 'ink3',
+  const oiWord = !isNum(om) ? '–' : om >= b0 ? 'Building' : om <= u0 ? 'Unwinding' : 'Flat';
+  rows.push({ key: 'par', label: 'Participation', status: oiWord,
+    hue: !isNum(om) ? 'ink3' : om >= b0 ? 'oiadd' : om <= u0 ? 'oired' : 'ink3',
     bigText: [fmtSigned(om, 2, '%'), 'median OI'],
-    desc: `Median net OI ${fmtSigned(om, 2, '%')} · ${x.oi_up} of ${x.oi_n} names with net OI up · +${x.add_new ?? 0} / ${'−'}${x.red_new ?? 0} unusual OI events in ${many ? 'the picked candles' : 'the latest candle'} · ${x.rvol_k} names (${pcs(x.rvol_k, x.rvol_n)}) above usual volume, median RVOL ${fmt(rv, 0)}`,
-    rule: `OI: Building when the median net OI change (near + next futures) is at least ${fmtSigned(b0, 1, '%')}; Unwinding at or below ${fmtSigned(u0, 1, '%')}; otherwise Flat. Volume: light when the median RVOL is below ${light}, heavy above ${heavy}, otherwise normal; RVOL ${thr} is a name’s usual volume by this time of day.` });
+    desc: `Median net OI ${fmtSigned(om, 2, '%')} · ${x.oi_up} of ${x.oi_n} names with net OI up · +${x.add_new ?? 0} / ${'−'}${x.red_new ?? 0} unusual OI events in ${many ? 'the picked candles' : 'the latest candle'}`,
+    rule: `OI: Building when the median net OI change (near + next futures) is at least ${fmtSigned(b0, 1, '%')}; Unwinding at or below ${fmtSigned(u0, 1, '%')}; otherwise Flat.` });
   return rows;
 }
 
