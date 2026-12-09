@@ -86,6 +86,26 @@ class Pipeline(TestCase):
             for part in ("n", "sum", "sumsq"):
                 self.assertTrue(np.allclose(ev["sector"].stats[feature][part].sum(axis=1), stats[part][:, 0]))
 
+    def test_ledger_breadth_is_point_in_time_and_reconciles(self):
+        from market_pulse.intelligence import board
+        result = self.result
+        for t in (12, 27, self.inputs.panel.T - 1):
+            for level in ("sector", "industry"):
+                strip = board._breadth_strip(result, t, level=level)
+                ev = result.evidence[level]
+                lo = max(0, t - 9)
+                self.assertEqual(strip["days"], [s.isoformat() for s in self.inputs.panel.sessions[lo:t + 1]])
+                self.assertEqual(len(strip["rows"]), len(ev.ids))
+                for g, row in enumerate(strip["rows"]):
+                    self.assertEqual(row["id"], ev.ids[g])
+                    self.assertEqual(row["breadth"], [board.pct(ev.values["breadth_20"][k, g], 1) for k in range(lo, t + 1)])
+                    self.assertEqual(row["thin"], [bool(result.group[level]["thin"][k, g]) for k in range(lo, t + 1)])
+                    self.assertEqual(row["valid"][-1], int(ev.values["valid_members"][t, g]))
+                    self.assertEqual(row["eligible"][-1], int(ev.values["eligible_members"][t, g]))
+                    expected = board.pct(ev.values["breadth_20"][lo - 1, g], 1) if lo > 0 and not result.group[level]["thin"][lo - 1, g] else None
+                    self.assertEqual(row["previous"], expected)
+                self.assertEqual(board.market_block(result, t)["valid_relative_20"], int(result.evidence["market"].values["valid_members"][t, 0]))
+
     def intraday_inputs(self):
         return compute.load_inputs(self.db, TODAY, "intraday", fixture.at(TODAY, 11, 31), fixture.intraday_reader())
 
