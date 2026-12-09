@@ -335,7 +335,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
   const shut = state.oi.closed || (state.oi.closed = store.get('oiClosed', {}));
   const card = (id) => {
     const L = lists[id], M = META[id], all = !!open[id], closed = !!shut[id], lay = layout(id);
-    const rows = sortRows(L.map((m) => rec(m, id)), id), shown = all ? rows : rows.slice(0, PAT_LIM);
+    const rows = sortRows(L.filter(m=>!onPulse||!state.oi.pulseSector||m.sector===state.oi.pulseSector).map((m) => rec(m, id)), id), shown = all ? rows : rows.slice(0, PAT_LIM);
     const pref = ledgerPrefs[id] || (ledgerPrefs[id] = {filter:'all',search:'',limit:all?Infinity:PAT_LIM});
     const chk = lay.includes('dv') ? 'dv' : 'ch', met = lay.filter((k) => k !== 'stk' && k !== chk);
     // grid: wide = one line; mid = the stock block spans two lines and the chart sits under the figures;
@@ -382,7 +382,7 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       const search=h('input',{id:'oc-search-'+id,type:'search',class:'oc-search',value:pref.search,placeholder:'Filter ticker or sector…','aria-label':'Filter ticker or sector',autocomplete:'off'});
       const searchWrap=h('label',{class:'oc-search-wrap'},h('span',{'aria-hidden':'true',text:'⌕'}),search);
       const body=h('div',{class:'oc-ledger-scroll'}), foot=h('footer',{class:'oc-ledger-foot'});
-      const command=h('div',{class:'oc-command'},group,h('div',{class:'oc-command-right'},searchWrap,summary));
+      const command=h('div',{class:'oc-command'},group,state.oi.pulseSector?h('button',{type:'button',class:'oc-filter active',onclick:()=>{state.oi.pulseSector=null;hooks.render();}},'Sector: '+code(state.oi.pulseSector)+' ×'):null,h('div',{class:'oc-command-right'},searchWrap,summary));
       const paint = (initial=false) => {
         const start=later.length, filtered=rows.filter(r=>pulseMatch(r,pref.filter,pref.search)), visible=filtered.slice(0,pref.limit);
         countBadge.textContent=String(filtered.length);

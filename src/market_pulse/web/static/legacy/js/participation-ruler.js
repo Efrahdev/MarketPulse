@@ -1,5 +1,5 @@
 // Participation Ruler: prototype visual, native MarketPulse data. No demo rows or new requests.
-import { state, D, RD, RA, cfg, code, inScope, present, evCount, evRead, windowLabel, val, isNum, openStock, buildupScores } from './core.js';
+import { state, store, hooks, D, RD, RA, cfg, code, inScope, present, evCount, evRead, windowLabel, val, isNum, openStock, buildupScores } from './core.js';
 import { sessionLiveRun } from './strategy.js';
 import { rulerCSS } from './participation-ruler-style.js';
 
@@ -55,23 +55,26 @@ function sectorize(day,mode,signals,observed){
     return {...sec,regime:regime(sec,mode)};
   });
 }
-function datasets(a){
-  const day=D(),raw=RD(),scan=raw.scans[RA()],seen=new Set(),signals=[];
-  for(const m of present(a)){
-    const add=evCount(m,'add',a),red=evCount(m,'red',a);
+function datasets(a,preview=null){
+  const raw=RD(), rawIndex=preview??RA(), day=preview==null?D():raw, scan=raw.scans[rawIndex],seen=new Set(),signals=[];
+  const at=preview??a, members=preview==null?present(a):raw.stocks.filter(m=>inScope(m)&&m.pres[at]);
+  for(const m of members){
+    const add=preview==null?evCount(m,'add',a):m.d.add_new?.[at],red=preview==null?evCount(m,'red',a):m.d.red_new?.[at];
     if(isNum(add)&&isNum(red))seen.add(m.sym);
     for(const [kind,count,dir] of [['add',add,'added'],['red',red,'reduced']]){
       if(!(count>0))continue;
-      const k=raw.stockBy[m.sym]?.d?.[kind+'_k']?.[RA()]??null;
-      signals.push({sym:m.sym,sector:m.sector,dir,k,x:evRead(m,kind,a),px:val(m,'price_pct',a),isCrown:isNum(k)&&k>=15});
+      const k=raw.stockBy[m.sym]?.d?.[kind+'_k']?.[rawIndex]??null;
+      const x=preview==null?evRead(m,kind,a):val(m,kind==='add'?'oi_added_pct':'oi_reduced_pct',at);
+      signals.push({sym:m.sym,sector:m.sector,dir,k,x,px:val(m,'price_pct',at),isCrown:isNum(k)&&k>=15});
     }
   }
   const R=sessionLiveRun(),live=R.live,min=cfg().pulse_steady_min_score??80,steady=[],steadySeen=new Set();
   const dayDate=String(state.dayKey||'').split('|')[1]||raw.date;
   const sameDay=!!live&&live.as_of===dayDate;
-  const available=R.ready&&sameDay&&!live.roll_window;
-  // Match the newest strategy run to the actual stored-day scan; never borrow future/other-date readings.
-  const rt=available?raw.scans.findLastIndex(s=>!s.eod&&[s.time,s.label].includes(live.scan_time)):-1;
+  const ready=R.ready&&sameDay&&!live.roll_window;
+  const rt=ready?raw.scans.findLastIndex(s=>!s.eod&&[s.time,s.label].includes(live.scan_time)):-1;
+  // No future strategy run may appear in an earlier candle.
+  const available=ready&&rt>=0&&rt<=rawIndex;
   if(available)for(const q of live.steady||[]){
     const m=raw.stockBy[q.tv_symbol]||raw.stockBy[q.symbol];
     if(!m||!inScope(m))continue;
@@ -96,9 +99,9 @@ function datasets(a){
   // When High Red is unavailable a non-qualifying stock cannot be certified silent for both sides.
   for(const sym of steadySeen)if(!redSeen.has(sym))steadySeen.delete(sym);
   return {unusual:sectorize(day,'unusual',signals,seen),steady:sectorize(raw,'steady',steady,steadySeen),
-    unusualScope:windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'),
+    unusualScope:preview==null?windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'):(scan?.range||scan?.label||scan?.time||'—')+' · preview',
     steadyScope:live?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · Score '+min+'+',
-    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'No closed Zerodha intraday candles for '+dayDate+'.':!sameDay?'Strategy run is for '+live.as_of+'; waiting for the selected session '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
+    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'No closed Zerodha intraday candles for '+dayDate+'.':!sameDay?'Strategy run is for '+live.as_of+'; waiting for the selected session '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!available?'No matching strategy run at or before this candle.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
 }
 function pass(st,mode,f){return f==='all'||f==='clash'||(f==='highred'?st.dir==='reduced':isNum(metric(st,mode))&&metric(st,mode)>=Number(f))}
 function sectorPass(sec,mode,f){return f==='all'||(f==='clash'?sec.regime==='clash':sec.all.some(s=>pass(s,mode,f)))}
@@ -129,13 +132,13 @@ function stockRows(st,sec,mode){
  if(st.dir==='added')return [['Above-avg OI candles',number(st.c)+' of '+number(st.n)],['Steady score',number(st.score,1)+' / 100'],['OV vs usual',isNum(st.ov)?number(st.ov,2)+'×':'—'],['Net OI units',signed(st.net,1)+' avg candles'],['Price direction',st.side||'—'],['Price condition',st.priceOk==null?'—':st.priceOk?'yes':'no']];
  return [['Unusual reduction candles',number(st.c)+' of '+number(st.n)],['Existing unwind percentile score',number(st.score)+' / 100'],['Peak reduction / own average',isNum(st.sev)?number(st.sev,1)+'×':'—'],['Session net OI %',signed(st.netPct,1)+'%'],['Sector',sec.name]];
 }
-export function participationRuler(a){
+export function participationRuler(a,{preview=null,compact=false}={}){
  const previous=document.activeElement?.shadowRoot?.activeElement;
  const restoreSearch=previous?.classList.contains('search-input')?{start:previous.selectionStart,end:previous.selectionEnd}:null;
- const model=datasets(a),host=h('section',{class:'participation-ruler','aria-label':'OI by sector Participation Ruler'});
+ const model=datasets(a,preview),host=h('section',{class:'participation-ruler','aria-label':'OI by sector Participation Ruler'});
  if(UI.day!==state.dayKey){UI.day=state.dayKey;UI.expanded.unusual.clear();UI.expanded.steady.clear();}
  const shadow=host.attachShadow({mode:'open'});
- const style=h('style',{text:rulerCSS}),shell=h('div',{class:'shell','data-theme':UI.theme}),instrument=h('section',{class:'instrument',tabindex:'0','aria-label':'Participation Ruler'});
+ const style=h('style',{text:rulerCSS}),shell=h('div',{class:'shell'+(compact?' compact':''),'data-theme':compact?(store.get('theme','light')==='dark'?'dark':'light'):UI.theme}),instrument=h('section',{class:'instrument',tabindex:'0','aria-label':'Participation Ruler'});
  shell.append(instrument);shadow.append(style,shell);
  const tooltip=h('div',{class:'tooltip',role:'tooltip'});shell.append(tooltip);
  const hide=()=>tooltip.classList.remove('visible');
@@ -154,7 +157,7 @@ export function participationRuler(a){
  }
  const theme=button('theme-btn',UI.theme==='light'?'☾':'☀',()=>{UI.theme=UI.theme==='light'?'dark':'light';shell.dataset.theme=UI.theme;theme.textContent=UI.theme==='light'?'☾':'☀';},{'aria-label':'Switch light or dark theme'});
  title=h('h2',{class:'inst-title'});scope=span('scope-pill','');counter=span('sec-counter','');
- const header=h('header',{class:'inst-head'},h('div',{class:'head-left'},h('div',{class:'kicker',text:'02 / OI BY SECTOR'}),h('div',{class:'title-line'},span('title-accent',''),title,scope)),h('div',{class:'head-right'},modeToggle,counter,theme));
+ const header=h('header',{class:'inst-head'},h('div',{class:'head-left'},h('div',{class:'kicker',text:'02 / OI BY SECTOR'}),h('div',{class:'title-line'},span('title-accent',''),title,scope)),h('div',{class:'head-right'},modeToggle,counter,compact?null:theme));
  orderButtons={};const order=h('div',{class:'seg',role:'group','aria-label':'Sector ordering'});
  for(const [k,t] of [['behavior','Behavioral'],['map','Fixed Map Order']]){const b=button('seg-btn',t,()=>{UI.order=k;render()});orderButtons[k]=b;order.append(b);}
  filterGroup=h('div',{class:'filter-group',role:'group','aria-label':'Conviction filter'});
@@ -173,9 +176,11 @@ export function participationRuler(a){
  function buildRow(sec){
   const mode=UI.mode,f=UI.filter[mode],q=UI.search.trim().toUpperCase(),set=UI.expanded[mode],hit=!q||sec.all.some(s=>matches(s,q))||sec.code.includes(q)||sec.name.toUpperCase().includes(q);
   const auto=!!q&&sec.all.some(s=>matches(s,q));let opened=set.has(sec.key)||auto;
-  const block=h('div',{class:'row-block'+(opened?' is-open':'')+(!hit?' is-dimmed':'')+(!sec.activeN?' is-quiet':'')});
+  const block=h('div',{class:'row-block'+(compact&&state.oi.pulseSector===sec.key?' is-filtered':'')+(opened?' is-open':'')+(!hit?' is-dimmed':'')+(!sec.activeN?' is-quiet':'')});
   const row=h('div',{class:'row-main',tabindex:'0',role:'button','aria-expanded':opened,'aria-label':sec.name+' '+sec.activeN+' active of '+sec.denom});
-  const toggle=()=>{opened=!opened;if(opened)set.add(sec.key);else set.delete(sec.key);block.classList.toggle('is-open',opened);row.setAttribute('aria-expanded',String(opened));drawer.inert=!opened;syncExpand()};
+  const toggle=()=>{opened=!opened;if(opened)set.add(sec.key);else set.delete(sec.key);block.classList.toggle('is-open',opened);row.setAttribute('aria-expanded',String(opened));drawer.inert=!opened;syncExpand();
+    if(compact&&preview==null){state.oi.pulseSector=opened?sec.key:(state.oi.pulseSector===sec.key?null:state.oi.pulseSector);hooks.render();}
+  };
   row.addEventListener('click',toggle);row.addEventListener('keydown',e=>{if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle();}});
   const badge=sec.regime==='breadth'?null:span('sec-badge '+(sec.regime==='sweep'?'sweep':mode==='steady'?'highred':'clash'),sec.regime==='sweep'?'Sweep':mode==='steady'?'High Red':'Clash');
   const ratio=h('span',{class:'sec-ratio'},sec.activeN+'/'+sec.denom,sec.activeN?' · ':null,sec.activeN?span('sr-add','+'+sec.addN):null,sec.redN?' ':null,sec.redN?span('sr-red','−'+sec.redN):null);
@@ -213,6 +218,7 @@ export function participationRuler(a){
   matchPill.textContent=hits.size+' match'+(hits.size===1?'':'es');matchPill.classList.toggle('visible',!!q);
   if(!list.length){ledger.replaceChildren(h('div',{class:'empty-state',text:'No sectors match the active filter.'}));syncExpand();return;}
   if(UI.order==='map')ledger.replaceChildren(...list.map(buildRow));
+  else if(compact)ledger.replaceChildren(...[...list].sort((a,b)=>(b.pct??-1)-(a.pct??-1)||b.activeN-a.activeN||a.mapIdx-b.mapIdx).map(buildRow));
   else{
    const groups=[['01 · INSTITUTIONAL SWEEPS',mode==='unusual'?'High sector participation · overwhelming OI addition':'Consistent whole-day OI addition across sector constituents','sweep',(a,b)=>(b.pct??0)-(a.pct??0)||b.addN-a.addN],['02 · '+(mode==='unusual'?'ACTIVE CLASHES':'ACTIVE CLASHES & HIGH REDUCTIONS'),mode==='unusual'?'Two-sided OI addition vs OI reduction inside the same sector':'Sectors flagged with high existing unwind score','clash',(a,b)=>b.redN-a.redN||(b.pct??0)-(a.pct??0)],['03 · BROAD BREADTH & POCKETS','Large-universe breadth, selective single-name activity, and quiet sectors','breadth',(a,b)=>b.activeN-a.activeN||(b.pct??0)-(a.pct??0)]];
    ledger.replaceChildren(...groups.flatMap(([title,desc,reg,sort])=>{const items=list.filter(s=>s.regime===reg).sort(sort);return items.length?[h('div',{class:'group-bar',title:reg==='sweep'?'Participation pattern only; OI does not identify institutional ownership.':null},h('div',{class:'group-title'},title,span('group-cnt','('+items.length+')')),span('group-desc',desc)),...items.map(buildRow)]:[];}));
@@ -232,7 +238,7 @@ export function participationRuler(a){
   renderLedger();
  }
  // Local shortcuts: cannot steal the application's global search, timeline or modal controls.
- shadow.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey)return;const typing=e.target===searchInput;if(e.key==='Escape'){e.stopPropagation();if(UI.search){UI.search='';searchInput.value='';searchInput.blur();}else UI.expanded[UI.mode].clear();render();}else if(!typing&&['/','u','U','s','S'].includes(e.key)){e.preventDefault();e.stopPropagation();if(e.key==='/')searchInput.focus();else setMode(e.key.toLowerCase()==='u'?'unusual':'steady');}else if(typing)e.stopPropagation();});
+ shadow.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey)return;const typing=e.target===searchInput;if(e.key==='Escape'){e.stopPropagation();if(UI.search){UI.search='';searchInput.value='';searchInput.blur();}else {UI.expanded[UI.mode].clear();if(compact&&state.oi.pulseSector){state.oi.pulseSector=null;hooks.render();return;}}render();}else if(!typing&&['/','u','U','s','S'].includes(e.key)){e.preventDefault();e.stopPropagation();if(e.key==='/')searchInput.focus();else setMode(e.key.toLowerCase()==='u'?'unusual':'steady');}else if(typing)e.stopPropagation();});
  render();
  if(restoreSearch)queueMicrotask(()=>{if(host.isConnected){searchInput.focus({preventScroll:true});searchInput.setSelectionRange(restoreSearch.start,restoreSearch.end);}});
  return host;

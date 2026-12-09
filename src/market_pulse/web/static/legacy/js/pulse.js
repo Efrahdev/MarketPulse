@@ -13,6 +13,7 @@ import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 import { participationRuler } from './participation-ruler.js';
+import { precisionPulse } from './precision-pulse.js';
 
 // One observer for the two flexible plots; redraw only on actual size changes.
 let pulseVitalObserver;
@@ -43,12 +44,7 @@ export function renderPulse(el, later) {
   pulseVitalObserver?.disconnect();
   const a = A(), rt = sectorRotationContext();
   el.replaceChildren(
-    kick(1, 'Vital signs', vitalsHow(), h('span', { class: 'pc-sub', text: D().scans[a].eod ? 'Official NSE end-of-day figures' : winPicks() ? `Figures: the picked candle${isMulti() ? 's' : ''} only · lines: the day in grey, picked scans in colour` : `From the ${cfg().market_open} open to the selected scan · click a line to view that scan` }),
-      // the scan log link lived on the Key changes card, removed 2 Dec 2026 (Arhaan)
-      D().scans[a].i > 0 ? h('a', { class: 'pc-link pk-end', href: '#', onclick: (e) => { e.preventDefault(); hooks.openLog(); } }, 'Earlier scans', icon(ICON.arrowR, 13)) : null),
-    vitalsStrip(a, later),
-    participationRuler(a),
-    // 2 Dec 2026 (Arhaan): the Key changes card is gone; its view lives in the Location tile of Vital signs
+    precisionPulse(a, later, { ruler: participationRuler, keyRows, how: vitalsHow }),
     pulsePatterns(later, rt),
   );
 }
