@@ -3830,17 +3830,24 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   font: 650 var(--pulse-vital-value-size)/1.1 var(--pulse-display-family);
 }
 .view-pulse .vstrip.v4 .vt-loc .kt .pdt-s { padding-left: 0; white-space: normal; }
-/* Participation carries five readings rather than three. Preserve every reading
-   by allowing a second row at narrow card widths rather than truncating it. */
-@container pulse-vital (max-width: 440px) {
-  .view-pulse .vstrip.v4 .vt-par .vcells.c5 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .view-pulse .vstrip.v4 .vt-par .vcells.c5 > .vc { grid-column: span 2; }
-  .view-pulse .vstrip.v4 .vt-par .vcells.c5 > .vc:nth-child(n+4) {
-    grid-column: span 3;
-    border-top: 1px solid var(--line);
-  }
-  .view-pulse .vstrip.v4 .vt-par .vcells.c5 > .vc:nth-child(4) { border-left: 0; padding-left: 0; }
+/* Participation: four adjacent readings; keep additions and reductions side by side.
+   Size values to the card rather than the viewport and reserve the freed space for the chart. */
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc {
+  padding: 8px 3px;
+}
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc:first-child { padding-left: 0; }
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc b {
+  font-size: clamp(12px, 5.6cqi, var(--pulse-vital-value-size));
+  letter-spacing: -.02em;
+}
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc span {
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+.view-pulse .vstrip.v4 .vt-par .vt-ch { height: 100px; flex: 0 0 100px; }
 .view-pulse .oc-pulse {
   --ledger-sans: var(--pulse-text-family);
   --ledger-mono: var(--pulse-text-family);
