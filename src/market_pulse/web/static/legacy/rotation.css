@@ -652,3 +652,7 @@ html .view-rotation.pz {
 .view-rotation.pz .rl-sheet .rl-segments button:hover{color:var(--rl-ink)}
 .view-rotation.pz .rl-sheet .rl-locate:hover{background:var(--rl-secondary)}
 @media(max-width:600px){.view-rotation.pz .rl-sheet .rl-matrix .rl-sticky,.view-rotation.pz .rl-sheet .rl-ranking .rl-sticky{min-width:165px;max-width:180px;white-space:normal}.view-rotation.pz .rl-sheet .rl-name,.view-rotation.pz .rl-sheet .rl-matrix-name>span{white-space:normal}.view-rotation.pz .rl-sheet .rl-heat{min-height:36px}}
+
+.view-rotation.pz .rl-sheet .rl-token[aria-pressed=true]{background:var(--rl-state);color:white}
+.view-rotation.pz .rl-sheet .rl-row.rl-highlight>td{background:#e7efe7}
+.view-rotation.pz .rl-sheet::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.022;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");z-index:1}
