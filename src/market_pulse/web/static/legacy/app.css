@@ -3369,7 +3369,7 @@ main.wr:has(> .view-stocks) { max-width: none; }
 #stock-card .sc2-close { align-self: start; }
 #stock-card.sc2-card .sc2 { display: grid; grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); gap: 12px; padding: 0; align-items: start; }
 #stock-card .sc2-l, #stock-card .sc2-r { display: grid; gap: 12px; min-width: 0; align-content: start; }
-#stock-card .sc2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(178px, auto); gap: 10px; }
+#stock-card .sc2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 10px; }
 #stock-card .sc2-tiles > .bx, #stock-card .sc2-r > .bx, #stock-card .sc2-l > .bx {
   border: 1px solid var(--sc-edge); background: #fff; border-radius: 12px;
   box-shadow: var(--sc-depth); min-width: 0; margin: 0; overflow: visible;
@@ -3413,7 +3413,7 @@ main.wr:has(> .view-stocks) { max-width: none; }
 }
 @media (max-width: 520px) {
   #stock-card.sc2-card { padding: 7px; }
-  #stock-card .sc2-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: minmax(168px,auto); }
+  #stock-card .sc2-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: 1fr; }
   #stock-card .sc2-group-row { grid-template-columns: repeat(4,minmax(0,1fr)); }
   #stock-card .sc2-group-row > :first-child { grid-column: span 2; }
   #stock-card .sc2-group-state { grid-column: span 2; text-align: right; }
