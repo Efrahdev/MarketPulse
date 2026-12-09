@@ -3223,7 +3223,7 @@ html { scroll-padding-top: calc(var(--stick-top) + 8px); }
 .mv-split i.u { background: var(--up); }
 .mv-split i.d { background: var(--down); margin-left: auto; }
 @media (max-width: 760px) { .mv-row.v3, .mv-hd.v3 { grid-template-columns: 14px minmax(0, 1fr) 72px 54px 44px; column-gap: 6px; } }
-@media (max-width: 560px) { .vstrip.v4 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .view-pulse .vstrip.v4 { grid-template-columns: minmax(0, 1fr); } }
 
 /* ================================================================ Sectors tab, 1 Dec 2026: full-width white scorecard, Major sectors switch, compact sector cards
    The right-hand "selected sector" card is gone. The scorecard is white (no ivory well), its depth comes from white rows,
@@ -3384,9 +3384,9 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .tm-tile.strong .cm { color: currentColor; }
 
 /* ---------------------------------------------------------------- Vital signs, 8 Dec 2026 (Arhaan): four cards.
-   Participation and Positioning merged into Participation. Symmetric: Direction = Momentum, Location = Participation (1.5 each).
+   Participation and Positioning merged into Participation. Four equal outer tracks on Pulse.
    One figure size for every card, scaled with the screen; no figure may spill into the next cell. */
-.vstrip.v4 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.5fr); }
+.view-pulse .vstrip.v4 { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 1fr; align-items: stretch; }
 .vcells.c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .vstrip.v4 .vc b { font-size: clamp(16px, 1.25vw, 21px); overflow: hidden; text-overflow: ellipsis; }
 .vstrip.v4 .vc span { letter-spacing: .06em; }
@@ -3401,8 +3401,8 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .vt-lg button.vt-rv:hover b { text-decoration-style: solid; }
 .vt-lg button.vt-rv:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 @media (max-width: 1400px) { .vstrip.v4 .vt-par .vcells .vc { padding-left: 6px; padding-right: 2px; } .vstrip.v4 .vt-par .vcells .vc:first-child { padding-left: 0; } .vstrip.v4 .vt-par .vc span { font-size: 8.5px; letter-spacing: .03em; } }
-@media (max-width: 1100px) { .vstrip.v4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vstrip.v4 .vc b { font-size: 19px; } }
-@media (max-width: 560px) { .vstrip.v4 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .view-pulse .vstrip.v4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .view-pulse .vstrip.v4 { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------------------------------------------------------------- Participation crosshair, 8 Dec 2026 (Arhaan)
    Solid crosshair with a dot on each line (drawn in the SVG), the candle's time in a capsule on top of the crosshair,
@@ -3664,7 +3664,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse.shut { padding:0; }
 .oc-pulse .oc-t { gap:10px 14px; }
 .oc-pulse .oc-t::before { width:3px; height:24px; background:var(--up); flex:none; }
-.oc-pulse .oc-t h2 { font:650 clamp(1.65rem,2.4vw,2.2rem)/1 var(--ledger-display); letter-spacing:-.015em; }
+.oc-pulse .oc-t h2 { font:var(--pulse-title-font, 700 clamp(19px,1.8vw,23px)/1.1 var(--ledger-display)); letter-spacing:-.02em; }
 .oc-pulse .oc-n { border:1px solid color-mix(in oklab,var(--up) 24%,transparent); border-radius:0; min-width:0; height:auto; padding:3px 8px; font:600 13.5px/1.2 var(--ledger-mono); color:var(--up); background:color-mix(in oklab,var(--up) 8%,var(--surface)); }
 .oc-pulse .oc-lede { border-left:1px solid var(--line); padding-left:12px; font:500 12.5px/1.3 var(--ledger-mono); letter-spacing:.04em; text-transform:uppercase; color:var(--ink2); }
 .oc-pulse .oc-rule { font:400 12.5px/1.4 var(--ledger-mono); color:var(--ink2); }
@@ -3705,7 +3705,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .oc-pulse .oc-row > *,.oc-pulse .oc-row > .r { justify-self:stretch; text-align:center; padding:8px 5px; }
 .oc-pulse .oc-row .oc-stk { text-align:left; padding-left:0; padding-right:10px; gap:4px; }
 .oc-pulse .oc-row .oc-l1 { flex-wrap:nowrap; justify-content:flex-start; align-items:baseline; gap:6px; }
-.oc-pulse .oc-sym { flex:none; font:700 15px/1.2 var(--IT); letter-spacing:-.01em; }
+.oc-pulse .oc-sym { flex:none; font:var(--pulse-symbol-font, 700 15px/1.2 var(--IT)); letter-spacing:-.01em; }
 .oc-pulse .oc-build-glyph { font:700 13px/1 var(--ledger-mono); flex:none; }
 .oc-pulse .oc-nm { flex:0 1 auto; font:400 13px/1.2 var(--ledger-sans); color:var(--ink2); }
 .oc-pulse .oc-caps { display:flex; flex-wrap:nowrap; align-items:center; justify-content:flex-start; gap:7px; min-width:0; }
@@ -3787,3 +3787,71 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   .mv-row.v3 .mv-rt-metric { align-items:flex-start; padding-left:0; border-left:0; padding-top:5px; border-top:1px solid var(--line); }
   .mv-row.v3 .mv-oc { align-self:end; }
 }
+
+/* Pulse visual parity: shared typography crosses the Participation Ruler's shadow
+   boundary via inherited custom properties. No global typography/layout changes. */
+.view-pulse {
+  --pulse-display-family: Rubik, Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  --pulse-text-family: Inter, Rubik, -apple-system, BlinkMacSystemFont, sans-serif;
+  --pulse-title-font: 700 clamp(19px, 1.8vw, 23px)/1.1 var(--pulse-display-family);
+  --pulse-symbol-font: 700 15px/1.2 var(--pulse-display-family);
+  --pulse-label-size: 11.5px;
+  --pulse-vital-value-size: clamp(16px, 1.1vw, 19px);
+}
+.view-pulse .vstrip.v4 > .vtile {
+  box-sizing: border-box;
+  min-width: 0;
+  container: pulse-vital / inline-size;
+}
+.view-pulse .vstrip.v4 .vt-h { flex-wrap: wrap; }
+.view-pulse .vstrip.v4 .vs-s { white-space: normal; }
+.view-pulse .vstrip.v4 .vcells .vc {
+  padding: 8px 5px;
+  min-width: 0;
+}
+.view-pulse .vstrip.v4 .vcells .vc:first-child { padding-left: 0; }
+.view-pulse .vstrip.v4 .vc b {
+  font: 650 var(--pulse-vital-value-size)/1.1 var(--pulse-display-family);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}
+.view-pulse .vstrip.v4 .vc span {
+  font: 700 9px/1.2 var(--pulse-text-family);
+  letter-spacing: .03em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.view-pulse .vstrip.v4 .vt-loc .kt { padding: 8px; gap: 5px; }
+.view-pulse .vstrip.v4 .vt-loc :is(.kt-h,.kt-n) { flex-wrap: wrap; gap: 4px; }
+.view-pulse .vstrip.v4 .vt-loc .kt-n b {
+  font: 650 var(--pulse-vital-value-size)/1.1 var(--pulse-display-family);
+}
+.view-pulse .vstrip.v4 .vt-loc .kt .pdt-s { padding-left: 0; white-space: normal; }
+/* Participation: four adjacent readings; keep additions and reductions side by side.
+   Size values to the card rather than the viewport and reserve the freed space for the chart. */
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc {
+  padding: 8px 3px;
+}
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc:first-child { padding-left: 0; }
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc b {
+  font-size: clamp(12px, 5.6cqi, var(--pulse-vital-value-size));
+  letter-spacing: -.02em;
+}
+.view-pulse .vstrip.v4 .vt-par .vcells.c4 > .vc span {
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+.view-pulse .vstrip.v4 .vt-par .vt-ch { height: 100px; flex: 0 0 100px; }
+.view-pulse .oc-pulse {
+  --ledger-sans: var(--pulse-text-family);
+  --ledger-mono: var(--pulse-text-family);
+}
+.view-pulse .oc-pulse :is(.oc-filter,.oc-search,.oc-expand) { font-size: var(--pulse-label-size); }
+.view-pulse .oc-pulse :is(.oc-filter-count,.oc-lede,.oc-rule,.oc-summary,.oc-foot-meta) { font-size: var(--pulse-label-size); }
+.view-pulse .oc-pulse .oc-sh { font-size: var(--pulse-label-size); }
