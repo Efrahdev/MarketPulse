@@ -51,7 +51,7 @@ function sectorize(day,mode,signals,observed){
     const denom=declared==null||mismatch?members.size:declared;
     const silentN=[...members].filter(sym=>!active.has(sym)&&observed.has(sym)).length;
     const unknownN=Math.max(0,denom-active.size-silentN);
-    const sec={key:name,code:code(name),name,mapIdx,added,reduced,all:[...added,...reduced],activeN:active.size,addN:added.length,redN:reduced.length,denom,silentN,unknownN,pct:denom?Math.round(100*active.size/denom):null,mismatch};
+    const sec={key:name,code:code(name),name,mapIdx,added,reduced,all:[...added,...reduced],activeN:active.size,addN:added.length,redN:reduced.length,denom,silentN,unknownN,pct:denom&&unknownN<denom?Math.round(100*active.size/denom):null,mismatch};
     return {...sec,regime:regime(sec,mode)};
   });
 }
@@ -68,12 +68,15 @@ function datasets(a,preview=null){
       signals.push({sym:m.sym,sector:m.sector,dir,k,x,px:val(m,'price_pct',at),isCrown:isNum(k)&&k>=15});
     }
   }
-  const R=sessionLiveRun(),live=R.live,min=cfg().pulse_steady_min_score??80,steady=[],steadySeen=new Set();
+  const R=sessionLiveRun(),min=cfg().pulse_steady_min_score??80,steady=[],steadySeen=new Set();
   const dayDate=String(state.dayKey||'').split('|')[1]||raw.date;
+  // Cumulative from the open through the exact closed capture; never use a later run.
+  const capture=scan?.time;
+  const live=[...(R.history||[]),R.live].find(r=>r&&r.as_of===dayDate&&r.scan_time===capture)||null;
   const sameDay=!!live&&live.as_of===dayDate;
   const ready=R.ready&&sameDay&&!live.roll_window;
   // The strategy publishes capture time, not the candle-start label.
-  const rt=ready?raw.scans.findLastIndex(s=>!s.eod&&s.time===live.scan_time):-1;
+  const rt=ready?raw.scans.findLastIndex((s,i)=>i<=rawIndex&&!s.eod&&!s.forming&&s.time===capture):-1;
   // No future strategy run may appear in an earlier candle.
   const available=ready&&rt>=0&&rt<=rawIndex;
   if(available)for(const q of live.steady||[]){
@@ -101,8 +104,8 @@ function datasets(a,preview=null){
   for(const sym of steadySeen)if(!redSeen.has(sym))steadySeen.delete(sym);
   return {unusual:sectorize(day,'unusual',signals,seen),steady:sectorize(raw,'steady',steady,steadySeen),
     unusualScope:preview==null?windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'):(scan?.range||scan?.label||scan?.time||'—')+' · preview',
-    steadyScope:available?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · no matching run',
-    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'No closed Zerodha intraday candles for '+dayDate+'.':!sameDay?'Strategy run is for '+live.as_of+'; waiting for the selected session '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!available?'No matching strategy run at or before this candle.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
+    steadyScope:available?'Through '+capture+' · Score '+min+'+':'Through '+(capture||'—')+' · unavailable',
+    min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading steady OI…'):!live?'No closed-candle steady calculation for '+dayDate+' at '+(capture||'this time')+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!available?'Steady OI requires a closed intraday candle.':null};
 }
 function pass(st,mode,f){return f==='all'||f==='clash'||(f==='highred'?st.dir==='reduced':isNum(metric(st,mode))&&metric(st,mode)>=Number(f))}
 function sectorPass(sec,mode,f){return f==='all'||(f==='clash'?sec.regime==='clash':sec.all.some(s=>pass(s,mode,f)))}
@@ -153,7 +156,7 @@ export function participationRuler(a,{preview=null,compact=false}={}){
  for(const mode of ['unusual','steady']){
   const t=totals(model[mode]),b=button('mode-btn','',()=>setMode(mode),{role:'tab','data-mode':mode,'aria-selected':mode===UI.mode});
   b.append(span('mode-label',mode==='unusual'?'Unusual OI':'Steady OI'),h('span',{class:'mode-counts'},span('mc-add',mode==='steady'&&!model.available?'—':'+'+t.a),span('mc-red',mode==='steady'&&!model.highReady?'—':'−'+t.r)));
-  if(mode==='steady')b.title='Whole-day strong additions and existing high unwind score (where available)';
+  if(mode==='steady')b.title='Steady additions through the selected closed candle and existing high unwind score';
   modeButtons[mode]=b;modeToggle.append(b);
  }
  const theme=button('theme-btn',UI.theme==='light'?'☾':'☀',()=>{UI.theme=UI.theme==='light'?'dark':'light';shell.dataset.theme=UI.theme;theme.textContent=UI.theme==='light'?'☾':'☀';},{'aria-label':'Switch light or dark theme'});
@@ -184,7 +187,7 @@ export function participationRuler(a,{preview=null,compact=false}={}){
   };
   row.addEventListener('click',toggle);row.addEventListener('keydown',e=>{if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle();}});
   const badge=sec.regime==='breadth'?null:span('sec-badge '+(sec.regime==='sweep'?'sweep':mode==='steady'?'highred':'clash'),sec.regime==='sweep'?'Sweep':mode==='steady'?'High Red':'Clash');
-  const ratio=h('span',{class:'sec-ratio'},sec.activeN+'/'+sec.denom,sec.activeN?' · ':null,sec.activeN?span('sr-add','+'+sec.addN):null,sec.redN?' ':null,sec.redN?span('sr-red','−'+sec.redN):null);
+  const ratio=h('span',{class:'sec-ratio'},(sec.pct==null?'—':sec.activeN)+'/'+sec.denom,sec.activeN?' · ':null,sec.activeN?span('sr-add','+'+sec.addN):null,sec.redN?' ':null,sec.redN?span('sr-red','−'+sec.redN):null);
   const identity=h('div',{class:'col-sec'},h('div',{class:'sec-id'},h('div',{class:'sec-top'},span('sec-code',String(sec.code).toUpperCase().trim().replace(/\s+/g,'-')),badge),h('span',{class:'sec-name',title:sec.name,text:sec.name})),h('div',{class:'sec-stat'},span('sec-pct',sec.pct==null?'—':sec.pct+'%'),ratio));
   const ticks=new Map(),chips=new Map(),caps=new Map(),bar=h('div',{class:'ruler-bar','aria-label':'Each slot is one constituent; split slot means both directions'});
   const gridlines=h('div',{class:'ruler-gridlines','aria-hidden':'true'},...[25,50,75].map(n=>h('span',{class:'r-line',style:{left:n+'%'}})));
@@ -198,7 +201,7 @@ export function participationRuler(a,{preview=null,compact=false}={}){
   }
   [...sec.reduced].reverse().filter(st=>!dual.has(st.sym)).forEach(st=>bar.append(tick(st)));
   const shown=new Set();function addChip(st){shown.add(st.sym);const ch=h('button',{type:'button',class:'l-chip '+chipTone(st,mode)+(q&&matches(st,q)?' is-matched':''),'aria-label':st.sym+' '+labelDir(st,mode)+' '+number(metric(st,mode))+(st.isCrown?' · extreme outlier':'')},span('l-sym',st.sym),st.isCrown?h('span',{class:'outlier-dot',title:'Extreme outlier','aria-hidden':'true'}):null,span('l-score',number(metric(st,mode))));link(st,ch,chips);leaders.append(ch);}
-  if(!sec.activeN)leaders.append(span('quiet-note',sec.unknownN===sec.denom&&sec.denom?'Readings unavailable':'Quiet in '+(mode==='unusual'?'this candle':'today’s run')));
+  if(!sec.activeN)leaders.append(span('quiet-note',sec.unknownN===sec.denom&&sec.denom?'Readings unavailable':'Quiet in '+(mode==='unusual'?'this candle':'this reading')));
   else{
    const lead=leaderNames(sec,mode);
    lead.added.forEach(addChip);
@@ -226,13 +229,13 @@ export function participationRuler(a,{preview=null,compact=false}={}){
   }syncExpand();
  }
  function render(){
-  const m=UI.mode,un=m==='unusual',list=model[m];title.textContent=un?'Unusual OI by sector':'Steady OI by sector';scope.textContent=un?model.unusualScope:model.steadyScope;scope.className='scope-pill '+(un?'is-unusual':'is-steady');
+  const m=UI.mode,un=m==='unusual',list=model[m];title.textContent=un?'Unusual OI by sector':'Steady OI by sector';scope.textContent=un?model.unusualScope:model.steadyScope;scope.className='scope-pill '+(un?'is-unusual':'is-steady');scope.title=scope.textContent+(un?'':' · Cumulative from open. High Red: existing unwind percentile ≥88 with net OI below zero and at least one unusual reduction.');
   counter.replaceChildren(h('strong',{text:!un&&!model.available?'—':list.filter(s=>s.activeN>0).length}),' of '+list.length+' sectors');
   axisLeft.textContent=un?'0% ADDED →':'0% CONSISTENT ADDITION →';axisRight.textContent=un?'← REDUCED 100%':'← HIGH UNWIND 100%';
   crown.replaceChildren(span('crown-swatch',''),un?' ≥15 OUTLIER':' 95+ / 90+ RED');
   legAdd.textContent=un?'OI ADDITION · ≥10 DEEP':'CONSISTENT ADDITION · 90+ DEEP';legRed.textContent=un?'OI REDUCTION · ≥10 DEEP':'HIGH UNWIND SCORE · 90+ DEEP';legCrown.textContent=un?'Extreme outlier (≥15 repeats)':'Extreme outlier (95+ addition / 90+ unwind)';
   notice.textContent=un?'':model.steadyMessage||'High Red: existing unwind percentile score ≥88, net session OI below zero and at least one unusual reduction. Not a steady-reduction severity score.';
-  notice.hidden=un;for(const [k,b] of Object.entries(modeButtons)){b.classList.toggle('active',k===m);b.setAttribute('aria-selected',String(k===m));}
+  notice.hidden=un||!model.steadyMessage;for(const [k,b] of Object.entries(modeButtons)){b.classList.toggle('active',k===m);b.setAttribute('aria-selected',String(k===m));}
   for(const [k,b] of Object.entries(orderButtons))b.classList.toggle('active',k===UI.order);
   if(!model.highReady&&m==='steady'&&UI.filter[m]==='highred')UI.filter[m]='all';
   filterGroup.replaceChildren(...filters[m].map(([k,t])=>{const b=button('f-btn'+(k===UI.filter[m]?' active':'')+(k==='highred'?' is-red-filter':''),t,()=>{UI.filter[m]=k;render()});b.disabled=k==='highred'&&!model.highReady;b.setAttribute('aria-pressed',String(k===UI.filter[m]));return b;}));

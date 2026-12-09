@@ -474,10 +474,11 @@ def serve(db, port):
                 start = history.session_time(day, history.OPEN)
                 end = history.session_time(day + timedelta(days=1), time.min)
                 seen = conn.execute("SELECT 1 FROM market.bars_1m WHERE closed AND bar_start >= ? AND bar_start < ? LIMIT 1", [start, end]).fetchone()
-                live = DashboardData(conn, watchlist(list_instruments(conn)), day, now, compact_history=True, market_history=market_history, counters=counters,
-                                     past_fold=past_fold).live_steady() if seen else None
+                data = DashboardData(conn, watchlist(list_instruments(conn)), day, now, compact_history=True, market_history=market_history, counters=counters,
+                                     past_fold=past_fold) if seen else None
                 result = {"nightly": pipeline.read_snapshot("strategy_latest.json"),
-                          "intraday": live, "alerts": []}
+                          "intraday": data.live_steady() if data else None,
+                           "intraday_history": data.live_steady_history() if data else [], "alerts": []}
             elif path == "/api/export.csv":
                 data = DashboardData(conn, watchlist(list_instruments(conn)), day, now)
                 result = legacy_view.export_csv(data)

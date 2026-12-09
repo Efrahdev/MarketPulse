@@ -34,7 +34,7 @@ export function sessionLiveRun() {
   const path = today ? '/api/strategy' : '/api/strategy?day=' + encodeURIComponent(day);
   load(key, path, today ? 20000 : 300000);
   const c = cache[key] || {};
-  return { live: c.data?.intraday || null, ready: !!c.data, error: c.error || null };
+  return { live: c.data?.intraday || null, history: c.data?.intraday_history || [], ready: !!c.data, error: c.error || null };
 }
 
 export const n = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? '–' : Number(x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));

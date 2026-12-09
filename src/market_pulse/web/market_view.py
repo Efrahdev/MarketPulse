@@ -804,6 +804,28 @@ class DashboardData:
         latest = max(row[-1]["time"] for row in candles.values() if row)
         return {"as_of": stamp, "scan_time": latest, "roll_window": roll, "steady": rows}
 
+    def live_steady_history(self):
+        """Reconstruct the existing steady score at each closed candle, using only its prefix."""
+        stamp = self.day.isoformat()
+        candles = self.candles.get(stamp, {})
+        cfg = strategy_settings()
+        roll = stamp in self.rolls
+        by_time = defaultdict(list)
+        fields = ("usable_candles", "provisional", "strong", "score", "added_candles",
+                  "ov_vs_usual", "net_units", "side", "price_ok")
+        for item in self.items:
+            symbol = item["symbol"]
+            if item["benchmark"]:
+                continue
+            series = sorted(candles.get(symbol, ()), key=lambda c: c["time"])
+            for i, candle in enumerate(series):
+                rows = by_time[candle["time"]]
+                score = steady_buildup(series[:i + 1], cfg, roll=roll)
+                if score is not None:
+                    rows.append({"symbol": symbol, **{k: score[k] for k in fields}})
+        return [{"as_of": stamp, "scan_time": capture, "roll_window": roll, "steady": rows}
+                for capture, rows in sorted(by_time.items())]
+
     def stock_detail(self, symbol):
         stamp = self.day.isoformat()
         day_map = self.points.get(symbol, {})
