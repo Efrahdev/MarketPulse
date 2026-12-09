@@ -19,7 +19,7 @@ function fetchIntel(sym) {
   return p;
 }
 
-/** The three headline tiles reuse the exact same date/clock-keyed promise as the capsule and full module.
+/** The two compact headline tiles reuse the exact same date/clock-keyed promise as the capsule and full module.
  *  Rotation is a session snapshot, not a historical candle replay: show its own timestamp on every tile. */
 export function compactIntelTiles(sym) {
   const tile = (area, label) => {
@@ -46,7 +46,7 @@ export function compactIntelTiles(sym) {
     m.body.replaceChildren(
       h('span', { class: 'bx-v' }, h('span', { text: nf(sc.M, 1) }), h('span', { class: 'of', text: '/100' })),
       h('div', { class: 'sc2-rs-pair' },
-        ...[['5 sessions', rel.rs5_pct], ['20 sessions', rel.rs20_pct]].map(([label, value]) =>
+        ...[['RS · 5D', rel.rs5_pct], ['RS · 20D', rel.rs20_pct]].map(([label, value]) =>
           h('div', { class: 'sc2-rs-cell' }, h('span', { class: 'muted', text: label }),
             h('b', { class: signedTone(value), text: isNum(value) ? sg(value, 2, '%') : '–' })))),
       h('span', { class: 'bx-s', text: `Relative return vs ${rel.benchmark || 'equal-weight tracked universe'}` }),
