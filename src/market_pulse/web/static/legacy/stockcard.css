@@ -166,3 +166,137 @@
 .page-h.tight { padding: 12px 0 0; align-items: center; gap: 10px 20px; }
 .page-h.tight h1 { font-size: 24px; }
 .view > .page-h.tight + * { margin-top: -6px; }
+
+/* ---------------------------------------------------------------------------
+   Canonical stock card redesign.
+   Scoped to #stock-card: dashboard shell, Rotation, sectors and other cards are untouched.
+--------------------------------------------------------------------------- */
+#stock-card.sc2-card {
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line2);
+  border-radius: 16px; padding: 12px; margin-top: 0;
+  box-shadow: 0 1px 2px rgba(15,23,42,.05), 0 10px 28px -18px rgba(15,23,42,.28);
+}
+.mp-light #stock-card.sc2-card { background: #F3F6FA; }
+.mp-dark #stock-card.sc2-card {
+  background: #101720; border-color: #263241;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.025), 0 3px 8px rgba(0,0,0,.38), 0 22px 42px -22px rgba(0,0,0,.8);
+}
+#stock-card .sc2-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0;
+  padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 5px 14px -10px rgba(15,23,42,.22);
+}
+.mp-dark #stock-card .sc2-head {
+  background: #151E29; border-color: #2A3544;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 4px 12px rgba(0,0,0,.25);
+}
+#stock-card .det-id { flex: 1 1 auto; min-width: 0; }
+#stock-card .det-t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+#stock-card .det-t h2 { margin: 0; color: var(--ink); font: 700 23px/1 var(--IT); letter-spacing: -.045em; }
+#stock-card .det-t > span { color: var(--ink2); font: 400 11px/1.3 var(--I); }
+#stock-card .det-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin-top: 7px; }
+#stock-card .det-sn { color: var(--ink2); font: 500 11px/1.2 var(--I); }
+#stock-card .sc2-close { flex: none; align-self: flex-start; }
+#stock-card .sc2 {
+  display: grid; grid-template-columns: minmax(0,46fr) minmax(0,54fr);
+  align-items: start; gap: 12px; padding: 0 4px 12px;
+}
+#stock-card .sc2-l, #stock-card .sc2-r {
+  display: flex; flex-direction: column; align-content: start; gap: 10px; min-width: 0;
+}
+#stock-card .sc2-tiles {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+  grid-auto-rows: minmax(108px,auto); gap: 9px;
+}
+#stock-card .sc2-tiles > .bx, #stock-card .sc2-r > .bx, #stock-card .sc2-daily > .bx,
+#stock-card .sc2 .k-m, #stock-card .si {
+  min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 11px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px rgba(15,23,42,.025), 0 2px 7px rgba(15,23,42,.045), 0 9px 18px -14px rgba(15,23,42,.25);
+}
+.mp-dark #stock-card .sc2-tiles > .bx, .mp-dark #stock-card .sc2-r > .bx,
+.mp-dark #stock-card .sc2-daily > .bx, .mp-dark #stock-card .sc2 .k-m, .mp-dark #stock-card .si {
+  background: #151E29; border-color: #2A3544;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 2px 5px rgba(0,0,0,.32), 0 9px 18px -12px rgba(0,0,0,.65);
+}
+#stock-card .sc2-tiles > .bx {
+  min-height: 108px; padding: 11px 12px 10px; display: flex;
+  flex-direction: column; justify-content: flex-start; gap: 6px;
+}
+#stock-card .sc2-tiles .bx-l {
+  color: var(--ink3); font: 650 9.5px/1.2 var(--I); letter-spacing: .075em; text-transform: uppercase;
+}
+#stock-card .sc2-tiles .bx-v, #stock-card .sc2-price-actual {
+  color: var(--ink); font: 650 22px/1.08 var(--M); letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+}
+#stock-card .sc2-price-actual { color: var(--price); }
+#stock-card .sc2-price-value { color: var(--price) !important; font: 650 13px/1.15 var(--M); font-variant-numeric: tabular-nums; }
+#stock-card .sc2-tiles .bx-s { margin-top: auto; color: var(--ink3); font: 400 10px/1.3 var(--I); }
+#stock-card .sc2-price-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font: 400 10px/1.25 var(--I); }
+#stock-card .sc2-price-change .muted { color: var(--ink3); }
+#stock-card .sc2-intel-body { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 6px; }
+#stock-card .sc2-intel-stamp { margin-top: auto; padding-top: 3px; color: var(--ink3); font: 400 9px/1.25 var(--I); }
+#stock-card .sc2-rs-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+#stock-card .sc2-rs-cell {
+  display: flex; flex-direction: column; min-width: 0; gap: 4px; padding: 6px 7px;
+  border-radius: 7px; background: var(--raised);
+}
+#stock-card .sc2-rs-cell span { color: var(--ink3); font: 500 9px/1.15 var(--I); }
+#stock-card .sc2-rs-cell b { font: 650 15px/1.15 var(--M); font-variant-numeric: tabular-nums; }
+#stock-card .sc2-quality-list { display: grid; gap: 5px; }
+#stock-card .sc2-quality-row { grid-template-columns: minmax(0,1fr) minmax(14px,.45fr) 31px; gap: 5px; }
+#stock-card .sc2-quality-label { color: var(--ink2); font: 500 10px/1.15 var(--I); }
+#stock-card .sc2-quality-row b { color: var(--ink); font: 650 10.5px/1 var(--M); text-align: right; font-variant-numeric: tabular-nums; }
+#stock-card .sc2-quality-row b.c-up { color: var(--up); }
+#stock-card .sc2-quality-row b.c-down { color: var(--down); }
+#stock-card .sc2-quality-track { height: 4px; border-radius: 4px; background: var(--line2); overflow: hidden; }
+#stock-card .sc2-quality-track i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+#stock-card .sc2 .k-m { padding: 11px 13px 8px; gap: 7px; }
+#stock-card .sc2 .k-m .dblock { gap: 6px; }
+#stock-card .sc2 .k-m .dblock h3.eyebrow {
+  margin: 0; color: var(--ink); font: 650 12px/1.2 var(--IT); letter-spacing: 0; text-transform: none;
+}
+#stock-card .sc2 .k-m .kmoms { display: flex; flex-direction: column; columns: auto; }
+#stock-card .sc2 .k-m .kmoms li { padding: 5px 0; font-size: 10.5px; line-height: 1.3; box-shadow: inset 0 -1px 0 var(--line); }
+#stock-card .sc2-r > .bx { padding: 10px 12px 9px; }
+#stock-card .sc2-c { gap: 6px; padding: 8px 10px; }
+#stock-card .sc2-c .bx-h { flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 3px; }
+#stock-card .sc2-c .bx-t { color: var(--ink); font: 650 12px/1.2 var(--IT); }
+#stock-card .sc2-c .knobs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+#stock-card .sc2-c .bx-chart { min-width: 0; width: 100%; }
+#stock-card .sc2-daily {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start;
+  gap: 10px; padding: 0 4px 12px;
+}
+#stock-card .sc2-daily > .bx { padding: 10px 12px 8px; }
+#stock-card .sc2-daily .bx-h { flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 3px; }
+#stock-card .sc2-rs-marker {
+  display: inline-flex; align-items: center; padding: 3px 6px;
+  border: 1px solid var(--line2); border-radius: 6px; background: var(--raised);
+  color: var(--ink2); font: 600 9.5px/1 var(--I); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#stock-card .sc2-rs-marker.c-up { color: var(--up); }
+#stock-card .sc2-rs-marker.c-down { color: var(--down); }
+#stock-card .sc2-rs-marker[hidden] { display: none !important; }
+#stock-card .si { margin: 0 4px 12px; padding: 12px; }
+#stock-card .det-links { padding: 2px 5px 4px; }
+#stock-card .k-w {
+  padding: 7px 10px; border: 0; border-radius: 8px;
+  background: color-mix(in oklab, var(--warn) 7%, var(--surface));
+}
+@container (max-width: 1180px) {
+  #stock-card .sc2 { grid-template-columns: minmax(0,1fr); }
+  #stock-card .sc2-r { order: 2; }
+}
+@container (max-width: 760px) { #stock-card .sc2-daily { grid-template-columns: minmax(0,1fr); } }
+@container (max-width: 620px) {
+  #stock-card.sc2-card { padding: 8px; }
+  #stock-card .sc2-head { padding: 10px 11px; gap: 8px; }
+  #stock-card .sc2-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #stock-card .sc2 { gap: 9px; padding: 0 2px 9px; }
+  #stock-card .sc2-tiles > .bx { min-height: 102px; padding: 9px; }
+  #stock-card .sc2-daily { gap: 9px; padding: 0 2px 9px; }
+  #stock-card .sc2-c .bx-h { flex-wrap: wrap; }
+  #stock-card .sc2-c .knobs { justify-content: flex-start; }
+  #stock-card .sc2 .sc2-rs-pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
