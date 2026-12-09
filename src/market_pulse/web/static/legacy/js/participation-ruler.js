@@ -247,3 +247,6 @@ export function participationRuler(a,{preview=null,compact=false}={}){
  if(restoreSearch)queueMicrotask(()=>{if(host.isConnected){searchInput.focus({preventScroll:true});searchInput.setSelectionRange(restoreSearch.start,restoreSearch.end);}});
  return host;
 }
+
+// Shared native data contract for the approved Pulse presentation; no changes to eligibility or scores.
+export { datasets as pulseSectorDatasets };
