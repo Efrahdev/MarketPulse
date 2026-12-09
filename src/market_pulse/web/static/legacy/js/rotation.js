@@ -821,7 +821,7 @@ function rotationLedger(w,initialLevel='sector',showMatrix=true) {
   const rg=w.market.regime||{}, market=w.market||{};
   const tokens=['accelerating','emerging','established','weakening'].flatMap(key=>ledgerRanked(w.groups.sector.filter(g=>!g.thin&&g.state===key)).slice(0,1));
   const narrative=h('p',{class:'rl-read-copy'},'The market is in '+String(rg.label||'an unclassified regime').toLowerCase()+', with '+ledgerPct(rg.breadth_absolute_20_pct)+' of stocks up over 20 sessions and the equal-weight universe '+pct(market.today_return_pct,2)+' today. ',
-    ...tokens.flatMap((g,i)=>[button(g.name+' · '+stateName(g).toLowerCase(),()=>{if(level==='sector'){expanded=g.id;pin(g.id,'rank');}else set({lvl:'sector',sel:g.id,view:'radar'});},{class:'rl-token',style:{'--rl-state':ledgerColour(g)}}),i===tokens.length-1?'. ':'; ']),
+    ...tokens.flatMap((g,i)=>[button(g.name+' · '+stateName(g).toLowerCase(),()=>{if(level==='sector'){expanded=g.id;pin(g.id,'rank');}else set({lvl:'sector',sel:g.id,view:'radar'});},{class:'rl-token','data-token-id':g.id,style:{'--rl-state':ledgerColour(g)}}),i===tokens.length-1?'. ':'; ']),
     rg.sectors_up_20?rg.sectors_up_20+' sectors have positive absolute 20-session returns. ':'');
   const metric=(val,label,cl='')=>h('div',{},h('strong',{class:cl,text:val}),h('small',{text:label}));
   const hero=h('section',{class:'rl-hero'},h('div',{},h('div',{class:'rl-kicker',text:'Read the market in one sentence'}),narrative,h('div',{class:'rl-kicker rl-footnote',text:'Deterministic evidence summary · Not a forecast'})),h('div',{class:'rl-kpis'},metric(ledgerPct(rg.breadth_absolute_20_pct),'Stocks up (20D)'),metric(pct(market.today_return_pct,2),'Equal-weight today',ledgerSigned(market.today_return_pct)),metric(rg.sectors_up_20||'—','Sectors up (20D)'),metric(nf(market.valid_relative_20),'Valid constituents (20D RS)')));
@@ -880,9 +880,10 @@ function rotationLedger(w,initialLevel='sector',showMatrix=true) {
     if(!dates.length)body.replaceChildren(h('tr',{},h('td',{colspan:3,class:'rl-empty',text:'No published breadth history for this reading.'})));
     const scale=vel?LEDGER_VEL:LEDGER_ABS;legend.replaceChildren(h('div',{class:'rl-legend-scale'},vel?'SESSION VELOCITY (pp)':'BREADTH INTENSITY',vel?'−35+':'0%',...scale.map(x=>h('i',{style:{background:x[1]}})),vel?'+35+':'100%',h('i',{class:'rl-hatch'}),'Thin / no data'),h('span',{text:dates.length>5?'Dashed rule: '+dShort(dates[dates.length-6])+' → '+labelDate+' (5 sessions)':'Five-session baseline unavailable'}));
   }
-  function drawFocus(){const g=byId.get(pinned);focus.hidden=!g;if(!g)return;focus.replaceChildren(ledgerDot(g),h('strong',{text:g.name}),h('small',{text:'#'+rankText(g)+' · '+stateName(g)}),button('Jump to ranking ↑',()=>jump('rank',g.id)),button('Clear ×',()=>pin(null)));}
+  function drawFocus(){root.querySelectorAll('[data-token-id]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tokenId===pinned)));const g=byId.get(pinned);focus.hidden=!g;if(!g)return;focus.replaceChildren(ledgerDot(g),h('strong',{text:g.name}),h('small',{text:'#'+rankText(g)+' · '+stateName(g)}),button('Jump to ranking ↑',()=>jump('rank',g.id)),button('Clear ×',()=>pin(null)));}
   root.addEventListener('keydown',e=>{if(e.key==='Escape'){clearCross();root.querySelectorAll('details[open]').forEach(x=>x.open=false);if(pinned)pin(null);}});
   root.append(...(showMatrix?[mast,hero,rankSection,matrixSection]:[rankSection]),focus,tooltip);
+  root.querySelectorAll('[data-token-id]').forEach(b=>{const highlight=on=>{for(const row of rankTable.querySelectorAll('[data-ledger-id]'))if(row.dataset.ledgerId===b.dataset.tokenId)row.classList.toggle('rl-highlight',on);};b.addEventListener('pointerenter',()=>highlight(true));b.addEventListener('pointerleave',()=>highlight(false));b.addEventListener('focus',()=>highlight(true));b.addEventListener('blur',()=>highlight(false));});
   drawFilters();drawRank();drawMatrix();drawFocus();return root;
 }
 
