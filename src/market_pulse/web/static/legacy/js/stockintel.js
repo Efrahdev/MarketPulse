@@ -27,8 +27,8 @@ export function compactIntelTiles(sym) {
     const node = h('div', { class: `bx kpi sc2-intel ${area}` }, h('span', { class: 'bx-l', text: label }), body);
     return { node, body };
   };
-  const m = tile('k-mom', 'Momentum'), r = tile('k-rs', 'Relative strength'), q = tile('k-quality', 'Quality & risk');
-  const tiles = [m, r, q];
+  const m = tile('k-mom', 'Momentum'), q = tile('k-quality', 'Quality & risk');
+  const tiles = [m, q];
   const signedTone = (x) => !isNum(x) ? 'muted' : x > 0 ? 'c-up' : x < 0 ? 'c-down' : '';
   const stamp = (x) => h('span', { class: 'sc2-intel-stamp', title: 'Rotation snapshot, independent of the selected candle' },
     x.provisional ? `${x.session} · ${(x.as_of || '').slice(11, 16) || 'intraday'}${x.as_of ? ' IST' : ''} · provisional` : `${x.session} · close`);
@@ -42,24 +42,20 @@ export function compactIntelTiles(sym) {
   };
   fetchIntel(sym).then(({ stock: x }) => {
     const sc = x.scores, rel = x.relative;
-    m.node.title = 'Stock Momentum M, 0–100; not a probability. Change measured against the previous completed session.';
+    m.node.title = `Stock Momentum M, 0–100; not a probability. RS5 and RS20 are market-relative log returns against the ${rel.benchmark}; positive means outperformance, not necessarily an absolute price gain.`;
     m.body.replaceChildren(
       h('span', { class: 'bx-v' }, h('span', { text: nf(sc.M, 1) }), h('span', { class: 'of', text: '/100' })),
-      h('span', { class: 'sc2-intel-change' }, h('b', { class: signedTone(sc.M_change_today), text: isNum(sc.M_change_today) ? sg(sc.M_change_today, 1, ' pts') : '–' }), h('span', { class: 'muted', text: 'vs prev. close' })),
-      h('span', { class: 'sc2-intel-change' }, h('b', { class: signedTone(sc.M_change_5), text: isNum(sc.M_change_5) ? sg(sc.M_change_5, 1, ' pts') : '–' }), h('span', { class: 'muted', text: 'over 5 sessions' })),
+      h('div', { class: 'sc2-rs-pair' },
+        ...[['5 sessions', rel.rs5_pct], ['20 sessions', rel.rs20_pct]].map(([label, value]) =>
+          h('div', { class: 'sc2-rs-cell' }, h('span', { class: 'muted', text: label }),
+            h('b', { class: signedTone(value), text: isNum(value) ? sg(value, 2, '%') : '–' })))),
+      h('span', { class: 'bx-s', text: `Relative return vs ${rel.benchmark || 'equal-weight tracked universe'}` }),
       stamp(x));
-    r.node.title = `Market-relative log returns against the ${rel.benchmark}; positive means outperformance, not necessarily an absolute price gain.`;
-    r.body.replaceChildren(h('div', { class: 'sc2-rs-pair' },
-      ...[['5 sessions', rel.rs5_pct], ['20 sessions', rel.rs20_pct]].map(([label, value]) =>
-        h('div', { class: 'sc2-rs-cell' }, h('span', { class: 'muted', text: label }),
-          h('b', { class: signedTone(value), text: isNum(value) ? sg(value, 2, '%') : '–' })))),
-      h('span', { class: 'bx-s', text: 'vs equal-weight tracked universe' }), stamp(x));
-    q.node.title = 'Rotation scores, 0–100. Higher participation, entry quality and confidence are preferred; lower risk is preferred. Colours indicate the standard selection gates, not a buy/sell signal.';
+    q.node.title = 'Rotation scores, 0–100. Higher participation and entry quality are preferred; lower risk is preferred. Colours indicate the standard selection gates, not a buy/sell signal.';
     q.body.replaceChildren(h('div', { class: 'sc2-quality-list' },
       metric('Participation', sc.P, 55, false, 'Volume, delivery and OI support'),
       metric('Entry quality', sc.Q, 65, false, 'Quality of entry location'),
-      metric('Risk ↓', sc.R, 60, true, 'Lower is better'),
-      metric('Confidence', sc.C, 80, false, 'Momentum input reliability, not win probability')),
+      metric('Risk ↓', sc.R, 60, true, 'Lower is better')),
       stamp(x));
   }).catch((e) => {
     const msg = e.status === 503 ? 'Rotation not published' : e.status === 404 ? 'No Rotation reading' : 'Rotation unavailable';
@@ -68,7 +64,7 @@ export function compactIntelTiles(sym) {
       t.body.replaceChildren(h('span', { class: 'bx-v muted', text: '–' }), h('span', { class: 'bx-s', text: msg }));
     }
   });
-  return { momentum: m.node, relative: r.node, quality: q.node };
+  return { momentum: m.node, quality: q.node };
 }
 
 /** The bucket capsule in the card's header (it replaced the PWM capsule): opens Rotation's candidates on this stock. */
