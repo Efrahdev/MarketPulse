@@ -33,8 +33,7 @@ const metric=(c,mode)=>mode==='steady'?c.score:c.k;
 const scoreText=(c,mode)=>isNum(metric(c,mode))?String(Math.round(metric(c,mode))):'—';
 function ensureMasthead(host,setPalette){
   if(!document.getElementById('approved-pulse-mast-style'))document.head.append(node('style',{id:'approved-pulse-mast-style',text:approvedMastCSS}));
-  // Same font choice as the approved reference. Browser fallbacks remain usable offline.
-  if(!document.getElementById('approved-pulse-fonts'))document.head.append(node('link',{id:'approved-pulse-fonts',rel:'stylesheet',href:'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap'}));
+  // Inter is already served locally by the application's app.css.
   let control=document.getElementById('approved-pulse-palette');
   if(!control){
     control=node('div',{id:'approved-pulse-palette',role:'group','aria-label':'Colour palette'});
@@ -120,18 +119,12 @@ export function approvedPulse(a,later,{keyRows}){
     }));
   }
   function mark(t){
-    const g0=geometry[0];const layer=$('crosshairLayer');
-    if(t==null||!g0){layer.classList.remove('visible','pinned');return;}
-    const left=bands[0].plot.getBoundingClientRect().left-body.getBoundingClientRect().left;
-    const x=left+g0.x(t);
-    $('crosshairBand').style.transform='translate3d('+x+'px,0,0)';
-    $('crosshairHairline').style.transform='translate3d('+x+'px,0,0)';
-    $('crosshairPill').style.left=x+'px';$('crosshairPill').textContent=scan(t);
-    layer.classList.add('visible');layer.classList.toggle('pinned',hovered==null);
     for(const g of geometry){
       if(!g)continue;
-      for(const f of g.markers){const q=read(t),z=f.get(q);f.node.setAttribute('visibility',isNum(z)?'visible':'hidden');if(isNum(z)){f.node.setAttribute('cx',g.x(t));f.node.setAttribute('cy',f.y(z));f.node.setAttribute('stroke',f.col(q));}}
-      for(const [i,b] of g.bars)b.style.opacity=hovered!=null&&i!==t?'.45':picked&&!picked.has(i)?'.28':'1';
+      g.cursor.setAttribute('visibility',t==null?'hidden':'visible');
+      if(t!=null){const x=g.x(t);g.cursor.setAttribute('x1',x);g.cursor.setAttribute('x2',x);}
+      // Hover is alignment only: never dim other candles or obscure the plots.
+      for(const [i,b] of g.bars)b.style.opacity=picked&&!picked.has(i)?'.28':'1';
     }
   }
 
@@ -142,11 +135,11 @@ export function approvedPulse(a,later,{keyRows}){
       const x=t=>slotPixel(raw.xs[t],open,close,w,tf),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=7,bottom=H-(k===3?20:7),ht=Math.max(1,bottom-top);
       const svg=s('svg',{viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
       if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':10,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
-      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,'font-size':8.5,'font-family':'ui-monospace,monospace','text-anchor':anchor,text:txt});
+      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,'font-size':10,'font-family':'Arial, sans-serif','text-anchor':anchor,text:txt});
       const grid=(y,label,zero=false)=>{el('line',{x1:PL,x2:w-PR,y1:y,y2:y,stroke:zero?'var(--p-zero)':'var(--p-grid)','stroke-dasharray':zero?'3 3':null});if(label!=null)text(PL-5,y,label);};
       const scale=(lo,hi)=>z=>bottom-(z-lo)/(hi-lo)*ht;
       const series=(field,y,col,width=1.6)=>{const pairs=pts.map(p=>{const z=field(p.q);return isNum(z)?[x(p.t),y(z)]:null;});for(const seg of lineSegments(pairs,xs,tf)){if(seg.length===1){el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:col});continue;}el('polyline',{points:seg.map(p=>p.join(',')).join(' '),fill:'none',stroke:col,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'round'});}};
-      const focus=[],bars=[];
+      const bars=[];
       if(k===1||k===2){
         const fields=k===1?['i_up','i_down']:['add_new','red_new'];
         const max=Math.max(1,...pts.flatMap(p=>fields.map(key=>isNum(p.q[key])?p.q[key]:0))),step=max>100?25:5,hi=Math.max(2,Math.ceil(max*1.12/step)*step),y=scale(k===1?-hi:0,hi),base=y(0);
@@ -179,11 +172,10 @@ export function approvedPulse(a,later,{keyRows}){
           }
         }
         series(getRV,yr,rv,1.75);series(q=>q.oi_med,y,oi,2);
-        focus.push({get:q=>q.med,y,col:q=>q.med>=0?'var(--series-price-pos)':'var(--series-price-neg)'},{get:getRV,y:yr,col:()=>rv},{get:q=>q.oi_med,y,col:()=>oi});
         for(let t=Math.ceil(open/60)*60;t<close;t+=60){text(PL+(t-open)/(close-open)*(w-PL-PR),H-7,hhmm(t),muted,'middle');}
       }
-      const markers=focus.map(f=>({...f,node:el('circle',{r:3.3,fill:'var(--p-surface)','stroke-width':1.7,visibility:'hidden'})}));
-      plot.replaceChildren(svg);return{x,markers,bars};
+      const cursor=el('line',{class:'plot-alignment-guide',x1:0,x2:0,y1:top,y2:bottom,visibility:'hidden','aria-hidden':'true'});
+      plot.replaceChildren(svg);return{x,cursor,bars};
     });mark(hovered??last);
   }
 
