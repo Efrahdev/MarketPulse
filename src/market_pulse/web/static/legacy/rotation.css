@@ -640,3 +640,15 @@ html .view-rotation.pz {
 @media(max-width:980px){.view-rotation.pz .rl-sheet .rl-hero{grid-template-columns:1fr;gap:24px}.view-rotation.pz .rl-sheet .rl-kpis{border-left:0;border-top:1px solid var(--rl-line);padding:20px 0 0;grid-template-columns:repeat(4,minmax(0,1fr))}.view-rotation.pz .rl-sheet .rl-dossier{grid-template-columns:1fr;padding:18px 20px}.view-rotation.pz .rl-sheet .rl-method-pop{position:fixed;left:12px;top:25%;max-width:calc(100vw - 24px)}}
 @media(max-width:600px){.view-rotation.pz .rl-sheet .rl-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.view-rotation.pz .rl-sheet .rl-section{margin-top:28px}.view-rotation.pz .rl-sheet .rl-focus{right:16px;bottom:16px}.view-rotation.pz .rl-sheet .rl-ticker{border-left:0;padding:0}.view-rotation.pz .rl-sheet .rl-filter,.view-rotation.pz .rl-sheet .rl-segments button{min-height:34px}}
 @media(prefers-reduced-motion:reduce){.view-rotation.pz .rl-sheet *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* Keep semantic numeric ink above the table's inherited-colour reset. */
+.view-rotation.pz .rl-sheet .rl-table td.rl-pos{color:var(--rl-green)}
+.view-rotation.pz .rl-sheet .rl-table td.rl-neg{color:var(--rl-red)}
+.view-rotation.pz .rl-sheet .rl-table td.rl-muted{color:var(--rl-muted)}
+.view-rotation.pz .rl-sheet .rl-table .rl-sticky{box-shadow:1px 0 0 var(--rl-line)}
+.view-rotation.pz .rl-sheet .rl-row.rl-thin .rl-name{color:var(--rl-muted)}
+.view-rotation.pz .rl-sheet .rl-matrix .rl-heat{min-height:30px}
+.view-rotation.pz .rl-sheet .rl-filter:hover:not([aria-pressed=true]),.view-rotation.pz .rl-sheet .rl-collapse:hover{background:var(--rl-white);border-color:var(--rl-rule)}
+.view-rotation.pz .rl-sheet .rl-segments button:hover{color:var(--rl-ink)}
+.view-rotation.pz .rl-sheet .rl-locate:hover{background:var(--rl-secondary)}
+@media(max-width:600px){.view-rotation.pz .rl-sheet .rl-matrix .rl-sticky,.view-rotation.pz .rl-sheet .rl-ranking .rl-sticky{min-width:165px;max-width:180px;white-space:normal}.view-rotation.pz .rl-sheet .rl-name,.view-rotation.pz .rl-sheet .rl-matrix-name>span{white-space:normal}.view-rotation.pz .rl-sheet .rl-heat{min-height:36px}}
