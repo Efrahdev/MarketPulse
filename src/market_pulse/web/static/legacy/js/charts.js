@@ -1121,7 +1121,7 @@ export function vitalChart(el, o) {
     lane(o.oi, PT + lineH + gap, v('ink'), 'Net OI %');
     const max = Math.max(1, ...o.cols.flatMap(q => q ? q.filter(isNum) : []));
     const slot = ((o.tf || 15) / span) * (W - PL - PR), bw = clamp(slot * .66, 1.5, 16);
-    label('OI events', barsTop + 9);
+    // The footer identifies event counts; keep the left axis clear of overlapping text.
     text(svg, PL - 3, mid + 3, '0', {textAnchor:'end'});
     text(svg, PL - 3, barsTop + 6, '+' + max, {textAnchor:'end'});
     text(svg, PL - 3, PT + PH, '−' + max, {textAnchor:'end'});
@@ -1200,6 +1200,7 @@ export function vitalChart(el, o) {
     const cap = h('div', { class: 'vx-time', 'aria-hidden': 'true' });
     let card = document.getElementById('vx-read');
     if (!card) { card = h('div', { id: 'vx-read', class: 'vx-read', role: 'status', 'aria-live': 'polite' }); document.body.append(card); window.addEventListener('scroll', () => card.classList.remove('on'), { passive: true }); }
+    card.classList.remove('on');
     const host = el.closest('.vtile') || el;
     const hit = s('rect', { x: 0, y: 0, width: W, height: H, style: `fill:transparent;cursor:${o.onPick ? 'pointer' : 'crosshair'}` }, svg);
     const near = (ev) => {
@@ -1236,7 +1237,7 @@ export function vitalChart(el, o) {
         const r = o.read(o.ts[i], i);
         cap.textContent = r.time;
         card.classList.toggle('oi-combo-read',o.kind === 'oi-combo');
-        card.replaceChildren(o.kind === 'oi-combo' ? h('div',{class:'vx-heading',text:r.time}) : null,
+        card.replaceChildren(...(o.kind === 'oi-combo' ? [h('div',{class:'vx-heading',text:r.time})] : []),
           ...r.rows.map((q) => h('div', { class: 'vx-row ' + (q.tone || '') },
             h('i'), h('span', { class: 'vx-l', text: q.label }), h('b', { text: q.value }),
             q.delta ? h('em', { class: q.deltaTone || '', text: q.delta }) : null)),
