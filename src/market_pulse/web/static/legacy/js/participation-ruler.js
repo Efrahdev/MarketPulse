@@ -100,7 +100,7 @@ function datasets(a,preview=null){
   for(const sym of steadySeen)if(!redSeen.has(sym))steadySeen.delete(sym);
   return {unusual:sectorize(day,'unusual',signals,seen),steady:sectorize(raw,'steady',steady,steadySeen),
     unusualScope:preview==null?windowLabel()+(scan?.eod||windowLabel().includes('picked')?'':' candle'):(scan?.range||scan?.label||scan?.time||'—')+' · preview',
-    steadyScope:live?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · Score '+min+'+',
+    steadyScope:available?'Whole day · Score '+min+'+ · '+live.scan_time+' run · '+live.as_of:'Whole day · no matching run',
     min,available,highReady,steadyMessage:!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading the strategy run…'):!live?'No closed Zerodha intraday candles for '+dayDate+'.':!sameDay?'Strategy run is for '+live.as_of+'; waiting for the selected session '+dayDate+'.':live.roll_window?'Rollover session: steady OI is not trusted.':!available?'No matching strategy run at or before this candle.':!highReady?'High Red unavailable: no matching stored scan for the strategy run.':null};
 }
 function pass(st,mode,f){return f==='all'||f==='clash'||(f==='highred'?st.dir==='reduced':isNum(metric(st,mode))&&metric(st,mode)>=Number(f))}
@@ -136,9 +136,9 @@ export function participationRuler(a,{preview=null,compact=false}={}){
  const previous=document.activeElement?.shadowRoot?.activeElement;
  const restoreSearch=previous?.classList.contains('search-input')?{start:previous.selectionStart,end:previous.selectionEnd}:null;
  const model=datasets(a,preview),host=h('section',{class:'participation-ruler','aria-label':'OI by sector Participation Ruler'});
- if(UI.day!==state.dayKey){UI.day=state.dayKey;UI.expanded.unusual.clear();UI.expanded.steady.clear();}
+ if(UI.day!==state.dayKey){UI.day=state.dayKey;UI.expanded.unusual.clear();UI.expanded.steady.clear();state.oi.pulseSector=null;}
  const shadow=host.attachShadow({mode:'open'});
- const style=h('style',{text:rulerCSS}),shell=h('div',{class:'shell'+(compact?' compact':''),'data-theme':compact?(store.get('theme','light')==='dark'?'dark':'light'):UI.theme}),instrument=h('section',{class:'instrument',tabindex:'0','aria-label':'Participation Ruler'});
+ const style=h('style',{text:rulerCSS}),shell=h('div',{class:'shell'+(compact?' compact':''),'data-theme':compact?(store.get('theme',(cfg().theme||'dark').toLowerCase().startsWith('light')?'light':'dark')==='dark'?'dark':'light'):UI.theme}),instrument=h('section',{class:'instrument',tabindex:'0','aria-label':'Participation Ruler'});
  shell.append(instrument);shadow.append(style,shell);
  const tooltip=h('div',{class:'tooltip',role:'tooltip'});shell.append(tooltip);
  const hide=()=>tooltip.classList.remove('visible');
