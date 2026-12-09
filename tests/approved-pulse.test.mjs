@@ -46,10 +46,24 @@ test('alignment guide is plot-only, dashed, non-interactive and does not dim can
 });
 test('homepage uses Inter letters, Arial digits, consistent label sizing and compact suffixes',()=>{
   assert.ok(approvedCSS.includes("--font-sans: 'MP Digits', Inter, Arial, sans-serif"));
-  assert.ok(approvedMastCSS.includes("src:local('Arial'),local('ArialMT')"));
+  assert.ok(approvedMastCSS.includes("src:local('Arial Bold'),local('Arial-BoldMT')"));
   assert.ok(approvedMastCSS.includes('unicode-range:U+0030-0039'));
   assert.ok(approvedCSS.includes('font-size: 12px !important'));
-  assert.ok(approvedCSS.includes('.c-suf {font-size:10px !important;font-weight:400;}'));
+  assert.ok(approvedCSS.includes('.c-suf {font-size:12px !important;font-weight:500;}'));
   assert.ok(approvedMastCSS.includes('#tabbar,#railWrap,#mbar,#main'));
   assert.ok(!js.includes('fonts.googleapis.com'));
+});
+
+test('numeric chart labels use 12px and matching drawing and pointer gutters',()=>{
+  assert.ok(approvedCSS.includes('svg text {font-family:var(--font-sans) !important;font-size:12px !important'));
+  assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important'));
+  assert.ok(js.includes("'font-size':12"));
+  assert.ok(js.includes('slotPixel(raw.xs[t],open,close,w,tf,PL,PR)'));
+  assert.ok(js.includes('slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)'));
+  assert.ok(js.includes('slotPixel(raw.xs[best],open,close,rect.width,tf,PL,PR)'));
+  const source=get('precision-pulse.js');
+  const math=source.slice(source.indexOf('export function slotPixel'),source.indexOf('export function precisionPulse')).replaceAll('export function','function');
+  const {slotPixel}=new Function('const PL=36,PR=32;'+math+';return {slotPixel}')();
+  assert.ok(Math.abs(slotPixel(555,555,930,420,15,49,44)-(49+(420-49-44)/50))<1e-9);
+  assert.ok(Math.abs(slotPixel(915,555,930,420,15,49,44)-(420-44-(420-49-44)/50))<1e-9);
 });
