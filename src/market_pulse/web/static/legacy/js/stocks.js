@@ -141,7 +141,6 @@ export function convictionCard(names, later, o = {}) {
 // ---------------------------------------------------------------- the stock card: one stock, every angle
 const PAT_DEF = { shock_min: 200, shock_max_bars: 2, steady_min_bars: 3, steady_min_share: 0.3, window_candles: 4, window_min_bars: 2 };
 const PAT_NAME = { shock: 'Big spike', steady: 'Steady build-up', conv: 'Recent build-up', unw: 'Recent reductions' };
-const TYPE_TINT = { 'Long build-up': mixc('up', 17), 'Short build-up': mixc('down', 17), 'Short covering': mixc('up', 8), 'Long unwinding': mixc('down', 8) };
 const LOC_WORDS = ['at or below yesterday’s low', 'inside yesterday’s range, below its VWAP', 'inside yesterday’s range, above its VWAP', 'above yesterday’s high'];
 const pats = () => ({ ...PAT_DEF, ...(cfg().oi_patterns || {}) });
 const pctOf = (q) => `${Math.round(q)}%`;
@@ -166,26 +165,6 @@ function stepWords(a) {
   return c.candles - c.prevCandles === 1 ? `in the ${c.label} candle` : `since the ${c.prevLabel} candle`;
 }
 /** Up to two active OI patterns, strongest evidence first. */
-function activePats(m, a) { return ['shock', 'steady', 'conv', 'unw'].filter((k) => patOnAt(m, k, a)); }
-
-/** The plain-English read at the top of the card: the move, then the positioning. */
-function readLine(m, a, run, ea) {
-  const p = val(m, 'price_pct', a), rv = val(m, 'rvol_pct', a), l = m.d.loc[a], P = pats();
-  let s1 = !isNum(p) ? 'No price reading in this scan' : p === 0 ? 'Flat on the day' : `${p > 0 ? 'Up' : 'Down'} ${Math.abs(p).toFixed(1)}% on the day`;
-  const oc = ocPct(m, a);
-  if (isNum(oc)) s1 += ` (${oc > 0 ? 'up' : oc < 0 ? 'down' : 'flat'} ${Math.abs(oc).toFixed(1)}% from the open)`;
-  if (l != null) s1 += `, ${LOC_WORDS[l]}`;
-  if (isNum(rv)) s1 += `, on ${(rv / 100).toFixed(1)}× its usual volume`;
-  const parts = activePats(m, a).map((k) => {
-    if (k === 'shock') return `one big OI spike, ${pctOf(ea.peak)} of its average at ${candleAt(ea.peakAt)}`;
-    if (k === 'steady') return `OI added above its average in ${ea.total} of ${ea.den} candles`;
-    if (k === 'conv') return `${m.d.win_dadd[a]} above-average additions in the last ${P.window_candles} candles`;
-    return `${m.d.win_dred[a]} above-average reductions in the last ${P.window_candles} candles`;
-  }).slice(0, 2);
-  const s2 = (run.now ? `${run.now} since ${run.since}` : 'No build-up type: price or OI is flat') + (parts.length ? `; ${parts.join(', and ')}` : '; no OI pattern now');
-  return h('p', { class: 'det-read' }, h('span', { text: s1 + '. ' }), h('span', { class: 'b', text: s2 + '.' }));
-}
-
 // The "Against its group" panel was removed on 7 Dec 2026 (Arhaan, rotation rebuild): the momentum intelligence
 // module below the chart grid carries the group context; the peer-relative maths stays on the server.
 
@@ -348,13 +327,12 @@ function detailCard(m, later) {
   // candles: Screener 2 v2.10 exports each candle's open (column 45); before that the open is estimated as the previous
   // candle's close (the first candle opens at the day's open, which is exact). High and low come from columns 18 and 19.
   const hiS = per('candle_high'), loS = per('candle_low'), clS = per('close'), opS = per('candle_open');
-  let nEst = 0;
   const cand = clS.map((c0, i) => {
     if (![c0, hiS[i], loS[i]].every(isNum)) return null;
     let o0 = null, est = false;
     if (isNum(opS[i])) o0 = opS[i];
     else if (i === 0 && isNum(op)) o0 = op;
-    else if (isNum(clS[i - 1])) { o0 = clS[i - 1]; est = true; nEst++; }
+    else if (isNum(clS[i - 1])) { o0 = clS[i - 1]; est = true; }
     const lo0 = Math.min(loS[i], hiS[i]), hi0 = Math.max(loS[i], hiS[i]), cc = Math.min(hi0, Math.max(lo0, c0));
     return { o: isNum(o0) ? pc(Math.min(hi0, Math.max(lo0, o0))) : null, h: pc(hi0), l: pc(lo0), c: pc(cc), est };
   });
@@ -478,7 +456,7 @@ function detailCard(m, later) {
     rsMarker.classList.toggle('c-up', isNum(rs) && rs > 0);
     rsMarker.classList.toggle('c-down', isNum(rs) && rs < 0);
     rsMarker.title = rsSnapshot
-      ? '20-session relative return vs ' + rsSnapshot.relative.benchmark + '; ' + rsSnapshot.session + (rsSnapshot.provisional ? ' · provisional intraday' : ' · close') + '.'
+      ? '20-session relative return vs ' + (rsSnapshot.relative?.benchmark || 'the tracked-universe equal-weight index') + '; ' + (rsSnapshot.session || 'session unavailable') + (rsSnapshot.provisional ? ' · provisional intraday' : ' · close') + '. Independent of the moving-average price scale.'
       : 'Rotation reading unavailable';
   };
   intel.snapshot.then(({ stock }) => { rsSnapshot = stock; paintRs(); }).catch(paintRs);
