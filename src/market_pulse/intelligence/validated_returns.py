@@ -12,9 +12,11 @@ import numpy as np
 
 from . import returns as R
 from . import return_continuity as C
-from . import availability, quality
+from . import quality
+from .corporate_actions import Registry
 
 MODEL_VERSION = "validated-returns-0.1"
+ACTION_MODEL_VERSION = "validated-returns-0.2-research"
 
 
 def _freeze(value):
@@ -54,6 +56,7 @@ class ValidatedReturns:
     source_context: str
     fingerprint: str
     model_version: str = MODEL_VERSION
+    anchor_session: np.ndarray | None = None
 
 
 def prepare(
@@ -67,13 +70,17 @@ def prepare(
     anchor_ok,
     confirmed_factor=None,
     index_close=None,
-    source_context="caller_supplied_unverified"
+    source_context="caller_supplied_unverified",
+    action_aware=False,
+    blocked_reason=None,
+    verified_extreme=None
 ):
     """Validate and fold explicitly aligned exchange observations.
 
     The caller owns calendar completeness and source provenance.
     Confirmed factors must be independently sourced and available
-    at the relevant historical decision time.
+    at the relevant historical decision time for point-in-time use.
+    Action-aware research explicitly does not certify that availability.
 
     anchor_ok evaluates reliability of the actual closing price,
     independently of whether its own preceding return is usable.
@@ -128,16 +135,37 @@ def prepare(
     if factor.shape != shape:
         raise ValueError("Adjustment factor axis mismatch")
 
+    if type(action_aware) is not bool:
+        raise ValueError("Action-aware mode must be explicit")
+    blocked = (np.full(shape, "", dtype="U40") if blocked_reason is None
+               else np.asarray(blocked_reason))
+    if (blocked.shape != shape or blocked.dtype.kind not in "US" or
+        not np.isin(blocked, ("", "unresolved_corporate_action", "extreme_evidence_mismatch")).all()):
+        raise ValueError("Invalid event quarantine mask")
+    verified = (np.zeros(shape, dtype=bool) if verified_extreme is None else
+                _mask(verified_extreme, shape, "verified extreme mask"))
+    if not action_aware and (np.any(blocked != "") or verified.any()):
+        raise ValueError("Event evidence requires action-aware mode")
+    if np.any(verified & ((blocked != "") | ~np.isnan(factor))):
+        raise ValueError("Conflicting event evidence")
+
     anchor = anchor & np.isfinite(close) & (close > 0)
 
     validated = C.reconcile(
         close, previous,
         confirmed_factor=factor,
-        quality_ok=q & anchor
+        quality_ok=q & anchor,
+        allow_unadjusted_reference=action_aware
     )
 
     accepted = validated.accepted.copy()
     reason = validated.reason.copy()
+
+    if action_aware:
+        quarantine = blocked != ""
+        quarantine[0] = False  # no return without a prior anchor
+        accepted[quarantine] = np.nan
+        reason[quarantine] = blocked[quarantine]
 
     prior_anchor = np.zeros(shape, dtype=bool)
     prior_anchor[1:] = anchor[:-1]
@@ -146,6 +174,8 @@ def prepare(
 
     accepted[rejected] = np.nan
     reason[rejected] = "prior_anchor_rejected"
+    if action_aware:
+        reason[verified & np.isfinite(accepted)] = "corroborated_market_extreme"
 
     analytical = R.fold_intervals(accepted, endpoints)
 
@@ -192,7 +222,8 @@ def prepare(
         h.update(len(data).to_bytes(8, "big"))
         h.update(data)
 
-    put(MODEL_VERSION)
+    version = ACTION_MODEL_VERSION if action_aware else MODEL_VERSION
+    put(version)
     put(source_context)
     put(exchange_sessions)
     put(sessions)
@@ -218,6 +249,11 @@ def prepare(
     ):
         put_array(name, values)
 
+    if action_aware:
+        put("blocked_reason")
+        put(blocked.tolist())
+        put_array("verified_extreme", verified)
+
     for name, values in index_inputs.items():
         put_array("index:" + name, values)
 
@@ -232,21 +268,30 @@ def prepare(
         _freeze(analytical_reason),
         MappingProxyType(index_results),
         source_context,
-        h.hexdigest()
+        h.hexdigest(),
+        model_version=version,
+        anchor_session=_freeze(anchor[endpoints]) if action_aware else None
     )
 
 
-def load_research(conn, panel, *, allow_unverified_history=False):
+def load_research(conn, panel, *, allow_unverified_history=False,
+                  corporate_actions: Registry | None = None):
     """Read completed EOD observations without claiming historical vintage.
 
     This is retrospective research over the supplied database.
     Existing publication rules are applied, but actual historical
     ingestion timestamps and later corrections are not verified.
 
-    No inferred corporate-action factors are trusted.
+    No inferred corporate-action factors are trusted. An explicitly supplied
+    retrospective register enables the new action-aware research mode.
+    Omission preserves the original 0.1 model and its fingerprint.
     """
     if not allow_unverified_history:
         raise ValueError("Explicit retrospective research approval required")
+
+    if corporate_actions is not None and not isinstance(corporate_actions, Registry):
+        raise TypeError("Explicit corporate-actions Registry required")
+    from . import availability
 
     if panel.provisional or not panel.sessions or panel.as_of_time is None:
         raise ValueError("Completed daily panel required")
@@ -359,6 +404,24 @@ def load_research(conn, panel, *, allow_unverified_history=False):
     v = data["volume"]
     q = q & (np.isnan(v) | (np.isfinite(v) & (v >= 0)))
 
+    factor = blocked = verified = None
+    if corporate_actions is not None:
+        factor, verified, blocked = corporate_actions.project(
+            exchange, symbols, c, data["prev_close"]
+        )
+        # Evaluate the comparable return before applying the outlier gate.
+        # The register's verified extreme is bound to exact raw prices.
+        candidate = C.reconcile(
+            c, data["prev_close"], confirmed_factor=factor,
+            allow_unadjusted_reference=True
+        ).accepted
+        anchor = quality.price_anchor_mask(o, h, l, c, v)
+        # A direct conflict with corroborated price evidence also disqualifies
+        # the current anchor until investigated.
+        anchor &= blocked != "extreme_evidence_mismatch"
+        q = (anchor & np.isfinite(candidate)
+             & ((np.abs(candidate) <= quality.EXTREME_RETURN) | verified))
+
     indexes = {
         name: np.full(len(exchange), np.nan)
         for name in panel.index_close
@@ -401,12 +464,18 @@ def load_research(conn, panel, *, allow_unverified_history=False):
         exchange, sessions, symbols,
         data["close"], data["prev_close"],
         quality_ok=q,
-        anchor_ok=anchor & q,
+        anchor_ok=anchor if corporate_actions is not None else anchor & q,
+        confirmed_factor=factor,
+        action_aware=corporate_actions is not None,
+        blocked_reason=blocked,
+        verified_extreme=verified,
         index_close=indexes,
         source_context=(
             "retrospective_unverified_vintage;"
-            "no_confirmed_adjustment_factors;"
-            "conservative_prior_quality;"
-            "cutoff=" + panel.as_of_time.isoformat()
+            + ("no_confirmed_adjustment_factors;conservative_prior_quality;"
+               if corporate_actions is None else
+               "partial_corporate_action_coverage;structural_price_anchor;"
+               "raw_nominal_price_assumption;registry_sha256=" + corporate_actions.fingerprint + ";")
+            + "cutoff=" + panel.as_of_time.isoformat()
         )
     )

@@ -26,7 +26,9 @@ def reconcile(
     confirmed_factor=None,
     quality_ok=None,
     rtol=1e-10,
-    atol=1e-12
+    atol=1e-12,
+    allow_unadjusted_reference=False,
+    adjusted_reference_atol=0.05
 ):
     """Validate consecutive exchange-session return intervals.
 
@@ -39,7 +41,10 @@ def reconcile(
     The first row has no independently validated prior anchor.
 
     Official returns are preserved separately from accepted
-    analytical returns.
+    analytical returns. Explicit research mode accepts either an unchanged
+    reference or a documented adjusted reference (up to five paise rounding).
+    In both cases compute the return from the theoretical comparable close.
+    This mode requires raw nominal closes, not back-adjusted histories.
     """
     close = np.asarray(close,dtype=float)
     reference = np.asarray(official_previous,dtype=float)
@@ -52,6 +57,8 @@ def reconcile(
         or not np.isfinite(atol)
         or rtol < 0
         or atol < 0
+        or not np.isfinite(adjusted_reference_atol)
+        or adjusted_reference_atol < 0
     ):
         raise ValueError("Invalid continuity tolerance")
 
@@ -106,6 +113,18 @@ def reconcile(
         )
     )
 
+    if allow_unadjusted_reference:
+        # A documented factor, not the observed price ratio, authorises this path.
+        raw_match = np.isclose(reference, prior, rtol=rtol, atol=atol)
+        adjusted_match = np.isclose(reference, expected, rtol=rtol,
+                                    atol=adjusted_reference_atol)
+        action_match = supplied & factor_valid & (raw_match | adjusted_match)
+        matched = np.where(supplied, action_match, matched)
+        comparable = simple_returns(close, expected)
+        candidate = np.where(supplied, comparable, official)
+    else:
+        candidate = official
+
     reason = np.full(
         shape,"missing_or_invalid_price",
         dtype="U40"
@@ -127,6 +146,7 @@ def reconcile(
         known_prices
         & matched
         & (~supplied | factor_valid)
+        & np.isfinite(candidate)
     )
 
     reason[usable & ~quality] = "quality_rejected"
@@ -139,12 +159,17 @@ def reconcile(
         accepted & supplied & (factor != 1.0)
     ] = "confirmed_adjustment"
 
+    if allow_unadjusted_reference:
+        action = accepted & supplied & (factor != 1.0)
+        reason[action & raw_match] = "confirmed_adjustment_raw_reference"
+        reason[action & ~raw_match] = "confirmed_adjustment_adjusted_reference"
+
     if len(close):
         reason[0] = "no_prior_anchor"
         accepted[0] = False
 
     return Continuity(
         official,
-        np.where(accepted,official,np.nan),
+        np.where(accepted,candidate,np.nan),
         reason
     )

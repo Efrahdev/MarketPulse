@@ -15,6 +15,24 @@ RECONCILE_PRICE = 0.005         # Kite vs NSE close
 RECONCILE_VOLUME = 0.05         # Kite vs NSE cash volume
 
 
+def price_anchor_mask(open_, high, low, close, volume):
+    """Structural validity of raw EOD prices, independent of return size.
+
+    This is not proof of source correctness. A close can be usable as the
+    next interval's anchor even if its incoming return is quarantined.
+    Missing volume is permitted; invalid/negative volume is not.
+    """
+    o, h, l, c, v = map(lambda x: np.asarray(x, dtype=float),
+                         (open_, high, low, close, volume))
+    if any(x.shape != c.shape for x in (o, h, l, v)):
+        raise ValueError("Price anchor axis mismatch")
+    return (np.isfinite(o) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c)
+            & (o > 0) & (h > 0) & (l > 0) & (c > 0)
+            & (l <= np.minimum(o,c) + 1e-9)
+            & (np.maximum(o,c) <= h + 1e-9)
+            & (np.isnan(v) | (np.isfinite(v) & (v >= 0))))
+
+
 def panel_checks(panel, adjustments=(), *, tracked=None):
     """Checks on the daily panel. Returns (valid mask [T, N], per-session coverage, issues).
 

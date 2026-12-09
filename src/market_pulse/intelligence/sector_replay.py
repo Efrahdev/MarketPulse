@@ -33,7 +33,16 @@ def align(inputs, validated, settings=None):
     # individual-session returns. Return continuity gates interval performance
     # independently. No inferred adjustment exemptions are passed.
     qp = replace(p, ret=validated.official_session)
-    valid, _, _ = quality.panel_checks(qp, (), tracked=tl.included)
+    anchor = getattr(validated, 'anchor_session', None)
+    if anchor is None:
+        valid, _, _ = quality.panel_checks(qp, (), tracked=tl.included)
+    else:
+        # In explicit action-aware research, portfolio eligibility depends on
+        # structurally valid closes, not on the incoming return's magnitude.
+        valid = np.asarray(anchor)
+        if valid.shape != validated.analytical.shape or valid.dtype.kind != 'b':
+            raise ValueError('Invalid structural anchor mask')
+
     eligible, reason, _ = universe.membership(qp, valid, settings, tracked=tl.membership)
     groups = temporal_groups.build(tl)['sector']
     return eligible, reason, groups
@@ -198,7 +207,9 @@ def report(inputs, validated, settings=None, params=None):
     return _jsonable(dict(summary=summary,identity=identity,replay_fingerprint=digest,
                           limitations=['Retrospective price vintage unverified; not a point-in-time backtest.',
                           'Assumed reference rows are not historical observations.',
-                          'Eligibility uses official session return quality without inferred adjustment exemptions.',
+                          ('Eligibility uses structural price anchors; incomplete retrospective corporate-action register.'
+                           if getattr(validated,'anchor_session',None) is not None else
+                           'Eligibility uses official session return quality without inferred adjustment exemptions.'),
                           'Prefix verification is on aligned input arrays, not the database loader.'],
                           sector_names=groups.names, eligibility_reason=reason, output=out))
 
@@ -210,6 +221,7 @@ def main():
     ap.add_argument('--output',required=True,type=Path)
     ap.add_argument('--assume-current-reference',action='store_true')
     ap.add_argument('--expected-fingerprint')
+    ap.add_argument('--corporate-actions',type=Path,help='Explicit retrospective event register; not production')
     args=ap.parse_args()
     if not args.db.is_file(): raise FileNotFoundError(args.db)
     if args.output.exists(): raise FileExistsError(args.output)
@@ -219,7 +231,9 @@ def main():
     assumed=membership_history.runtime_observation(lambda: datetime.now(timezone.utc)) if args.assume_current_reference else None
     with duckdb.connect(str(args.db),read_only=True) as conn:
         inputs=compute.load_inputs(conn,args.through,reference_mode='temporal',assumed_reference=assumed)
-        v=validated_returns.load_research(conn,inputs.panel,allow_unverified_history=True)
+        from .corporate_actions import Registry
+        register=Registry.load(args.corporate_actions) if args.corporate_actions else None
+        v=validated_returns.load_research(conn,inputs.panel,allow_unverified_history=True,corporate_actions=register)
         if args.expected_fingerprint and v.fingerprint!=args.expected_fingerprint:
             raise ValueError(f'Unexpected validated input fingerprint {v.fingerprint}; expected {args.expected_fingerprint}')
         result=report(inputs,v)

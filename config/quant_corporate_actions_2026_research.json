@@ -1,0 +1,115 @@
+{
+  "version": "corporate-actions-research-1.0",
+  "coverage": "partial_unverified_vintage",
+  "events": [
+    {
+      "symbol": "MCX",
+      "ex_date": "2026-01-02",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 5,
+      "evidence": [
+        "https://nsearchives.nseindia.com/content/circulars/CMPT72078.pdf",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "KOTAKBANK",
+      "ex_date": "2026-01-14",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 5,
+      "evidence": [
+        "https://noticeblue.com/circulars/d501b665-baf2-4cbe-881a-7c31b951573b",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "ANGELONE",
+      "ex_date": "2026-02-26",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 10,
+      "evidence": [
+        "https://www.archive.nseclearing.in/content/circulars/CMPT72965.pdf",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "VEDL",
+      "ex_date": "2026-04-30",
+      "kind": "complex",
+      "evidence": [
+        "https://support.zerodha.com/category/console/corporate-actions/ca-others/articles/vedanta-demergers",
+        "https://upstox.com/news/market-news/stocks/vedanta-shares-tumble-over-60-in-special-session-on-demerger-ex-date-here-s-why-the-fall-isnt-what-it-seems/article-192967/"
+      ]
+    },
+    {
+      "symbol": "LICI",
+      "ex_date": "2026-05-29",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 2,
+      "evidence": [
+        "https://www.nseindia.in/companies-listing/corporate-filings-actions?symbol=LICI",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "ANANDRATHI",
+      "ex_date": "2026-06-03",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 2,
+      "evidence": [
+        "https://www.nseindia.in/companies-listing/corporate-filings-actions?symbol=ANANDRATHI&tabIndex=equity",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "TRENT",
+      "ex_date": "2026-06-04",
+      "kind": "share_count",
+      "numerator": 2,
+      "denominator": 3,
+      "evidence": [
+        "https://www.nseindia.in/get-quote/equity/TRENT/Trent-Limited",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "CUB",
+      "ex_date": "2026-06-12",
+      "kind": "share_count",
+      "numerator": 3,
+      "denominator": 4,
+      "evidence": [
+        "https://www.nseindia.in/get-quote/equity/CUB/City-Union-Bank-Limited",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    },
+    {
+      "symbol": "POLICYBZR",
+      "ex_date": "2026-09-24",
+      "kind": "verified_extreme",
+      "prior_close": 1886.3,
+      "close": 1207.2,
+      "evidence": [
+        "https://www.equitypandit.com/historical-data/policybzr",
+        "https://www.moneycontrol.com/news/business/markets/pb-fintech-share-price-crash-30pc-to-hit-18-month-low-on-irdai-s-proposals-should-you-buy-sell-or-hold-14037257.html",
+        "https://www.reuters.com/legal/litigation/india-insurance-reform-plan-tanks-distribution-linked-shares-threat-income-2026-09-24/"
+      ]
+    },
+    {
+      "symbol": "TECHM",
+      "ex_date": "2026-11-30",
+      "kind": "share_count",
+      "numerator": 1,
+      "denominator": 2,
+      "evidence": [
+        "https://nsearchives.nseindia.com/content/circulars/FAOP77656.pdf",
+        "https://github.com/SandeepMandhan/ekdost-nse-data/blob/main/meta/corpactions.csv"
+      ]
+    }
+  ]
+}
