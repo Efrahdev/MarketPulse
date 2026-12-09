@@ -198,3 +198,18 @@ test('pattern typography retains shared number sizing and the approved text and 
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important;'));
   assert.ok(approvedMastCSS.includes('.oc-sh,.oc-sh.r,.oc-sh.oc-stk'));
 });
+
+test('OI by Sector starts in the cleared state with all sectors and no classification tags',()=>{
+  const declaration=js.split('\n').find(line=>line.startsWith('const UI='));
+  const ui=new Function(declaration+';return UI;')();
+  assert.equal(ui.filter,null);
+  assert.equal(ui.search,'');
+  assert.deepEqual(ui.sort,{key:'share',dir:-1});
+  const src=js.slice(js.indexOf('function sectorFilterPass'),js.indexOf('function breadthBreakdown'));
+  const {sectorFilterPass,sectorTagText}=new Function(src+';return {sectorFilterPass,sectorTagText};')();
+  for(const sec of [{activeN:7,regime:'clash',addN:5,redN:2},{activeN:2,regime:'clash',addN:0,redN:2},{activeN:0,regime:'breadth'}]){
+    assert.ok(sectorFilterPass(sec,ui.filter));
+    assert.equal(sectorTagText(sec,ui.filter),null);
+  }
+  assert.ok(!approvedMarkup.includes('class="f-pill active"'));
+});
