@@ -325,7 +325,7 @@ function detailCard(m, later) {
         mNow(m, 'dprice', a) != null && step ? ` · ${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : null)),
     intel.momentum,
     intel.quality,
-  ];;
+  ];
   // steady build-up: candles that added OI above their own average, out of the candles read so far
   const stOn = patOnAt(m, 'steady', a), k0 = ea.total ?? 0, den = ea.den || 0, P0 = pats();
   const stTile = h('div', { class: 'bx kpi k-s' + (stOn ? ' on' : '') },
@@ -335,7 +335,7 @@ function detailCard(m, later) {
   hover(stTile, () => [`Steady build-up: ${stOn ? 'yes' : 'not now'}`, [],
     `${k0} of ${den} candles added OI above their own average. It counts as steady from ${P0.steady_min_bars} such candles that are also at least ${Math.round(P0.steady_min_share * 100)}% of the candles read.`]);
   tiles.push(stTile);
-  // ---- right: Intraday (candles, RVOL and OI columns), then the last 20 sessions in two charts with one crosshair.
+  // ---- right: the intraday chart. The two 20-session context charts are placed in the full-width row below.
   // Small knobs on each chart, remembered in this browser (store 'sc.*').
   const K = d.scans[a].candles, at = new Array(K).fill(null), n15 = Math.floor((K * d.tf) / 15);
   for (let t = 0; t <= a; t++) { const N = d.scans[t].candles; if (m.pres[t] && N >= 1 && N <= K) at[N - 1] = t; }
