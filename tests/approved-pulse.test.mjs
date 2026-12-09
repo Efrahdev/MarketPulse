@@ -172,3 +172,29 @@ test('only sector and constituent row contents are left aligned; headers and oth
   assert.ok(approvedCSS.includes('.sector-sort-btn {display:grid;'));
   assert.ok(js.includes("UI.sort.key===key?-UI.sort.dir:initial"));
 });
+
+test('pattern tables use the approved upper workspace width and vertical stack',()=>{
+  const width=approvedCSS.match(/\.workspace \{padding-inline:0; max-width:(\d+px);\}/)[1];
+  assert.ok(approvedMastCSS.includes('width:100%;max-width:'+width+';min-width:0;align-self:center;'));
+  assert.ok(approvedMastCSS.includes('margin-inline:auto;padding:0;gap:14px;'));
+  assert.ok(approvedMastCSS.includes('display:flex;flex-direction:column;'));
+  assert.ok(approvedMastCSS.includes('width:100%;min-width:0;max-width:100%;overflow-x:auto;'));
+  assert.ok(get('oi.js').includes("patternCards(later, ['conv', 'steady', 'shock'], true, rotation)"));
+});
+test('pattern cards reuse authoritative palette declarations for every mode',()=>{
+  const rules=[...approvedCSS.slice(0,approvedCSS.indexOf('RESET & BASE')).matchAll(/^[ \t]*:host(?:\(([^)]*)\))?\s*\{([^}]+)\}/gm)];
+  assert.equal(rules.length,6);
+  for(const [,selector='',declarations] of rules){
+    const root=selector.replace('[data-palette="classic"]','[data-pulse-palette="classic"]').replace('[data-palette="cobalt"]',':not([data-pulse-palette="classic"])').replace('[data-mode="light"]',':not(.mp-dark)').replace('[data-mode="dark"]','.mp-dark');
+    assert.ok(approvedMastCSS.includes('html'+root+' #main .pulse-pattern-type {'+declarations+'}'));
+  }
+  for(const x of ['--surface:var(--bg-surface)','--up:var(--pos-ink)','--down:var(--neg-ink)','--oiadd:var(--pos-solid)','--oired:var(--neg-solid)','border:1px solid var(--border-card);border-radius:var(--radius-md)','box-shadow:var(--shadow-card)','background:var(--bg-surface-hover)'])assert.ok(approvedMastCSS.includes(x),x);
+});
+test('pattern typography retains shared number sizing and the approved text and chip styles',()=>{
+  assert.ok(approvedMastCSS.includes('--pulse-number-size:calc(var(--mp-stock-value-size) - 1px)'));
+  assert.ok(approvedMastCSS.includes('font-size:calc(var(--mp-stock-value-size) - 1px) !important'));
+  assert.ok(approvedMastCSS.includes('font-family:Inter,\'Segoe UI\',Arial,sans-serif !important;'));
+  assert.ok(approvedMastCSS.includes('.oc-caps :is(.cap,.cap *)'));
+  assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important;'));
+  assert.ok(approvedMastCSS.includes('.oc-sh,.oc-sh.r,.oc-sh.oc-stk'));
+});
