@@ -13,10 +13,10 @@ import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 import { participationRuler } from './participation-ruler.js';
-import { approvedPulse } from './approved-pulse.js';
+import { approvedPulse, applyPulseNumbers } from './approved-pulse.js';
 
 // One observer for the two flexible plots; redraw only on actual size changes.
-let pulseVitalObserver;
+let pulseVitalObserver, pulseTypeObserver;
 const pulseVitalDraw = new WeakMap();
 function mountFlexibleVital(box, opts) {
   let lastW = 0, lastH = 0;
@@ -42,11 +42,25 @@ function mountFlexibleVital(box, opts) {
 
 export function renderPulse(el, later) {
   pulseVitalObserver?.disconnect();
+  pulseTypeObserver?.disconnect();
   const a = A(), rt = sectorRotationContext();
-  el.replaceChildren(
-    approvedPulse(a, later, { keyRows }),
-    pulsePatterns(later, rt),
-  );
+  const workspace = approvedPulse(a, later, { keyRows }), patterns = pulsePatterns(later, rt);
+  patterns.classList.add('pulse-pattern-type');
+  el.replaceChildren(workspace, patterns);
+  applyPulseNumbers(patterns);
+  if(typeof MutationObserver!=='undefined'){
+    // Pattern paging and search paint in place. Process only changed subtrees.
+    pulseTypeObserver=new MutationObserver(records=>{
+      for(const r of records){
+        if(r.type==='characterData'){const p=r.target.parentElement;if(p)applyPulseNumbers(p);continue;}
+        for(const n of r.addedNodes){
+          if(n.nodeType===1&&!n.matches('.pulse-number'))applyPulseNumbers(n);
+          else if(n.nodeType===3&&n.parentElement)applyPulseNumbers(n.parentElement);
+        }
+      }
+    });
+    pulseTypeObserver.observe(patterns,{childList:true,subtree:true,characterData:true});
+  }
 }
 
 /** One heading style for every Pulse section: the numbered blue kicker. */

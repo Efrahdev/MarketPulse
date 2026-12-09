@@ -28,6 +28,26 @@ function node(tag,attrs={},...children){
 }
 const span=(cls,text,title)=>node('span',{class:cls,text,title});
 const btn=(cls,text,fn,attrs={})=>node('button',{type:'button',class:cls,text,onclick:fn,...attrs});
+/* Size numeric runs independently, preserving all original text and controls.
+   The approved constituent column and its header are deliberately excluded. */
+export function applyPulseNumbers(root){
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT), pending=[];
+  while(walker.nextNode()){
+    const t=walker.currentNode,p=t.parentElement;
+    if(p&&!p.closest('.pulse-number,.constituents-cell,.sector-col-head > :nth-child(6),svg,style,script,textarea,option,kbd')&&/[0-9]/.test(t.data))pending.push(t);
+  }
+  for(const t of pending){
+    const value=t.data,frag=document.createDocumentFragment();
+    const re=/[+−-]?[0-9]+(?:[.,:/–-][0-9]+)*(?:%|×)?/g;
+    let end=0;
+    for(const m of value.matchAll(re)){
+      if(m.index>end)frag.append(value.slice(end,m.index));
+      frag.append(span('pulse-number',m[0]));end=m.index+m[0].length;
+    }
+    if(end<value.length)frag.append(value.slice(end));
+    if(end)t.replaceWith(frag);
+  }
+}
 const hue=v=>!isNum(v)||v===0?'neutral':v>0?'pos':'neg';
 const metric=(c,mode)=>mode==='steady'?c.score:c.k;
 const scoreText=(c,mode)=>isNum(metric(c,mode))?String(Math.round(metric(c,mode))):'—';
@@ -98,8 +118,8 @@ export function approvedPulse(a,later,{keyRows}){
     node('div',{class:'key-pop-row'},'Hatched · silent; grey · unavailable'),
     node('div',{class:'key-pop-row'},'Share and breadth count distinct flagged stocks.'));
   const sw=key.querySelectorAll('.lg-sq');sw[0].style.background=up;sw[1].style.background=down;
-  const setText=(id,text)=>{$(id).textContent=text;};
-  function badge(id,text,tone='neutral'){const el=$(id);el.textContent=text;el.className='status-chip mono '+tone;}
+  const setText=(id,text)=>{const el=$(id);el.textContent=text??'';applyPulseNumbers(el);};
+  function badge(id,text,tone='neutral'){const el=$(id);el.className='status-chip mono '+tone;setText(id,text);}
   function structural(t,q){
     const prev=t==null?null:read(t-1);
     const rows=t==null?keyRows(a):[['PDH','ABOVE','pdh','pdh',1],['PDV','ABOVE','vwap','pdv',1],['PDL','BELOW','pdl','pdl',-1],['RVOL','ABOVE '+cfg().rvol_active,'rvol','rvol',0]].map(([ac,label,k,vf,good])=>({ac,label,k:q[k+'_k'],n:q[k+'_n'],pk:prev[k+'_k'],pn:prev[k+'_n'],vf,good}));
@@ -117,6 +137,7 @@ export function approvedPulse(a,later,{keyRows}){
         node('div',{class:'level-right mono'},count,span('level-pct',share==null?'—':Math.round(share)+'%'),span('delta-pill '+tone,isNum(delta)?sign(delta):!comparable&&isNum(r.pk)&&isNum(r.k)?'n/c':'—','Change since comparable previous reading')),
         node('div',{class:'level-track',role:'img','aria-label':share==null?'Reading unavailable':Math.round(share)+'% of valid readings'},share==null?null:node('div',{class:'level-fill',style:{width:share+'%',background:colour}}),marker));
     }));
+    applyPulseNumbers($('levelsList'));
   }
   function mark(t){
     for(const g of geometry){
@@ -135,7 +156,7 @@ export function approvedPulse(a,later,{keyRows}){
       const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=9,bottom=H-(k===3?24:9),ht=Math.max(1,bottom-top);
       const svg=s('svg',{viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
       if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':12,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
-      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,'font-size':12,'font-family':'MP Digits, Inter, Arial, sans-serif','text-anchor':anchor,text:txt});
+      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,class:'pulse-axis-number','text-anchor':anchor,text:txt});
       const grid=(y,label,zero=false)=>{el('line',{x1:PL,x2:w-PR,y1:y,y2:y,stroke:zero?'var(--p-zero)':'var(--p-grid)','stroke-dasharray':zero?'3 3':null});if(label!=null)text(PL-5,y,label);};
       const scale=(lo,hi)=>z=>bottom-(z-lo)/(hi-lo)*ht;
       const series=(field,y,col,width=1.6)=>{const pairs=pts.map(p=>{const z=field(p.q);return isNum(z)?[x(p.t),y(z)]:null;});for(const seg of lineSegments(pairs,xs,tf)){if(seg.length===1){el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:col});continue;}el('polyline',{points:seg.map(p=>p.join(',')).join(' '),fill:'none',stroke:col,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'round'});}};
@@ -220,7 +241,7 @@ export function approvedPulse(a,later,{keyRows}){
   }
   function token(c,mode,dir){
     const el=btn('c-token '+dir,'',e=>{e.stopPropagation();openStock(c.sym);},{title:c.sym+' · '+(mode==='steady'?'Score ':'Unusual events ')+scoreText(c,mode),'aria-label':'Open '+c.sym});
-    el.append(span('c-sym',c.sym),span('c-suf mono',scoreText(c,mode)),c.isCrown?span('c-outlier','', 'Existing extreme outlier'):null);return el;
+    el.append(span('c-sym',c.sym),span('c-suf mono',scoreText(c,mode)));if(c.isCrown)el.append(span('c-outlier','', 'Existing extreme outlier'));return el;
   }
   function track(sec){
     const el=node('div',{class:'trend-track',role:'img','aria-label':'Added '+sec.addN+'; reduced '+sec.redN+'; silent '+sec.silentN+'; unavailable '+sec.unknownN});
@@ -286,6 +307,7 @@ export function approvedPulse(a,later,{keyRows}){
     };
     ledger.replaceChildren(...list.map(build));
     if(!list.length)ledger.append(node('p',{class:'quiet-note',style:{padding:'16px'},text:'No sectors match this filter.'}));
+    applyPulseNumbers(ledger);
     ledger.scrollTop=oldTop;
     $('expandAllBtn').onclick=()=>{const collapse=expandable.every(s=>set.has(s.key));for(const sec of expandable){if(collapse)set.delete(sec.key);else set.add(sec.key);}renderSectors(t);};
     shadow.querySelectorAll('.f-pill').forEach(b=>{b.classList.toggle('active',b.dataset.filter===UI.filter);b.setAttribute('aria-pressed',String(b.dataset.filter===UI.filter));});
@@ -302,6 +324,7 @@ export function approvedPulse(a,later,{keyRows}){
   }
   body.addEventListener('pointerleave',()=>{hovered=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
   shadow.addEventListener('keydown',e=>{if(e.key==='Escape'){hovered=null;UI.search='';search.value='';readings(null);renderSectors(null);}});
+  applyPulseNumbers(shadow);
   readings(null);
   later.push(()=>{
     ensureMasthead(root,getPalette);draw();
