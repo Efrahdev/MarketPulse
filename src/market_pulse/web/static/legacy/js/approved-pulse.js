@@ -11,7 +11,7 @@ const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--po
 const n=v=>isNum(v)?String(v):'—';
 const percent=v=>isNum(v)?fmtSigned(v,2,'%'):'—';
 const sign=v=>isNum(v)?fmtSigned(v,0):'—';
-const UI={day:null,mode:'steady',filter:'all',search:'',expanded:{steady:new Set(),unusual:new Set()}};
+const UI={day:null,mode:'steady',filter:'all',search:'',sort:{key:'share',dir:-1},expanded:{steady:new Set(),unusual:new Set()}};
 let activeObserver=null, activeHost=null, activePaletteCallback=null;
 function node(tag,attrs={},...children){
   const el=document.createElement(tag);
@@ -51,6 +51,39 @@ export function applyPulseNumbers(root){
 const hue=v=>!isNum(v)||v===0?'neutral':v>0?'pos':'neg';
 const metric=(c,mode)=>mode==='steady'?c.score:c.k;
 const scoreText=(c,mode)=>isNum(metric(c,mode))?String(Math.round(metric(c,mode))):'—';
+// Stable baseline rank follows the existing share-descending order, regardless
+// of the display sort or search filter. Missing readings always sort last.
+export function sortPulseSectors(sectors,key='share',dir=-1,mode='unusual'){
+  const baseline=[...sectors].sort((a,b)=>(b.pct??-1)-(a.pct??-1)||b.activeN-a.activeN||a.mapIdx-b.mapIdx);
+  const ranks=new Map(baseline.map((s,i)=>[s.key,i+1]));
+  const value=s=>{
+    switch(key){
+      case 'rank':return ranks.get(s.key);
+      case 'sector':return String(s.code).toUpperCase();
+      case 'share':return s.pct;
+      case 'breadth':return s.pct==null?null:s.activeN;
+      case 'trend':return s.pct==null||!s.denom?null:(s.addN-s.redN)/s.denom;
+      case 'constituents':{
+        const scores=s.all.map(c=>metric(c,mode)).filter(isNum);
+        return scores.length?Math.max(...scores):null;
+      }
+      default:return ranks.get(s.key);
+    }
+  };
+  const ordered=[...baseline].sort((a,b)=>{
+    const x=value(a),y=value(b);
+    if(x==null||y==null)return x==null&&y==null?ranks.get(a.key)-ranks.get(b.key):x==null?1:-1;
+    const cmp=typeof x==='string'?x.localeCompare(y,'en',{numeric:true}):x-y;
+    return dir*cmp||ranks.get(a.key)-ranks.get(b.key);
+  });
+  return {ordered,ranks};
+}
+// Adjust actual SVG ink bounds, rather than estimating glyph width from text.
+export function axisLabelOffset(box,w,h,pad=2){
+  const fit=(start,size,limit)=>size>limit-2*pad?pad-start:
+    start<pad?pad-start:start+size>limit-pad?limit-pad-start-size:0;
+  return {dx:fit(box.x,box.width,w),dy:fit(box.y,box.height,h)};
+}
 function ensureMasthead(host,setPalette){
   if(!document.getElementById('approved-pulse-mast-style'))document.head.append(node('style',{id:'approved-pulse-mast-style',text:approvedMastCSS}));
   // Inter is already served locally by the application's app.css.
@@ -94,7 +127,7 @@ export function approvedPulse(a,later,{keyRows}){
   const template=document.createElement('template');template.innerHTML=approvedMarkup;
   shadow.append(node('style',{text:approvedCSS}),template.content.cloneNode(true));
   const $=id=>shadow.getElementById(id);
-  const body=$('syncStack'),ledger=$('sectorBody'),search=$('sectorSearch');
+  const body=$('syncStack'),ledger=$('sectorBody'),sectorScroll=$('sectorScroll'),search=$('sectorSearch');
   const bands=[{plot:$('plotMomentum')},{plot:$('plotParticipation')},{plot:$('plotConvergence')}];
   let geometry=[],hovered=null,frame=0,currentRight=undefined;
   const cache=new Map();
@@ -108,8 +141,33 @@ export function approvedPulse(a,later,{keyRows}){
   modeSelect.append(node('option',{value:'steady',text:'Steady OI'}),node('option',{value:'unusual',text:'Unusual OI'}));modeSelect.value=UI.mode;
   shadow.querySelector('.sector-actions').prepend(modeSelect);
   const cols=shadow.querySelector('.sector-col-head');
-  cols.children[2].title='Share of mapped constituents flagged by the selected OI model; not a share of aggregate OI capital.';
-  cols.children[3].title='Distinct flagged stocks / mapped constituents; addition and reduction counts are separate.';
+  const sortDefs=[
+    ['rank','#','Original OI-share rank',1],
+    ['sector','Sector','Sector code, alphabetical',1],
+    ['share','OI Share','Share of mapped stocks flagged by the selected OI model (not a share of aggregate OI capital)',-1],
+    ['breadth','Breadth','Number of distinct flagged stocks',-1],
+    ['trend','OI Trend','Net addition minus reduction count, divided by mapped constituents (not net OI capital)',-1],
+    ['constituents','Top Constituents','Highest qualifying score (Steady OI) or unusual event count (Unusual OI)',-1],
+  ];
+  const sortButtons=sortDefs.map(([key,label,description,initial],i)=>{
+    const cell=cols.children[i];
+    cell.removeAttribute('style');cell.classList.remove('col-right');
+    const button=btn('sector-sort-btn','',()=>{
+      UI.sort={key,dir:UI.sort.key===key?-UI.sort.dir:initial};
+      renderSectors(hovered);sectorScroll.scrollTop=0;
+    },{title:description});
+    button.append(span('sort-label',label),span('sort-arrow','↕'));
+    cell.replaceChildren(button);return button;
+  });
+  function syncSort(){
+    sortButtons.forEach((button,i)=>{
+      const [key,label,description]=sortDefs[i],on=UI.sort.key===key;
+      const direction=UI.sort.dir===1?'ascending':'descending';
+      button.setAttribute('aria-pressed',String(on));
+      button.setAttribute('aria-label',label+': '+description+(on?' · sorted '+direction+'; activate to reverse':' · activate to sort'));
+      button.lastChild.textContent=on?(UI.sort.dir===1?'↑':'↓'):'↕';
+    });
+  }
   const key=shadow.querySelector('.key-popover');
   key.replaceChildren(span('key-pop-title','Signal encoding'),
     node('div',{class:'key-pop-row'},span('lg-sq',''), 'Green · OI addition'),
@@ -153,10 +211,10 @@ export function approvedPulse(a,later,{keyRows}){
     if(!root.isConnected)return;
     geometry=bands.map(({plot},index)=>{const k=index+1;
       const w=plot.clientWidth,H=plot.clientHeight;if(w<=PL+PR||H<20)return null;
-      const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=9,bottom=H-(k===3?24:9),ht=Math.max(1,bottom-top);
-      const svg=s('svg',{viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
+      const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=12,bottom=H-(k===3?24:12),ht=Math.max(1,bottom-top);
+      const svg=s('svg',{class:'plot-svg',width:w,height:H,viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
       if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':12,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
-      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,class:'pulse-axis-number','text-anchor':anchor,text:txt});
+      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy,fill:col,class:'pulse-axis-number','dominant-baseline':'central','text-anchor':anchor,text:txt});
       const grid=(y,label,zero=false)=>{el('line',{x1:PL,x2:w-PR,y1:y,y2:y,stroke:zero?'var(--p-zero)':'var(--p-grid)','stroke-dasharray':zero?'3 3':null});if(label!=null)text(PL-5,y,label);};
       const scale=(lo,hi)=>z=>bottom-(z-lo)/(hi-lo)*ht;
       const series=(field,y,col,width=1.6)=>{const pairs=pts.map(p=>{const z=field(p.q);return isNum(z)?[x(p.t),y(z)]:null;});for(const seg of lineSegments(pairs,xs,tf)){if(seg.length===1){el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:col});continue;}el('polyline',{points:seg.map(p=>p.join(',')).join(' '),fill:'none',stroke:col,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'round'});}};
@@ -193,10 +251,21 @@ export function approvedPulse(a,later,{keyRows}){
           }
         }
         series(getRV,yr,rv,1.75);series(q=>q.oi_med,y,oi,2);
-        for(let t=Math.ceil(open/60)*60;t<close;t+=60){text(PL+(t-open)/(close-open)*(w-PL-PR),H-7,hhmm(t),muted,'middle');}
+        const hourStep=60*Math.max(1,Math.ceil(38*(close-open)/(60*(w-PL-PR))));
+        for(let t=Math.ceil(open/60)*60;t<close;t+=hourStep){text(PL+(t-open)/(close-open)*(w-PL-PR),H-9,hhmm(t),muted,'middle');}
       }
       const cursor=el('line',{class:'plot-alignment-guide',x1:0,x2:0,y1:top,y2:bottom,visibility:'hidden','aria-hidden':'true'});
-      plot.replaceChildren(svg);return{x,cursor,bars};
+      plot.replaceChildren(svg);
+      // The SVG is now connected and its actual glyph boxes are measurable.
+      // Keep all axis ink inside the plot, even with different font metrics.
+      const labels=[...svg.querySelectorAll('.pulse-axis-number')];
+      const offsets=labels.map(label=>axisLabelOffset(label.getBBox(),w,H));
+      labels.forEach((label,i)=>{
+        const {dx,dy}=offsets[i];
+        if(dx)label.setAttribute('x',Number(label.getAttribute('x'))+dx);
+        if(dy)label.setAttribute('y',Number(label.getAttribute('y'))+dy);
+      });
+      return{x,cursor,bars};
     });mark(hovered??last);
   }
 
@@ -270,12 +339,13 @@ export function approvedPulse(a,later,{keyRows}){
   }
   function renderSectors(t){
     const mode=UI.mode,model=sectorModel(t),q=UI.search.trim().toLowerCase(),set=UI.expanded[mode],at=t??selected;
-    const all=[...model[mode]].sort((a,b)=>(b.pct??-1)-(a.pct??-1)||b.activeN-a.activeN||a.mapIdx-b.mapIdx);
+    const {ordered:all,ranks}=sortPulseSectors(model[mode],UI.sort.key,UI.sort.dir,mode);
+    syncSort();
     const matches=s=>!q||[s.name,s.code,...s.all.map(c=>c.sym)].some(x=>String(x).toLowerCase().includes(q));
     const list=all.filter(s=>matches(s)&&(UI.filter==='all'||UI.filter==='active'&&s.activeN>0||UI.filter==='clashes'&&s.regime==='clash'));
     const expandable=list.filter(s=>s.activeN>0);
     const syncExpand=()=>{$('expandAllBtn').textContent=expandable.length&&expandable.every(s=>set.has(s.key))?'Collapse all':'Expand all';$('expandAllBtn').disabled=!expandable.length;};
-    const oldTop=ledger.scrollTop;
+    const oldTop=sectorScroll.scrollTop;
     const active=all.filter(s=>s.activeN>0).length;
     setText('sectorSummarySub',mode==='steady'&&!model.available?(model.steadyMessage||'Steady OI unavailable at this reading'):active+' of '+all.length+' sectors active · '+(mode==='steady'?model.steadyScope:model.unusualScope));
     const build=(sec,i)=>{
@@ -294,7 +364,7 @@ export function approvedPulse(a,later,{keyRows}){
         lead.append(...add.map(c=>token(c,mode,'pos')),...(add.length&&red.length?[span('c-divider','')]:[]),...red.map(c=>token(c,mode,'neg')));
         if(remaining>0)lead.append(btn('c-more mono','+'+remaining,e=>{e.stopPropagation();if(!opened)toggle();},{title:'Show all remaining signals'}));
       }
-      row.append(span('rank-num mono',i+1),name,span('oi-share-val mono',sec.pct==null?'—':sec.pct+'%'),breadth,track(sec),lead,quiet?node('div'):trigger);
+      row.append(span('rank-num mono',ranks.get(sec.key)),name,span('oi-share-val mono',sec.pct==null?'—':sec.pct+'%'),breadth,track(sec),lead,quiet?node('div'):trigger);
       block.append(row);
       if(quiet)return block;
       const close=btn('rd-close-btn','Collapse ×',()=>{if(opened)toggle();trigger.focus();});
@@ -308,7 +378,7 @@ export function approvedPulse(a,later,{keyRows}){
     ledger.replaceChildren(...list.map(build));
     if(!list.length)ledger.append(node('p',{class:'quiet-note',style:{padding:'16px'},text:'No sectors match this filter.'}));
     applyPulseNumbers(ledger);
-    ledger.scrollTop=oldTop;
+    sectorScroll.scrollTop=oldTop;
     $('expandAllBtn').onclick=()=>{const collapse=expandable.every(s=>set.has(s.key));for(const sec of expandable){if(collapse)set.delete(sec.key);else set.add(sec.key);}renderSectors(t);};
     shadow.querySelectorAll('.f-pill').forEach(b=>{b.classList.toggle('active',b.dataset.filter===UI.filter);b.setAttribute('aria-pressed',String(b.dataset.filter===UI.filter));});
     syncExpand();
