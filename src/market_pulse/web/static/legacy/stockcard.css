@@ -1,16 +1,16 @@
-/* The stock card (third pass, 30 Nov 2026).
-   Left (about 46%): six tiles, key moments, against its group. Right (about 54%): three charts of one width
-   (price and OI candle by candle; then delivery, and price with futures OI, for the last 20 sessions, sharing one
-   crosshair). At 1536 px wide the left column is about 660 px and the charts about 770 px. One column under 1180 px. */
+/* Stock card: four decision tiles and the session story sit beside the intraday chart.
+   The two 20-session context charts share a full-width row below, including one crosshair. */
 /* candles in TradingView's deep green and deep red; delivery in deep slate (cash volume) and muted steel blue
    (delivered, with white figures) */
 .mp-dark { --volc: #303C4D; --dlvc: #4A73A3; --cup: #089981; --cdn: #F23645; }
 .mp-light { --volc: #C5CEDA; --dlvc: #46699A; --cup: #089981; --cdn: #F23645; }
 
-.sc2 { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); gap: 14px; align-items: start; padding: 16px 22px 20px; }
+.sc2 { display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); gap: 14px; align-items: start; padding: 16px 22px 12px; }
 .sc2-l, .sc2-r { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.sc2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.sc2-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .sc2-tiles > .bx, .sc2-l > .bx, .sc2-r > .bx { grid-area: auto; }
+.sc2-daily { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 22px 20px; align-items: start; }
+.sc2-daily > .bx { min-width: 0; }
 
 /* tiles: label on top, one clear value, one quiet line */
 .sc2 .bx.kpi { min-height: 104px; gap: 7px; padding: 13px 15px 12px; justify-content: flex-start; }
@@ -51,17 +51,6 @@
 /* key moments: one column */
 .sc2 .k-m .kmoms { display: flex; flex-direction: column; columns: auto; }
 .sc2 .k-m .kmoms li { padding: 6px 0; font-size: 12.5px; box-shadow: inset 0 -1px 0 var(--line); }
-
-/* against its group, fitted to the left column (only while there are two columns; narrower cards keep the
-   group's own layouts from app.css, including the phone one) */
-.sc2-l .sc2-g .dblock-h { flex-wrap: wrap; gap: 6px 12px; }
-@container (min-width: 1181px) {
-  .sc2-l .sc2-g .gb-r { grid-template-columns: 58px 62px 70px 70px 66px minmax(110px, 1fr); gap: 0 8px; padding: 9px 11px; font-size: 12.5px; }
-  .sc2-l .sc2-g .gb-head { font-size: 9.5px; }
-  .sc2-l .sc2-g .gb-r b.r { font-size: 13.5px; }
-  .sc2-l .sc2-g .gb-sh { font-size: 10.5px; }
-  .sc2-l .sc2-g .gb-key { font-size: 11px; gap: 4px 10px; }
-}
 
 /* the charts (polish pass, 30 Nov 2026): one header row (title, knobs, ⓘ), the chart, and for Intraday one footer
    line. The keys live behind ⓘ. Sized so Intraday, Delivery and Price & futures OI fit one screen at 1536 x 800. */
@@ -154,9 +143,12 @@
   .sc2 { grid-template-columns: minmax(0, 1fr); }
   .sc2-r { order: 2; }
 }
+@container (max-width: 760px) {
+  .sc2-daily { grid-template-columns: minmax(0, 1fr); }
+}
 @container (max-width: 620px) {
-  .sc2 { padding: 14px 14px 16px; gap: 10px; }
-  .sc2-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sc2 { padding: 14px 14px 12px; gap: 10px; }
+  .sc2-daily { padding: 0 14px 16px; gap: 10px; }
   .sc2-c { padding: 10px 10px 8px; }
   .sc2-c .bx-h { flex-wrap: wrap; }
   .knobs { justify-content: flex-start; }
