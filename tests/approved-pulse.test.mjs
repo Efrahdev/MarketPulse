@@ -44,20 +44,27 @@ test('alignment guide is plot-only, dashed, non-interactive and does not dim can
   assert.ok(!js.includes("hovered!=null&&i!==t"));
   assert.ok(!js.includes("crosshairBand').style"));
 });
-test('homepage uses Inter letters, Arial digits, consistent label sizing and compact suffixes',()=>{
+test('homepage uses All Stocks numeric typography and retains compact constituent typography',()=>{
   assert.ok(approvedCSS.includes("--font-sans: 'MP Digits', Inter, Arial, sans-serif"));
   assert.ok(approvedMastCSS.includes("src:local('Arial Bold'),local('Arial-BoldMT')"));
   assert.ok(approvedMastCSS.includes('unicode-range:U+0030-0039'));
-  assert.ok(approvedCSS.includes('font-size: 12px !important'));
+  assert.ok(approvedCSS.includes('font-size: 14px !important'));
+  assert.ok(approvedCSS.includes('font-size:12px !important'));
+  assert.ok(approvedCSS.includes('calc(var(--mp-stock-value-size) - 1px)'));
+  assert.ok(approvedCSS.includes('.constituents-cell *'));
+  assert.ok(approvedCSS.includes('.sector-col-head > :nth-child(6)'));
+  const app=fs.readFileSync(new URL(base+'../app.css',import.meta.url),'utf8');
+  assert.ok(app.includes('--mp-stock-value-size:clamp(13px,.86vw,16px)'));
+  assert.ok(app.includes('--mp-value-size:var(--mp-stock-value-size)'));
   assert.ok(approvedCSS.includes('.c-suf {font-size:12px !important;font-weight:500;}'));
   assert.ok(approvedMastCSS.includes('#tabbar,#railWrap,#mbar,#main'));
   assert.ok(!js.includes('fonts.googleapis.com'));
 });
 
-test('numeric chart labels use 12px and matching drawing and pointer gutters',()=>{
-  assert.ok(approvedCSS.includes('svg text {font-family:var(--font-sans) !important;font-size:12px !important'));
+test('numeric chart labels use the shared value scale and matching drawing and pointer gutters',()=>{
+  assert.ok(approvedCSS.includes('svg text.pulse-axis-number {font-size:var(--pulse-number-size)'));
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important'));
-  assert.ok(js.includes("'font-size':12"));
+  assert.ok(js.includes("class:'pulse-axis-number'"));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,w,tf,PL,PR)'));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)'));
   assert.ok(js.includes('slotPixel(raw.xs[best],open,close,rect.width,tf,PL,PR)'));
@@ -66,4 +73,13 @@ test('numeric chart labels use 12px and matching drawing and pointer gutters',()
   const {slotPixel}=new Function('const PL=36,PR=32;'+math+';return {slotPixel}')();
   assert.ok(Math.abs(slotPixel(555,555,930,420,15,49,44)-(49+(420-49-44)/50))<1e-9);
   assert.ok(Math.abs(slotPixel(915,555,930,420,15,49,44)-(420-44-(420-49-44)/50))<1e-9);
+});
+
+test('constituent tokens never append a null child; real scores and crown remain',()=>{
+  const src=js.slice(js.indexOf('  function token('),js.indexOf('  function track('));
+  const token=new Function('btn','span','scoreText','openStock',src+';return token;')(
+    ()=>({children:[],append(...x){this.children.push(...x.map(String));}}),
+    (cls,value)=>String(value),c=>String(c.score),()=>{});
+  assert.deepEqual(token({sym:'PAGEIND',score:2,isCrown:false},'steady','pos').children,['PAGEIND','2']);
+  assert.deepEqual(token({sym:'PAGEIND',score:0,isCrown:true},'steady','pos').children,['PAGEIND','0','']);
 });
