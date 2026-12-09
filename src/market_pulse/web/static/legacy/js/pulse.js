@@ -13,7 +13,7 @@ import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 import { participationRuler } from './participation-ruler.js';
-import { precisionPulse } from './precision-pulse.js';
+import { approvedPulse } from './approved-pulse.js';
 
 // One observer for the two flexible plots; redraw only on actual size changes.
 let pulseVitalObserver;
@@ -44,7 +44,7 @@ export function renderPulse(el, later) {
   pulseVitalObserver?.disconnect();
   const a = A(), rt = sectorRotationContext();
   el.replaceChildren(
-    precisionPulse(a, later, { ruler: participationRuler, keyRows, how: vitalsHow }),
+    approvedPulse(a, later, { keyRows }),
     pulsePatterns(later, rt),
   );
 }
