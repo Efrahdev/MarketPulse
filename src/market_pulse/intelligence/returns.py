@@ -217,3 +217,60 @@ def fold_intervals(value,endpoints):
         out[i] = compound_returns(value[start:stop])
 
     return out
+
+
+def _aligned_relative_inputs(stock, benchmark):
+    """Time is always axis zero; never broadcast across time."""
+    stock = np.asarray(stock, dtype=float)
+    benchmark = np.asarray(benchmark, dtype=float)
+
+    if stock.ndim not in (1, 2):
+        raise ValueError("Expected stock time series or matrix")
+
+    if benchmark.ndim not in (1, 2):
+        raise ValueError("Expected benchmark time series or matrix")
+
+    if len(stock) != len(benchmark):
+        raise ValueError("Relative-return time axes differ")
+
+    if stock.ndim == 1:
+        if benchmark.ndim != 1:
+            raise ValueError("Ambiguous benchmark axis")
+    else:
+        if benchmark.ndim == 1:
+            benchmark = benchmark[:, None]
+
+        if benchmark.shape[1] not in (1, stock.shape[1]):
+            raise ValueError("Relative-return symbol axes differ")
+
+    return np.broadcast_arrays(stock, benchmark)
+
+
+def rolling_relative_log(stock, benchmark, window):
+    """Compounded relative growth in logarithmic units."""
+    stock, benchmark = _aligned_relative_inputs(stock, benchmark)
+    return rolling_log_sum(
+        relative_log_returns(stock, benchmark), window
+    )
+
+
+def rolling_relative_return(stock, benchmark, window):
+    """Geometric relative wealth growth."""
+    return simple_from_log(
+        rolling_relative_log(stock, benchmark, window)
+    )
+
+
+def rolling_return_spread(stock, benchmark, window):
+    """Compounded return difference; multiply by 100 for pp."""
+    stock, benchmark = _aligned_relative_inputs(stock, benchmark)
+    a = rolling_compound(stock, window)
+    b = rolling_compound(benchmark, window)
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        spread = a - b
+
+    return np.where(
+        np.isfinite(a) & np.isfinite(b) & np.isfinite(spread),
+        spread, np.nan
+    )
