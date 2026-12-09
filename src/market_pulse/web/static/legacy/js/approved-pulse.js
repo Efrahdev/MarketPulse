@@ -7,7 +7,7 @@ import {slotPixel,lineSegments} from './precision-pulse.js';
 import {pulseSectorDatasets} from './participation-ruler.js';
 import {approvedCSS,approvedMarkup,approvedMastCSS} from './approved-pulse-style.js';
 
-const PL=36,PR=32,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--pos-solid)',down='var(--neg-solid)',oi='var(--series-oi)',price='var(--series-price-neg)',rv='var(--series-rvol)';
+const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--pos-solid)',down='var(--neg-solid)',oi='var(--series-oi)',price='var(--series-price-neg)',rv='var(--series-rvol)';
 const n=v=>isNum(v)?String(v):'—';
 const percent=v=>isNum(v)?fmtSigned(v,2,'%'):'—';
 const sign=v=>isNum(v)?fmtSigned(v,0):'—';
@@ -132,10 +132,10 @@ export function approvedPulse(a,later,{keyRows}){
     if(!root.isConnected)return;
     geometry=bands.map(({plot},index)=>{const k=index+1;
       const w=plot.clientWidth,H=plot.clientHeight;if(w<=PL+PR||H<20)return null;
-      const x=t=>slotPixel(raw.xs[t],open,close,w,tf),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=7,bottom=H-(k===3?20:7),ht=Math.max(1,bottom-top);
+      const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=9,bottom=H-(k===3?24:9),ht=Math.max(1,bottom-top);
       const svg=s('svg',{viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
-      if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':10,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
-      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,'font-size':10,'font-family':'Arial, sans-serif','text-anchor':anchor,text:txt});
+      if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':12,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
+      const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy+3,fill:col,'font-size':12,'font-family':'MP Digits, Inter, Arial, sans-serif','text-anchor':anchor,text:txt});
       const grid=(y,label,zero=false)=>{el('line',{x1:PL,x2:w-PR,y1:y,y2:y,stroke:zero?'var(--p-zero)':'var(--p-grid)','stroke-dasharray':zero?'3 3':null});if(label!=null)text(PL-5,y,label);};
       const scale=(lo,hi)=>z=>bottom-(z-lo)/(hi-lo)*ht;
       const series=(field,y,col,width=1.6)=>{const pairs=pts.map(p=>{const z=field(p.q);return isNum(z)?[x(p.t),y(z)]:null;});for(const seg of lineSegments(pairs,xs,tf)){if(seg.length===1){el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:col});continue;}el('polyline',{points:seg.map(p=>p.join(',')).join(' '),fill:'none',stroke:col,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'round'});}};
@@ -293,7 +293,7 @@ export function approvedPulse(a,later,{keyRows}){
   }
   search.addEventListener('input',e=>{UI.search=e.target.value;renderSectors(hovered);});
   shadow.querySelectorAll('.f-pill').forEach(b=>b.addEventListener('click',()=>{UI.filter=b.dataset.filter;renderSectors(hovered);}));
-  function nearest(e){if(!ts.length)return null;const rect=e.currentTarget.getBoundingClientRect(),pos=e.clientX-rect.left;return ts.reduce((best,t)=>Math.abs(slotPixel(raw.xs[t],open,close,rect.width,tf)-pos)<Math.abs(slotPixel(raw.xs[best],open,close,rect.width,tf)-pos)?t:best,ts[0]);}
+  function nearest(e){if(!ts.length)return null;const rect=e.currentTarget.getBoundingClientRect(),pos=e.clientX-rect.left;return ts.reduce((best,t)=>Math.abs(slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)-pos)<Math.abs(slotPixel(raw.xs[best],open,close,rect.width,tf,PL,PR)-pos)?t:best,ts[0]);}
   for(const {plot} of bands){
     plot.tabIndex=0;plot.setAttribute('aria-label','Time-series chart; use arrow keys to select a candle.');
     plot.addEventListener('pointermove',e=>{const t=nearest(e);if(t===hovered)return;hovered=t;if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(root.isConnected)readings(hovered);});});
