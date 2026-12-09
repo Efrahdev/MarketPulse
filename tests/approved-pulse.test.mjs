@@ -61,8 +61,10 @@ test('homepage uses All Stocks numeric typography and retains compact constituen
   assert.ok(!js.includes('fonts.googleapis.com'));
 });
 
-test('numeric chart labels use the shared value scale and matching drawing and pointer gutters',()=>{
-  assert.ok(approvedCSS.includes('svg text.pulse-axis-number {font-size:var(--pulse-number-size)'));
+test('compact chart axis labels retain matching drawing and pointer gutters',()=>{
+  assert.ok(approvedCSS.includes('svg text.pulse-axis-number {font-size:10px'));
+  assert.ok(approvedCSS.includes('.plot-area > .plot-svg {position:absolute'));
+  assert.ok(js.includes('label.getBBox()'));
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important'));
   assert.ok(js.includes("class:'pulse-axis-number'"));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,w,tf,PL,PR)'));
@@ -82,4 +84,43 @@ test('constituent tokens never append a null child; real scores and crown remain
     (cls,value)=>String(value),c=>String(c.score),()=>{});
   assert.deepEqual(token({sym:'PAGEIND',score:2,isCrown:false},'steady','pos').children,['PAGEIND','2']);
   assert.deepEqual(token({sym:'PAGEIND',score:0,isCrown:true},'steady','pos').children,['PAGEIND','0','']);
+});
+
+test('axis ink bounds stay inside the plot for edge labels',()=>{
+  const src=js.slice(js.indexOf('export function axisLabelOffset'),js.indexOf('function ensureMasthead')).replace('export function','function');
+  const offset=new Function(src+';return axisLabelOffset;')();
+  for(const box of [{x:-5,y:-4,width:42,height:12},{x:300,y:96,width:32,height:12},{x:50,y:20,width:20,height:10}]){
+    const {dx,dy}=offset(box,320,100);
+    assert.ok(box.x+dx>=2&&box.x+dx+box.width<=318);
+    assert.ok(box.y+dy>=2&&box.y+dy+box.height<=98);
+  }
+});
+test('all six sector sorts are deterministic, toggle direction and keep missing data last',()=>{
+  const src=js.slice(js.indexOf('export function sortPulseSectors'),js.indexOf('// Adjust actual SVG ink bounds')).replace('export function','function');
+  const sort=new Function('metric','isNum',src+';return sortPulseSectors;')((c,mode)=>mode==='steady'?c.score:c.k,Number.isFinite);
+  const mk=(key,code,mapIdx,pct,activeN,addN,redN,denom,k,score)=>({key,code,mapIdx,pct,activeN,addN,redN,denom,all:k==null?[]:[{k,score}]});
+  const rows=[mk('a','Z',0,80,4,4,0,5,2,90),mk('b','A',1,50,10,1,9,20,6,70),mk('c','M',2,0,0,0,0,3,null,null),mk('d','B',3,null,0,0,0,2,null,null)];
+  const keys=(key,dir,mode)=>sort(rows,key,dir,mode).ordered.map(s=>s.key);
+  assert.deepEqual(keys('rank',1),['a','b','c','d']);
+  assert.deepEqual(keys('rank',-1),['d','c','b','a']);
+  assert.deepEqual(keys('sector',1),['b','d','c','a']);
+  assert.deepEqual(keys('sector',-1),['a','c','d','b']);
+  assert.deepEqual(keys('share',1),['c','b','a','d']);
+  assert.deepEqual(keys('share',-1),['a','b','c','d']);
+  assert.deepEqual(keys('breadth',-1),['b','a','c','d']);
+  assert.deepEqual(keys('breadth',1),['c','a','b','d']);
+  assert.deepEqual(keys('trend',-1),['a','c','b','d']);
+  assert.deepEqual(keys('trend',1),['b','c','a','d']);
+  assert.deepEqual(keys('constituents',-1,'unusual'),['b','a','c','d']);
+  assert.deepEqual(keys('constituents',1,'unusual'),['a','b','c','d']);
+  assert.deepEqual(keys('constituents',-1,'steady'),['a','b','c','d']);
+  assert.equal(sort(rows,'sector',1).ranks.get('a'),1);
+  assert.deepEqual(rows.map(s=>s.key),['a','b','c','d']);
+});
+test('sector headers and rows occupy one scrollport with a shared centred grid',()=>{
+  assert.ok(approvedMarkup.includes('class="sector-scroll" id="sectorScroll"'));
+  assert.ok(approvedCSS.includes('.sector-scroll > .sector-body {overflow:visible;max-height:none;flex:none;}'));
+  assert.ok(approvedCSS.includes('.sector-grid-cols > * {min-width:0;text-align:center;justify-self:stretch;}'));
+  assert.ok(js.includes('UI.sort.key===key?-UI.sort.dir:initial'));
+  assert.ok(js.includes("button.setAttribute('aria-pressed',String(on))"));
 });
