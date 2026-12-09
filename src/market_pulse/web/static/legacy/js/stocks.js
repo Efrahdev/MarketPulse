@@ -171,73 +171,6 @@ function readLine(m, a, run, ea) {
 // module below the chart grid carries the group context; the peer-relative maths stays on the server.
 
 /** What happened to this stock today, in time order: signals, yesterday's levels, build-up type, volume and OI. */
-function stockMoments(m, a, ea, er) {
-  const d = D(), thr = cfg().rvol_active, out = [];
-  const at = (t, text, color) => out.push({ t, at: d.scans[t].start ?? d.open, time: d.scans[t].label, text, color });
-  const atCandle = (i, text, color) => { const t = d.scans.findIndex((x, u) => u <= a && x.candles === i + 1); out.push({ t: t >= 0 ? t : null, at: d.open + i * d.tf, time: candleAt(i), text, color }); };
-  const t0 = m.pres.findIndex((q, t) => q && t <= a);
-  if (t0 < 0) return out;
-  const ty = (t) => buildType(val(m, 'price_pct', t), val(m, 'oi_pct', t));
-  const l0 = m.d.loc[t0], ty0 = ty(t0);
-  at(t0, `First reading: ${[ty0, l0 == null ? null : LOC_WORDS[l0]].filter(Boolean).join(', ') || 'no type yet'}`, ty0 ? TYPE_COLOR[ty0] : v('ink3'));
-  let busy = isNum(val(m, 'rvol_pct', t0)) && val(m, 'rvol_pct', t0) > thr;
-  const seen = {};
-  for (let t = t0 + 1; t <= a; t++) {
-    if (!m.pres[t] || !m.pres[t - 1]) continue;
-    const b0 = m.d.bull[t - 1], b1 = m.d.bull[t], s0 = m.d.bear[t - 1], s1 = m.d.bear[t];
-    if (b1 && !b0) at(t, `Turned Bullish${b1 === 2 ? ', Strong' : ''}`, v('up'));
-    else if (b0 && !b1) at(t, 'Bullish signal dropped', v('ink3'));
-    if (s1 && !s0) at(t, `Turned Bearish${s1 === 2 ? ', Strong' : ''}`, v('down'));
-    else if (s0 && !s1) at(t, 'Bearish signal dropped', v('ink3'));
-    const p0 = m.d.loc[t - 1], p1 = m.d.loc[t];
-    if (p0 != null && p1 != null && p0 !== p1) {
-      if (p1 === 3) at(t, 'Broke above yesterday’s high', v('up'));
-      else if (p1 === 0) at(t, 'Broke below yesterday’s low', v('down'));
-      else if (p1 === 2) at(t, p0 < 2 ? 'Crossed above yesterday’s VWAP' : 'Fell back below yesterday’s high', p0 < 2 ? v('up') : v('down'));
-      else at(t, p0 > 1 ? (p0 === 3 ? 'Fell from above yesterday’s high to below its VWAP' : 'Slipped below yesterday’s VWAP') : 'Back above yesterday’s low', p0 > 1 ? v('down') : v('up'));
-    }
-    const y0 = ty(t - 1), y1 = ty(t);
-    if (y1 && y1 !== y0) at(t, `Turned ${y1}`, TYPE_COLOR[y1]);
-    const rv = val(m, 'rvol_pct', t);
-    if (!busy && isNum(rv) && rv > thr) { busy = true; at(t, `Volume turned busy: RVOL ${Math.round(rv)}`, v('rvol')); }
-    for (const [k, text, hue] of [['steady', 'Steady OI build-up confirmed', 'oiadd'], ['shock', 'One big OI shock', 'oiadd'], ['conv', 'Building now: recent OI additions', 'oiadd'], ['unw', 'Cutting now: recent OI reductions', 'oired']]) {
-      const on = patOnAt(m, k, t), was = patOnAt(m, k, t - 1);
-      if (on && !was && (k === 'conv' || k === 'unw' || !seen[k])) { seen[k] = 1; at(t, text, v(hue)); }
-    }
-    if (patOnAt(m, 'steady', t - 1) && !patOnAt(m, 'steady', t)) at(t, `Steady OI build-up faded: qualifying candles fell below ${Math.round(pats().steady_min_share * 100)}% of the day`, v('ink3'));
-  }
-  const first = ea.cells.findIndex((x) => isNum(x) && x > ea.thr);
-  if (first >= 0) atCandle(first, `First unusual OI addition: ${pctOf(ea.cells[first])} of its average`, v('oiadd'));
-  if (isNum(ea.peak) && ea.peak > ea.thr && ea.peakAt >= 0 && ea.peakAt !== first) atCandle(ea.peakAt, `Largest OI addition: ${pctOf(ea.peak)} of its average`, v('oiadd'));
-  if (isNum(er.peak) && er.peak > er.thr && er.peakAt >= 0) atCandle(er.peakAt, `Largest OI reduction: ${pctOf(er.peak)} of its average`, v('oired'));
-  out.sort((p, q) => p.at - q.at || (p.t ?? 0) - (q.t ?? 0));
-  return out.length > 9 ? [out[0], ...out.slice(-8)] : out;
-}
-
-/** Build-up type through the day (one square per scan) and the key moments list. */
-function storyBlock(m, a, run, ea, er) {
-  const d = D(), moms = stockMoments(m, a, ea, er);
-  const sq = h('div', { class: 'ty-run', role: 'img', 'aria-label': `Build-up type at each scan: ${run.hist.map((x) => x || 'none').join(', ')}` },
-    ...run.hist.map((x, t) => h('i', { class: t === a ? 'now' : '', style: x ? { background: TYPE_COLOR[x] } : { background: 'transparent', borderColor: v('line2') }, title: `${d.scans[t].range} · ${x || 'no type'}` })));
-  const typeNow = h('div', { class: 'ty-now' },
-    run.now ? h('span', { class: 'ty-tag', style: { background: TYPE_TINT[run.now] } }, h('i', { style: { background: TYPE_COLOR[run.now] } }), run.now) : h('span', { class: 'muted', text: 'No build-up type now: price or OI is flat' }),
-    run.now ? h('span', { class: 'ty-since', text: `since ${run.since}${run.n > 1 ? ` · held ${run.n} scans` : ' · new this scan'}${run.before ? ` · was ${run.before}` : ''}` }) : null);
-  const list = h('ol', { class: 'kmoms' }, ...moms.map((x) => h('li', {},
-    x.t != null && x.t !== a
-      ? h('a', { href: '#', class: 'km-t', title: `See the day as it was at the ${x.time} candle`, onclick: (e) => { e.preventDefault(); hooks.setAsof(realOf(x.t)); } }, x.time)
-      : h('span', { class: 'km-t now', text: x.time }),
-    h('i', { class: 'km-d', style: { background: x.color } }),
-    h('span', { class: 'km-x', text: x.text }))));
-  return [
-    h('div', { class: 'dblock' }, h('h3', { class: 'eyebrow', text: 'Build-up type through the day' }), typeNow,
-      h('div', { class: 'ty-w' }, sq, h('div', { class: 'ty-ax' }, h('span', { text: d.scans[0].label }), a > 0 ? h('span', { text: d.scans[a].label }) : null)),
-      h('div', { class: 'ty-key' }, ...TYPES.map((x) => h('span', {}, h('i', { style: { background: TYPE_COLOR[x] } }), x))),
-      h('p', { class: 'muted small', text: 'Price % on the day with net OI % against the previous session, one square per scan.' })),
-    h('div', { class: 'dblock' }, h('h3', { class: 'eyebrow', text: winPicks() ? 'Key moments in the picked candles' : 'Key moments today' }),
-      moms.length ? list : h('p', { class: 'muted small', text: 'Nothing has changed since the first reading.' }),
-      moms.some((x) => x.t != null && x.t !== a) ? h('p', { class: 'muted small', text: 'Click a time to see the day as it was then.' }) : null)];
-}
-
 // ---------------------------------------------------------------- the last 20 sessions (NSE end of day)
 // /api/daily: one row per session up to the day in view, each with its 20-session average. Cached per stock and day.
 const dailyCache = new Map();
@@ -286,7 +219,7 @@ const pxS = (x) => (isNum(x) ? x.toLocaleString('en-IN', { minimumFractionDigits
 function detailCard(m, later) {
   const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr();
   const oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a);
-  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a);
+  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
   const cl = val(m, 'close', a), oc = ocPct(m, a);
@@ -516,10 +449,9 @@ function detailCard(m, later) {
       : `${unread} candle${pl(unread, ' was', 's were')} not uploaded (dashed), so ${pl(unread, 'its', 'their')} OI reading${pl(unread, ' is', 's are')} unknown, not zero.` }) : null,
     nRebuilt || notValid ? h('div', { class: 'muted small', text: `${nRebuilt ? `${nRebuilt} OI bar${pl(nRebuilt, ' is', 's are')} rebuilt (lighter): Screener 2 marked ${pl(nRebuilt, 'its', 'their')} ΔOI not valid because a futures month had no OI print in the candle. ` : ''}${notValid ? `${notValid} uploaded candle${pl(notValid, '’s ΔOI', 's’ ΔOI')} could not be read (dashed).` : ''} The counts above use Screener 2’s own readings only.` }) : null,
     m.d.ev_both[a] ? h('div', { class: 'warn small', text: 'This scan shows both OI added % and OI reduced % above zero, which one candle cannot do; the reading is left out.' }) : null) : null;
-  const [, momB] = storyBlock(m, a, run, ea, er);
   const link = (t, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, t, icon(ICON.arrowR, 13));
   const grid = h('div', { class: 'sc2' },
-    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
+    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), warn),
     h('div', { class: 'sc2-r' }, day, dlvC, pxC));
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
     h('div', { class: 'det-h sc2-head' },
