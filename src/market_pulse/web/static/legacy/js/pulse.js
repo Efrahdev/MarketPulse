@@ -3,7 +3,7 @@
 // sectors up and down (ranked as the Sector scorecard ranks them).
 import {
   state, D, A, RD, RA, winPicks, realOf, isMulti, gNow, evCount, evRead, windowLabel, cfg, st, val, mkt, candleLabel, idxs, series, xsNow, present, sectorRows, thinN, code, pill, intervalStreak, vitals,
-  inScope, section, codeChip, udPair, legendKey, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
+  inScope, section, codeChip, udPair, chipList, seg, ocChip, goSector, openStock, openStocksFor, go, hooks, h, v, mixc, ocPct, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hover, tip, icon, ICON,
 } from './core.js';
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
 import { LOCB, LOC_BAND, pulseInfo } from './util.js';
@@ -14,7 +14,33 @@ import { openTab, openVital, vfOk, vfCount } from './links.js';
 import { pulsePatterns } from './oi.js';
 import { participationRuler } from './participation-ruler.js';
 
+// One observer for the two flexible plots; redraw only on actual size changes.
+let pulseVitalObserver;
+const pulseVitalDraw = new WeakMap();
+function mountFlexibleVital(box, opts) {
+  let lastW = 0, lastH = 0;
+  const draw = () => {
+    if (!box.isConnected) return;
+    const w = box.clientWidth, hgt = box.clientHeight;
+    if (!w || !hgt || (w === lastW && hgt === lastH)) return;
+    lastW = w; lastH = hgt;
+    vitalChart(box, { ...opts, height: hgt, expanded: true });
+  };
+  pulseVitalDraw.set(box, draw);
+  draw();
+  if (typeof ResizeObserver !== 'undefined') {
+    pulseVitalObserver ||= new ResizeObserver(entries => {
+      for (const { target } of entries) {
+        if (target.isConnected) pulseVitalDraw.get(target)?.();
+        else pulseVitalObserver.unobserve(target);
+      }
+    });
+    pulseVitalObserver.observe(box);
+  }
+}
+
 export function renderPulse(el, later) {
+  pulseVitalObserver?.disconnect();
   const a = A(), rt = sectorRotationContext();
   el.replaceChildren(
     kick(1, 'Vital signs', vitalsHow(), h('span', { class: 'pc-sub', text: D().scans[a].eod ? 'Official NSE end-of-day figures' : winPicks() ? `Figures: the picked candle${isMulti() ? 's' : ''} only · lines: the day in grey, picked scans in colour` : `From the ${cfg().market_open} open to the selected scan · click a line to view that scan` }),
@@ -183,7 +209,6 @@ function vitalsStrip(a, later) {
           groups: sc.candles > 0 && !sc.eod ? [{label:'Additions',tone:'add',names:eventNames('add')},{label:'Reductions',tone:'red',names:eventNames('red')}] : [] };
       } },
   };
-  const legend = { par: h('div', { class: 'vt-lg vt-oi-lg' }, legendKey(v('price'), 'Price %', 'ln'), legendKey(v('ink'), 'Net OI %', 'ln'), legendKey(v('oiadd'), 'Adds'), legendKey(v('oired'), 'Cuts')) };
   const strip = h('div', { class: 'vstrip v3 v4' });
   for (const r of vs) {
     const status = h('span', { class: 'vs-s', style: { background: mixc(r.hue, 13), boxShadow: `inset 0 0 0 1px ${mixc(r.hue, 30)}` } },
@@ -198,12 +223,13 @@ function vitalsStrip(a, later) {
       strip.append(cell);
       continue;
     }
-    const box = h('div', { class: 'vt-ch' + (r.key === 'par' ? ' vt-oi-combo' : '') });
-    later.push(() => vitalChart(box, opts[r.key]));
+    const flexible = r.key === 'dir' || r.key === 'mom';
+    const box = h('div', { class: 'vt-ch' + (flexible ? ' vt-fill-plot' : r.key === 'par' ? ' vt-oi-combo' : '') });
+    later.push(() => flexible ? mountFlexibleVital(box, opts[r.key]) : vitalChart(box, opts[r.key]));
     const cell = h('div', { class: 'vtile card vt-' + r.key },
       h('div', { class: 'vt-h' }, h('span', { class: 'vs-l', text: r.label }), status),
       h('div', { class: 'vcells' + (figs[r.key].length > 3 ? ' c' + figs[r.key].length : '') }, ...figs[r.key]),
-      box, legend[r.key] || null);
+      box);
     // Participation has no card-wide hover (8 Dec 2026, Arhaan): its crosshair readout says it, the long text was noise
     if (r.key !== 'par') hover(cell, () => [`${r.label}: ${r.status}`, [], `${r.desc}. ${r.rule}`]);
     strip.append(cell);
