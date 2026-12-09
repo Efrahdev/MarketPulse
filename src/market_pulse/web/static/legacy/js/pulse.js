@@ -8,7 +8,6 @@ import {
 import { spark, vitalChart, oiSectorChart, dotStrip, stack100, sectorOiChart } from './charts.js';
 import { LOCB, LOC_BAND, pulseInfo } from './util.js';
 import { convictionCard } from './stocks.js';
-import { sessionLiveRun } from './strategy.js';
 import { sortSectors, majorKeys, majorEnabled, majorSwitch } from './sectors.js';
 import { sectorRotationContext, GROUP_STATE, nf, sg } from './rotation.js';
 import { openTab, openVital, vfOk, vfCount } from './links.js';
@@ -140,15 +139,6 @@ function vitalsStrip(a, later) {
       'aria-label': `${val0} ${lab}: open ${n === 1 ? 'this stock' : `these ${n} stocks`} on Stocks in a new tab`, onclick: (ev) => { ev.stopPropagation(); tip.hide(); openVital(vf); } },
     h('b', { text: val0 }), h('span', { text: lab }));
   };
-  // steady OI build-up: the same rule as the Steady OI by sector chart (strong, score at or above pulse_steady_min_score,
-  // newest Short-term run); it covers the whole day and does not follow the time window
-  const steady = () => {
-    const MIN = cfg().pulse_steady_min_score ?? 80, R = sessionLiveRun(), live = R.live;
-    const n = live && live.steady ? live.steady.filter((q) => q.strong && isNum(q.score) && q.score >= MIN).length : null;
-    const title = !R.ready ? 'Loading the strategy run…' : !live ? 'Steady OI needs Zerodha intraday candles.'
-      : `Stocks with a strong steady OI build-up (score ${MIN}+) on the ${live.scan_time} Short-term run. Covers the whole day; does not follow the time window.`;
-    return fig(num(n), 'Steady OI', '', title);
-  };
   const figs = {
     dir: [fig(num(x.up), 'Up', 'up', 'Names up on the day', 'up'), fig(num(x.down), 'Down', 'dn', 'Names down on the day', 'down'), fig(x.ad != null ? x.ad.toFixed(2) : '–', 'A/D ratio', '', 'Names up ÷ names down on the day')],
     mom: x.i_n ? [fig(num(x.i_up), 'Rose', 'up', `Names that rose in ${many ? 'the picked candles' : 'the last candle'}`, 'rose'), fig(num(x.i_down), 'Fell', 'dn', `Names that fell in ${many ? 'the picked candles' : 'the last candle'}`, 'fell'), fig(run ? `${Math.abs(run)}${run > 0 ? '▲' : '▼'}` : '–', 'In a row', run > 0 ? 'up' : run < 0 ? 'dn' : '', 'Candles in a row with more names rising (▲) or falling (▼)')]
@@ -159,8 +149,7 @@ function vitalsStrip(a, later) {
       fig(num(x.oi_up), `OI up /${x.oi_n ?? '–'}`, '', 'Stocks with net OI up since yesterday', 'oiup'),
       // unusual OI: additions and reductions each in their own block (8 Dec 2026, Arhaan)
       fig(`+${x.add_new ?? 0}`, 'Unusual +', 'up', `Unusual OI additions in ${many ? 'the picked candles' : 'this candle'}${isNum(roi.v) ? ` · ROI ${roi.v}: ${roi.now} additions against ${fmt(roi.med, roi.med % 1 ? 1 : 0)} in the median candle today (100 = typical)` : ''}`, 'add'),
-      fig(`−${x.red_new ?? 0}`, 'Unusual −', 'dn', `Unusual OI reductions in ${many ? 'the picked candles' : 'this candle'}`, 'red'),
-      steady()],
+      fig(`−${x.red_new ?? 0}`, 'Unusual −', 'dn', `Unusual OI reductions in ${many ? 'the picked candles' : 'this candle'}`, 'red')],
   };
   const scanName = (t) => { const sc = L.R.scans[t]; return `${sc.range || sc.label} candle${L.picks && !L.picks.has(t) ? ' · not picked' : ''}`; };
   const base = { height: 70, ts: L.ts, xs: L.ts.map((t) => L.R.xs[t]), open: L.open, close: L.close, tf: L.tf, picks: L.picks, onPick: L.picks ? null : (t) => hooks.setAsof(t) };
@@ -170,7 +159,7 @@ function vitalsStrip(a, later) {
       tip: (t) => [scanName(t), [{ color: v('up'), label: 'Names up', value: `${S(t).up ?? '–'} · ${pcs(S(t).up, S(t).n)}` }, { color: v('down'), label: 'Names down', value: `${S(t).down ?? '–'}` }, { label: 'A/D ratio', value: S(t).ad != null ? S(t).ad.toFixed(2) : '–' }], note] },
     mom: { ...base, kind: 'cols', cols: L.ts.map((t) => (S(t).i_n ? [S(t).i_up, S(t).i_down] : null)), label: 'Last-candle breadth through the day: names that rose above the line, fell below it',
       tip: (t) => [scanName(t), S(t).i_n ? [{ color: v('up'), label: 'Rose in the candle', value: String(S(t).i_up) }, { color: v('down'), label: 'Fell in the candle', value: String(S(t).i_down) }] : [{ label: 'Last candle', value: 'first scan: nothing to compare' }], note] },
-    par: { ...base, kind: 'dual',
+    par: { ...base, height: 100, kind: 'dual',
       // the rich crosshair (8 Dec 2026, Arhaan): time capsule + three readings, RVOL with its change since the previous scan
       read: (t, i) => {
         const sc = L.R.scans[t], q = S(t), p0 = i > 0 ? S(L.ts[i - 1]).rvol_med : null, rv = q.rvol_med;
@@ -219,7 +208,6 @@ function vitalsStrip(a, later) {
   }
   return h('section', { class: 'vwrap', 'aria-label': 'Vital signs' },
     state.howOpen ? h('div', { class: 'how card' }, ...vs.map((r) => h('div', {}, h('b', { text: r.label + ': ' }), r.rule)),
-      h('div', {}, h('b', { text: 'Steady OI: ' }), `stocks with a strong steady OI build-up (score ${cfg().pulse_steady_min_score ?? 80}+) on the newest Short-term run, as in Steady OI by sector; it covers the whole day.`),
       h('div', {}, h('b', { text: 'Participation line: ' }), `median RVOL (violet, dashed at ${thr} = usual volume) and median net OI % since yesterday (black), each on its own scale.`),
       h('div', {}, h('b', { text: 'ROI (hover Unusual + in Participation): ' }), 'stocks with an unusual OI addition in the candle in view, against the median candle of the day so far. 100 = a typical candle today.'),
       h('div', {}, h('b', { text: 'Snapshot: ' }), 'the figures use the picked candles only; the lines show the day to the scan in view in grey, with the picked scans in colour.'),
