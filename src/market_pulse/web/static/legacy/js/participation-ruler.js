@@ -72,7 +72,8 @@ function datasets(a,preview=null){
   const dayDate=String(state.dayKey||'').split('|')[1]||raw.date;
   const sameDay=!!live&&live.as_of===dayDate;
   const ready=R.ready&&sameDay&&!live.roll_window;
-  const rt=ready?raw.scans.findLastIndex(s=>!s.eod&&[s.time,s.label].includes(live.scan_time)):-1;
+  // The strategy publishes capture time, not the candle-start label.
+  const rt=ready?raw.scans.findLastIndex(s=>!s.eod&&s.time===live.scan_time):-1;
   // No future strategy run may appear in an earlier candle.
   const available=ready&&rt>=0&&rt<=rawIndex;
   if(available)for(const q of live.steady||[]){
