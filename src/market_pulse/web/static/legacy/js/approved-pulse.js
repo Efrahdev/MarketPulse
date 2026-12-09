@@ -84,6 +84,25 @@ export function axisLabelOffset(box,w,h,pad=2){
     start<pad?pad-start:start+size>limit-pad?limit-pad-start-size:0;
   return {dx:fit(box.x,box.width,w),dy:fit(box.y,box.height,h)};
 }
+// A cleared filter is distinct from All: both show every sector, but only
+// All/Active/Clashes show the classification badges.
+function sectorFilterPass(sec,filter){
+  return filter==null||filter==='all'||filter==='active'&&sec.activeN>0||filter==='clashes'&&sec.regime==='clash';
+}
+function sectorTagText(sec,filter){
+  return filter!=null&&sec.regime==='clash'?(sec.addN&&sec.redN?'CLASH':'HIGH RED'):null;
+}
+function breadthBreakdown(sec){
+  if(!sec.activeN||!(sec.addN||sec.redN))return null;
+  return node('span',{class:'breadth-split'},'(',
+    sec.addN?span('b-add','+'+sec.addN):null,
+    sec.addN&&sec.redN?' ':null,
+    sec.redN?span('b-red','−'+sec.redN):null,')');
+}
+function selectSectorFilter(ui,search,filter){
+  ui.filter=filter==='clear'?null:filter;
+  if(filter==='clear'){ui.search='';search.value='';}
+}
 function ensureMasthead(host,setPalette){
   if(!document.getElementById('approved-pulse-mast-style'))document.head.append(node('style',{id:'approved-pulse-mast-style',text:approvedMastCSS}));
   // Inter is already served locally by the application's app.css.
@@ -342,7 +361,7 @@ export function approvedPulse(a,later,{keyRows}){
     const {ordered:all,ranks}=sortPulseSectors(model[mode],UI.sort.key,UI.sort.dir,mode);
     syncSort();
     const matches=s=>!q||[s.name,s.code,...s.all.map(c=>c.sym)].some(x=>String(x).toLowerCase().includes(q));
-    const list=all.filter(s=>matches(s)&&(UI.filter==='all'||UI.filter==='active'&&s.activeN>0||UI.filter==='clashes'&&s.regime==='clash'));
+    const list=all.filter(s=>matches(s)&&sectorFilterPass(s,UI.filter));
     const expandable=list.filter(s=>s.activeN>0);
     const syncExpand=()=>{$('expandAllBtn').textContent=expandable.length&&expandable.every(s=>set.has(s.key))?'Collapse all':'Expand all';$('expandAllBtn').disabled=!expandable.length;};
     const oldTop=sectorScroll.scrollTop;
@@ -354,9 +373,10 @@ export function approvedPulse(a,later,{keyRows}){
       const row=node('div',{class:'sector-row sector-grid-cols',role:'group','aria-label':sec.name+' · '+n(sec.pct)+'% · '+sec.activeN+'/'+sec.denom});
       const trigger=btn('expand-trigger','',e=>{e.stopPropagation();toggle();},{'aria-label':'Toggle '+sec.name+' breakdown','aria-expanded':String(opened)});
       const svg=s('svg',{width:13,height:13,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round','stroke-linejoin':'round'});s('polyline',{points:'6 9 12 15 18 9'},svg);trigger.append(svg);
-      const name=node('div',{class:'sec-id-cell'},node('div',{class:'sec-code-line'},span('sec-code',String(sec.code).toUpperCase()),sec.regime==='clash'?span('clash-tag',sec.addN&&sec.redN?'CLASH':'HIGH RED'):null),span('sec-name',sec.name,sec.name));
+      const tag=sectorTagText(sec,UI.filter);
+      const name=node('div',{class:'sec-id-cell'},node('div',{class:'sec-code-line'},span('sec-code',String(sec.code).toUpperCase()),tag?span('clash-tag',tag):null),span('sec-name',sec.name,sec.name));
       const frac=node('span',{class:'breadth-frac'},sec.pct==null?'—':String(sec.activeN),span('','/'+sec.denom));
-      const breadth=node('div',{class:'breadth-cell mono'},frac,quiet?null:node('span',{class:'breadth-split'},sec.addN?span('b-add','+'+sec.addN):null,sec.redN?span('b-red','−'+sec.redN):null));
+      const breadth=node('div',{class:'breadth-cell mono'},frac,' ',breadthBreakdown(sec));
       const lead=node('div',{class:'constituents-cell'});
       if(quiet)lead.append(span('quiet-note',sec.pct==null?'Reading unavailable':'Quiet in this reading'));
       else{
@@ -380,11 +400,16 @@ export function approvedPulse(a,later,{keyRows}){
     applyPulseNumbers(ledger);
     sectorScroll.scrollTop=oldTop;
     $('expandAllBtn').onclick=()=>{const collapse=expandable.every(s=>set.has(s.key));for(const sec of expandable){if(collapse)set.delete(sec.key);else set.add(sec.key);}renderSectors(t);};
-    shadow.querySelectorAll('.f-pill').forEach(b=>{b.classList.toggle('active',b.dataset.filter===UI.filter);b.setAttribute('aria-pressed',String(b.dataset.filter===UI.filter));});
+    shadow.querySelectorAll('.f-pill').forEach(b=>{
+      const selected=b.dataset.filter===UI.filter;
+      b.classList.toggle('active',selected);
+      if(b.dataset.filter==='clear')b.removeAttribute('aria-pressed');
+      else b.setAttribute('aria-pressed',String(selected));
+    });
     syncExpand();
   }
   search.addEventListener('input',e=>{UI.search=e.target.value;renderSectors(hovered);});
-  shadow.querySelectorAll('.f-pill').forEach(b=>b.addEventListener('click',()=>{UI.filter=b.dataset.filter;renderSectors(hovered);}));
+  shadow.querySelectorAll('.f-pill').forEach(b=>b.addEventListener('click',()=>{selectSectorFilter(UI,search,b.dataset.filter);renderSectors(hovered);}));
   function nearest(e){if(!ts.length)return null;const rect=e.currentTarget.getBoundingClientRect(),pos=e.clientX-rect.left;return ts.reduce((best,t)=>Math.abs(slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)-pos)<Math.abs(slotPixel(raw.xs[best],open,close,rect.width,tf,PL,PR)-pos)?t:best,ts[0]);}
   for(const {plot} of bands){
     plot.tabIndex=0;plot.setAttribute('aria-label','Time-series chart; use arrow keys to select a candle.');
