@@ -7,6 +7,7 @@ production dependencies. Caller owns session alignment and reference provenance.
 from dataclasses import dataclass
 import numpy as np
 from . import benchmarks as B, returns as R
+from . import rolling_statistics as W
 
 MODEL_VERSION = 'sector-regime-0.1'
 
@@ -46,17 +47,8 @@ def _lag(x, k):
 
 
 def _prior_stats(x, history, exclusion):
-    """Exactly history observations ending at t-exclusion, never target overlap."""
-    x = np.asarray(x, dtype=float)
-    mean = np.full(x.shape, np.nan)
-    sd = np.full(x.shape, np.nan)
-    if len(x) >= history:
-        w = np.lib.stride_tricks.sliding_window_view(x, history, axis=0)
-        valid = np.isfinite(w).all(axis=-1)
-        with np.errstate(invalid='ignore', over='ignore'):
-            mean[history-1:] = np.where(valid, w.mean(axis=-1), np.nan)
-            sd[history-1:] = np.where(valid, w.std(axis=-1, ddof=1), np.nan)
-    return _lag(mean, exclusion), _lag(sd, exclusion)
+    """Strict prior-only calibration using the common engine."""
+    return W.prior_stats(x,history,exclusion,ddof=1)
 
 
 def _ratio(n, d):

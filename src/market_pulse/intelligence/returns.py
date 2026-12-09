@@ -5,6 +5,8 @@ Missing or unrepresentable returns remain NaN.
 """
 import numpy as np
 
+from . import rolling_statistics as W
+
 
 def valid_returns(value):
     """Return domain of the positive-price analytical model."""
@@ -121,43 +123,8 @@ def compound_returns(value):
 
 
 def rolling_log_sum(value,window):
-    """Sum exactly window consecutive finite log values.
-
-    The window ends at the current observation.
-    Missing observations invalidate only affected windows.
-    """
-    value = np.asarray(value,dtype=float)
-
-    if value.ndim == 0:
-        raise ValueError("Expected a time axis")
-
-    if (
-        isinstance(window,(bool,np.bool_))
-        or not isinstance(window,(int,np.integer))
-        or window < 1
-    ):
-        raise ValueError("Window must be a positive integer")
-
-    out = np.full(value.shape,np.nan)
-
-    if value.shape[0] < window:
-        return out
-
-    windows = np.lib.stride_tricks.sliding_window_view(
-        value,window,axis=0
-    )
-
-    valid = np.isfinite(windows).all(axis=-1)
-
-    with np.errstate(over="ignore",invalid="ignore"):
-        totals = np.sum(windows,axis=-1)
-
-    out[window-1:] = np.where(
-        valid & np.isfinite(totals),
-        totals,np.nan
-    )
-
-    return out
+    """Sum exactly window consecutive finite log values."""
+    return W.rolling(value,window,"sum")
 
 
 def rolling_compound(value,window):
