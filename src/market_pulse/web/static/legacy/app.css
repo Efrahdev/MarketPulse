@@ -5,6 +5,7 @@
 @font-face { font-family: 'Rubik'; src: url('/static/fonts/rubik.woff2') format('woff2'); font-weight: 300 900; font-style: normal; font-display: swap; }
 
 :root {
+  --mp-stock-value-size:clamp(13px,.86vw,16px);
   /* one rounded, highly legible family for every word and number; digits are tabular everywhere so columns align */
   --I: Rubik, Inter, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --IT: Rubik, Inter, -apple-system, 'Segoe UI', sans-serif;
@@ -3438,7 +3439,7 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
   --ink:var(--mp-ink); --ink2:var(--mp-label); --ink3:var(--mp-label); --surface:var(--mp-row); --raised:var(--mp-row-alt); --sunk:var(--mp-head);
   --line:var(--mp-rule); --line2:var(--mp-rule); --focus:var(--mp-active); --up:var(--mp-positive); --down:var(--mp-negative); --warn:var(--mp-neutral);
   --mp-ease:cubic-bezier(.2,.75,.25,1);
-  --mp-value-size:clamp(13px,.86vw,16px); --mp-symbol-size:calc(var(--mp-value-size) - 1px); --mp-location-size:calc(var(--mp-value-size) - 1px); --mp-secondary-size:clamp(11.5px,.72vw,13px); --mp-header-size:clamp(11px,.68vw,13px);
+  --mp-value-size:var(--mp-stock-value-size); --mp-symbol-size:calc(var(--mp-value-size) - 1px); --mp-location-size:calc(var(--mp-value-size) - 1px); --mp-secondary-size:clamp(11.5px,.72vw,13px); --mp-header-size:clamp(11px,.68vw,13px);
   border:1px solid var(--mp-rule); border-radius:5px; background:var(--mp-row); margin:0; box-shadow:none; color:var(--mp-ink);
   font-family:var(--I); font-variant-numeric:tabular-nums lining-nums; min-width:0;
 }
