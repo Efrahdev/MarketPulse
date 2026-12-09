@@ -33,3 +33,23 @@ test('the Pulse home view mounts the approved native workspace and retains patte
 test('unavailable, silent, and dual-direction constituents are distinguished',()=>{
   for(const v of ["sec.unknownN,'unknown'","sec.silentN,'silent'","dual.add(c.sym)","sec.pct==null?'—'","model.highReady"])assert.ok(js.includes(v),v);
 });
+
+test('alignment guide is plot-only, dashed, non-interactive and does not dim candles on hover',()=>{
+  assert.ok(approvedCSS.includes('.crosshair-layer {display:none !important;}'));
+  assert.ok(approvedCSS.includes('stroke-dasharray:3 4'));
+  assert.ok(approvedCSS.includes('pointer-events:none;stroke:var(--ink-secondary)'));
+  assert.ok(js.includes("class:'plot-alignment-guide'"));
+  assert.ok(js.includes("y1:top,y2:bottom"));
+  assert.ok(js.includes("g.cursor.setAttribute('x1',x)"));
+  assert.ok(!js.includes("hovered!=null&&i!==t"));
+  assert.ok(!js.includes("crosshairBand').style"));
+});
+test('homepage uses Inter letters, Arial digits, consistent label sizing and compact suffixes',()=>{
+  assert.ok(approvedCSS.includes("--font-sans: 'MP Digits', Inter, Arial, sans-serif"));
+  assert.ok(approvedMastCSS.includes("src:local('Arial'),local('ArialMT')"));
+  assert.ok(approvedMastCSS.includes('unicode-range:U+0030-0039'));
+  assert.ok(approvedCSS.includes('font-size: 12px !important'));
+  assert.ok(approvedCSS.includes('.c-suf {font-size:10px !important;font-weight:400;}'));
+  assert.ok(approvedMastCSS.includes('#tabbar,#railWrap,#mbar,#main'));
+  assert.ok(!js.includes('fonts.googleapis.com'));
+});
