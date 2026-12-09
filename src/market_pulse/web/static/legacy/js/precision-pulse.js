@@ -6,7 +6,7 @@ const PL=36,PR=32,ink='var(--p-ink)',muted='var(--p-muted)',up='var(--p-up)',dow
 const n=v=>isNum(v)?String(v):'—';
 const percent=v=>isNum(v)?fmtSigned(v,2,'%'):'—';
 let pin=null,pinDay=null,activeObserver=null;
-export function slotPixel(start,open,close,width,tf){return PL+((start+tf/2-open)/Math.max(tf,close-open))*(width-PL-PR);}
+export function slotPixel(start,open,close,width,tf,left=PL,right=PR){return left+((start+tf/2-open)/Math.max(tf,close-open))*(width-left-right);}
 export function lineSegments(points,xs,tf){
   const segments=[];let run=[],prev=null;
   points.forEach((p,i)=>{if(!p||(prev!=null&&xs[i]-prev!==tf)){if(run.length)segments.push(run);run=[];}if(p){run.push(p);prev=xs[i];}else prev=null;});
