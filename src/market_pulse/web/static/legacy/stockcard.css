@@ -138,7 +138,7 @@
 .d20-r em { font-style: normal; }
 .d20-r b { font: 500 11px/14px var(--M); color: var(--ink); font-variant-numeric: tabular-nums; }
 
-/* one column on a narrower screen; two tiles a row on a phone */
+/* Stack the main layout and history charts as the stock-card container narrows. */
 @container (max-width: 1180px) {
   .sc2 { grid-template-columns: minmax(0, 1fr); }
   .sc2-r { order: 2; }
