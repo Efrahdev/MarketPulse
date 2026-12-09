@@ -3857,7 +3857,6 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .view-pulse .oc-pulse .oc-sh { font-size: var(--pulse-label-size); }
 /* Pulse Participation: two independent trend lanes over one symmetric event-count pane. */
 .vt-ch.vt-oi-combo { height: 140px; }
-.vt-oi-lg { gap: 4px 10px; font-size: 11px; }
 .vx-read.oi-combo-read { width: min(300px,calc(100vw - 16px)); max-width:calc(100vw - 16px); gap:7px; }
 .vx-read.above::before { top:auto; bottom:-5px; border-left:0; border-top:0; border-right:1px solid var(--line2); border-bottom:1px solid var(--line2); }
 .vx-heading { font:650 12px/1.3 var(--IT); padding-bottom:6px; border-bottom:1px solid var(--line); }
@@ -3870,3 +3869,27 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .vx-stock-group { display:grid;gap:4px;border-top:1px solid var(--line);padding-top:5px; }
 .vx-stock-title { font:600 11px/1.2 var(--I);color:var(--ink2); }
 .vx-stock-group .lx-names span { font:600 11px/1.2 var(--I); }
+
+/* Only Direction and Momentum: plots own the remaining card height.
+   Absolute SVG avoids intrinsic-height feedback on resize. */
+.view-pulse .vstrip.v4 :is(.vt-dir,.vt-mom) .vt-fill-plot {
+  flex: 1 1 0px;
+  min-height: 112px;
+  height: auto;
+}
+.view-pulse .vstrip.v4 :is(.vt-dir,.vt-mom) .vt-fill-plot > svg {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+}
+.view-pulse .vstrip.v4 :is(.vt-dir,.vt-mom) .vcells .vc b {
+  font-size:clamp(18px,7.2cqi,26px);
+  letter-spacing:-.035em;
+  line-height:1.05;
+}
+.view-pulse .vstrip.v4 :is(.vt-dir,.vt-mom) .vcells .vc span {
+  font-size:11px;
+  letter-spacing:0;
+  font-weight:600;
+}

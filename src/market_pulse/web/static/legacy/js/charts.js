@@ -1064,7 +1064,10 @@ export function oiRvolChart(el, o) {
  *      values[] (share/line) | cols[] [up, down] | oi[] + rvol[] (dual), color, ref, minSpan, picks (Set|null),
  *      height, label, tip(t) -> [title, rows, note], onPick(t) } */
 export function vitalChart(el, o) {
-  const W = widthOf(el, 240), H = o.height || 64, AX = 13, PT = 4, PB = AX + 3, PH = H - PT - PB, PL = o.kind === 'oi-combo' ? 46 : 2, PR = 2;
+  const expanded = !!o.expanded;
+  const W = widthOf(el, 240, expanded ? 1 : 120), H = o.height || 64;
+  const PT = expanded ? 9 : 4, PB = expanded ? 24 : 16, PH = Math.max(1,H - PT - PB);
+  const PL = o.kind === 'oi-combo' ? 46 : expanded ? 35 : 2, PR = expanded ? 12 : 2;
   const svg = svgEl(W, H, { class: 'vchart', role: 'img', 'aria-label': o.label || '' });
   svg.style.overflow = 'visible';
   const span = Math.max(o.tf || 15, o.close - o.open);
@@ -1076,23 +1079,34 @@ export function vitalChart(el, o) {
   // the time axis: hour labels along the bottom (no grid lines)
   let lastTick = -Infinity;
   for (const m of hourTicks(o.open, o.open + span).filter((x) => x % 60 === 0)) {
-    if (o.kind === 'oi-combo' && X(m) - lastTick < 34) continue;
-    text(svg, X(m), H - 2, hhmm(m), { textAnchor: 'middle', font: `500 ${o.kind === 'oi-combo' ? 10.5 : 8.5}px/1 ${MONO}` });
-    lastTick = X(m);
+    const tx = expanded ? clamp(X(m), 17, W - 17) : X(m);
+    if ((expanded || o.kind === 'oi-combo') && tx - lastTick < (expanded ? 40 : 34)) continue;
+    text(svg, tx, H - (expanded ? 5 : 2), hhmm(m), { textAnchor: 'middle', font: `500 ${expanded ? 11 : o.kind === 'oi-combo' ? 10.5 : 8.5}px/1 ${MONO}` });
+    lastTick = tx;
   }
   const n = o.ts.length;
   const ys = [];   // [values, Y, color] of each drawn series, for the crosshair dots
   const fadeGroup = () => { const g = s('g', { style: `opacity:${GH}` }, svg); return g; };
+  const axisLabel = (q,y) => text(svg, PL-6, y+3.5, q, { textAnchor:'end', font:`500 10.5px/1 ${MONO}`, fill:v('ink2') });
+  const gridLine = y => s('line',{x1:PL,y1:y,x2:W-PR,y2:y,style:`stroke:${v('line')};stroke-width:1`},svg);
   if (o.kind === 'cols') {
-    const m = Math.max(1, ...o.cols.flatMap((q) => (q ? [q[0], q[1]] : [0])));
-    const slot = ((o.tf || 15) / span) * (W - PL - PR), bw = clamp(slot * 0.66, 2, 16), mid = PT + PH / 2, hh = PH / 2 - 1;
+    const observed = o.cols.flatMap(q => q ? q.filter(isNum) : []);
+    const m = Math.max(1, ...observed);
+    const slot = ((o.tf || 15) / span) * (W - PL - PR), bw = expanded ? Math.max(0,Math.min(slot*.72,22)) : clamp(slot * 0.66, 2, 16), mid = PT + PH / 2, hh = PH / 2 - 1;
+    if (expanded && observed.length) {
+      gridLine(mid-hh); gridLine(mid+hh);
+      axisLabel('+'+m,mid-hh); axisLabel('0',mid); axisLabel('−'+m,mid+hh);
+    }
     s('line', { x1: PL, y1: mid, x2: W - PR, y2: mid, style: `stroke:${v('line2')};stroke-width:1` }, svg);
+    if (expanded && !observed.length) text(svg,(PL+W-PR)/2,mid-10,'Awaiting comparable candles',{textAnchor:'middle',font:`500 11px/1 ${MONO}`});
     o.cols.forEach((q, i) => {
       if (!q) return;
       const g = on(i) ? svg : fadeGroup(), x = XT(i) - bw / 2, upMaj = q[0] >= q[1], r = Math.min(2, bw / 2);
       const hu = (q[0] / m) * hh, hd = (q[1] / m) * hh;
-      if (hu > 0) s('path', { d: roundTop(x, mid - 0.5 - hu, bw, hu, r), style: `fill:${upMaj ? v('up') : mixc('up', 38, v('surface'))}` }, g);
-      if (hd > 0) s('path', { d: roundBottom(x, mid + 0.5, bw, hd, r), style: `fill:${!upMaj ? v('down') : mixc('down', 38, v('surface'))}` }, g);
+      const up = expanded ? (on(i)?v('up'):v('ink3')) : upMaj ? v('up') : mixc('up', 38, v('surface'));
+      const down = expanded ? (on(i)?v('down'):v('ink3')) : !upMaj ? v('down') : mixc('down', 38, v('surface'));
+      if (hu > 0) s('path', { d: roundTop(x, mid - 0.5 - hu, bw, hu, r), style: `fill:${up}` }, g);
+      if (hd > 0) s('path', { d: roundBottom(x, mid + 0.5, bw, hd, r), style: `fill:${down}` }, g);
     });
   } else if (o.kind === 'oi-combo') {
     // Three non-overlapping lanes on the same candle axis: price, net OI, diverging event counts.
@@ -1121,7 +1135,7 @@ export function vitalChart(el, o) {
     lane(o.oi, PT + lineH + gap, v('ink'), 'Net OI %');
     const max = Math.max(1, ...o.cols.flatMap(q => q ? q.filter(isNum) : []));
     const slot = ((o.tf || 15) / span) * (W - PL - PR), bw = clamp(slot * .66, 1.5, 16);
-    // The footer identifies event counts; keep the left axis clear of overlapping text.
+    // Signed count axis identifies event columns without a footer legend.
     text(svg, PL - 3, mid + 3, '0', {textAnchor:'end'});
     text(svg, PL - 3, barsTop + 6, '+' + max, {textAnchor:'end'});
     text(svg, PL - 3, PT + PH, '−' + max, {textAnchor:'end'});
@@ -1169,12 +1183,16 @@ export function vitalChart(el, o) {
       const pts = vals.map((q, i) => (isNum(q) ? [XT(i), Y(q)] : null)), live = pts.map((p, i) => (on(i) ? p : null));
       if (o.kind === 'share') {
         const y0 = Y(o.mid ?? 50);
+        if (expanded) {
+          for (const q of [0,25,75,100]) gridLine(Y(q));
+          for (const q of [0,50,100]) axisLabel(q+'%',Y(q));
+        }
         s('line', { x1: PL, y1: y0, x2: W - PR, y2: y0, style: `stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 2` }, svg);
-        if (ghost) signedSeries(fadeGroup(), pts, y0, { width: 1.5, fillPct: 14 });
-        if (!ghost) signedSeries(svg, pts, y0, { width: 1.8, fillPct: 20 });
-        live.forEach((p) => { if (p && ghost) s('circle', { cx: p[0], cy: p[1], r: 2.8, style: `fill:${p[1] <= y0 ? v('up') : v('down')}` }, svg); });
+        if (ghost) signedSeries(fadeGroup(), pts, y0, { width: expanded?2:1.5, fillPct: 14, ...(expanded?{up:v('ink3'),down:v('ink3')}:{}) });
+        if (!ghost) signedSeries(svg, pts, y0, { width: expanded?2.4:1.8, fillPct: expanded?25:20 });
+        live.forEach((p) => { if (p && ghost) s('circle', { cx: p[0], cy: p[1], r: expanded?3.2:2.8, style: `fill:${p[1] <= y0 ? v('up') : v('down')}` }, svg); });
         const e = lastPt(live);
-        if (e) s('circle', { cx: e[0], cy: e[1], r: 3, style: `fill:${e[1] <= y0 ? v('up') : v('down')};stroke:${v('surface')};stroke-width:1.5` }, svg);
+        if (e) s('circle', { cx: e[0], cy: e[1], r: expanded?4:3, style: `fill:${e[1] <= y0 ? v('up') : v('down')};stroke:${v('surface')};stroke-width:1.5` }, svg);
       } else {
         if (isNum(o.ref)) s('line', { x1: PL, y1: Y(o.ref), x2: W - PR, y2: Y(o.ref), style: `stroke:${v('line2')};stroke-width:1;stroke-dasharray:2 2` }, svg);
         if (ghost) lineOf(fadeGroup(), pts, o.color || v('ink2'), 1.6);
@@ -1258,6 +1276,8 @@ export function vitalChart(el, o) {
   }
   // hover: a crosshair that snaps to the nearest scan; the tooltip names the scan and its readings
   if (o.tip && n) {
+    const bandW = Math.max(3, ((o.tf || 15)/span)*(W-PL-PR));
+    const band = expanded ? s('rect',{y:PT,width:bandW,height:PH,style:`fill:${v('ink')};opacity:0;pointer-events:none`},svg) : null;
     const xh = s('line', { y1: PT, y2: PT + PH, style: `stroke:${v('ink2')};stroke-width:1;opacity:0;pointer-events:none;stroke-dasharray:2 2` }, svg);
     const hit = s('rect', { x: 0, y: 0, width: W, height: H, style: `fill:transparent;cursor:${o.onPick ? 'pointer' : 'default'}` }, svg);
     const near = (ev) => {
@@ -1269,10 +1289,11 @@ export function vitalChart(el, o) {
     hit.addEventListener('pointermove', (ev) => {
       ev.stopPropagation();
       const i = near(ev);
+      if (band) { band.setAttribute('x',XT(i)-bandW/2); band.style.opacity='.06'; }
       xh.setAttribute('x1', XT(i)); xh.setAttribute('x2', XT(i)); xh.style.opacity = '.7';
       const [t, rows, note] = o.tip(o.ts[i], on(i)); tip.show(ev, t, rows, note);
     });
-    hit.addEventListener('pointerleave', () => { xh.style.opacity = '0'; tip.hide(); });
+    hit.addEventListener('pointerleave', () => { if (band) band.style.opacity='0'; xh.style.opacity = '0'; tip.hide(); });
     if (o.onPick) hit.addEventListener('click', (ev) => { ev.stopPropagation(); o.onPick(o.ts[near(ev)]); });
   }
   el.replaceChildren(svg);
