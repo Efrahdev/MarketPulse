@@ -47,7 +47,7 @@ function ensureMasthead(host,setPalette){
   activeHost=host;activePaletteCallback=setPalette;
   setPalette(host.dataset.palette);
 }
-document.addEventListener('keydown',e=>{
+if(typeof document!=='undefined')document.addEventListener('keydown',e=>{
   if(!activeHost?.isConnected||e.ctrlKey||e.metaKey||e.altKey)return;
   const focused=activeHost.shadowRoot?.activeElement||document.activeElement;
   if(focused?.matches('input,textarea,select,[contenteditable]'))return;
@@ -147,17 +147,7 @@ export function approvedPulse(a,later,{keyRows}){
       const scale=(lo,hi)=>z=>bottom-(z-lo)/(hi-lo)*ht;
       const series=(field,y,col,width=1.6)=>{const pairs=pts.map(p=>{const z=field(p.q);return isNum(z)?[x(p.t),y(z)]:null;});for(const seg of lineSegments(pairs,xs,tf)){if(seg.length===1){el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:col});continue;}el('polyline',{points:seg.map(p=>p.join(',')).join(' '),fill:'none',stroke:col,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'round'});}};
       const focus=[],bars=[];
-      if(k===0){
-        const y=scale(0,100),get=q=>q.n&&isNum(q.up)?100*q.up/q.n:null;[0,50,100].forEach(z=>grid(y(z),z+'%',z===50));
-        const pairs=pts.map(p=>isNum(get(p.q))?[x(p.t),y(get(p.q))]:null);
-        for(const seg of lineSegments(pairs,xs,tf)){
-          if(seg.length===1)el('circle',{cx:seg[0][0],cy:seg[0][1],r:1.5,fill:seg[0][1]<=y(50)?up:down});
-          for(let i=1;i<seg.length;i++){const [ax,ay]=seg[i-1],[bx,by]=seg[i],mid=y(50),ca=ay<=mid?up:down,cb=by<=mid?up:down;
-            const line=(x1,y1,x2,y2,c)=>el('line',{x1,y1,x2,y2,stroke:c,'stroke-width':1.65,'stroke-linecap':'round'});
-            if(ca===cb)line(ax,ay,bx,by,ca);else{const mx=ax+(bx-ax)*(mid-ay)/(by-ay);line(ax,ay,mx,mid,ca);line(mx,mid,bx,by,cb);}
-          }
-        }focus.push({get,y,col:q=>get(q)>=50?up:down});
-      }else if(k===1||k===2){
+      if(k===1||k===2){
         const fields=k===1?['i_up','i_down']:['add_new','red_new'];
         const max=Math.max(1,...pts.flatMap(p=>fields.map(key=>isNum(p.q[key])?p.q[key]:0))),step=max>100?25:5,hi=Math.max(2,Math.ceil(max*1.12/step)*step),y=scale(k===1?-hi:0,hi),base=y(0);
         if(k===1){grid(y(hi),hi);grid(base,'0',true);grid(y(-hi),-hi);}else{grid(y(hi),hi);grid(y(hi/2),fmt(hi/2,1));grid(base,'0',true);}
@@ -198,6 +188,14 @@ export function approvedPulse(a,later,{keyRows}){
   }
 
 
+
+  // The previous dashboard's stock drill-downs remain available on live/selected readings.
+  for(const [id,vf] of [['lgRose','rose'],['lgFell','fell'],['lgAdded','add'],['lgReduced','red'],['lgOiUp','oiup'],['lgOi','oimed']]){
+    const el=$(id);
+    const act=()=>{if(hovered==null&&vfOk(vf)&&isNum(vfCount(vf))&&vfCount(vf)>0)openVital(vf);};
+    el.addEventListener('click',act);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();act();}});
+  }
+
   function readings(t){
     const q=t==null?selectedData:read(t),i=t??selected,sc=raw.scans[i];
     const impulse=q.i_n?q.i_up/q.i_n:null,vcfg=cfg().vitals||{},net=isNum(q.add_new)&&isNum(q.red_new)?q.add_new-q.red_new:null;
@@ -214,8 +212,13 @@ export function approvedPulse(a,later,{keyRows}){
     badge('convBadge',sc?.label||sc?.time||'—');
     setText('lgOi',percent(q.oi_med));setText('lgRvol',isNum(q.rvol_med)?fmt(q.rvol_med/100,2)+'×':'—');setText('lgPrice',percent(q.med));
     $('lgPriceWrap').className='legend-item '+hue(q.med);$('lgPriceSwatch').style.background=isNum(q.med)&&q.med>=0?up:down;
-    badge('locBadge',n(raw.stocks.filter(inScope).length)+(state.scope==='fo'?' F&O':' stocks'));
+    badge('locBadge',n(raw.stocks.filter(m=>inScope(m)).length)+(state.scope==='fo'?' F&O':' stocks'));
     setText('sectorCandleTag',t==null&&picked?'Snapshot · '+picked.size+' picked':scan(i));
+    for(const [id,vf] of [['lgRose','rose'],['lgFell','fell'],['lgAdded','add'],['lgReduced','red'],['lgOiUp','oiup'],['lgOi','oimed']]){
+      const el=$(id),enabled=t==null&&vfOk(vf)&&isNum(vfCount(vf))&&vfCount(vf)>0;
+      el.tabIndex=enabled?0:-1;el.style.cursor=enabled?'pointer':'';
+      if(enabled){el.setAttribute('role','button');el.title='Open qualifying stocks';}else{el.removeAttribute('role');el.removeAttribute('title');}
+    }
     structural(t,q);mark(t??last);
     setText('footerStatus',t!=null?'Preview · '+scan(t)+' · Click chart to select':picked?'Snapshot · '+picked.size+' picked · Curves show session context':scan(i)+' · Hover charts to scrub · Click chart to select');
     if(currentRight!==t){renderSectors(t);currentRight=t;}
@@ -275,7 +278,7 @@ export function approvedPulse(a,later,{keyRows}){
       if(quiet)lead.append(span('quiet-note',sec.pct==null?'Reading unavailable':'Quiet in this reading'));
       else{
         const add=sec.added.slice(0,sec.redN?2:3),red=sec.reduced.slice(0,2),remaining=sec.all.length-add.length-red.length;
-        lead.append(...add.map(c=>token(c,mode,'pos')),add.length&&red.length?span('c-divider',''):null,...red.map(c=>token(c,mode,'neg')));
+        lead.append(...add.map(c=>token(c,mode,'pos')),...(add.length&&red.length?[span('c-divider','')]:[]),...red.map(c=>token(c,mode,'neg')));
         if(remaining>0)lead.append(btn('c-more mono','+'+remaining,e=>{e.stopPropagation();if(!opened)toggle();},{title:'Show all remaining signals'}));
       }
       row.append(span('rank-num mono',i+1),name,span('oi-share-val mono',sec.pct==null?'—':sec.pct+'%'),breadth,track(sec),lead,quiet?node('div'):trigger);
