@@ -3343,3 +3343,78 @@ main.wr:has(> .view-stocks) { max-width: none; }
 .stk-tbl .rsc.dn .rsc-m i { background: var(--down); }
 .stk-tbl .rsc.up b { color: color-mix(in oklab, var(--up) 70%, var(--ink)); }
 .stk-tbl .rsc.dn b { color: color-mix(in oklab, var(--down) 70%, var(--ink)); }
+
+
+/* Stock detail redesign: scoped to the canonical card; no changes to dashboard-wide tokens. */
+#stock-card.sc2-card {
+  --sc-edge: #dfe5ed; --sc-muted: #66768a; --sc-ink: #17263b;
+  --sc-depth: 0 1px 2px #152a4610, 0 5px 14px #152a4609, 0 13px 26px -19px #152a4640, inset 0 1px 0 #fff;
+  background: #f4f7fa; color: var(--sc-ink); border: 1px solid #dce3ec; border-radius: 16px;
+  padding: 12px; margin-top: 0;
+}
+#stock-card.sc2-card .sc2-head {
+  display: grid; grid-template-columns: minmax(170px, .7fr) minmax(0, 2fr) auto;
+  align-items: center; gap: 16px; padding: 13px 16px; margin: 0 0 12px;
+  border: 1px solid var(--sc-edge); border-radius: 12px; background: #fff; box-shadow: var(--sc-depth);
+}
+#stock-card .sc2-head .det-t { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+#stock-card .sc2-head .det-t h2 { margin: 0; font-size: 25px; letter-spacing: -.04em; line-height: 1; }
+#stock-card .sc2-head .det-t > span { color: var(--sc-muted); font-size: 11px; line-height: 1.35; }
+#stock-card .sc2-group-header { display: grid; gap: 5px; min-width: 0; }
+#stock-card .sc2-group-row { display: grid; grid-template-columns: minmax(125px, 1.45fr) minmax(94px, 1fr) repeat(4, minmax(43px, .7fr)); align-items: center; gap: 7px; min-width: 0; }
+#stock-card .sc2-group-row + .sc2-group-row { border-top: 1px solid #edf1f6; padding-top: 5px; }
+#stock-card .sc2-group-row .cap { justify-self: start; max-width: 100%; white-space: normal; height: auto; min-height: 22px; text-align: left; line-height: 1.25; padding: 4px 8px; }
+#stock-card .sc2-group-state { font-weight: 650; font-size: 12px; overflow-wrap: anywhere; }
+#stock-card .sc2-group-value { text-align: right; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#stock-card .sc2-close { align-self: start; }
+#stock-card.sc2-card .sc2 { display: grid; grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); gap: 12px; padding: 0; align-items: start; }
+#stock-card .sc2-l, #stock-card .sc2-r { display: grid; gap: 12px; min-width: 0; align-content: start; }
+#stock-card .sc2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(178px, auto); gap: 10px; }
+#stock-card .sc2-tiles > .bx, #stock-card .sc2-r > .bx, #stock-card .sc2-l > .bx {
+  border: 1px solid var(--sc-edge); background: #fff; border-radius: 12px;
+  box-shadow: var(--sc-depth); min-width: 0; margin: 0; overflow: visible;
+}
+#stock-card .sc2-tiles > .bx { grid-area: auto; min-height: 178px; padding: 13px 12px; display: flex; flex-direction: column; gap: 7px; }
+#stock-card .sc2-tiles .bx-l { color: var(--sc-muted); font-size: 10px; letter-spacing: .065em; font-weight: 650; line-height: 1.3; }
+#stock-card .sc2-tiles .bx-v, #stock-card .sc2-price-actual { font-variant-numeric: tabular-nums; font-size: clamp(18px, 1.45vw, 26px); font-weight: 700; letter-spacing: -.035em; line-height: 1.12; }
+#stock-card .sc2-tiles .bx-s { font-size: 10px; line-height: 1.35; color: var(--sc-muted); margin-top: auto; }
+#stock-card .sc2-tiles .sc2-price-change { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; row-gap: 1px; font-size: 11px; }
+#stock-card .sc2-rvol-value { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; font-size: 11px; }
+#stock-card .sc2-rvol-value b { font-variant-numeric: tabular-nums; font-size: 16px; }
+#stock-card .sc2-intel-body { display: flex; flex-direction: column; flex: 1; gap: 6px; min-width: 0; }
+#stock-card .sc2-intel-stamp { margin-top: auto; font-size: 9px; color: var(--sc-muted); }
+#stock-card .sc2-quality-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13px, .45fr) 32px; gap: 5px; align-items: center; font-size: 10px; }
+#stock-card .sc2-quality-row b { text-align: right; font-variant-numeric: tabular-nums; }
+#stock-card .sc2-quality-track { display: block; background: #e8edf3; height: 4px; border-radius: 4px; overflow: hidden; }
+#stock-card .sc2-quality-track i { display: block; height: 100%; border-radius: 4px; background: currentColor; }
+#stock-card .sc2-rs-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+#stock-card .sc2-rs-cell { display: flex; flex-direction: column; gap: 5px; }
+#stock-card .sc2-rs-cell b { font-size: 16px; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+#stock-card .sc2-rs-cell .muted { font-size: 10px; }
+#stock-card .sc2-r > .bx { padding: 12px 14px; }
+#stock-card .sc2-r .bx-h { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; justify-content: space-between; margin-bottom: 10px; }
+#stock-card .sc2-r .bx-h .knobs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+#stock-card .sc2-r .bx-chart { min-width: 0; width: 100%; }
+#stock-card .sc2-rs-marker { font-size: 10px; font-weight: 650; font-variant-numeric: tabular-nums; padding: 3px 5px; border-radius: 4px; border: 1px solid #e1e8ef; white-space: nowrap; }
+#stock-card .sc2-rs-marker[hidden] { display: none !important; }
+#stock-card .det-links { padding: 9px 5px 0; }
+@media (max-width: 1180px) {
+  #stock-card .sc2-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #stock-card .sc2-head { gap: 10px; grid-template-columns: minmax(125px,.6fr) minmax(0,2fr) auto; }
+  #stock-card .sc2-group-row { grid-template-columns: minmax(90px,1.2fr) minmax(70px,1fr) repeat(4,minmax(32px,.7fr)); gap: 5px; }
+  #stock-card .sc2-group-value { font-size: 12px; }
+}
+@media (max-width: 860px) {
+  #stock-card.sc2-card .sc2 { grid-template-columns: minmax(0,1fr); }
+  #stock-card.sc2-card .sc2-head { grid-template-columns: minmax(0,1fr) auto; }
+  #stock-card .sc2-group-header { grid-row: 2; grid-column: 1/-1; }
+  #stock-card .sc2-close { grid-row: 1; grid-column: 2; }
+  #stock-card .sc2-tiles { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (max-width: 520px) {
+  #stock-card.sc2-card { padding: 7px; }
+  #stock-card .sc2-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: minmax(168px,auto); }
+  #stock-card .sc2-group-row { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  #stock-card .sc2-group-row > :first-child { grid-column: span 2; }
+  #stock-card .sc2-group-state { grid-column: span 2; text-align: right; }
+}
