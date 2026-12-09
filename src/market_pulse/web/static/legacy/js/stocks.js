@@ -285,15 +285,11 @@ const pxS = (x) => (isNum(x) ? x.toLocaleString('en-IN', { minimumFractionDigits
 
 function detailCard(m, later) {
   const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr();
-  const sg = signal(m, a), oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a);
-  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a);
+  const oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a);
+  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
   const cl = val(m, 'close', a), oc = ocPct(m, a);
-  const pctTxt = (x) => (isNum(x) ? `${Math.round(x) < 0 ? '−' : ''}${Math.abs(Math.round(x))}%` : 'n/a');
-  // a headline tile: label, value, one quiet line
-  const kpi = (area, label, main, sub, title) => h('div', { class: `bx kpi ${area}`, title: title || null },
-    h('span', { class: 'bx-l', text: label }), h('span', { class: 'bx-v' }, ...[].concat(main)), sub ? h('span', { class: 'bx-s', text: sub }) : null);
   const tone = (x, up = 'c-up', dn = 'c-down') => (!isNum(x) ? 'muted' : x > 0 ? up : x < 0 ? dn : '');
   // Six tiles: price with open-to-current-close, rotation quality, net OI; momentum, RS5/RS20,
   // steady OI build-up. Rotation tiles use the published session snapshot, not a selected candle.
@@ -451,19 +447,6 @@ function detailCard(m, later) {
     wrap.append(btn, pop);
     return wrap;
   };
-  // Added and Reduced, side by side on one line
-  const stat = (ev, word) => (isNum(ev.peak) && ev.peak > 0 ? h('span', { class: 'bx-fv' }, h('b', { text: `${ev.den ? `${ev.total ?? 0}/${ev.den}` : '–'}` }), ' above avg · largest ', h('b', { text: pctTxt(ev.peak) }), ` at ${candleAt(ev.peakAt)}`)
-    : h('span', { class: 'bx-fv', text: `no ${word === 'added' ? 'addition' : 'reduction'} read yet` }));
-  const dayKey = info('Intraday', [
-    [candKey(), 'Candles', 'Each candle as % against yesterday’s close: green closed at or above its open, red below. Price › Line draws the close only.'],
-    [h('span', { class: 'ik lv' }, lineKey(v('up'), true), lineKey(v('down'), true), lineKey(v('ink3'), true)), 'PDH · PDL · PDV', 'Yesterday’s high, low and VWAP, as faint dotted lines for reference. The tag on the right is the last price.'],
-    [h('span', { class: 'ik lv' }, ramp('oiadd'), ramp('oired')), 'OI added · OI reduced', `Each candle’s OI added (up) or reduced (down) against its own average, on a square-root scale (4× bigger stands 2× taller). Deeper = bigger, full colour from ${big}%; the largest above ${thrE}% carries its figure.`],
-    [h('span', { class: 'ik lv' }, lineKey('#111827'), lineKey(v('rvol'))), 'OI vs RVOL (the crossing-lines button)', `Pops out a card over the OI pane: the net futures OI % against the previous session (black) and RVOL, cash volume since 09:15 against the usual volume to that time (purple, 100 = usual, busy from ${thr}), as two lines through the day. Hidden until you open it.`
-      + (d.tf === 5 ? ' On 5-minute scans Screener 2 can only compare RVOL with about 5 earlier days (TradingView’s 500-candle limit), not 20, so it is rougher than on 15-minute scans.' : '')],
-    [h('i', { class: 'ik est' }), 'Faint outline', 'A candle that was not uploaded, or whose ΔOI could not be read: its OI is unknown, not zero.'],
-    nRebuilt ? [h('span', { class: 'ik lv' }, barKey(mixc('oiadd', 45)), barKey(mixc('oired', 45))), 'Lighter bar = rebuilt', 'Screener 2 marks a candle’s ΔOI not valid when either futures month has no OI print in it (after the roll the next month is thin). The app then rebuilds it month by month from each month’s own OI, the same rule the strategy uses.'] : null,
-    [null, 'Hover', 'Move over any candle: its prices, OI added or reduced, the net OI so far, and its RVOL and volume.'],
-    nEst ? [null, `${nEst} open${nEst === 1 ? '' : 's'} estimated`, 'Screener 2 v2.09 and older export no candle open, so each candle opens at the previous close. v2.10 uploads carry the real open.'] : null]);
   const day = h('div', { class: 'bx sc2-c k-d' },
     h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Intraday' }),
       h('span', { class: 'knobs' },
@@ -534,7 +517,6 @@ function detailCard(m, later) {
     nRebuilt || notValid ? h('div', { class: 'muted small', text: `${nRebuilt ? `${nRebuilt} OI bar${pl(nRebuilt, ' is', 's are')} rebuilt (lighter): Screener 2 marked ${pl(nRebuilt, 'its', 'their')} ΔOI not valid because a futures month had no OI print in the candle. ` : ''}${notValid ? `${notValid} uploaded candle${pl(notValid, '’s ΔOI', 's’ ΔOI')} could not be read (dashed).` : ''} The counts above use Screener 2’s own readings only.` }) : null,
     m.d.ev_both[a] ? h('div', { class: 'warn small', text: 'This scan shows both OI added % and OI reduced % above zero, which one candle cannot do; the reading is left out.' }) : null) : null;
   const [, momB] = storyBlock(m, a, run, ea, er);
-  const act = activePats(m, a);
   const link = (t, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, t, icon(ICON.arrowR, 13));
   const grid = h('div', { class: 'sc2' },
     h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
@@ -557,14 +539,14 @@ function detailCard(m, later) {
 /** Rotation scores for every stock (8 Dec 2026, Arhaan): /api/rotation/workspace for the day in the date picker
  * (Auto clock: today's intraday reading, else the last completed session). One request per day and two minutes;
  * the table paints without them and repaints once they arrive. Nothing here computes a score. */
-const ROT = { url: null, at: 0, map: null, groups: null, busy: false, clock: null };
+const ROT = { url: null, at: 0, map: null, groups: null, request: null, clock: null };
 function rotScores() {
   const d = pickedDate(), url = `/api/rotation/workspace?clock=auto${d ? '&date=' + d : ''}`;
-  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.groups = null; ROT.at = 0; ROT.clock = null; }
-  if (!ROT.busy && Date.now() - ROT.at > 120000) {
-    ROT.busy = true;
+  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.groups = null; ROT.at = 0; ROT.clock = null; ROT.request = null; }
+  if (!ROT.request && Date.now() - ROT.at > 120000) {
+    const request = {}; ROT.request = request;
     api(url).then((j) => {
-      if (ROT.url !== url) return;
+      if (ROT.request !== request) return;
       const map = j.workspace?.stocks || {}, groups = {};
       for (const rows of Object.values(j.workspace?.groups || {})) for (const g of rows) groups[g.id] = g;
       // a server started before 8 Dec 2026 sends no group_emergence: take it from the group's own row
@@ -577,13 +559,13 @@ function rotScores() {
       const anyRs = Object.values(map).some((r) => isNum(r.rs20_pct));
       if (!anyRs) api('/api/rotation/opportunities').then((o) => {
         // only when it is the same session as the table's reading (it serves the newest snapshot)
-        if (ROT.url !== url || (o.meta?.session && o.meta.session !== (j.workspace?.row?.session || o.meta.session))) return;
+        if (ROT.url !== url || ROT.map !== map || !j.workspace?.row?.session || o.meta?.session !== j.workspace.row.session) return;
         for (const x of o.stocks || []) { const r = map[x.id]; if (r) { r.rs20_pct = x.rs_20_pct; r.rs5_pct = x.rs_5_pct; } }
         hooks.render();
       }).catch(() => {});
     })
-      .catch(() => { if (ROT.url === url) { ROT.map = ROT.map || {}; ROT.at = Date.now(); } })
-      .finally(() => { ROT.busy = false; });
+      .catch(() => { if (ROT.request === request) { ROT.map = ROT.map || {}; ROT.groups = ROT.groups || {}; ROT.at = Date.now(); hooks.render(); } })
+      .finally(() => { if (ROT.request === request) ROT.request = null; });
   }
   return ROT.map;
 }
