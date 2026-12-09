@@ -87,7 +87,7 @@ test('constituent tokens never append a null child; real scores and crown remain
 });
 
 test('axis ink bounds stay inside the plot for edge labels',()=>{
-  const src=js.slice(js.indexOf('export function axisLabelOffset'),js.indexOf('function ensureMasthead')).replace('export function','function');
+  const src=js.slice(js.indexOf('export function axisLabelOffset'),js.indexOf('// A cleared filter')).replace('export function','function');
   const offset=new Function(src+';return axisLabelOffset;')();
   for(const box of [{x:-5,y:-4,width:42,height:12},{x:300,y:96,width:32,height:12},{x:50,y:20,width:20,height:10}]){
     const {dx,dy}=offset(box,320,100);
@@ -123,4 +123,52 @@ test('sector headers and rows occupy one scrollport with a shared centred grid',
   assert.ok(approvedCSS.includes('.sector-grid-cols > * {min-width:0;text-align:center;justify-self:stretch;}'));
   assert.ok(js.includes('UI.sort.key===key?-UI.sort.dir:initial'));
   assert.ok(js.includes("button.setAttribute('aria-pressed',String(on))"));
+});
+
+test('clear all removes classification badges, restores every sector and keeps selected sort',()=>{
+  const src=js.slice(js.indexOf('function sectorFilterPass'),js.indexOf('function ensureMasthead'));
+  const {sectorFilterPass,sectorTagText,selectSectorFilter}=new Function(src+';return {sectorFilterPass,sectorTagText,selectSectorFilter};')();
+  const clash={activeN:7,addN:5,redN:2,regime:'clash'},red={activeN:2,addN:0,redN:2,regime:'clash'},active={activeN:3,regime:'breadth'},quiet={activeN:0,regime:'breadth'};
+  const rows=[clash,red,active,quiet];
+  const ui={filter:'clashes',search:'TEX',sort:{key:'trend',dir:1}},search={value:'TEX'},sort=ui.sort;
+  assert.deepEqual(rows.filter(s=>sectorFilterPass(s,ui.filter)),[clash,red]);
+  assert.equal(sectorTagText(clash,ui.filter),'CLASH');
+  assert.equal(sectorTagText(red,ui.filter),'HIGH RED');
+  selectSectorFilter(ui,search,'clear');
+  assert.equal(ui.filter,null);
+  assert.equal(ui.search,'');
+  assert.equal(search.value,'');
+  assert.equal(ui.sort,sort);
+  assert.deepEqual(rows.filter(s=>sectorFilterPass(s,ui.filter)),rows);
+  for(const s of rows)assert.equal(sectorTagText(s,ui.filter),null);
+  selectSectorFilter(ui,search,'active');
+  assert.deepEqual(rows.filter(s=>sectorFilterPass(s,ui.filter)),[clash,red,active]);
+  assert.equal(sectorTagText(clash,ui.filter),'CLASH');
+  selectSectorFilter(ui,search,'all');
+  assert.deepEqual(rows.filter(s=>sectorFilterPass(s,ui.filter)),rows);
+  assert.equal(sectorTagText(red,ui.filter),'HIGH RED');
+  assert.ok(approvedMarkup.includes('data-filter="clear"'));
+  assert.ok(js.includes("b.classList.toggle('active',selected)"));
+  assert.ok(js.includes("b.dataset.filter==='clear')b.removeAttribute('aria-pressed')"));
+});
+test('breadth split has one pair of parentheses, a single space and separate colour classes',()=>{
+  const src=js.slice(js.indexOf('function breadthBreakdown'),js.indexOf('function selectSectorFilter'));
+  const span=(cls,text)=>({cls,text});
+  const node=(tag,attrs,...children)=>({tag,attrs,children:children.filter(c=>c!=null)});
+  const make=new Function('span','node',src+';return breadthBreakdown;')(span,node);
+  const both=make({activeN:7,addN:5,redN:2});
+  assert.deepEqual(both.children,['(',{cls:'b-add',text:'+5'},' ',{cls:'b-red',text:'−2'},')']);
+  const str=o=>o?.children.map(c=>typeof c==='string'?c:c.text).join('');
+  assert.equal(str(both),'(+5 −2)');
+  assert.equal(str(make({activeN:5,addN:5,redN:0})),'(+5)');
+  assert.equal(str(make({activeN:2,addN:0,redN:2})),'(−2)');
+  assert.equal(make({activeN:0,addN:0,redN:0}),null);
+});
+test('only sector and constituent row contents are left aligned; headers and other columns remain centred',()=>{
+  assert.ok(approvedCSS.includes('.sector-grid-cols > * {min-width:0;text-align:center;justify-self:stretch;}'));
+  assert.ok(approvedCSS.includes('.sector-row .sec-id-cell {align-items:flex-start;text-align:left;}'));
+  assert.ok(approvedCSS.includes('.sector-row .constituents-cell {justify-content:flex-start;text-align:left;}'));
+  assert.ok(approvedCSS.includes('.sector-row .breadth-cell {justify-content:center;}'));
+  assert.ok(approvedCSS.includes('.sector-sort-btn {display:grid;'));
+  assert.ok(js.includes("UI.sort.key===key?-UI.sort.dir:initial"));
 });
