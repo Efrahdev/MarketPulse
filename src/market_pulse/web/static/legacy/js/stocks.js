@@ -7,8 +7,8 @@ import {
 import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
-import { bucketCapsule, intelModule, compactIntelTiles } from './stockintel.js';
-import { pickedDate } from './rotation.js';
+import { compactIntelTiles } from './stockintel.js';
+import { GROUP_STATE, pickedDate } from './rotation.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey } from './links.js';
@@ -304,11 +304,13 @@ function detailCard(m, later) {
       h('span', { class: 'sc2-price-actual', text: isNum(cl) ? '₹' + pxS(cl) : '–' }),
       h('span', { class: 'sc2-price-change' }, h('b', { class: tone(p), text: fmtPx(p) }), h('span', { class: 'muted', text: 'vs prev. close' })),
       h('span', { class: 'sc2-price-change sc2-price-oc' }, h('b', { class: tone(oc), text: isNum(oc) ? fmtPx(oc) : '–' }), h('span', { class: 'muted', text: 'open → close' })),
-      pdLoc(m, a, { compact: true }),
-      h('span', { class: 'bx-s' }, isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable',
-        mNow(m, 'dprice', a) != null && step ? ` · ${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : null)),
+      h('span', { class: 'bx-s' }, isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable')),
     intel.quality,
-    kpi('k-n', 'Net OI', h('span', { class: tone(oi, 'c-add', 'c-red'), text: fmtSigned(oi, 2, '%') }), mNow(m, 'doi', a) != null && step ? `${fmtAdapt(mNow(m, 'doi', a))} pts ${step}` : 'vs the previous session'),
+    h('div', { class: 'bx kpi k-n', title: 'Net futures open interest versus the previous session; RVOL compares cumulative cash volume with the usual volume to this time.' },
+      h('span', { class: 'bx-l', text: 'Net OI' }),
+      h('span', { class: 'bx-v ' + tone(oi, 'c-add', 'c-red'), text: isNum(oi) ? fmtSigned(oi, 2, '%') : '–' }),
+      pdLoc(m, a, { compact: true }),
+      h('div', { class: 'sc2-rvol-value' }, h('span', { class: 'muted', text: 'RVOL' }), h('b', { text: isNum(val(m, 'rvol_pct', a)) ? (val(m, 'rvol_pct', a) / 100).toFixed(2) + '×' : '–' }))),
     intel.momentum,
     intel.relative,
   ];
@@ -359,7 +361,7 @@ function detailCard(m, later) {
   // only; RVOL lives in the OI vs RVOL pop-out (the old sc.rvMode and sc.oiMode settings are simply no longer read).
   const pick = (key, ok, fb) => { const x = store.get(key, fb); return ok.includes(x) ? x : fb; };
   const pref = { dayMode: pick('sc.dayMode', ['candle', 'line'], 'candle'), dayTf: store.get('sc.dayTf', d.tf),
-    pxMode: pick('sc.pxMode', ['candle', 'line'], 'candle'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true) };
+    pxMode: pick('sc.pxMode', ['candle', 'line'], 'candle'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true), pxRs: store.get('sc.pxRs', true) };
   // a knob: a tiny segmented control, with an optional quiet name in front; each option is [value, label, disabled reason or null]
   const knob = (name, key, opts, redraw, tagName) => {
     const wrap = h('span', { class: 'knob', role: 'group', 'aria-label': name });
@@ -473,17 +475,24 @@ function detailCard(m, later) {
             ? {} : {day: d.date, ...(d.scans[a].eod ? {} : {slot: K - 1})}),
         }), target: '_blank', rel: 'noopener', title: 'Open full chart', 'aria-label': 'Open full chart' },
         icon('M9 2h5v5M14 2 8 8M7 14H2V9M2 14l6-6', 15)),
-        orvBtn,
-        dayKey)),
-    h('div', { class: 'orv-w' }, cA, orv),
-    h('div', { class: 'bx-foot one' },
-      h('span', { class: 'bx-fs' }, h('i', { class: 'bx-sw', style: { background: v('oiadd') } }), h('em', { text: 'Added' }), stat(ea, 'added')),
-      h('span', { class: 'bx-fs' }, h('i', { class: 'bx-sw', style: { background: v('oired') } }), h('em', { text: 'Reduced' }), stat(er, 'reduced')),
-      nEst ? h('span', { class: 'bx-fe', title: 'Screener 2 v2.09 and older export no candle open, so each candle opens at the previous candle’s close. Uploads from Screener 2 v2.10 carry the real open.' }, `${nEst} open${nEst === 1 ? '' : 's'} est.`) : null));
+        orvBtn)),
+    h('div', { class: 'orv-w' }, cA, orv));
   // the last 20 sessions: the day under the pointer reads in one line over each chart's top left
   const dHead = { dlv: h('div', { class: 'd20-h' }), px: h('div', { class: 'd20-h' }) };
   const dBox = { dlv: h('div', { class: 'bx-chart d20-c' }), px: h('div', { class: 'bx-chart d20-c' }) };
   let daily = null, oicD = null;
+  let rsSnapshot = null;
+  const rsMarker = h('span', { class: 'sc2-rs-marker', text: 'RS20 · –', title: '20-session stock-relative return versus the tracked-universe benchmark' });
+  const paintRs = () => {
+    rsMarker.hidden = !pref.pxRs;
+    const x = rsSnapshot, rs = x?.relative?.rs20_pct;
+    rsMarker.textContent = 'RS20 · ' + (isNum(rs) ? fmtSigned(rs, 2, '%') : '–');
+    rsMarker.classList.toggle('c-up', isNum(rs) && rs > 0);
+    rsMarker.classList.toggle('c-down', isNum(rs) && rs < 0);
+    rsMarker.title = x ? `20-session relative return vs ${x.relative.benchmark}; ${x.session}${x.provisional ? ' · provisional intraday' : ' · close'}. Independent of the moving-average price scale.` : 'Rotation reading unavailable';
+  };
+  intel.snapshot.then(({ stock }) => { rsSnapshot = stock; paintRs(); }).catch(paintRs);
+  paintRs();
   const drawDaily = () => { if (daily && dBox.px.isConnected) dailyPair(dBox, dHead, daily, { ...pref, oic: oicD }); };
   const dlvC = h('div', { class: 'bx sc2-c d20 d20-dlv' },
     h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Delivery, last 20 sessions' }),
@@ -499,6 +508,7 @@ function detailCard(m, later) {
       h('span', { class: 'knobs' },
         knob('Price', 'pxMode', [['candle', 'Candles', null], ['line', 'Line', null]], drawDaily),
         knob('20-day average price', 'pxAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
+        knob('Relative strength marker', 'pxRs', [[true, 'RS', null], [false, 'Off', null]], paintRs), rsMarker,
         info('Price and futures OI, last 20 sessions', [
           [candKey(), 'Daily candles', 'NSE’s open, high, low and close for each session. Price › Line draws the close only. The tag on the right is the last close.'],
           [lineKey(v('amber'), true), '20-day average price', 'The 20-session average close (the 20-day avg knob).'],
@@ -530,21 +540,12 @@ function detailCard(m, later) {
     h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
     h('div', { class: 'sc2-r' }, day, dlvC, pxC));
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
-    h('div', { class: 'det-h' },
+    h('div', { class: 'det-h sc2-head' },
       h('div', { class: 'det-id' },
-        h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc })),
-        h('div', { class: 'det-caps' }, m.klass === 'unmapped' ? h('span', { class: 'det-s', text: `${m.sector} · ${m.industry} (not in the sector map)` }) : [capsule(m, 'sector', a), h('span', { class: 'det-sn', text: m.sector }), capsule(m, 'industry', a)])),
-      // the PWM capsule (30 Nov 2026) became the Rotation capsule (7 Dec 2026): the stock's bucket, opening Rotation
-      bucketCapsule(m.sym),
-      h('div', { class: 'det-hr' },
-        sg ? h('span', { class: 'sigpill', style: { background: mixc(sg.sg > 0 ? 'up' : 'down', 20), borderColor: mixc(sg.sg > 0 ? 'up' : 'down', 40) } }, h('i', { style: { background: sg.sg > 0 ? v('up') : v('down') } }), sg.long)
-          : h('span', { class: 'sigpill none' }, h('i', {}), 'No signal'),
-        run.now ? h('span', { class: 'sigpill ty-pill', style: { background: TYPE_TINT[run.now], borderColor: mixc(TYPE_COLOR[run.now], 45) } }, h('i', { style: { background: TYPE_COLOR[run.now] } }), `${run.now} since ${run.since}`) : null,
-        h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Close stock card', title: 'Close stock card', onclick: () => { state.stocks.panel = false; hooks.render(); } }, icon(ICON.close, 15)))),
-    readLine(m, a, run, ea),
+        h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc }))),
+      rotationHeader(m, a),
+      h('button', { type: 'button', class: 'iconbtn sc2-close', 'aria-label': 'Close stock card', title: 'Close stock card', onclick: () => { state.stocks.panel = false; hooks.render(); } }, icon(ICON.close, 15))),
     grid,
-    // full width, after the whole chart grid (7 Dec 2026, Arhaan): the rotation reading for the day in view
-    intelModule(m.sym),
     h('div', { class: 'det-links' },
       m.klass === 'unmapped' ? null : link(`All ${m.sector} stocks`, () => goSector(m.sector)),
       m.klass === 'unmapped' ? null : link(`All ${m.industry} stocks`, () => goSector(m.sector, m.industry))));
@@ -556,10 +557,10 @@ function detailCard(m, later) {
 /** Rotation scores for every stock (8 Dec 2026, Arhaan): /api/rotation/workspace for the day in the date picker
  * (Auto clock: today's intraday reading, else the last completed session). One request per day and two minutes;
  * the table paints without them and repaints once they arrive. Nothing here computes a score. */
-const ROT = { url: null, at: 0, map: null, busy: false, clock: null };
+const ROT = { url: null, at: 0, map: null, groups: null, busy: false, clock: null };
 function rotScores() {
   const d = pickedDate(), url = `/api/rotation/workspace?clock=auto${d ? '&date=' + d : ''}`;
-  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.at = 0; ROT.clock = null; }
+  if (ROT.url !== url) { ROT.url = url; ROT.map = null; ROT.groups = null; ROT.at = 0; ROT.clock = null; }
   if (!ROT.busy && Date.now() - ROT.at > 120000) {
     ROT.busy = true;
     api(url).then((j) => {
@@ -571,7 +572,7 @@ function rotScores() {
         const g = groups[r.group_id];
         if (g && !isNum(r.group_emergence)) Object.assign(r, { group_emergence: g.E, group_name: g.name, group_state: g.state });
       }
-      ROT.map = map; ROT.clock = j.clock || null; ROT.at = Date.now(); hooks.render();
+      ROT.map = map; ROT.groups = j.workspace?.groups || {}; ROT.clock = j.clock || null; ROT.at = Date.now(); hooks.render();
       // ... nor RS 5 / RS 20: /api/rotation/opportunities has them for every stock of the newest snapshot
       const anyRs = Object.values(map).some((r) => isNum(r.rs20_pct));
       if (!anyRs) api('/api/rotation/opportunities').then((o) => {
@@ -585,6 +586,28 @@ function rotScores() {
       .finally(() => { ROT.busy = false; });
   }
   return ROT.map;
+}
+/** Read group rows from the same published, date-keyed Rotation workspace as the stock table. */
+function rotationHeader(m, a) {
+  rotScores();
+  const groups = ROT.groups || {}, sector = (groups.sector || []).find(g => g.name === m.sector);
+  const industry = sector ? (groups.industry || []).find(g => g.parent_id === sector.id && g.name === m.industry) : null;
+  const value = (label, number, signed = false) => h('span', { class: 'sc2-group-value' + (signed && isNum(number) ? number > 0 ? ' c-up' : number < 0 ? ' c-down' : '' : ''),
+    title: label, 'aria-label': label + ': ' + (isNum(number) ? signed ? fmtSigned(number, 1, '%') : fmt(number, 0) : 'unavailable'),
+    text: isNum(number) ? signed ? fmtSigned(number, 1, '%') : fmt(number, 0) : '–' });
+  const row = (level, group) => {
+    const name = level === 'sector' ? m.sector : m.industry;
+    const state = GROUP_STATE[group?.state];
+    const identity = m.klass === 'unmapped' ? h('span', { class: 'muted', text: name || 'Unmapped' }) : capsule(m, level, a);
+    identity.textContent = name;
+    return h('div', { class: 'sc2-group-row', role: 'group', 'aria-label': level + ': ' + name },
+      identity,
+      h('span', { class: 'sc2-group-state', style: { color: v(state?.c || 'ink3') }, text: state?.t || (ROT.groups ? 'Unavailable' : '…') }),
+      value('Emergence (0–100)', group?.E), value('Momentum (0–100)', group?.M),
+      value('20-session relative strength', group?.x, true), value('5-session relative strength', group?.rs5, true));
+  };
+  return h('div', { class: 'sc2-group-header', title: 'Rotation values: state · emergence · momentum · RS20 · RS5. Session snapshot, not the selected candle.' },
+    row('sector', sector), row('industry', industry));
 }
 const rot = (m, k) => { const r = ROT.map && ROT.map[m.sym]; return r && isNum(r[k]) ? r[k] : null; };
 /** A 0-100 score: the number over a thin meter, green from 60, red under 40. */
