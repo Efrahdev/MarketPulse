@@ -85,16 +85,19 @@ def _group_rows(result, level, t, cfg):
     return rows
 
 
-def _breadth_strip(result, t, sessions=10):
+def _breadth_strip(result, t, sessions=10, level="sector"):
     """Sector x last sessions breadth (share of members beating the market over 20 sessions), same cohort rule."""
-    ev = result.evidence["sector"]
+    ev = result.evidence[level]
     lo = max(0, t - sessions + 1)
     days = [result.inputs.panel.sessions[k].isoformat() for k in range(lo, t + 1)]
     rows = []
     for g, gid in enumerate(ev.ids):
         rows.append({"id": gid, "name": ev.names[g],
                      "breadth": [pct(ev.values["breadth_20"][k, g], 1) for k in range(lo, t + 1)],
-                     "thin": [bool(result.group["sector"]["thin"][k, g]) for k in range(lo, t + 1)]})
+                     "thin": [bool(result.group[level]["thin"][k, g]) for k in range(lo, t + 1)],
+                     "valid": [int(ev.values["valid_members"][k, g]) for k in range(lo, t + 1)],
+                     "eligible": [int(ev.values["eligible_members"][k, g]) for k in range(lo, t + 1)],
+                     "previous": pct(ev.values["breadth_20"][lo - 1, g], 1) if lo > 0 and not result.group[level]["thin"][lo - 1, g] else None})
     return {"days": days, "provisional_last": bool(result.inputs.panel.provisional and t == result.inputs.panel.T - 1),
             "rows": rows}
 
@@ -107,6 +110,7 @@ def market_block(result, t):
                          result.eligible, t - 1) if t >= 1 else None
     msc = result.group["market"]
     return {"regime": reg, "regime_pre": pre,
+            "valid_relative_20": int(result.evidence["market"].values["valid_members"][t, 0]),
             "M": _f(msc["momentum"][t, 0]), "E": _f(msc["emergence"][t, 0]),
             "today_return_pct": pct(np.expm1(result.feats.market_lr[t])) if not np.isnan(result.feats.market_lr[t]) else None}
 
@@ -168,6 +172,7 @@ def workspace(result, t, extras=None, cfg=None, selected=None, selected_pre=None
                            "size": "Effective number of positive contributors (N_eff), circle area"}},
         "groups": groups,
         "breadth_strip": _breadth_strip(result, t),
+        "industry_breadth_strip": _breadth_strip(result, t, level="industry"),
         "candidates": {
             "shortlist": now["shortlist"], "capped": now["capped"], "funnel": now["funnel"], "counts": now["counts"],
             "premarket_shortlist": pre["shortlist"] if pre else [],

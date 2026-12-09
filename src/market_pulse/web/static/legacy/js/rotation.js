@@ -388,9 +388,7 @@ function marketView(el, d, w) {
       metric('Equal-weight return · 20D', pct(ret.universe_equal_weight), toneC(ret.universe_equal_weight), `Absolute, not relative · Nifty 50 ${pct(ret.nifty_50)}`),
       metric('India VIX', nf(rg.india_vix, 1), null, `Volatility context only · 20D ${pct(rg.india_vix_change_20_pct)}`)),
     h('div', { class: 'two orb-workspace' }, radarPanel(groups, sel, w), migrationPanel(groups, sel, w)),
-    h('details', {class:'orb-diagnostics'}, h('summary',{text:'Full sector / industry ranking'}), rankingPanel(groups, sel, w)),
-    h('div', { class: 'callout' }, h('strong', { text: 'Read the market in one sentence. ' }), marketSentence(w)),
-    breadthStrip(w)));
+    rotationLedger(w, r.lvl)));
 }
 
 const ORB_QUADS = [
@@ -521,42 +519,8 @@ function radarSvg(list, selG, range) {
 }
 
 /** The full ranking (sectors or industries, as the radar): every measure in one sortable table. */
-const RANK_COLS = [
-  { k: 'E', t: 'E', title: 'Emergence, 0–100 (change since the pre-market reading)', get: (g) => g.E },
-  { k: 'M', t: 'M', title: 'Momentum, 0–100 (change since pre-market)', get: (g) => g.M },
-  { k: 'P', t: 'P', title: 'Participation, 0–100', get: (g) => g.P },
-  { k: 'rs5', t: 'RS 5D', title: 'Relative strength over 5 sessions, %', get: (g) => g.rs5 },
-  { k: 'x', t: 'RS 20D', title: 'Relative strength over 20 sessions, %', get: (g) => g.x },
-  { k: 'y', t: 'Accel.', title: 'Relative acceleration A = RS5 − RS20 / 4, pp', get: (g) => g.y },
-  { k: 'breadth', t: 'Breadth', title: 'Share of valid members beating the universe over 20 sessions (5-session change, pp)', get: (g) => g.breadth },
-  { k: 'n_eff', t: 'N eff', title: 'Effective number of positive contributors', get: (g) => g.n_eff },
-  { k: 'valid', t: 'Valid', title: 'Valid / eligible members today', get: (g) => g.valid },
-];
 function rankingPanel(groups, sel, w) {
-  const r = rvState(), sort = r.rsort || { k: 'E', d: -1 }, col = RANK_COLS.find((c) => c.k === sort.k) || RANK_COLS[0];
-  const rows = [...groups].sort((a, b) => {
-    if (a.thin !== b.thin) return a.thin - b.thin;
-    const x = col.get(a), y = col.get(b);
-    if (!isNum(x) && !isNum(y)) return a.name.localeCompare(b.name);
-    if (!isNum(x)) return 1; if (!isNum(y)) return -1;
-    return (x - y) * sort.d;
-  });
-  const dl = (now, pre) => (isNum(now) && isNum(pre) && Math.round(now - pre) !== 0 ? h('span', { class: 'pz-d', style: { color: toneC(now - pre) }, text: sg(now - pre, 0) }) : null);
-  const head = h('tr', {}, h('th', { class: 'l', text: '#' }), h('th', { class: 'l', text: r.lvl === 'sector' ? 'Sector' : 'Industry' }), h('th', { class: 'l', text: 'State' }),
-    ...RANK_COLS.map((c) => h('th', { title: c.title, 'aria-sort': c.k === sort.k ? (sort.d > 0 ? 'ascending' : 'descending') : null },
-      h('button', { type: 'button', onclick: () => set({ rsort: { k: c.k, d: c.k === sort.k ? -sort.d : -1 } }) }, c.t, c.k === sort.k ? (sort.d > 0 ? ' ↑' : ' ↓') : ''))));
-  const body = h('tbody', {}, ...rows.map((g, i) => h('tr', { class: g === sel ? 'on' : '', tabindex: 0, onclick: () => set({ sel: g.id, view:'radar' }), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') {e.preventDefault();set({ sel: g.id, view:'radar' });} } },
-    h('td', { class: 'l muted', text: g.thin ? '–' : String(i + 1) }),
-    h('td', { class: 'l pz-nm' }, g.name, g.thin ? h('span', { class: 'pz-thin', text: ' thin' }) : null),
-    h('td', { class: 'l' }, h('span', { class: 'pz-st', style: { color: stC(g.state) } }, h('i', { style: { background: stC(g.state) } }), stT(g.state))),
-    h('td', {}, h('b', { text: nf(g.E) }), dl(g.E, g.E_pre)), h('td', {}, nf(g.M), dl(g.M, g.M_pre)), h('td', { text: nf(g.P) }),
-    h('td', { style: { color: toneC(g.rs5) }, text: pct(g.rs5) }), h('td', { style: { color: toneC(g.x) }, text: pct(g.x) }), h('td', { style: { color: toneC(g.y) }, text: sg(g.y, 1) }),
-    h('td', { class: 'pz-br' }, h('span', { text: nf(g.breadth, 0, '%') }), h('span', { class: 'pz-mini' }, h('i', { style: { width: `${isNum(g.breadth) ? g.breadth : 0}%`, background: stC(g.state) } })), h('span', { class: 'pz-d', style: { color: toneC(g.breadth_change_5) }, text: sg(g.breadth_change_5, 0) })),
-    h('td', { text: isNum(g.n_eff) ? nf(g.n_eff, 1) : '–' }), h('td', { class: 'muted', text: `${g.valid}/${g.eligible}` }))));
-  return h('div', { class: 'panel pz-rank' },
-    h('div', { class: 'row' }, h('h3', { style: 'margin:0', text: r.lvl === 'sector' ? 'Sector ranking' : 'Industry ranking' }),
-      h('span', { class: 'small muted', text: `Sorted by ${col.t}${sort.d > 0 ? ' (low first)' : ''} · small figures = change since the pre-market reading · select a row to focus it` })),
-    h('div', { class: 'pz-tw' }, h('table', {}, h('thead', {}, head), body)));
+  return rotationLedger(w, rvState().lvl, false);
 }
 
 /** The prototype's group row: name, state, the raw numbers in one line, and a breadth bar. */
@@ -796,19 +760,130 @@ function earlyBlock(items, w, rows) {
     items.length ? h('div', { class: 'stocklist' }, ...items.map((x) => stockButton(x.symbol, w, rows))) : h('p', { class: 'small muted', text: 'None at this reading.' }));
 }
 
-/** Breadth propagation strip: sectors × the last 10 sessions, same cohort rule as the scores. */
-function breadthStrip(w) {
-  const b = w.breadth_strip;
-  const head = h('tr', {}, h('th', { text: 'Sector' }), ...b.days.map((dd, i) => h('th', { class: 'r', text: i === b.days.length - 1 && b.provisional_last ? 'Now' : dShort(dd) })));
-  const rows = [...b.rows].sort((a, c) => (c.breadth[c.breadth.length - 1] ?? -1) - (a.breadth[a.breadth.length - 1] ?? -1));
-  const body = h('tbody', {}, ...rows.map((r) => h('tr', {}, h('td', { class: 'rt-nm', text: r.name }), ...r.breadth.map((x, i) => {
-    const thin = r.thin[i];
-    return h('td', { class: 'rt-heat' + (thin ? ' thin' : ''), style: { background: thin || !isNum(x) ? null : mixc('accent', 6 + 0.62 * x, 'surface') }, title: `${r.name} · ${dShort(b.days[i])}: ${thin ? 'thin group' : nf(x, 0, '%') + ' of valid members beat the universe over 20 sessions'}` },
-      h('span', { class: isNum(x) && x >= 60 ? 'hi' : '', text: thin || !isNum(x) ? '·' : nf(x, 0) }));
-  }))));
-  return h('section', { class: 'card' }, h('div', { class: 'card-h' }, h('div', { class: 'card-hl' }, h('h2', { text: 'Breadth propagation' }),
-    h('p', { text: 'Share of each sector’s valid members beating the equal-weight universe over 20 sessions (%), last 10 sessions. Darker = broader. A dot marks a thin group.' }))),
-  h('div', { class: 'rt-tbl-wrap' }, h('table', { class: 'rt-tbl rt-heat-t' }, h('thead', {}, head), body)));
+// ---------------------------------------------------------------- Swiss quantitative broadsheet
+// The visual reference is the supplied Market Rotation Ledger; numbers and clock are exclusively the published workspace.
+const LEDGER_STATES = ['accelerating','established','emerging','neutral','weakening','dormant','insufficient_data'];
+const LEDGER_COLOURS = {accelerating:'#0D7A52', established:'#0D7A52', emerging:'#1B57D4', weakening:'#B86B0A', dormant:'#BD3131', neutral:'#5F5C55', insufficient_data:'#848077'};
+const LEDGER_ABS = [[5,'#EFECE4','#7A756B'],[20,'#DCEAE1','#1D2923'],[40,'#B2D6C2','#14261E'],[52,'#6FB592','#111F18'],[72,'#2F8A64','#FAF8F4'],[88,'#166446','#FAF8F4'],[100,'#0B432E','#FAF8F4']];
+const LEDGER_VEL = [[-35,'#BD3131','#FAF8F4'],[-15,'#D66B6B','#FAF8F4'],[-0.000001,'#F2D0CE','#5E1818'],[0,'#EFECE4','#848077'],[14.999999,'#C2E2D1','#103B2A'],[34.999999,'#389671','#FAF8F4'],[Infinity,'#0D7A52','#FAF8F4']];
+const ledgerColour = g => LEDGER_COLOURS[g.state] || LEDGER_COLOURS.neutral;
+const ledgerMeasured = (r,i) => r && !r.thin?.[i] && isNum(r.breadth?.[i]) ? r.breadth[i] : null;
+const ledgerDiff = (a,b) => isNum(a)&&isNum(b)?a-b:null;
+const ledgerPct = x => nf(x,0,'%');
+const ledgerDelta = x => sg(x,1,' pp');
+const ledgerDot = g => h('i',{class:'rl-dot',style:{background:ledgerColour(g)}});
+const ledgerSigned = x => isNum(x) ? (x>0?'rl-pos':x<0?'rl-neg':'rl-muted'):'rl-muted';
+const ledgerHeat = (x,velocity) => (velocity?LEDGER_VEL:LEDGER_ABS).find(s=>x<=s[0]) || LEDGER_ABS.at(-1);
+const ledgerRanked = groups => [...groups].sort((a,b)=>(!!a.thin-!!b.thin)||((b.E??-Infinity)-(a.E??-Infinity))||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+const ledgerMean = xs => { const n=xs.filter(isNum);return n.length?n.reduce((a,b)=>a+b,0)/n.length:null; };
+function ledgerSpark(values,g,large=false,dates=[]) {
+  const width=large?400:64,height=large?112:22, left=large?28:3,right=large?14:3,top=large?10:3,bottom=large?22:3;
+  const X=i=>left+(width-left-right)*i/Math.max(1,values.length-1),Y=x=>top+(height-top-bottom)*(1-x/100);
+  const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 '+width+' '+height);svg.setAttribute('role','img');svg.setAttribute('aria-label',g.name+' breadth history');svg.classList.add(large?'rl-chart':'rl-spark');
+  const mark=(tag,attrs,text)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!=null)e.textContent=text;svg.append(e);return e;};
+  if(large){for(const n of [0,50,100]){mark('line',{x1:left,y1:Y(n),x2:width-right,y2:Y(n),stroke:'#CCC5B8','stroke-dasharray':n===50?'3 3':'none'});mark('text',{x:left-5,y:Y(n)+3,'text-anchor':'end',fill:'#848077','font-size':9},n);}
+    if(values.length>5)mark('line',{x1:X(values.length-6),x2:X(values.length-6),y1:top,y2:Y(0),stroke:'#848077','stroke-dasharray':'3 2'});
+    for(const i of new Set([0,Math.max(0,values.length-6),values.length-1]))if(dates[i])mark('text',{x:X(i),y:height-4,'text-anchor':'middle',fill:'#848077','font-size':9},dShort(dates[i]));}
+  let segment=[];const flush=()=>{if(segment.length>1){const pts=segment.map(i=>X(i)+','+Y(values[i])).join(' ');if(large)mark('polygon',{points:X(segment[0])+','+Y(0)+' '+pts+' '+X(segment.at(-1))+','+Y(0),fill:ledgerColour(g),'fill-opacity':.12});mark('polyline',{points:pts,fill:'none',stroke:ledgerColour(g),'stroke-width':large?2:1.5,'stroke-linejoin':'round'});}segment=[];};
+  values.forEach((x,i)=>{if(isNum(x))segment.push(i);else flush();});flush();
+  values.forEach((x,i)=>{if(isNum(x)&&(large||i===values.length-1))mark('circle',{cx:X(i),cy:Y(x),r:large?2.6:2.3,fill:ledgerColour(g)});});
+  return svg;
+}
+function rotationLedger(w,initialLevel='sector',showMatrix=true) {
+  const r=rvState(), prefs=r.ledger||(r.ledger={});
+  const root=h('section',{class:'rl-sheet','aria-label':'Market rotation ledger'});
+  const level=initialLevel==='industry'?'industry':'sector', groupName=level==='sector'?'Sector':'Industry';
+  const groups=w.groups[level]||[], ranked=ledgerRanked(groups), ranks=new Map();
+  ranked.filter(g=>!g.thin&&isNum(g.E)).forEach((g,i)=>ranks.set(g.id,i+1));
+  const strip=level==='sector'?w.breadth_strip:w.industry_breadth_strip;
+  const dates=strip?.days||[], matrixById=new Map((strip?.rows||[]).map(x=>[x.id,x]));
+  const values=g=>dates.map((_,i)=>ledgerMeasured(matrixById.get(g.id),i));
+  const last=g=>ledgerMeasured(matrixById.get(g.id),dates.length-1);
+  const base=g=>dates.length>5?ledgerMeasured(matrixById.get(g.id),dates.length-6):null;
+  const velocity=(g,i)=>ledgerDiff(ledgerMeasured(matrixById.get(g.id),i),i?ledgerMeasured(matrixById.get(g.id),i-1):matrixById.get(g.id)?.previous);
+  const rankText=g=>ranks.has(g.id)?String(ranks.get(g.id)).padStart(2,'0'):'—';
+  const byId=new Map(groups.map(g=>[g.id,g]));
+  const labelDate=dates.at(-1)?dShort(dates.at(-1))+(strip.provisional_last?' · provisional':''):'Unavailable';
+  const stateName=g=>stT(g.state);
+  let order=prefs.order||'breadth', lens=prefs.lens||'absolute', filter=prefs.filter||'All', query=prefs.query||'', sort=prefs.sort||{k:'E',d:-1}, expanded=prefs.expanded, pinned=prefs.pinned;
+  if(!byId.has(expanded))expanded=null;if(!byId.has(pinned))pinned=null;
+  let collapsed=!!prefs.collapsed;
+  const remember=()=>Object.assign(prefs,{order,lens,filter,query,sort,expanded,pinned,collapsed});
+  const rankBody=h('div',{class:'rl-rank-body'}),rankTable=h('table',{class:'rl-table rl-ranking'}),matrixTable=h('table',{class:'rl-table rl-matrix'}),filterBox=h('div',{class:'rl-filters'}),legend=h('div',{class:'rl-legend'}),focus=h('div',{class:'rl-focus',hidden:true,'aria-live':'polite'}),tooltip=h('div',{class:'rl-tooltip',hidden:true,role:'tooltip'});
+  const button=(text,fn,attrs={})=>h('button',{type:'button',onclick:fn,...attrs},text);
+  const heading=(n,title,sub,method,extra)=>{const details=h('details',{class:'rl-method'},h('summary',{'aria-label':title+' methodology',text:'i'}),h('div',{class:'rl-method-pop'},h('strong',{text:'Methodology'}),h('p',{text:method})));return h('header',{class:'rl-section-head'},h('div',{class:'rl-title'},h('span',{class:'rl-kicker',text:n}),h('h2',{text:title}),details,h('span',{class:'rl-sub',text:sub})),extra);};
+  const jump=(which,id)=>{const table=which==='rank'?rankTable:matrixTable;if(which==='rank'){collapsed=false;filter='All';query='';search.value='';clear.hidden=true;expanded=id;drawFilters();drawRank();}const row=[...table.querySelectorAll('[data-ledger-id]')].find(x=>x.dataset.ledgerId===id);row?.scrollIntoView({block:'center',inline:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});row?.focus({preventScroll:true});};
+  const pin=(id,target)=>{pinned=id;remember();drawRank();drawMatrix();drawFocus();if(target)jump(target,id);};
+  const counts=key=>groups.filter(g=>key==='All'||(key==='Thin'?g.thin:g.state===key)).length;
+  const ticker=h('div',{class:'rl-ticker'},...LEDGER_STATES.filter(x=>!['neutral','insufficient_data'].includes(x)).map(key=>h('span',{},ledgerDot({state:key}),counts(key)+' '+stT(key))));
+  const mast=h('header',{class:'rl-mast'},h('div',{},h('strong',{text:'Market Rotation Ledger'}),' · '+dShort(w.row.session)+(w.row.provisional?' · provisional':' · session close')+' · Equal-weight universe'),h('div',{class:'rl-mast-right'},button('01 '+groupName+' ranking',()=>rankSection.scrollIntoView({block:'start'})),showMatrix?button('02 Breadth propagation',()=>matrixSection.scrollIntoView({block:'start'})):null,ticker));
+  const rg=w.market.regime||{}, market=w.market||{};
+  const tokens=['accelerating','emerging','established','weakening'].flatMap(key=>ledgerRanked(w.groups.sector.filter(g=>!g.thin&&g.state===key)).slice(0,1));
+  const narrative=h('p',{class:'rl-read-copy'},'The market is in '+String(rg.label||'an unclassified regime').toLowerCase()+', with '+ledgerPct(rg.breadth_absolute_20_pct)+' of stocks up over 20 sessions and the equal-weight universe '+pct(market.today_return_pct,2)+' today. ',
+    ...tokens.flatMap((g,i)=>[button(g.name+' · '+stateName(g).toLowerCase(),()=>{if(level==='sector'){expanded=g.id;pin(g.id,'rank');}else set({lvl:'sector',sel:g.id,view:'radar'});},{class:'rl-token',style:{'--rl-state':ledgerColour(g)}}),i===tokens.length-1?'. ':'; ']),
+    rg.sectors_up_20?rg.sectors_up_20+' sectors have positive absolute 20-session returns. ':'');
+  const metric=(val,label,cl='')=>h('div',{},h('strong',{class:cl,text:val}),h('small',{text:label}));
+  const hero=h('section',{class:'rl-hero'},h('div',{},h('div',{class:'rl-kicker',text:'Read the market in one sentence'}),narrative,h('div',{class:'rl-kicker rl-footnote',text:'Deterministic evidence summary · Not a forecast'})),h('div',{class:'rl-kpis'},metric(ledgerPct(rg.breadth_absolute_20_pct),'Stocks up (20D)'),metric(pct(market.today_return_pct,2),'Equal-weight today',ledgerSigned(market.today_return_pct)),metric(rg.sectors_up_20||'—','Sectors up (20D)'),metric(nf(market.valid_relative_20),'Valid constituents (20D RS)')));
+  const collapse=button('',()=>{collapsed=!collapsed;remember();syncCollapse();},{class:'rl-collapse'});
+  const rankSection=h('section',{class:'rl-section'},heading('01',groupName+' ranking','Click any row to inspect its 10-session dossier','E = Emergence; M = Momentum; P = Participation (0–100). E and M deltas are versus pre-market. RS5 / RS20 are relative to the tracked equal-weight universe. Acceleration = RS5 − RS20 / 4 (pp). Breadth = valid members outperforming the universe over 20 sessions. Five-session change is the engine’s cohort-aware value. N eff = effective positive contributors. Valid = valid / eligible members.',collapse),rankBody);
+  const search=h('input',{type:'search',class:'rl-search',placeholder:'Filter '+groupName.toLowerCase()+'s…','aria-label':'Filter groups',value:query,oninput:e=>{query=e.target.value;clear.hidden=!query;remember();drawRank();}});
+  const clear=button('×',()=>{query='';search.value='';clear.hidden=true;remember();drawRank();search.focus();},{class:'rl-clear','aria-label':'Clear search',hidden:!query});
+  const levelControl=h('div',{class:'rl-segments',role:'group','aria-label':'Group level'},...['sector','industry'].map(l=>button(l==='sector'?'Sectors':'Industries',()=>set({lvl:l,sel:null}),{'aria-pressed':String(l===level)})));
+  rankBody.append(h('div',{class:'rl-toolbar'},filterBox,h('div',{class:'rl-controls'},levelControl,h('div',{class:'rl-search-wrap'},search,clear))),h('div',{class:'rl-scroll'},rankTable));
+  const cols=[['rank','#',g=>ranks.get(g.id)],['name',groupName,g=>g.name],['state','State',stateName],['E','E',g=>g.E],['M','M',g=>g.M],['P','P',g=>g.P],['rs5','RS 5D',g=>g.rs5],['x','RS 20D',g=>g.x],['y','Accel.',g=>g.y],['breadth','Breadth',g=>g.breadth],['n_eff','N Eff',g=>g.n_eff],['valid','Valid',g=>g.valid]];
+  const num=(x,d=0)=>h('span',{text:nf(x,d)});
+  const delta=(a,b)=>{const x=ledgerDiff(a,b);return isNum(x)?h('small',{class:ledgerSigned(x),text:sg(x,0)}):null;};
+  const bar=(x,colour)=>h('span',{class:'rl-track'},isNum(x)?h('i',{style:{width:Math.max(0,Math.min(100,x))+'%',background:colour}}):null);
+  const diverge=(x,max,suffix)=>h('div',{class:'rl-score'},h('span',{class:ledgerSigned(x),text:sg(x,1,suffix)}),h('span',{class:'rl-diverge'},isNum(x)?h('i',{style:{[x>=0?'left':'right']:'50%',width:Math.min(Math.abs(x)/max,1)*50+'%',background:x>=0?'#0D7A52':'#BD3131'}}):null));
+  const score=(g,key,track)=>h('div',{class:'rl-score'},h('span',{},h('b',{text:nf(g[key])}),key!=='P'?delta(g[key],g[key+'_pre']):null),track?bar(g[key],ledgerColour(g)):null);
+  function dossier(g){
+    const vs=values(g), triad=h('div',{class:'rl-triad'},...['E','M','P'].map((key,i)=>h('div',{},h('div',{class:'rl-triad-meta'},['E · Emergence','M · Momentum','P · Participation'][i],h('b',{},nf(g[key]),key!=='P'?delta(g[key],g[key+'_pre']):null)),bar(g[key],key==='E'?ledgerColour(g):'#141619'))));
+    const report=g.thin?'Insufficient constituent depth at this reading ('+g.valid+'/'+g.eligible+' valid). Scores and unreliable historical cells are withheld.':'Breadth '+(isNum(base(g))?ledgerPct(base(g))+' → ':'')+ledgerPct(last(g))+'; engine 5-session change '+ledgerDelta(g.breadth_change_5)+'. Relative strength '+pct(g.rs5)+' (5D) and '+pct(g.x)+' (20D). Effective positive contributors: '+nf(g.n_eff,1)+'.';
+    return h('tr',{class:'rl-dossier-row'},h('td',{colspan:12},h('div',{class:'rl-dossier',style:{'--rl-state':ledgerColour(g)}},
+      h('div',{},h('div',{class:'rl-kicker',text:'10-session breadth trajectory · '+(dates.length?dShort(dates[0])+' → '+labelDate:'Unavailable')}),vs.some(isNum)?ledgerSpark(vs,g,true,dates):h('p',{class:'rl-empty',text:'No reliable breadth history available.'})),
+      h('div',{},h('div',{class:'rl-kicker',text:'Factor triad (0–100) · Valid '+g.valid+'/'+g.eligible}),g.thin?h('p',{class:'rl-empty',text:'Insufficient data for factor scores.'}):triad),
+      h('div',{},h('div',{class:'rl-kicker',text:'Deterministic evidence readout · '+stateName(g)}),h('p',{text:report}),h('div',{class:'rl-controls'},showMatrix?button('Locate in breadth matrix ↓',()=>pin(g.id,'matrix'),{class:'rl-locate'}):null,button('Focus radar ↗',()=>set({sel:g.id,lvl:level,view:'radar'}),{class:'rl-locate'}),button('Explore group →',()=>explore(g,w),{class:'rl-locate'}))))));
+  }
+  function syncCollapse(){rankBody.hidden=collapsed;collapse.textContent=collapsed?'▸ Expand':'▾ Collapse';collapse.setAttribute('aria-expanded',String(!collapsed));}
+  function drawFilters(){filterBox.replaceChildren(...['All',...LEDGER_STATES.filter(x=>x!=='insufficient_data'),'Thin'].map(key=>button('',()=>{filter=key;remember();drawFilters();drawRank();},{class:'rl-filter','aria-pressed':String(filter===key)})).map((btn,i)=>{const key=['All',...LEDGER_STATES.filter(x=>x!=='insufficient_data'),'Thin'][i];btn.append(key==='All'||key==='Thin'?'':ledgerDot({state:key}),h('span',{text:key==='All'||key==='Thin'?key:stT(key)}),h('small',{text:String(counts(key))}));return btn;}));}
+  function drawRank(){
+    const col=cols.find(x=>x[0]===sort.k)||cols[3], sorted=groups.filter(g=>(filter==='All'||(filter==='Thin'?g.thin:g.state===filter))&&g.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>{const x=col[2](a),y=col[2](b);if(x==null||y==null)return x==null&&y==null?a.name.localeCompare(b.name):x==null?1:-1;return (typeof x==='string'?x.localeCompare(y):x-y)*sort.d||a.name.localeCompare(b.name);});
+    const head=h('thead',{},h('tr',{},...cols.map(([k,label])=>h('th',{class:k==='name'?'rl-sticky':k==='state'?'rl-left':'','aria-sort':sort.k===k?(sort.d===1?'ascending':'descending'):null},button(label+(sort.k===k?(sort.d===1?' ↑':' ↓'):''),()=>{sort={k,d:sort.k===k?-sort.d:['name','rank','state'].includes(k)?1:-1};remember();drawRank();})))));
+    const body=h('tbody',{},...sorted.flatMap(g=>{const on=expanded===g.id, colour=ledgerColour(g), toggle=()=>{expanded=on?null:g.id;remember();drawRank();[...rankTable.querySelectorAll('[data-ledger-id]')].find(x=>x.dataset.ledgerId===g.id)?.focus({preventScroll:true});};
+      const row=h('tr',{class:'rl-row'+(pinned===g.id?' rl-pinned':'')+(g.thin?' rl-thin':''),'data-ledger-id':g.id,tabindex:0,'aria-expanded':String(on),style:{'--rl-state':colour},onclick:toggle,onkeydown:e=>{if(e.target===e.currentTarget&&['Enter',' '].includes(e.key)){e.preventDefault();toggle();}}},
+        h('td',{class:'rl-rank',text:rankText(g)}),h('td',{class:'rl-sticky'},h('span',{class:'rl-name'},on?'▾':'▸',h('strong',{text:g.name}),g.thin?h('small',{class:'rl-thin-tag',text:'THIN'}):null)),
+        h('td',{class:'rl-left'},h('span',{class:'rl-state'},ledgerDot(g),stateName(g))),h('td',{},score(g,'E',true)),h('td',{},score(g,'M',false)),h('td',{},score(g,'P',false)),
+        h('td',{},diverge(g.rs5,4,'%')),h('td',{},diverge(g.x,14.5,'%')),h('td',{},diverge(g.y,4.2,'')),
+        h('td',{},h('div',{class:'rl-breadth'},h('b',{text:ledgerPct(g.breadth)}),h('span',{class:'rl-gauge'},isNum(g.breadth)?h('i',{style:{width:g.breadth+'%',background:colour}}):null,isNum(base(g))?h('em',{style:{left:base(g)+'%'},title:'Five-session baseline '+ledgerPct(base(g))}):null),h('small',{class:ledgerSigned(g.breadth_change_5),text:sg(g.breadth_change_5,1)}))),h('td',{},num(g.n_eff,1)),h('td',{},num(g.valid),h('span',{class:'rl-muted',text:'/'+g.eligible})));
+      return on?[row,dossier(g)]:[row];}));
+    if(!sorted.length)body.append(h('tr',{},h('td',{colspan:12,class:'rl-empty',text:'No groups match the active filter.'})));
+    rankTable.replaceChildren(head,body);syncCollapse();
+  }
+  const matrixSection=h('section',{class:'rl-section'},heading('02','Breadth propagation','10-session constituent diffusion · '+(dates.length?dShort(dates[0])+' – '+labelDate:'Unavailable'),'Breadth is the share of valid constituents outperforming the equal-weight universe over 20 sessions. The dashed rule marks the five-session baseline; velocity is the change in observed breadth versus the prior session, in percentage points. Hatched cells are thin or missing. Footer is the equally weighted mean of measured groups, not a stock-weighted universe statistic.'),h('div',{class:'rl-toolbar'},h('div',{class:'rl-controls',id:null},h('span',{class:'rl-kicker',text:'Order'}),h('div',{class:'rl-segments',role:'group','aria-label':'Matrix order'},...[['breadth','Breadth ('+labelDate+')'],['rank','Rank (E ↓)'],['ignition','5D ignition (Δ)']].map(([key,label])=>button(label,e=>{},{})))),h('div',{class:'rl-controls'},h('span',{class:'rl-kicker',text:'Lens'}),h('div',{class:'rl-segments',role:'group','aria-label':'Matrix lens'},...['Absolute breadth (0–100%)','Session velocity (Δ)'].map(x=>button(x,()=>{}))))),h('div',{class:'rl-scroll'},matrixTable),legend);
+  const orderButtons=matrixSection.querySelectorAll('[aria-label="Matrix order"] button'),lensButtons=matrixSection.querySelectorAll('[aria-label="Matrix lens"] button');
+  orderButtons.forEach((btn,i)=>btn.onclick=()=>{order=['breadth','rank','ignition'][i];remember();drawMatrix();});lensButtons.forEach((btn,i)=>btn.onclick=()=>{lens=['absolute','velocity'][i];remember();drawMatrix();});
+  const clearCross=()=>{matrixTable.querySelectorAll('.rl-cross').forEach(x=>x.classList.remove('rl-cross'));tooltip.hidden=true;};
+  const showTip=(g,i,cell,e)=>{clearCross();matrixTable.querySelectorAll('[data-col="'+i+'"]').forEach(x=>x.classList.add('rl-cross'));cell.closest('tr')?.querySelector('.rl-sticky')?.classList.add('rl-cross');const row=matrixById.get(g.id),x=ledgerMeasured(row,i);tooltip.replaceChildren(h('strong',{text:g.name+' · '+dShort(dates[i])}),h('small',{text:'Current rank '+rankText(g)+' · '+stateName(g)}),h('div',{class:'rl-tip-grid'},h('span',{text:'Breadth'}),h('b',{text:ledgerPct(x)}),h('span',{text:'vs prior session'}),h('b',{text:ledgerDelta(velocity(g,i))}),h('span',{text:'Current 5D Δ (engine)'}),h('b',{text:ledgerDelta(g.breadth_change_5)}),h('span',{text:'Valid / eligible'}),h('b',{text:row?.valid?.[i]!=null?row.valid[i]+'/'+row.eligible[i]:'—'})));tooltip.hidden=false;const rect=cell.getBoundingClientRect(),tw=tooltip.offsetWidth,th=tooltip.offsetHeight;tooltip.style.left=Math.max(8,Math.min(innerWidth-tw-8,(e?.clientX??rect.left)+14))+'px';tooltip.style.top=Math.max(8,Math.min(innerHeight-th-8,(e?.clientY??rect.bottom)+14))+'px';};
+  function drawMatrix(){
+    if(!showMatrix)return;clearCross();orderButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(order===['breadth','rank','ignition'][i])));lensButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(lens===['absolute','velocity'][i])));
+    const vel=lens==='velocity',metric=g=>order==='ignition'?g.breadth_change_5:last(g), sorted=order==='rank'?ranked:[...ranked].sort((a,b)=>(!!a.thin-!!b.thin)||((metric(b)??-Infinity)-(metric(a)??-Infinity))||a.name.localeCompare(b.name));
+    const head=h('thead',{},h('tr',{},h('th',{class:'rl-sticky rl-left',text:groupName}),...dates.map((d,i)=>h('th',{'data-col':i,class:(i===dates.length-6?'rl-baseline ':'')+(i===dates.length-1?'rl-latest':''),text:dShort(d)+(i===dates.length-1&&strip.provisional_last?'*':'')})),h('th',{text:'Trend'}),h('th',{text:'5D Δ'})));
+    const body=h('tbody',{},...sorted.map(g=>h('tr',{class:'rl-matrix-row'+(pinned===g.id?' rl-pinned':''),'data-ledger-id':g.id,tabindex:0,onclick:()=>pin(pinned===g.id?null:g.id),onkeydown:e=>{if(e.target===e.currentTarget&&['Enter',' '].includes(e.key)){e.preventDefault();pin(pinned===g.id?null:g.id);}}},
+      h('td',{class:'rl-sticky'},h('div',{class:'rl-matrix-name'},h('span',{},ledgerDot(g),h('strong',{text:g.name})),h('small',{class:'rl-thin-tag',text:g.thin?'THIN':'#'+rankText(g)}))),
+      ...dates.map((d,i)=>{const x=vel?velocity(g,i):ledgerMeasured(matrixById.get(g.id),i),colour=isNum(x)?ledgerHeat(x,vel):null;const cell=button(isNum(x)?(vel?sg(x,0):nf(x)):'·',e=>{}, {class:'rl-heat'+(colour?'':' rl-hatch'),style:colour?{background:colour[1],color:colour[2]}:{},'aria-label':g.name+' '+dShort(d)+': '+(isNum(x)?(vel?ledgerDelta(x):ledgerPct(x)):'thin or missing')});cell.onclick=e=>{e.stopPropagation();pin(pinned===g.id?null:g.id);};cell.onpointerenter=e=>showTip(g,i,cell,e);cell.onpointerleave=clearCross;cell.onfocus=()=>showTip(g,i,cell);cell.onblur=clearCross;return h('td',{'data-col':i,class:i===dates.length-6?'rl-baseline':''},cell);}),
+      h('td',{class:'rl-trend'},values(g).some(isNum)?ledgerSpark(values(g),g):h('span',{text:'—'})),h('td',{class:ledgerSigned(g.breadth_change_5),text:sg(g.breadth_change_5,1)}))));
+    const means=dates.map((_,i)=>ledgerMean(groups.map(g=>vel?velocity(g,i):ledgerMeasured(matrixById.get(g.id),i))));
+    const mean5=ledgerMean(groups.filter(g=>!g.thin).map(g=>g.breadth_change_5));
+    const foot=h('tfoot',{},h('tr',{},h('td',{class:'rl-sticky rl-left',text:'Mean of valid '+groupName.toLowerCase()+'s'}),...means.map((m,i)=>h('td',{class:i===dates.length-6?'rl-baseline':''},h('div',{class:'rl-score'},h('b',{class:vel?ledgerSigned(m):'',text:vel?sg(m,1):ledgerPct(m)}),!vel?bar(m,'#0D7A52'):null))),h('td',{}),h('td',{class:ledgerSigned(mean5),text:sg(mean5,1)})));
+    matrixTable.replaceChildren(head,body,foot);
+    if(!dates.length)body.replaceChildren(h('tr',{},h('td',{colspan:3,class:'rl-empty',text:'No published breadth history for this reading.'})));
+    const scale=vel?LEDGER_VEL:LEDGER_ABS;legend.replaceChildren(h('div',{class:'rl-legend-scale'},vel?'SESSION VELOCITY (pp)':'BREADTH INTENSITY',vel?'−35+':'0%',...scale.map(x=>h('i',{style:{background:x[1]}})),vel?'+35+':'100%',h('i',{class:'rl-hatch'}),'Thin / no data'),h('span',{text:dates.length>5?'Dashed rule: '+dShort(dates[dates.length-6])+' → '+labelDate+' (5 sessions)':'Five-session baseline unavailable'}));
+  }
+  function drawFocus(){const g=byId.get(pinned);focus.hidden=!g;if(!g)return;focus.replaceChildren(ledgerDot(g),h('strong',{text:g.name}),h('small',{text:'#'+rankText(g)+' · '+stateName(g)}),button('Jump to ranking ↑',()=>jump('rank',g.id)),button('Clear ×',()=>pin(null)));}
+  root.addEventListener('keydown',e=>{if(e.key==='Escape'){clearCross();root.querySelectorAll('details[open]').forEach(x=>x.open=false);if(pinned)pin(null);}});
+  root.append(showMatrix?mast:null,showMatrix?hero:null,rankSection,showMatrix?matrixSection:null,focus,tooltip);
+  drawFilters();drawRank();drawMatrix();drawFocus();return root;
 }
 
 // ---------------------------------------------------------------- Model & data drawer
