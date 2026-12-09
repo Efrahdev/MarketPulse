@@ -304,18 +304,15 @@ const pxS = (x) => (isNum(x) ? x.toLocaleString('en-IN', { minimumFractionDigits
 
 function detailCard(m, later) {
   const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr();
-  const sg = signal(m, a), oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a);
+  const sg = signal(m, a), p = val(m, 'price_pct', a);
   const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
   const cl = val(m, 'close', a), oc = ocPct(m, a);
   const pctTxt = (x) => (isNum(x) ? `${Math.round(x) < 0 ? '−' : ''}${Math.abs(Math.round(x))}%` : 'n/a');
-  // a headline tile: label, value, one quiet line
-  const kpi = (area, label, main, sub, title) => h('div', { class: `bx kpi ${area}`, title: title || null },
-    h('span', { class: 'bx-l', text: label }), h('span', { class: 'bx-v' }, ...[].concat(main)), sub ? h('span', { class: 'bx-s', text: sub }) : null);
   const tone = (x, up = 'c-up', dn = 'c-down') => (!isNum(x) ? 'muted' : x > 0 ? up : x < 0 ? dn : '');
-  // Six tiles: price with open-to-current-close, rotation quality, net OI; momentum, RS5/RS20,
-  // steady OI build-up. Rotation tiles use the published session snapshot, not a selected candle.
+  // Four headline tiles: price, combined momentum/relative strength, quality and steady OI.
+  // Rotation values use the published session snapshot, not a selected intraday candle.
   const intel = compactIntelTiles(m.sym);
   const tiles = [
     h('div', { class: 'bx kpi k-p', title: 'Price change against the previous session close; open-to-close is the change from today’s open to the selected reading.' },
@@ -326,11 +323,9 @@ function detailCard(m, later) {
       pdLoc(m, a, { compact: true }),
       h('span', { class: 'bx-s' }, isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable',
         mNow(m, 'dprice', a) != null && step ? ` · ${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : null)),
-    intel.quality,
-    kpi('k-n', 'Net OI', h('span', { class: tone(oi, 'c-add', 'c-red'), text: fmtSigned(oi, 2, '%') }), mNow(m, 'doi', a) != null && step ? `${fmtAdapt(mNow(m, 'doi', a))} pts ${step}` : 'vs the previous session'),
     intel.momentum,
-    intel.relative,
-  ];
+    intel.quality,
+  ];;
   // steady build-up: candles that added OI above their own average, out of the candles read so far
   const stOn = patOnAt(m, 'steady', a), k0 = ea.total ?? 0, den = ea.den || 0, P0 = pats();
   const stTile = h('div', { class: 'bx kpi k-s' + (stOn ? ' on' : '') },
@@ -547,7 +542,8 @@ function detailCard(m, later) {
   const link = (t, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, t, icon(ICON.arrowR, 13));
   const grid = h('div', { class: 'sc2' },
     h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
-    h('div', { class: 'sc2-r' }, day, dlvC, pxC));
+    h('div', { class: 'sc2-r' }, day));
+  const dailyGrid = h('div', { class: 'sc2-daily' }, dlvC, pxC);
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
     h('div', { class: 'det-h' },
       h('div', { class: 'det-id' },
@@ -562,6 +558,7 @@ function detailCard(m, later) {
         h('button', { type: 'button', class: 'iconbtn', 'aria-label': 'Return to All Stocks', title: 'Return to All Stocks', onclick: () => { go('stocks'); } }, icon(ICON.close, 15)))),
     readLine(m, a, run, ea),
     grid,
+    dailyGrid,
     // full width, after the whole chart grid (7 Dec 2026, Arhaan): the rotation reading for the day in view
     intelModule(m.sym),
     h('div', { class: 'det-links' },
