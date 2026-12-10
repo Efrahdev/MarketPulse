@@ -4,7 +4,7 @@ import {
   section, pageHead, seg, code, arrow, ladder, rvBar, goSector, go, openStock, hooks, store, api,
   h, s, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hhmm, hover, icon, ICON,
 } from './core.js';
-import { scatter, oiShade } from './charts.js';
+import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
 import { compactIntelTiles } from './stockintel.js';
@@ -431,6 +431,23 @@ function detailCard(m, later) {
   const cA = h('div', { class: 'bx-chart' });
   // the OIC (1 Dec 2026, Arhaan): only its line and price tag on the chart, nothing beside the title
   let oicJ = null;
+  // OI vs RVOL (30 Nov 2026, Arhaan): hidden by default; a small button pops out a white card over the OI pane with
+  // the net OI % (black) and RVOL (purple) as two lines through the day, so the two trends can be read together
+  const orvC = h('div', { class: 'orv-c' });
+  let dayO = null, orvBtn = null;
+  const closeOrv = () => { orv.hidden = true; orvBtn?.setAttribute('aria-expanded', 'false'); orvBtn?.classList.remove('on'); document.removeEventListener('keydown', orvEsc, true); };
+  const orvEsc = (e) => { if (e.key === 'Escape') { closeOrv(); orvBtn?.focus(); } };
+  const orv = h('div', { class: 'orv-pop mp-light', role: 'dialog', 'aria-label': 'Net OI against RVOL through the day', hidden: true },
+    h('div', { class: 'orv-h' },
+      h('b', { class: 'orv-t', text: 'OI vs RVOL' }),
+      h('span', { class: 'orv-k' }, h('i', { class: 'oi' }), 'Net OI %'),
+      h('span', { class: 'orv-k' }, h('i', { class: 'rv' }), d.tf === 5 ? 'RVOL (vs ~5 days)' : 'RVOL'),
+      h('button', { type: 'button', class: 'ipop-b orv-x', title: 'Close', 'aria-label': 'Close OI vs RVOL', onclick: () => { closeOrv(); orvBtn?.focus(); } }, icon(ICON.close, 13))),
+    orvC);
+  const drawOrv = () => {
+    if (orv.hidden || !dayO) return;
+    oiRvolChart(orvC, { K: dayO.K, open: dayO.open, close: dayO.close, tf: dayO.tf, oi: dayO.net, rvol: dayO.rvolAll, thr, height: 104 });
+  };
   // what the hover card shows beside the scans (1 Dec 2026, Arhaan): the Scan score and its place in the sector, the
   // PWM score, and the latest delivery % against its 20 and 50-session averages (read when the pointer moves, so data
   // that arrives later shows on the next hover)
@@ -453,8 +470,17 @@ function detailCard(m, later) {
       thr: thrE, big, levels, rvolAll: rvAll, rvThr: thr, net: per('oi_pct'), base, extra: hoverExtra };
     if (d.tf === 5 && pref.dayTf === 15) o = rollUp(o, 3);
     o.oic = oicLayer(oicJ, o.tf, n15, pc);
+    dayO = o;
     dayChart(cA, o);
+    drawOrv();
   };
+  orvBtn = h('button', { type: 'button', class: 'ipop-b orv-b', title: 'OI vs RVOL: pop out the two trends', 'aria-label': 'Pop out OI versus RVOL', 'aria-expanded': 'false', disabled: !!d.scans[a].eod,
+    onclick: () => {
+      if (!orv.hidden) { closeOrv(); return; }
+      orv.hidden = false; orvBtn.setAttribute('aria-expanded', 'true'); orvBtn.classList.add('on');
+      document.addEventListener('keydown', orvEsc, true);
+      drawOrv();
+    } }, icon('M1.5 11.5C4 11.5 5 4.5 8 4.5s4 5 6.5 5M1.5 5c2.5 0 3.5 6.5 6.5 6.5S12 6 14.5 6', 15));
   // swatches for the ⓘ keys
   const lineKey = (hue, dash) => h('i', { class: 'ik ln' + (dash ? ' dotted' : ''), style: { '--c': hue } });
   const barKey = (hue) => h('i', { class: 'ik', style: { background: hue } });
@@ -489,8 +515,9 @@ function detailCard(m, later) {
           ...(state.follow && state.win.mode !== 'snap' && d.date === state.meta.today_ist && a === d.T - 1
             ? {} : {day: d.date, ...(d.scans[a].eod ? {} : {slot: K - 1})}),
         }), target: '_blank', rel: 'noopener', title: 'Open full chart', 'aria-label': 'Open full chart' },
-        icon('M9 2h5v5M14 2 8 8M7 14H2V9M2 14l6-6', 15)))),
-    cA);
+        icon('M9 2h5v5M14 2 8 8M7 14H2V9M2 14l6-6', 15)),
+        orvBtn)),
+    h('div', { class: 'orv-w' }, cA, orv));
   // the last 20 sessions: the day under the pointer reads in one line over each chart's top left
   const dHead = { dlv: h('div', { class: 'd20-h' }), px: h('div', { class: 'd20-h' }) };
   const dBox = { dlv: h('div', { class: 'bx-chart d20-c' }), px: h('div', { class: 'bx-chart d20-c' }) };
