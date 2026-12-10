@@ -142,32 +142,12 @@ export function convictionCard(names, later, o = {}) {
 // ---------------------------------------------------------------- the stock card: one stock, every angle
 const PAT_DEF = { shock_min: 200, shock_max_bars: 2, steady_min_bars: 3, steady_min_share: 0.3, window_candles: 4, window_min_bars: 2 };
 const PAT_NAME = { shock: 'Big spike', steady: 'Steady build-up', conv: 'Recent build-up', unw: 'Recent reductions' };
-const TYPE_TINT = { 'Long build-up': mixc('up', 17), 'Short build-up': mixc('down', 17), 'Short covering': mixc('up', 8), 'Long unwinding': mixc('down', 8) };
 const LOC_WORDS = ['at or below yesterday’s low', 'inside yesterday’s range, below its VWAP', 'inside yesterday’s range, above its VWAP', 'above yesterday’s high'];
 const pats = () => ({ ...PAT_DEF, ...(cfg().oi_patterns || {}) });
 const pctOf = (q) => `${Math.round(q)}%`;
 /** Start time (TradingView label) of candle i, 0-based. */
 const candleAt = (i) => hhmm(D().open + i * D().tf);
 const patOnAt = (m, k, t) => !!(m.d['pat_' + k] && m.d['pat_' + k][t]);
-
-/** Build-up type at every scan up to a, the type now, and the scan where the current run began. */
-function typeRun(m, a) {
-  const hist = [];
-  for (let t = 0; t <= a; t++) hist.push(m.pres[t] ? buildType(val(m, 'price_pct', t), val(m, 'oi_pct', t)) : null);
-  const now = hist[a];
-  let t0 = a;
-  if (now) while (t0 > 0 && hist[t0 - 1] === now) t0--;
-  return { hist, now, from: t0, n: a - t0 + 1, since: now ? D().scans[t0].label : null, before: now && t0 > 0 ? hist[t0 - 1] : null };
-}
-/** 'in the 14:15 candle' when the previous scan was the candle before, else 'since the 13:45 candle'. */
-function stepWords(a) {
-  const c = D().scans[a];
-  if (isMulti()) return `over the ${a + 1} picked candles`;
-  if (!c || c.i < 1) return null; // per-candle change is always against the stored previous scan
-  return c.candles - c.prevCandles === 1 ? `in the ${c.label} candle` : `since the ${c.prevLabel} candle`;
-}
-/** Up to two active OI patterns, strongest evidence first. */
-function activePats(m, a) { return ['shock', 'steady', 'conv', 'unw'].filter((k) => patOnAt(m, k, a)); }
 
 // Sector and industry Rotation context now lives in the stock-card header; peer-relative calculations remain server-owned.
 
@@ -216,27 +196,17 @@ function stockMoments(m, a, ea, er) {
 }
 
 /** Build-up type through the day (one square per scan) and the key moments list. */
-function storyBlock(m, a, run, ea, er) {
-  const d = D(), moms = stockMoments(m, a, ea, er);
-  const sq = h('div', { class: 'ty-run', role: 'img', 'aria-label': `Build-up type at each scan: ${run.hist.map((x) => x || 'none').join(', ')}` },
-    ...run.hist.map((x, t) => h('i', { class: t === a ? 'now' : '', style: x ? { background: TYPE_COLOR[x] } : { background: 'transparent', borderColor: v('line2') }, title: `${d.scans[t].range} · ${x || 'no type'}` })));
-  const typeNow = h('div', { class: 'ty-now' },
-    run.now ? h('span', { class: 'ty-tag', style: { background: TYPE_TINT[run.now] } }, h('i', { style: { background: TYPE_COLOR[run.now] } }), run.now) : h('span', { class: 'muted', text: 'No build-up type now: price or OI is flat' }),
-    run.now ? h('span', { class: 'ty-since', text: `since ${run.since}${run.n > 1 ? ` · held ${run.n} scans` : ' · new this scan'}${run.before ? ` · was ${run.before}` : ''}` }) : null);
+function momentsBlock(m, a, ea, er) {
+  const moms = stockMoments(m, a, ea, er);
   const list = h('ol', { class: 'kmoms' }, ...moms.map((x) => h('li', {},
+    h('i', { class: 'km-d', style: { background: x.color } }),
     x.t != null && x.t !== a
       ? h('a', { href: '#', class: 'km-t', title: `See the day as it was at the ${x.time} candle`, onclick: (e) => { e.preventDefault(); hooks.setAsof(realOf(x.t)); } }, x.time)
       : h('span', { class: 'km-t now', text: x.time }),
-    h('i', { class: 'km-d', style: { background: x.color } }),
     h('span', { class: 'km-x', text: x.text }))));
-  return [
-    h('div', { class: 'dblock' }, h('h3', { class: 'eyebrow', text: 'Build-up type through the day' }), typeNow,
-      h('div', { class: 'ty-w' }, sq, h('div', { class: 'ty-ax' }, h('span', { text: d.scans[0].label }), a > 0 ? h('span', { text: d.scans[a].label }) : null)),
-      h('div', { class: 'ty-key' }, ...TYPES.map((x) => h('span', {}, h('i', { style: { background: TYPE_COLOR[x] } }), x))),
-      h('p', { class: 'muted small', text: 'Price % on the day with net OI % against the previous session, one square per scan.' })),
-    h('div', { class: 'dblock' }, h('h3', { class: 'eyebrow', text: winPicks() ? 'Key moments in the picked candles' : 'Key moments today' }),
-      moms.length ? list : h('p', { class: 'muted small', text: 'Nothing has changed since the first reading.' }),
-      moms.some((x) => x.t != null && x.t !== a) ? h('p', { class: 'muted small', text: 'Click a time to see the day as it was then.' }) : null)];
+  return h('div', { class: 'dblock' }, h('h3', { class: 'eyebrow', text: winPicks() ? 'Key moments in the picked candles' : 'Key moments today' }),
+    moms.length ? list : h('p', { class: 'muted small', text: 'Nothing has changed since the first reading.' }),
+    moms.some((x) => x.t != null && x.t !== a) ? h('p', { class: 'muted small sc2-sr', text: 'Click a time to see the day as it was then.' }) : null);
 }
 
 // ---------------------------------------------------------------- the last 20 sessions (NSE end of day)
@@ -342,7 +312,7 @@ function detailCard(m, later) {
   rotScores();
   const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr(), big = pats().shock_min;
   const oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a), rv = val(m, 'rvol_pct', a);
-  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a);
+  const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
   const cl = val(m, 'close', a), oc = ocPct(m, a);
@@ -354,27 +324,27 @@ function detailCard(m, later) {
     h('div', { class: 'bx kpi k-p', title: 'Price change against the previous session close; open-to-close is the change from today’s open to the selected reading.' },
       h('span', { class: 'bx-l', text: 'Price' }),
       h('span', { class: 'sc2-price-actual', text: isNum(cl) ? '₹' + pxS(cl) : '–' }),
-      h('span', { class: 'sc2-price-change' }, h('b', { class: tone(p), text: fmtPx(p) }), h('span', { class: 'muted', text: 'vs prev. close' })),
-      h('span', { class: 'sc2-price-change sc2-price-oc' }, h('b', { class: tone(oc), text: isNum(oc) ? fmtPx(oc) : '–' }), h('span', { class: 'muted', text: 'open → close' })),
-      h('span', { class: 'bx-s' }, isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable',
-        mNow(m, 'dprice', a) != null && step ? ` · ${rawSigned(mNow(m, 'dprice', a), 1)} pts ${step}` : null)),
+      h('span', { class: 'sc2-price-change' }, h('b', { class: tone(p), text: fmtPx(p) }), h('span', { class: 'muted', text: 'P→C' })),
+      h('span', { class: 'sc2-price-change sc2-price-oc' }, h('b', { class: tone(oc), text: isNum(oc) ? fmtPx(oc) : '–' }), h('span', { class: 'muted', text: 'O→C' })),
+      h('span', { class: 'bx-s', text: isNum(op) ? `Open ₹${pxS(op)}` : 'Open unavailable' })),
     intel.quality,
     h('div', { class: 'bx kpi k-n', title: 'Net futures open interest, price location against the previous day, and relative volume (100% = usual volume to this time).' },
       h('span', { class: 'bx-l', text: 'Net OI' }),
       h('span', { class: 'bx-v ' + tone(oi, 'c-add', 'c-red'), text: fmtSigned(oi, 2, '%') }),
       h('div', { class: 'sc2-net-meta' },
-        h('div', { class: 'sc2-net-line' }, h('span', { class: 'muted', text: 'Location' }), pdLoc(m, a, { compact: true })),
-        h('div', { class: 'sc2-net-line' }, h('span', { class: 'muted', text: 'RVOL' }), h('b', { class: isNum(rv) ? tone(rv - 100) : 'muted', text: isNum(rv) ? (rv / 100).toFixed(2) + '×' : '–' }))),
-      h('span', { class: 'bx-s', text: mNow(m, 'doi', a) != null && step ? `${fmtAdapt(mNow(m, 'doi', a))} pts ${step}` : 'vs the previous session' })),
+        h('span', { class: 'sc2-net-location ' + (m.d.loc[a] == null ? 'muted' : m.d.loc[a] >= 2 ? 'c-up' : 'c-down'), text: ['At/below PDL', 'Below PDV', 'Above PDV', 'Above PDH'][m.d.loc[a]] ?? 'Location unavailable' }),
+        h('span', { class: 'sc2-net-volume', text: `RVOL ${isNum(rv) ? (rv / 100).toFixed(2) + '×' : '–'}` }))),
     intel.momentum,
     intel.relative,
   ];
   // steady build-up: candles that added OI above their own average, out of the candles read so far
   const stOn = patOnAt(m, 'steady', a), k0 = ea.total ?? 0, den = ea.den || 0, P0 = pats();
-  const stTile = h('div', { class: 'bx kpi k-s' + (stOn ? ' on' : '') },
-    h('span', { class: 'bx-l' }, 'Steady build-up', h('span', { class: 'st-yn' + (stOn ? ' on' : ''), text: stOn ? 'Yes' : 'No' })),
-    h('span', { class: 'bx-v' }, h('span', { text: den ? `${k0}/${den}` : '–' }), den ? h('span', { class: 'of', text: pcs(k0, den) }) : null),
-    h('span', { class: 'bx-s', text: 'candles that added OI above their average' }));
+  const stTile = h('div', { class: 'bx kpi k-s' },
+    h('span', { class: 'bx-l', text: 'Steady build-up' }),
+    h('span', { class: 'bx-v', text: den ? `${k0}/${den}` : '–' }),
+    h('span', { class: 'sc2-steady-read ' + (stOn ? 'c-up' : 'muted'), text: den ? `${pcs(k0, den)} · ${stOn ? 'Yes' : 'No'}` : 'OI reading unavailable' }),
+    h('span', { class: 'sc2-steady-track', 'aria-hidden': 'true' },
+      den ? h('i', { style: { width: Math.min(100, 100 * k0 / den) + '%' } }) : null));
   hover(stTile, () => [`Steady build-up: ${stOn ? 'yes' : 'not now'}`, [],
     `${k0} of ${den} candles added OI above their own average. It counts as steady from ${P0.steady_min_bars} such candles that are also at least ${Math.round(P0.steady_min_share * 100)}% of the candles read.`]);
   tiles.push(stTile);
@@ -414,7 +384,7 @@ function detailCard(m, later) {
   // Intraday controls: Candles/Line and 5m/15m. RVOL is shown in the Net OI tile; candle-level readings remain on hover.
   const pick = (key, ok, fb) => { const x = store.get(key, fb); return ok.includes(x) ? x : fb; };
   const pref = { dayMode: pick('sc.dayMode', ['candle', 'line'], 'candle'), dayTf: store.get('sc.dayTf', d.tf),
-    pxMode: pick('sc.pxMode', ['candle', 'line'], 'candle'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true), pxRs: store.get('sc.pxRs', true) };
+    pxMode: pick('sc.pxMode', ['candle', 'line'], 'line'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true), pxRs: store.get('sc.pxRs', true) };
   let rs20Value = null;
   const rsMarker = h('span', { class: 'sc2-rs-marker', hidden: true, text: 'RS20 · –' });
   const paintRsMarker = () => {
@@ -482,7 +452,7 @@ function detailCard(m, later) {
     if (d.tf === 5 && pref.dayTf === 15) o = rollUp(o, 3);
     o.oic = oicLayer(oicJ, o.tf, n15, pc);
     dayO = o;
-    dayChart(cA, o);
+    dayChart(cA, { ...o, compact: true });
     drawOrv();
   };
   orvBtn = h('button', { type: 'button', class: 'ipop-b orv-b', title: 'OI vs RVOL: pop out the two trends', 'aria-label': 'Pop out OI versus RVOL', 'aria-expanded': 'false', disabled: !!d.scans[a].eod,
@@ -520,23 +490,24 @@ function detailCard(m, later) {
     h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Intraday' }),
       h('span', { class: 'knobs' },
         knob('Price', 'dayMode', [['candle', 'Candles', null], ['line', 'Line', null]], drawDay),
-        knob('Candle size', 'dayTf', tfOpts, drawDay),
+        knob('Candle size', 'dayTf', tfOpts, drawDay))),
+    h('div', { class: 'sc2-chart-extra' },
         h('a', { class: 'ipop-b', href: '/chart?' + new URLSearchParams({
           instrument: 'NSE:' + m.sym, interval: d.tf,
           ...(state.follow && state.win.mode !== 'snap' && d.date === state.meta.today_ist && a === d.T - 1
             ? {} : {day: d.date, ...(d.scans[a].eod ? {} : {slot: K - 1})}),
         }), target: '_blank', rel: 'noopener', title: 'Open full chart', 'aria-label': 'Open full chart' },
         icon('M9 2h5v5M14 2 8 8M7 14H2V9M2 14l6-6', 15)),
-        orvBtn)),
+        orvBtn),
     h('div', { class: 'orv-w' }, cA, orv));
   // the last 20 sessions: the day under the pointer reads in one line over each chart's top left
   const dHead = { dlv: h('div', { class: 'd20-h' }), px: h('div', { class: 'd20-h' }) };
   const dBox = { dlv: h('div', { class: 'bx-chart d20-c' }), px: h('div', { class: 'bx-chart d20-c' }) };
   let daily = null, oicD = null;
-  const drawDaily = () => { if (daily && dBox.px.isConnected) dailyPair(dBox, dHead, daily, { ...pref, oic: oicD }); };
+  const drawDaily = () => { if (daily && dBox.px.isConnected) dailyPair(dBox, dHead, daily, { ...pref, oic: oicD, compact: true }); };
   const dlvC = h('div', { class: 'bx sc2-c d20 d20-dlv' },
-    h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Delivery, last 20 sessions' }),
-      h('span', { class: 'knobs' }, knob('20-day average delivered', 'dlvAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
+    h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Delivery · Last 20 sessions' }),
+      h('span', { class: 'knobs sc2-chart-tools' }, knob('20-day average delivered', 'dlvAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
         info('Delivery, last 20 sessions', [
           [barKey(v('volc')), 'Cash volume', 'The day’s traded shares on NSE (the wide column).'],
           [barKey(v('dlvc')), 'Delivered', 'The shares taken into delivery (the narrow column inside it). The figure inside it is the day’s delivery %. Every column stands on a thin strip that holds its figure; sizes are measured from the top of that strip.'],
@@ -544,11 +515,12 @@ function detailCard(m, later) {
           [null, 'Reading a day', 'Move over any day: its values show at the top left, on both 20-session charts at once.']]))),
     dBox.dlv);
   const pxC = h('div', { class: 'bx sc2-c d20 d20-px' },
-    h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Price and futures OI, last 20 sessions' }),
-      h('span', { class: 'knobs' },
+    h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Price & futures OI · Last 20 sessions' }),
+      rsMarker,
+      h('span', { class: 'knobs sc2-chart-tools' },
         knob('Price', 'pxMode', [['candle', 'Candles', null], ['line', 'Line', null]], drawDaily),
         knob('20-day average price', 'pxAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
-        knob('20-session relative strength', 'pxRs', [[true, 'RS20', null], [false, 'Off', null]], paintRsMarker), rsMarker,
+        knob('20-session relative strength', 'pxRs', [[true, 'RS20', null], [false, 'Off', null]], paintRsMarker),
         info('Price and futures OI, last 20 sessions', [
           [candKey(), 'Daily candles', 'NSE’s open, high, low and close for each session. Price › Line draws the close only. The tag on the right is the last close.'],
           [lineKey(v('amber'), true), '20-day average price', 'The 20-session average close (the 20-day avg knob).'],
@@ -573,24 +545,23 @@ function detailCard(m, later) {
       : `${unread} candle${pl(unread, ' was', 's were')} not uploaded (dashed), so ${pl(unread, 'its', 'their')} OI reading${pl(unread, ' is', 's are')} unknown, not zero.` }) : null,
     nRebuilt || notValid ? h('div', { class: 'muted small', text: `${nRebuilt ? `${nRebuilt} OI bar${pl(nRebuilt, ' is', 's are')} rebuilt (lighter): Screener 2 marked ${pl(nRebuilt, 'its', 'their')} ΔOI not valid because a futures month had no OI print in the candle. ` : ''}${notValid ? `${notValid} uploaded candle${pl(notValid, '’s ΔOI', 's’ ΔOI')} could not be read (dashed).` : ''} The counts above use Screener 2’s own readings only.` }) : null,
     m.d.ev_both[a] ? h('div', { class: 'warn small', text: 'This scan shows both OI added % and OI reduced % above zero, which one candle cannot do; the reading is left out.' }) : null) : null;
-  const [, momB] = storyBlock(m, a, run, ea, er);
-  const act = activePats(m, a);
+  const momB = momentsBlock(m, a, ea, er);
   const link = (t, fn) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); fn(); } }, t, icon(ICON.arrowR, 13));
   const grid = h('div', { class: 'sc2' },
-    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB), warn),
+    h('div', { class: 'sc2-l' }, h('div', { class: 'sc2-tiles' }, ...tiles), h('div', { class: 'bx k-m' }, momB)),
     h('div', { class: 'sc2-r' }, day, dlvC, pxC));
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
     h('div', { class: 'det-h sc2-head' },
       h('div', { class: 'det-id' },
-        h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc })),
-        bucketCapsule(m.sym)),
-      rotationHeader(m, a),
-      h('button', { type: 'button', class: 'iconbtn sc2-close', 'aria-label': 'Return to All Stocks', title: 'Return to All Stocks', onclick: () => { go('stocks'); } }, icon(ICON.close, 15))),
-    grid,
+        h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc }))),
+      rotationHeader(m, a)),
+    grid);
+  return h('div', { class: 'sc2-frame' }, card, warn,
     h('div', { class: 'det-links' },
+      bucketCapsule(m.sym),
+      h('button', { type: 'button', class: 'iconbtn sc2-close', 'aria-label': 'Return to All Stocks', title: 'Return to All Stocks', onclick: () => { go('stocks'); } }, icon(ICON.close, 15)),
       m.klass === 'unmapped' ? null : link(`All ${m.sector} stocks`, () => goSector(m.sector)),
       m.klass === 'unmapped' ? null : link(`All ${m.industry} stocks`, () => goSector(m.sector, m.industry))));
-  return card;
 }
 
 

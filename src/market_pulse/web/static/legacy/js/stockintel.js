@@ -30,7 +30,7 @@ export function compactIntelTiles(sym) {
   const m = tile('k-mom', 'Momentum'), r = tile('k-rs', 'Relative strength'), q = tile('k-quality', 'Quality & risk');
   const tiles = [m, r, q];
   const signedTone = (x) => !isNum(x) ? 'muted' : x > 0 ? 'c-up' : x < 0 ? 'c-down' : '';
-  const stamp = (x) => h('span', { class: 'sc2-intel-stamp', title: 'Rotation snapshot, independent of the selected candle' },
+  const stamp = (x) => h('span', { class: 'sc2-intel-stamp sc2-sr', title: 'Rotation snapshot, independent of the selected candle' },
     x.provisional ? `${x.session} · ${(x.as_of || '').slice(11, 16) || 'intraday'}${x.as_of ? ' IST' : ''} · provisional` : `${x.session} · close`);
   const metric = (label, value, cutoff, invert, meaning) => {
     const valid = isNum(value), pass = valid && (invert ? value < cutoff : value >= cutoff);
@@ -46,20 +46,20 @@ export function compactIntelTiles(sym) {
     m.node.title = 'Stock Momentum M, 0–100; not a probability. Change measured against the previous completed session.';
     m.body.replaceChildren(
       h('span', { class: 'bx-v' }, h('span', { text: nf(sc.M, 1) }), h('span', { class: 'of', text: '/100' })),
-      h('span', { class: 'sc2-intel-change' }, h('b', { class: signedTone(sc.M_change_today), text: isNum(sc.M_change_today) ? sg(sc.M_change_today, 1, ' pts') : '–' }), h('span', { class: 'muted', text: 'vs prev. close' })),
-      h('span', { class: 'sc2-intel-change' }, h('b', { class: signedTone(sc.M_change_5), text: isNum(sc.M_change_5) ? sg(sc.M_change_5, 1, ' pts') : '–' }), h('span', { class: 'muted', text: 'over 5 sessions' })),
+      h('span', { class: 'sc2-intel-change' }, h('b', { class: signedTone(sc.M_change_today), text: isNum(sc.M_change_today) ? sg(sc.M_change_today, 1, ' pts') : '–' }), h('span', { class: 'muted', text: 'today' })),
+      h('span', { class: 'sc2-momentum-spark' }, spark((x.momentum_history || []).slice(-8), x.provisional, true)),
       stamp(x));
     r.node.title = `Market-relative log returns against the ${rel.benchmark}; positive means outperformance, not necessarily an absolute price gain.`;
     r.body.replaceChildren(h('div', { class: 'sc2-rs-pair' },
       ...[['5 sessions', rel.rs5_pct], ['20 sessions', rel.rs20_pct]].map(([label, value]) =>
         h('div', { class: 'sc2-rs-cell' }, h('span', { class: 'muted', text: label }),
           h('b', { class: signedTone(value), text: isNum(value) ? sg(value, 2, '%') : '–' })))),
-      h('span', { class: 'bx-s', text: 'vs equal-weight tracked universe' }), stamp(x));
+      stamp(x));
     q.node.title = 'Rotation scores, 0–100. Higher participation, entry quality and confidence are preferred; lower risk is preferred. Colours indicate the standard selection gates, not a buy/sell signal.';
     q.body.replaceChildren(h('div', { class: 'sc2-quality-list' },
       metric('Participation', sc.P, 55, false, 'Volume, delivery and OI support'),
       metric('Entry quality', sc.Q, 65, false, 'Quality of entry location'),
-      metric('Risk ↓', sc.R, 60, true, 'Lower is better'),
+      metric('Risk', sc.R, 60, true, 'Lower is better'),
       metric('Confidence', sc.C, 80, false, 'Momentum input reliability, not win probability')),
       stamp(x));
   }).catch((e) => {
@@ -98,13 +98,13 @@ export function intelModule(sym) {
 
 const tok = (x) => (isNum(x) ? (x > 0 ? 'up' : x < 0 ? 'down' : 'ink3') : 'ink3');
 /** Momentum over the last sessions as a small line on a fixed 0–100 scale; 50 dashed; last point hollow if provisional. */
-function spark(hist, prov) {
+function spark(hist, prov, compact = false) {
   const W = 150, H = 34, n = hist.length, X = (i) => 2 + (n > 1 ? (i / (n - 1)) * (W - 6) : 0), Y = (y) => 3 + (1 - y / 100) * (H - 6);
   let d = '', pen = false;
   hist.forEach(([, y], i) => { if (!isNum(y)) { pen = false; return; } d += `${pen ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(y).toFixed(1)}`; pen = true; });
-  const last = hist[n - 1], c = v('price');
+  const last = hist[n - 1], c = v(compact ? 'up' : 'price');
   const svg = h('span', { class: 'si-spark', title: hist.map(([day, y]) => `${day}: ${nf(y)}`).join('\n'),
-    html: `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><path d="M2 ${Y(50)}H${W - 2}" stroke="currentColor" opacity=".3" stroke-dasharray="3 3"/><path d="${d}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>${last && isNum(last[1]) ? `<circle cx="${X(n - 1)}" cy="${Y(last[1])}" r="2.8" fill="${prov ? 'none' : c}" stroke="${c}" stroke-width="1.5"/>` : ''}</svg>` });
+    html: `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${compact ? '' : `<path d="M2 ${Y(50)}H${W - 2}" stroke="currentColor" opacity=".3" stroke-dasharray="3 3"/>`}<path d="${d}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>${!compact && last && isNum(last[1]) ? `<circle cx="${X(n - 1)}" cy="${Y(last[1])}" r="2.8" fill="${prov ? 'none' : c}" stroke="${c}" stroke-width="1.5"/>` : ''}</svg>` });
   return svg;
 }
 function fill(box, j) {

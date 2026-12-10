@@ -162,8 +162,9 @@ function hoverCard(o, i, title, rv, pctAvg) {
  * shows OI additions and reductions on the existing square-root scale. RVOL remains in the Net OI tile and tooltip;
  * the OIC overlay remains a step line. No legend or commentary is rendered around the plot. */
 export function dayChart(el, o) {
-  const W = Math.max(260, widthOf(el, 560)), ml = 46, mr = 52;
-  const PT = 8, PH = 188, G = 10, OB = 44, AX = 18;
+  const W = Math.max(260, widthOf(el, 560)), ml = o.compact ? 41 : 46, mr = o.compact ? 44 : 52;
+  const PT = o.compact ? 4 : 8, PH = o.compact ? clamp(Math.round(W * .192), 68, 175) : 188;
+  const G = o.compact ? 5 : 10, OB = o.compact ? clamp(Math.round(W * .031), 10, 24) : 44, AX = o.compact ? 13 : 18;
   const PB = PT + PH;                                // the foot of the price pane
   const BT = PB + G, mid = BT + OB + 2, BB = mid + OB + 2, H = BB + AX;
   const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Intraday: candles with yesterday’s high, low and VWAP, the OIC step line, and each candle’s OI added and reduced below' });
@@ -202,7 +203,7 @@ export function dayChart(el, o) {
   for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) {
     const tt = Number(t.toFixed(6));
     const y = Math.round(Yp(tt)) + 0.5;
-    s('line', { x1: ml, y1: y, x2: W - mr, y2: y, style: `stroke:${mixc('ink3', 13)};stroke-width:1;stroke-dasharray:2 4;opacity:.55` }, svg);
+    s('line', { x1: ml, y1: y, x2: W - mr, y2: y, style: `stroke:${mixc('ink3', 13)};stroke-width:1;opacity:.55` }, svg);
     text(svg, ml - 7, Yp(tt) + 3, tt === 0 ? '0' : rawSigned(tt, dp, '%'), { textAnchor: 'end' });
   }
   const used = [];
@@ -251,7 +252,7 @@ export function dayChart(el, o) {
       const x = Math.round(st.i < 0 ? ml : X(st.i)), y = Math.round(Yp(st.pct)) + 0.5;
       d += q ? `H${x}V${y}` : `M${x},${y}`;
     });
-    s('path', { d: d + `H${W - mr}`, style: OIC_LINE() }, lg);
+    s('path', { d: d + `H${W - mr}`, style: o.compact ? OIC_LINE() + ';stroke-dasharray:none' : OIC_LINE() }, lg);
     tag(svg, W - mr + 2, ocTag.y, null, ocTag.str, v('sky'), v('onstrong'));
   }
   if (last) tag(svg, W - mr + 2, last.ty ?? last.y, null, isNum(o.base) && o.base > 0 ? pxT(o.base * (1 + last.q / 100)) : rawSigned(last.q, 2, '%'), last.col, '#FFFFFF');
@@ -260,8 +261,8 @@ export function dayChart(el, o) {
   // removed on 30 Nov 2026; the running net OI is read in the tooltip)
   {
     s('line', { x1: ml, y1: mid + 0.5, x2: W - mr, y2: mid + 0.5, style: `stroke:${v('line2')};stroke-width:1`, ...crisp }, svg);
-    text(svg, ml - 7, BT + 10, 'added', { textAnchor: 'end', font: `600 9px/1 ${MONO}`, fill: v('oiadd') });
-    text(svg, ml - 7, BB - 3, 'reduced', { textAnchor: 'end', font: `600 9px/1 ${MONO}`, fill: v('oired') });
+    if (!o.compact) text(svg, ml - 7, BT + 10, 'added', { textAnchor: 'end', font: `600 9px/1 ${MONO}`, fill: v('oiadd') });
+    if (!o.compact) text(svg, ml - 7, BB - 3, 'reduced', { textAnchor: 'end', font: `600 9px/1 ${MONO}`, fill: v('oired') });
     for (let i = 0; i < o.K; i++) for (const up of [true, false]) {
       const x = up ? o.add[i] : o.red[i], x0 = Math.round(X(i) - bw / 2);
       if (x == null) {
@@ -350,7 +351,7 @@ export function dailyPair(els, heads, data, o = {}) {
   // same width for every day, and every column stands on a strip just tall enough for its figure, so even a quiet day
   // holds it. The 20-session average delivered is a very faint dotted line.
   {
-    const H = 184, PT = 16, AX = 15, PH = H - PT - AX, svg = svgEl(W, H, { role: 'img', 'aria-label': 'Cash volume with the delivered part inside it, last 20 sessions, with the delivery % inside each day’s delivered column' });
+    const H = o.compact ? clamp(Math.round(W * .124), 55, 125) : 184, PT = o.compact ? 10 : 16, AX = 15, PH = H - PT - AX, svg = svgEl(W, H, { role: 'img', 'aria-label': 'Cash volume with the delivered part inside it, last 20 sessions, with the delivery % inside each day’s delivered column' });
     // the font and widths: the widest figure (in characters) must fit the inner column with 2 px either side
     const chars = Math.max(1, ...days.map((d) => (isNum(d.dp) ? String(Math.round(d.dp)).length + 1 : 0)));
     const room = f.slot - 4, fs = chars * 5.6 + 4 <= room * 0.8 ? 8.5 : 7.5, cw0 = fs * 0.6;
@@ -385,7 +386,8 @@ export function dailyPair(els, heads, data, o = {}) {
   // addition (addition days only) and the average cut (cut days only) over these sessions as two faint dotted lines. An
   // expiry day is shaded and left out of both averages: the expiring month's OI leaves that day, so its cut is mechanical.
   {
-    const H = 178, PT = 16, LH = 86, G = 8, BH = 54, AX = 14, BT = PT + LH + G;
+    const H = o.compact ? clamp(Math.round(W * .140), 65, 150) : 178, PT = o.compact ? 9 : 16, G = o.compact ? 4 : 8, AX = 14;
+    const LH = o.compact ? Math.round((H - PT - G - AX) * .59) : 86, BH = o.compact ? H - PT - LH - G - AX : 54, BT = PT + LH + G;
     const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Daily price with the OIC step line, and each day’s futures OI change, last 20 sessions' });
     days.forEach((d, i) => { if (d.expiry) s('rect', { x: f.X(i) - f.slot / 2, y: PT, width: f.slot, height: BT + BH - PT, style: `fill:${mixc('amber', 7)}` }, svg); });
     const ohl = !!data.has_ohl && o.pxMode !== 'line';
@@ -405,8 +407,8 @@ export function dailyPair(els, heads, data, o = {}) {
       });
     } else {
       const pts = days.map((d, i) => (isNum(d.close) ? [f.X(i), Yp(d.close)] : null));
-      line(svg, pts, v('ink'), 1.6);
-      pts.forEach((p) => { if (p) s('circle', { cx: p[0], cy: p[1], r: 2, style: `fill:${v('surface')};stroke:${v('ink')};stroke-width:1.3` }, svg); });
+      line(svg, pts, v(o.compact ? 'up' : 'ink'), 1.6);
+      if (!o.compact) pts.forEach((p) => { if (p) s('circle', { cx: p[0], cy: p[1], r: 2, style: `fill:${v('surface')};stroke:${v('ink')};stroke-width:1.3` }, svg); });
     }
     // the OIC: one sharp dashed step line across the sessions (a gap where those 3 sessions held no big addition), on
     // to the scale
