@@ -87,13 +87,14 @@ export function readRotation(payload, request) {
   if (!stocks || typeof stocks!=='object'||Array.isArray(stocks)) throw Error('Rotation stock map unavailable.');
   if (request.clock==='daily' && payload.workspace.row.provisional) throw Error('Provisional snapshot returned for a completed-session request.');
   if(request.clock==='auto'&&request.atClose===false&&session===request.date&&!payload.workspace.row.provisional)throw Error('Completed-session reading is later than the selected intraday time.');
-  // The published stock map is authoritative. Do not traverse unrelated group structures.
+  // Keep stock and group readings from the same published point-in-time generation.
+  const groups=payload?.workspace?.groups||{};
   const map=Object.create(null);
   for(const [symbol,reading] of Object.entries(stocks)){
     if(reading && typeof reading==='object') map[symbol.trim().toUpperCase()]=reading;
   }
   if(!Object.keys(map).length)throw Error('Rotation snapshot contains no stock readings.');
-  return {map,session,provisional:!!payload.workspace.row.provisional,clock:payload.clock?.served||null,reason:payload.clock?.reason||null};
+  return {map,groups:{sector:Array.isArray(groups.sector)?groups.sector:[],industry:Array.isArray(groups.industry)?groups.industry:[]},session,provisional:!!payload.workspace.row.provisional,clock:payload.clock?.served||null,reason:payload.clock?.reason||null};
 }
 export function virtualRange(count,scrollTop,viewport,rowHeight=40,overscan=6){
   const first=Math.min(count,Math.max(0,Math.floor(scrollTop/rowHeight)-overscan));
