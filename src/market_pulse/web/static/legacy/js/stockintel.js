@@ -19,7 +19,7 @@ function fetchIntel(sym) {
   return p;
 }
 
-/** The three headline tiles reuse the exact same date/clock-keyed promise as the capsule and full module.
+/** The three headline tiles and RS20 marker reuse one date/clock-keyed promise.
  *  Rotation is a session snapshot, not a historical candle replay: show its own timestamp on every tile. */
 export function compactIntelTiles(sym) {
   const tile = (area, label) => {
@@ -40,7 +40,8 @@ export function compactIntelTiles(sym) {
       h('span', { class: 'sc2-quality-track', 'aria-hidden': 'true' }, valid ? h('i', { class: color, style: { width: Math.max(0, Math.min(100, value)) + '%' } }) : null),
       h('b', { class: color, text: nf(value, 1), 'aria-label': valid ? `${label}: ${nf(value, 1)} out of 100` : `${label}: unavailable` }));
   };
-  fetchIntel(sym).then(({ stock: x }) => {
+  const snapshot = fetchIntel(sym);
+  snapshot.then(({ stock: x }) => {
     const sc = x.scores, rel = x.relative;
     m.node.title = 'Stock Momentum M, 0–100; not a probability. Change measured against the previous completed session.';
     m.body.replaceChildren(
@@ -68,7 +69,7 @@ export function compactIntelTiles(sym) {
       t.body.replaceChildren(h('span', { class: 'bx-v muted', text: '–' }), h('span', { class: 'bx-s', text: msg }));
     }
   });
-  return { momentum: m.node, relative: r.node, quality: q.node };
+  return { momentum: m.node, relative: r.node, quality: q.node, snapshot };
 }
 
 /** The bucket capsule in the card's header (it replaced the PWM capsule): opens Rotation's candidates on this stock. */

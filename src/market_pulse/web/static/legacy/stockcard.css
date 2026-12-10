@@ -1,7 +1,5 @@
-/* The stock card (third pass, 30 Nov 2026).
-   Left (about 46%): six tiles, key moments, against its group. Right (about 54%): three charts of one width
-   (price and OI candle by candle; then delivery, and price with futures OI, for the last 20 sessions, sharing one
-   crosshair). At 1536 px wide the left column is about 660 px and the charts about 770 px. One column under 1180 px. */
+/* Individual stock card: six metric tiles and key moments on the left; intraday plus two 20-session charts on the right.
+   Rotation state is integrated into the stock header. The columns stack below 1180 px. */
 /* candles in TradingView's deep green and deep red; delivery in deep slate (cash volume) and muted steel blue
    (delivered, with white figures) */
 .mp-dark { --volc: #303C4D; --dlvc: #4A73A3; --cup: #089981; --cdn: #F23645; }
@@ -63,8 +61,7 @@
   .sc2-l .sc2-g .gb-key { font-size: 11px; gap: 4px 10px; }
 }
 
-/* the charts (polish pass, 30 Nov 2026): one header row (title, knobs, ⓘ), the chart, and for Intraday one footer
-   line. The keys live behind ⓘ. Sized so Intraday, Delivery and Price & futures OI fit one screen at 1536 x 800. */
+/* Chart cards: Intraday has title, controls and plot; OI/RVOL is an on-demand tool, not a static legend. Daily charts retain compact keys. */
 .sc2-r { gap: 8px; }
 .sc2-c { gap: 6px; padding: 8px 14px 8px; }
 .sc2-c .bx-h { flex-wrap: nowrap; min-height: 24px; }
@@ -174,3 +171,75 @@
 .page-h.tight { padding: 12px 0 0; align-items: center; gap: 10px 20px; }
 .page-h.tight h1 { font-size: 24px; }
 .view > .page-h.tight + * { margin-top: -6px; }
+
+
+/* Approved individual-stock redesign — scoped to the canonical stock card. */
+.sc2-card { border:1px solid var(--line2); }
+.sc2-head { display:grid; grid-template-columns:minmax(170px,.72fr) minmax(0,2.4fr) auto; align-items:center; gap:16px; padding:14px 22px 13px; margin:0; border-bottom:1px solid var(--line); background:var(--surface); }
+.sc2-head .det-id { display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; }
+.sc2-head .rt-capsule { max-width:100%; min-width:0; overflow:hidden; }
+.sc2-head .rt-cap-v { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.sc2-head .det-t { display:flex; flex-direction:column; align-items:flex-start; gap:5px; }
+.sc2-head .det-t h2 { font-size:25px; letter-spacing:-.035em; }
+.sc2-head .det-t > span { color:var(--ink3); font-size:11.5px; }
+.sc2-group-header { display:grid; gap:8px; min-width:0; }
+.sc2-group-stamp { display:flex; justify-content:flex-end; align-items:center; gap:8px; min-width:0; color:var(--ink3); font:500 9px/1.2 var(--I); }
+.sc2-group-kicker { color:var(--ink2); font:650 8px/1 var(--I); letter-spacing:.08em; text-transform:uppercase; }
+.sc2-group-row { display:grid; grid-template-columns:minmax(125px,1.35fr) minmax(92px,1fr) repeat(4,minmax(56px,.68fr)); align-items:center; gap:7px; min-width:0; }
+.sc2-group-row + .sc2-group-row { padding-top:7px; border-top:1px solid var(--line); }
+.sc2-group-row .cap { justify-self:start; max-width:100%; height:auto; min-height:24px; padding:4px 8px; white-space:normal; line-height:1.2; text-align:left; }
+.sc2-group-name-cell,.sc2-group-state-cell,.sc2-group-metric { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.sc2-group-name-cell,.sc2-group-state-cell { align-items:flex-start; }
+.sc2-group-metric { align-items:flex-end; justify-content:center; }
+.sc2-group-level,.sc2-group-label { color:var(--ink3); font:600 8px/1 var(--I); letter-spacing:.07em; text-transform:uppercase; }
+.sc2-group-name { min-width:0; font-size:11px; font-weight:600; overflow-wrap:anywhere; }
+.sc2-group-state { min-width:0; font-size:11.5px; font-weight:650; line-height:1.25; overflow-wrap:anywhere; }
+.sc2-group-value { min-width:0; text-align:right; white-space:nowrap; font:650 12.5px/1.2 var(--M); font-variant-numeric:tabular-nums; }
+.sc2-close { align-self:start; }
+.sc2-tiles { grid-auto-rows:172px; }
+.sc2-tiles > .bx { height:172px; min-height:172px; border:1px solid var(--line2); box-shadow:inset 0 1px 0 rgba(255,255,255,.72),0 1px 2px rgba(18,34,54,.07),0 5px 12px -7px rgba(18,34,54,.24),0 13px 24px -18px rgba(18,34,54,.28); transition:transform .16s ease,box-shadow .16s ease; }
+.mp-dark .sc2-tiles > .bx { box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 1px 2px rgba(0,0,0,.34),0 7px 15px -8px rgba(0,0,0,.65); }
+@media (hover:hover) {
+  .sc2-tiles > .bx:hover { transform:translateY(-1px); box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 3px 6px rgba(18,34,54,.08),0 12px 22px -10px rgba(18,34,54,.24); }
+  .mp-dark .sc2-tiles > .bx:hover { box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 4px 9px rgba(0,0,0,.42),0 14px 24px -10px rgba(0,0,0,.7); }
+}
+.sc2 .bx.kpi { min-height:172px; gap:7px; padding:13px 13px 12px; }
+.sc2 .bx.kpi .bx-l { font-size:10px; letter-spacing:.065em; }
+.sc2 .bx.kpi .bx-v { font-size:22px; }
+.sc2 .sc2-net-meta { display:grid; gap:7px; margin-top:1px; }
+.sc2 .sc2-net-line { display:flex; align-items:center; justify-content:space-between; gap:6px; min-width:0; font:500 10.5px/1.2 var(--I); }
+.sc2 .sc2-net-line .pdl { margin:0; max-width:70%; }
+.sc2 .sc2-net-line b { font:650 13px/1.1 var(--M); font-variant-numeric:tabular-nums; }
+.sc2 .sc2-rs-marker { display:inline-flex; align-items:center; min-height:23px; padding:0 7px; border:1px solid var(--line2); border-radius:6px; background:var(--raised); font:650 10px/1 var(--I); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.sc2 .sc2-rs-marker[hidden] { display:none !important; }
+.sc2 .sc2-rs-marker.c-up { color:var(--up); }
+.sc2 .sc2-rs-marker.c-down { color:var(--down); }
+.sc2-r { gap:11px; }
+.sc2-c { padding:11px 14px 12px; gap:9px; border:1px solid var(--line2); box-shadow:0 1px 2px rgba(18,34,54,.06),0 8px 18px -14px rgba(18,34,54,.25); }
+.sc2-c .bx-h { align-items:center; min-height:26px; }
+.sc2-c.k-d { padding:12px 14px 12px; gap:9px; }
+.sc2-c .bx-chart > svg { display:block; width:100%; height:auto; }
+.sc2-c.d20-dlv .bx-chart { min-height:184px; }
+.sc2-c.d20-dlv { padding-bottom:13px; }
+.sc2-head .sc2-group-row .cap.na { opacity:.72; }
+@container (max-width:1180px) {
+  .sc2-head { grid-template-columns:minmax(0,1fr) auto; gap:10px 14px; padding:13px 16px; }
+  .sc2-group-header { grid-column:1/-1; grid-row:2; }
+  .sc2-group-row { grid-template-columns:minmax(130px,1.25fr) minmax(100px,1fr) repeat(4,minmax(56px,.7fr)); }
+}
+@container (max-width:620px) {
+  .sc2-head { padding:12px; }
+  .sc2-group-stamp { justify-content:flex-start; flex-wrap:wrap; }
+  .sc2-group-row { grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px 5px; }
+  .sc2-group-row > :first-child { grid-column:span 2; }
+  .sc2-group-row > :nth-child(2) { grid-column:span 2; align-items:flex-end; text-align:right; }
+  .sc2-group-metric { align-items:center; text-align:center; }
+  .sc2-group-value { font-size:11px; }
+  .sc2-tiles { grid-auto-rows:180px; }
+  .sc2-tiles > .bx,.sc2 .bx.kpi { height:180px; min-height:180px; padding:11px 10px; }
+  .sc2 .bx.kpi .bx-v { font-size:19px; }
+  .sc2-c { padding:10px; }
+  .sc2-c .bx-h { flex-wrap:wrap; }
+  .sc2 .sc2-net-line { font-size:10px; }
+}
+@media (prefers-reduced-motion:reduce) { .sc2-tiles > .bx { transition:none; } .sc2-tiles > .bx:hover { transform:none; } }

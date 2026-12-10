@@ -167,3 +167,37 @@ test('OI pulse contains only squares and day rows use white inset depth',()=>{
   assert.match(css,/\.mp-light \.mp-terminal \{ --mp-row:#ffffff; --mp-row-alt:#ffffff;/);
   assert.match(css,/\.mp-light \.mp-terminal \.st-row \{ background:#ffffff; box-shadow:inset/);
 });
+
+test('stock-card Rotation header labels group values and retains the stock bucket',()=>{
+  const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'stockcard.css'),'utf8');
+  assert.match(s,/import \{ bucketCapsule, compactIntelTiles \}/);
+  assert.match(s,/bucketCapsule\(m\.sym\)/);
+  assert.match(s,/class: 'sc2-group-stamp'/);
+  assert.match(s,/text: 'State'/);
+  assert.match(s,/metric\(group\?\.E, 'Emergence score', 'E'\)/);
+  assert.match(s,/metric\(group\?\.M, 'Momentum score', 'M'\)/);
+  assert.match(s,/metric\(group\?\.x, '20-session relative strength', 'RS20', true\)/);
+  assert.match(s,/metric\(group\?\.rs5, '5-session relative strength', 'RS5', true\)/);
+  assert.match(css,/\.sc2-group-level,\.sc2-group-label/);
+  assert.match(css,/\.sc2-group-stamp/);
+  assert.match(css,/@container \(max-width:620px\)/);
+});
+
+test('Rotation workspace snapshot preserves sector and industry rows from one generation',()=>{
+  const groups={
+    sector:[{id:'sector:it',name:'IT',parent_id:null,state:'accelerating',E:70,M:66,x:3.2,rs5:1.4}],
+    industry:[{id:'industry:software',name:'Software',parent_id:'sector:it',state:'emerging',E:64,M:58,x:2.1,rs5:1.1}]
+  };
+  const req={cutoff:'2026-12-10',clock:'daily',atClose:true,date:'2026-12-10'};
+  const payload={workspace:{row:{session:'2026-12-10',provisional:false},stocks:{TCS:{momentum:75}},groups}};
+  const snapshot=readRotation(payload,req);
+  assert.deepEqual(snapshot.groups,groups);
+  assert.equal(snapshot.map.TCS.momentum,75);
+});
+
+test('missing Rotation group arrays stay empty and are never inferred',()=>{
+  const req={cutoff:'2026-12-10',clock:'daily',atClose:true,date:'2026-12-10'};
+  const payload={workspace:{row:{session:'2026-12-10',provisional:false},stocks:{TCS:{momentum:75}}}};
+  const snapshot=readRotation(payload,req);
+  assert.deepEqual(snapshot.groups,{sector:[],industry:[]});
+});
