@@ -176,14 +176,22 @@
 /* Approved individual-stock redesign — scoped to the canonical stock card. */
 .sc2-card { border:1px solid var(--line2); }
 .sc2-head { display:grid; grid-template-columns:minmax(170px,.72fr) minmax(0,2.4fr) auto; align-items:center; gap:16px; padding:14px 22px 13px; margin:0; border-bottom:1px solid var(--line); background:var(--surface); }
-.sc2-head .det-id { min-width:0; }
+.sc2-head .det-id { display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0; }
+.sc2-head .rt-capsule { max-width:100%; min-width:0; overflow:hidden; }
+.sc2-head .rt-cap-v { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .sc2-head .det-t { display:flex; flex-direction:column; align-items:flex-start; gap:5px; }
 .sc2-head .det-t h2 { font-size:25px; letter-spacing:-.035em; }
 .sc2-head .det-t > span { color:var(--ink3); font-size:11.5px; }
-.sc2-group-header { display:grid; gap:7px; min-width:0; }
-.sc2-group-row { display:grid; grid-template-columns:minmax(125px,1.35fr) minmax(92px,1fr) repeat(4,minmax(48px,.68fr)); align-items:center; gap:7px; min-width:0; }
+.sc2-group-header { display:grid; gap:8px; min-width:0; }
+.sc2-group-stamp { display:flex; justify-content:flex-end; align-items:center; gap:8px; min-width:0; color:var(--ink3); font:500 9px/1.2 var(--I); }
+.sc2-group-kicker { color:var(--ink2); font:650 8px/1 var(--I); letter-spacing:.08em; text-transform:uppercase; }
+.sc2-group-row { display:grid; grid-template-columns:minmax(125px,1.35fr) minmax(92px,1fr) repeat(4,minmax(56px,.68fr)); align-items:center; gap:7px; min-width:0; }
 .sc2-group-row + .sc2-group-row { padding-top:7px; border-top:1px solid var(--line); }
 .sc2-group-row .cap { justify-self:start; max-width:100%; height:auto; min-height:24px; padding:4px 8px; white-space:normal; line-height:1.2; text-align:left; }
+.sc2-group-name-cell,.sc2-group-state-cell,.sc2-group-metric { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.sc2-group-name-cell,.sc2-group-state-cell { align-items:flex-start; }
+.sc2-group-metric { align-items:flex-end; justify-content:center; }
+.sc2-group-level,.sc2-group-label { color:var(--ink3); font:600 8px/1 var(--I); letter-spacing:.07em; text-transform:uppercase; }
 .sc2-group-name { min-width:0; font-size:11px; font-weight:600; overflow-wrap:anywhere; }
 .sc2-group-state { min-width:0; font-size:11.5px; font-weight:650; line-height:1.25; overflow-wrap:anywhere; }
 .sc2-group-value { min-width:0; text-align:right; white-space:nowrap; font:650 12.5px/1.2 var(--M); font-variant-numeric:tabular-nums; }
@@ -217,13 +225,15 @@
 @container (max-width:1180px) {
   .sc2-head { grid-template-columns:minmax(0,1fr) auto; gap:10px 14px; padding:13px 16px; }
   .sc2-group-header { grid-column:1/-1; grid-row:2; }
-  .sc2-group-row { grid-template-columns:minmax(130px,1.25fr) minmax(100px,1fr) repeat(4,minmax(48px,.7fr)); }
+  .sc2-group-row { grid-template-columns:minmax(130px,1.25fr) minmax(100px,1fr) repeat(4,minmax(56px,.7fr)); }
 }
 @container (max-width:620px) {
   .sc2-head { padding:12px; }
+  .sc2-group-stamp { justify-content:flex-start; flex-wrap:wrap; }
   .sc2-group-row { grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px 5px; }
   .sc2-group-row > :first-child { grid-column:span 2; }
-  .sc2-group-row > :nth-child(2) { grid-column:span 2; text-align:right; }
+  .sc2-group-row > :nth-child(2) { grid-column:span 2; align-items:flex-end; text-align:right; }
+  .sc2-group-metric { align-items:center; text-align:center; }
   .sc2-group-value { font-size:11px; }
   .sc2-tiles { grid-auto-rows:180px; }
   .sc2-tiles > .bx,.sc2 .bx.kpi { height:180px; min-height:180px; padding:11px 10px; }
