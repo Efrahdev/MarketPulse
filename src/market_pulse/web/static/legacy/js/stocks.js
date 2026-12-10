@@ -169,8 +169,7 @@ function stepWords(a) {
 /** Up to two active OI patterns, strongest evidence first. */
 function activePats(m, a) { return ['shock', 'steady', 'conv', 'unw'].filter((k) => patOnAt(m, k, a)); }
 
-// The "Against its group" panel was removed on 7 Dec 2026 (Arhaan, rotation rebuild): the momentum intelligence
-// module below the chart grid carries the group context; the peer-relative maths stays on the server.
+// Sector and industry Rotation context now lives in the stock-card header; peer-relative calculations remain server-owned.
 
 /** What happened to this stock today, in time order: signals, yesterday's levels, build-up type, volume and OI. */
 function stockMoments(m, a, ea, er) {
