@@ -1,6 +1,6 @@
 {
   "_note": "Sector rotation engine settings (src/market_pulse/intelligence). Changing a weight, threshold or horizon here changes the model: raise model_version so old and new snapshots are never compared silently.",
-  "model_version": "rotation-1.0",
+  "model_version": "rotation-1.2",
   "horizons": {"short": 5, "swing": 20, "structural": 60},
   "taxonomy": {
     "_note": "Sector is the main group. An industry is scored only with at least min_industry_members valid stocks; smaller ones are shown, labelled thin, and their peer benchmark falls back to the sector. Sectors and macro sectors need min_group_members.",

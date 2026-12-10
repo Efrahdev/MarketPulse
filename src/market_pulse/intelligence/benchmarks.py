@@ -15,7 +15,7 @@ Index returns are built from constituent returns with weights fixed before the r
   recorded per stock and session.
 - Market: the tracked universe equal-weight index is the relative-strength benchmark (it exists for every
   session and minute, and measures broadening leadership). Nifty 500 and Nifty 50 (NSE closes) are kept as
-  context and as the market factor for beta (Nifty 500; the universe index where it is missing, labelled).
+  context. Beta prefers Nifty 500 and falls back to the universe for a whole estimation window, labelled.
 """
 from __future__ import annotations
 
@@ -71,10 +71,36 @@ def build_groups(symbols, classification):
     return result
 
 
+def valid_returns(ret):
+    """Returns usable by the positive-price analytical model."""
+    return np.isfinite(ret) & (ret > -1.0)
+
+
+def prior_eligible(eligible):
+    """Constituents known before the return interval."""
+    before = np.zeros_like(eligible, dtype=bool)
+    before[1:] = eligible[:-1]
+    return before
+
+
 def interval_members(eligible, ret):
-    """[T, N] stocks inside each return interval: eligible at the previous close, valid return today."""
-    before = np.vstack([eligible[:1], eligible[:-1]])
-    return before & ~np.isnan(ret)
+    """Intended constituents with valid observed returns."""
+    return prior_eligible(eligible) & valid_returns(ret)
+
+
+def membership_coverage(expected, observed, matrix=None):
+    """Observed fraction; NaN if no intended constituents."""
+    if matrix is None:
+        denominator = expected.sum(axis=1)
+        numerator = observed.sum(axis=1)
+    else:
+        denominator = counts(expected, matrix)
+        numerator = counts(observed, matrix)
+
+    out = np.full(denominator.shape, np.nan, dtype=float)
+    np.divide(numerator, denominator, out=out,
+              where=denominator > 0)
+    return out
 
 
 def equal_weight(ret, members, matrix=None):
@@ -84,70 +110,190 @@ def equal_weight(ret, members, matrix=None):
         n = members.sum(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(n > 0, r.sum(axis=1) / n, np.nan)
-    m = matrix.T.astype(float)
-    n = members.astype(float) @ m
+    n = counts(members, matrix)
+    total = counts(r, matrix)
+
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(n > 0, (r @ m) / n, np.nan)
+        return np.where(n > 0, total / n, np.nan)
 
 
 def counts(members, matrix):
-    return members.astype(float) @ matrix.T.astype(float)
+    """Group reduction for [G,N] or interval-aligned [T,G,N]."""
+    values = np.asarray(members, dtype=float)
+    matrix = np.asarray(matrix)
+
+    if values.ndim != 2:
+        raise ValueError("Expected [T,N] values")
+
+    if matrix.ndim == 2:
+        if matrix.shape[1] != values.shape[1]:
+            raise ValueError("Group symbol axis mismatch")
+        return values @ matrix.T.astype(float)
+
+    if matrix.ndim == 3:
+        if (matrix.shape[0], matrix.shape[2]) != values.shape:
+            raise ValueError("Temporal group axes mismatch")
+
+        return np.einsum(
+            "tn,tgn->tg", values, matrix,
+            dtype=float, optimize=True
+        )
+
+    raise ValueError("Expected static or temporal group matrix")
 
 
 def level(returns, base=100.0):
-    """Index level from returns (a missing return leaves the level unchanged and is reported separately)."""
-    growth = 1.0 + np.where(np.isnan(returns), 0.0, returns)
-    return base * np.cumprod(growth, axis=0)
+    """Strict cumulative index anchored before the first interval.
+
+    A missing or invalid return breaks the cumulative chain.
+    Subsequent returns cannot reconstruct the missing growth.
+    """
+    returns = np.asarray(returns, dtype=float)
+
+    if not np.isfinite(base) or base <= 0:
+        raise ValueError("Index base must be finite and positive")
+
+    growth = np.where(
+        valid_returns(returns), 1.0 + returns, np.nan
+    )
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        result = base * np.cumprod(growth, axis=0)
+
+    return np.where(np.isfinite(result), result, np.nan)
 
 
 def cap_weights(raw, cap):
-    """Proportional weights with no weight above `cap` (excess shared among the rest, repeated)."""
-    w = np.asarray(raw, dtype=float)
-    total = w.sum()
-    if total <= 0 or len(w) == 0:
+    """Allocate capped proportional weights over positive liquidity.
+
+    Equal-weight positive members when the cap is infeasible.
+    Zero liquidity receives zero weight.
+    """
+    raw = np.asarray(raw, dtype=float)
+
+    if raw.ndim != 1:
+        raise ValueError("Liquidity must be one-dimensional")
+    if not np.isfinite(cap) or not 0 < cap <= 1:
+        raise ValueError("Weight cap must be in (0, 1]")
+    if not np.isfinite(raw).all() or (raw < 0).any():
+        raise ValueError("Liquidity must be finite and non-negative")
+
+    w = np.zeros_like(raw)
+    free = raw > 0
+    n = int(free.sum())
+
+    if n == 0:
         return w
-    w = w / total
-    if cap * len(w) < 1.0 - 1e-12:  # cannot be capped: equal weights
-        return np.full(len(w), 1.0 / len(w))
-    for _ in range(len(w)):
-        over = w > cap + 1e-12
+
+    if cap * n < 1.0 - 1e-12:
+        w[free] = 1.0 / n
+        return w
+
+    while free.any():
+        positions = np.flatnonzero(free)
+        remaining = 1.0 - w.sum()
+
+        liquidity = raw[positions]
+        scaled = liquidity / liquidity.max()
+        proposed = remaining * scaled / scaled.sum()
+
+        over = proposed > cap + 1e-12
+
         if not over.any():
+            w[positions] = proposed
             break
-        excess = (w[over] - cap).sum()
-        w[over] = cap
-        free = ~over & (w < cap)
-        if not free.any():
-            break
-        w[free] += excess * w[free] / w[free].sum()
+
+        capped = positions[over]
+        w[capped] = cap
+        free[capped] = False
+
     return w
 
 
 def liquidity_weighted(sessions, ret, eligible, median_turnover, matrix, cap):
-    """Monthly-rebalanced, capped, drifting liquidity-weighted returns [T, G] and an `uncappable` [G] flag."""
+    """Portfolio returns, fallback flags and coverage, all [T, G].
+
+    Missing held returns suspend the portfolio until rebalancing.
+    The cap applies at allocation, not subsequent drift.
+    """
     T, N = ret.shape
-    G = matrix.shape[0]
+    matrix = np.asarray(matrix)
+
+    if matrix.ndim == 2:
+        if matrix.shape[1] != N:
+            raise ValueError("Group symbol axis mismatch")
+        G = matrix.shape[0]
+    elif matrix.ndim == 3:
+        if (matrix.shape[0], matrix.shape[2]) != (T, N):
+            raise ValueError("Temporal group axes mismatch")
+        G = matrix.shape[1]
+    else:
+        raise ValueError("Invalid group matrix")
+
     out = np.full((T, G), np.nan)
+    coverage = np.full((T, G), np.nan)
     weights = np.zeros((G, N))
-    uncappable = matrix.sum(axis=1) * cap < 1.0
+    uncappable = np.zeros((T, G), dtype=bool)
+    fallback = np.zeros(G, dtype=bool)
+    broken = np.zeros(G, dtype=bool)
+
     for t in range(1, T):
-        new_month = sessions[t].month != sessions[t - 1].month
+        previous, current = sessions[t - 1], sessions[t]
+        new_month = (
+            (current.year, current.month)
+            != (previous.year, previous.month)
+        )
+
+        liquidity = median_turnover[t - 1]
+        valid_liquidity = np.isfinite(liquidity) & (liquidity > 0)
+
         for g in range(G):
-            if new_month or weights[g].sum() == 0:  # rebalance with what was known at the previous close
-                members = matrix[g] & eligible[t - 1] & ~np.isnan(median_turnover[t - 1])
+            if new_month:
+                broken[g] = False
                 weights[g] = 0.0
-                if members.any():
-                    weights[g, members] = cap_weights(median_turnover[t - 1, members], cap)
+                fallback[g] = False
+
+            if not broken[g] and weights[g].sum() == 0:
+                allocation_group = (
+                    matrix[g] if matrix.ndim == 2
+                    else matrix[t, g]
+                )
+
+                members = allocation_group & eligible[t - 1] & valid_liquidity
+                n = int(members.sum())
+                fallback[g] = n > 0 and n * cap < 1.0 - 1e-12
+
+                if n:
+                    weights[g, members] = cap_weights(
+                        liquidity[members], cap
+                    )
+
+        uncappable[t] = fallback
+
         r = ret[t]
-        ok = ~np.isnan(r)
+        ok = valid_returns(r)
         grown = np.where(ok, r, 0.0)
+
         for g in range(G):
-            w = weights[g] * ok
-            total = w.sum()
-            if total > 0:
-                out[t, g] = float(w @ grown) / total
-                weights[g] = weights[g] * (1.0 + grown)  # buy and hold until the next rebalance
-                weights[g] /= weights[g].sum()
-    return out, uncappable
+            if broken[g]:
+                continue
+
+            held = weights[g] > 0
+
+            if not held.any():
+                continue
+
+            if np.any(held & ~ok):
+                coverage[t, g] = weights[g, ok].sum()
+                broken[g] = True
+                continue
+
+            coverage[t, g] = 1.0
+            out[t, g] = float(weights[g] @ grown)
+            weights[g] *= 1.0 + grown
+            weights[g] /= weights[g].sum()
+
+    return out, uncappable, coverage
 
 
 def leave_one_out(ret, members, industry, sector, min_peers):
@@ -160,9 +306,36 @@ def leave_one_out(ret, members, industry, sector, min_peers):
     universe_sum, universe_n = r.sum(axis=1, keepdims=True), m.sum(axis=1, keepdims=True)
     candidates = []
     for k, matrix in enumerate((industry, sector)):
-        group_of = np.argmax(matrix, axis=0)  # every stock is in exactly one group per level
-        sums = (r @ matrix.T.astype(float))[:, group_of]
-        ns = (m @ matrix.T.astype(float))[:, group_of]
+        matrix = np.asarray(matrix, dtype=bool)
+
+        totals = counts(r, matrix)
+        numbers = counts(m, matrix)
+
+        if totals.shape[1] == 0:
+            continue
+
+        if matrix.ndim == 2:
+            assigned = matrix.any(axis=0)[None, :]
+
+            if (matrix.sum(axis=0) > 1).any():
+                raise ValueError("Ambiguous peer classification")
+
+            group_of = np.argmax(matrix, axis=0)
+            sums = totals[:, group_of]
+            ns = numbers[:, group_of]
+        else:
+            assigned = matrix.any(axis=1)
+
+            if (matrix.sum(axis=1) > 1).any():
+                raise ValueError("Ambiguous temporal peer classification")
+
+            group_of = np.argmax(matrix, axis=1)
+            sums = np.take_along_axis(totals, group_of, axis=1)
+            ns = np.take_along_axis(numbers, group_of, axis=1)
+
+        sums = np.where(assigned, sums, np.nan)
+        ns = np.where(assigned, ns, np.nan)
+
         candidates.append((k, sums, ns))
     candidates.append((2, np.repeat(universe_sum, N, axis=1), np.repeat(universe_n, N, axis=1)))
     for k, sums, ns in reversed(candidates):  # finest level that qualifies wins: written last
@@ -176,9 +349,20 @@ def leave_one_out(ret, members, industry, sector, min_peers):
 
 
 def index_returns(close):
+    """Simple returns from consecutive finite positive prices."""
+    close = np.asarray(close, dtype=float)
     out = np.full(close.shape, np.nan)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out[1:] = close[1:] / close[:-1] - 1.0
+
+    valid = np.isfinite(close) & (close > 0)
+    pairs = valid[1:] & valid[:-1]
+
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        values = close[1:] / close[:-1] - 1.0
+
+    out[1:] = np.where(
+        pairs & valid_returns(values), values, np.nan
+    )
+
     return out
 
 
@@ -190,7 +374,7 @@ def rolling_beta(ret, market, window, min_obs):
         s = max(0, t + 1 - window)
         y = ret[s:t + 1]
         x = market[s:t + 1][:, None]
-        ok = ~np.isnan(y) & ~np.isnan(x)
+        ok = valid_returns(y) & valid_returns(x)
         n = ok.sum(axis=0)
         xs = np.where(ok, x, 0.0)
         ys = np.where(ok, y, 0.0)
@@ -200,8 +384,66 @@ def rolling_beta(ret, market, window, min_obs):
             cov = (np.where(ok, (x - mx) * (y - my), 0.0)).sum(axis=0)
             var = (np.where(ok, (x - mx) ** 2, 0.0)).sum(axis=0)
             b = cov / var
-        beta[t] = np.where((n >= min_obs) & (var > 0), b, np.nan)
+        beta[t] = np.where((n >= min_obs) & (var > 0) & np.isfinite(b), b, np.nan)
     return beta
+
+
+BETA_NIFTY = "Nifty 500"
+BETA_UNIVERSE = "universe equal weight"
+BETA_UNAVAILABLE = "unavailable"
+
+
+def beta_with_source(ret, primary, fallback, window, min_obs,
+                     *, provisional=False):
+    """Estimate beta against one market factor per series and window.
+
+    Prefer Nifty 500. Use the universe only if the preferred
+    estimate is unavailable. Never splice the two return series.
+    Provisional observations never enter daily beta estimation.
+    """
+    end = max(0, len(ret) - int(provisional))
+
+    preferred = rolling_beta(
+        ret[:end], primary[:end], window, min_obs
+    )
+    alternative = rolling_beta(
+        ret[:end], fallback[:end], window, min_obs
+    )
+
+    has_primary = np.isfinite(preferred)
+    has_fallback = np.isfinite(alternative)
+
+    beta = np.full(ret.shape, np.nan)
+    source = np.full(ret.shape, BETA_UNAVAILABLE, dtype="U32")
+
+    beta[:end] = np.where(
+        has_primary, preferred,
+        np.where(has_fallback, alternative, np.nan)
+    )
+
+    source[:end] = np.where(
+        has_primary, BETA_NIFTY,
+        np.where(has_fallback, BETA_UNIVERSE, BETA_UNAVAILABLE)
+    )
+
+    if provisional and end:
+        beta[end:] = beta[end - 1]
+        source[end:] = source[end - 1]
+
+    return beta, source
+
+
+def beta_factor(primary, fallback, source):
+    """Select market returns matching each beta's recorded source."""
+    return np.where(
+        source == BETA_NIFTY,
+        np.asarray(primary)[:, None],
+        np.where(
+            source == BETA_UNIVERSE,
+            np.asarray(fallback)[:, None],
+            np.nan
+        )
+    )
 
 
 @dataclass
@@ -211,44 +453,79 @@ class Benchmarks:
     market_source: str
     nifty500: np.ndarray           # [T]
     nifty50: np.ndarray            # [T]
-    beta_market: np.ndarray        # [T] factor used for beta
-    beta_market_source: list       # per session: "Nifty 500" | "universe equal weight"
+    beta_market: np.ndarray        # [T] preferred Nifty 500 returns
+    beta_market_source: np.ndarray # [T, N] estimation source per stock
     groups: dict                   # level -> Groups
     group_ew: dict                 # level -> [T, G]
     group_n: dict                  # level -> [T, G] members inside the interval
     group_lw: dict                 # level -> [T, G]
-    group_lw_uncappable: dict
+    group_lw_uncappable: dict      # level -> [T, G] fallback flags
     universe_lw: np.ndarray        # [T]
     peer: np.ndarray               # [T, N]
     peer_level: np.ndarray         # [T, N]
     beta: np.ndarray               # [T, N]
     notes: list = field(default_factory=list)
+    provisional: bool = False
+    market_ew_coverage: np.ndarray | None = None
+    group_ew_coverage: dict = field(default_factory=dict)
+    group_lw_coverage: dict = field(default_factory=dict)
+    universe_lw_coverage: np.ndarray | None = None
+    universe_lw_uncappable: np.ndarray | None = None
 
 
 def compute(panel, eligible, median_turnover, groups, settings=None):
     settings = settings or model()
     b = settings["benchmarks"]
     ret = panel.ret
+    expected = prior_eligible(eligible)
     members = interval_members(eligible, ret)
+    market_coverage = membership_coverage(expected, members)
     market = equal_weight(ret, members)
     nifty500 = index_returns(panel.index_close.get("Nifty 500", np.full(panel.T, np.nan)))
     nifty50 = index_returns(panel.index_close.get("Nifty 50", np.full(panel.T, np.nan)))
-    factor = np.where(np.isnan(nifty500), market, nifty500)
-    factor_source = ["Nifty 500" if not np.isnan(v) else "universe equal weight" for v in nifty500]
+    factor = nifty500
     group_ew, group_n, group_lw, uncappable = {}, {}, {}, {}
+    ew_coverage, lw_coverage = {}, {}
+    interval_groups = {}
+
     for name, g in groups.items():
-        group_ew[name] = equal_weight(ret, members, g.matrix)
-        group_n[name] = counts(members, g.matrix)
-        group_lw[name], uncappable[name] = liquidity_weighted(panel.sessions, ret, eligible, median_turnover,
-                                                              g.matrix, b["liquidity_weight_cap"])
-    universe_lw, _ = liquidity_weighted(panel.sessions, ret, eligible, median_turnover,
+        matrix = (
+            g.interval_matrix if g.matrix.ndim == 3
+            else g.matrix
+        )
+
+        interval_groups[name] = matrix
+
+        group_ew[name] = equal_weight(ret, members, matrix)
+        group_n[name] = counts(members, matrix)
+
+        ew_coverage[name] = membership_coverage(
+            expected, members, matrix
+        )
+
+        group_lw[name], uncappable[name], lw_coverage[name] = liquidity_weighted(
+            panel.sessions, ret, eligible, median_turnover,
+            matrix, b["liquidity_weight_cap"]
+        )
+    universe_lw, universe_flags, universe_coverage = liquidity_weighted(panel.sessions, ret, eligible, median_turnover,
                                         np.ones((1, panel.N), dtype=bool), b["liquidity_weight_cap"])
-    peer, peer_level = leave_one_out(ret, members, groups["industry"].matrix, groups["sector"].matrix,
-                                     b["peer_min_members"])
-    beta = rolling_beta(ret, factor, b["beta_lookback"], b["beta_min_history"])
+    peer, peer_level = leave_one_out(
+        ret, members, interval_groups["industry"],
+        interval_groups["sector"], b["peer_min_members"]
+    )
+    beta, factor_source = beta_with_source(
+        ret, factor, market,
+        b["beta_lookback"], b["beta_min_history"],
+        provisional=panel.provisional
+    )
     notes = []
-    if panel.provisional and np.isnan(nifty500[-1]):
-        notes.append("Nifty 500 has no intraday feed: beta uses the universe equal-weight index today")
+    if panel.provisional:
+        notes.append("Daily beta is frozen at the last completed session")
     return Benchmarks(members, market, "universe equal weight", nifty500, nifty50, factor, factor_source,
                       groups, group_ew, group_n, group_lw, uncappable, universe_lw[:, 0], peer, peer_level,
-                      beta, notes)
+                      beta, notes, provisional=panel.provisional,
+                      market_ew_coverage=market_coverage,
+                      group_ew_coverage=ew_coverage,
+                      group_lw_coverage=lw_coverage,
+                      universe_lw_coverage=universe_coverage[:, 0],
+                      universe_lw_uncappable=universe_flags[:, 0])

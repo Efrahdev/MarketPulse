@@ -151,7 +151,7 @@ class Bundle:
                     x, y = ev.values["rs_20"][k, g], ev.values["acceleration"][k, g]
                     if not (np.isnan(x) or np.isnan(y)):
                         trail.append([res.inputs.panel.sessions[k].isoformat(), pct(x), pct(y)])
-                items.append({"id": gid, "name": ev.names[g], "parent_id": ev.parent.get(gid),
+                items.append({"id": gid, "name": ev.names[g], "parent_id": ev.parent_at(t).get(gid),
                               "x_rs_20_pct": pct(ev.values["rs_20"][t, g]),
                               "y_acceleration_pct": pct(ev.values["acceleration"][t, g]),
                               "breadth_pct": pct(ev.values["breadth_20"][t, g], 1),
@@ -186,8 +186,8 @@ class Bundle:
         level = e["type"]
         ev = self.result.evidence[level]
         g = ev.ids.index(entity_id)
-        cols = np.flatnonzero(ev.matrix[g])
         t = self.snap.row
+        cols = np.flatnonzero(ev.matrix_at(t)[g])
         rs = self.result.feats.values["rs_market_20"][t]
         n = ev.values["valid_members"][t, g]
         rows = []

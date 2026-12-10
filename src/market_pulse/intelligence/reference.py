@@ -66,10 +66,10 @@ def taxonomy():
     return result
 
 
-def sync_classification(conn, today: date):
+def sync_classification(conn, today: date, *, current=None):
     """Record today's classification; close the previous record of any stock whose group changed.
     Returns the number of stocks whose classification is new or changed."""
-    current = taxonomy()
+    current = taxonomy() if current is None else current
     open_rows = {r[0]: r[1:] for r in conn.execute("""
         SELECT symbol, industry_code, macro_sector, sector, industry, basic_industry, valid_from
         FROM intel.classification_history WHERE valid_to IS NULL""").fetchall()}

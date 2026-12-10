@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .benchmarks import rolling_beta
+from .benchmarks import beta_with_source, beta_factor
 from .features import lag, percentile_rank, window_mean, window_sum
 
 
@@ -27,11 +27,24 @@ def propagation(ev, feats, eligible, t, child=None):
     rs = feats.values["rs_market_20"]
     out = []
     for g in range(len(ev.ids)):
-        cols = np.flatnonzero(ev.matrix[g] & eligible[t])
+        current = ev.matrix_at(t)[g] & eligible[t]
+
+        if ev.matrix.ndim == 3 and t >= 5:
+            current = (
+                current
+                & ev.matrix_at(t - 5)[g]
+                & eligible[t - 5]
+            )
+
+        cols = np.flatnonzero(current)
         row = {"new_entrants_5": None, "leavers_5": None, "leaders_persisting": None, "cohort": 0}
         if t >= 5 and cols.size:
             now, then = rs[t, cols], rs[t - 5, cols]
-            ok = ~np.isnan(now) & ~np.isnan(then)
+            ok = (
+                np.isfinite(now) & np.isfinite(then)
+                if ev.matrix.ndim == 3
+                else ~np.isnan(now) & ~np.isnan(then)
+            )
             row["cohort"] = int(ok.sum())
             row["new_entrants_5"] = int(((now > 0) & (then <= 0) & ok).sum())
             row["leavers_5"] = int(((now <= 0) & (then > 0) & ok).sum())
@@ -41,7 +54,7 @@ def propagation(ev, feats, eligible, t, child=None):
             if row["cohort"]:
                 row["spread_rate"] = round(row["new_entrants_5"] / row["cohort"], 3)
         if child is not None:
-            kids = [k for k, gid in enumerate(child.ids) if child.parent.get(gid) == ev.ids[g]]
+            kids = [k for k, gid in enumerate(child.ids) if child.parent_at(t).get(gid) == ev.ids[g]]
             b = [child.values["breadth_20"][t, k] for k in kids if not np.isnan(child.values["breadth_20"][t, k])]
             if b:
                 row["industries_participating"] = f"{sum(x > 0.5 for x in b)} of {len(b)}"
@@ -52,13 +65,16 @@ def propagation(ev, feats, eligible, t, child=None):
 def resilience(ev, bench, window=60, min_days=8):
     """[T, G] mean relative return on market-down sessions, raw and after the group's own beta."""
     ew = ev.values["daily_return"]
-    factor = bench.beta_market
     down = (bench.market < 0)[:, None]
     with np.errstate(invalid="ignore"):
         rel = np.log1p(ew) - np.log1p(bench.market)[:, None]
     raw = window_mean(np.where(down, rel, np.nan), window, min_days)
-    beta = rolling_beta(ew, factor, window, 30)
-    resid = ew - beta * factor[:, None]
+    beta, source = beta_with_source(
+        ew, bench.beta_market, bench.market,
+        window, 30, provisional=bench.provisional
+    )
+    factor = beta_factor(bench.beta_market, bench.market, source)
+    resid = ew - beta * factor
     adjusted = window_mean(np.where(down, resid, np.nan), window, min_days)
     return raw, adjusted, beta
 
@@ -123,12 +139,16 @@ def thematic(feats, bench, eligible, sectors, symbols, t, window=60, min_obs=40,
     at `threshold` or more over the last `window` sessions (at least `min_obs` shared sessions)."""
     start = max(0, t + 1 - window)
     r = np.expm1(feats.lr[start:t + 1])
-    m = bench.beta_market[start:t + 1]
     beta = bench.beta[t]
     cols = np.flatnonzero(eligible[t] & ~np.isnan(beta))
     if r.shape[0] < min_obs or cols.size < 3:
         return {"status": "unavailable", "reason": f"needs {min_obs} sessions of returns", "clusters": []}
-    resid = r[:, cols] - beta[cols] * m[:, None]
+    factor = beta_factor(
+        bench.beta_market[start:t + 1],
+        bench.market[start:t + 1],
+        bench.beta_market_source[t, cols]
+    )
+    resid = r[:, cols] - beta[cols] * factor
     ok = ~np.isnan(resid)
     full = ok.sum(axis=0) >= min_obs
     cols, resid = cols[full], resid[:, full]

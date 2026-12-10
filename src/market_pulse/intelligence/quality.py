@@ -15,7 +15,25 @@ RECONCILE_PRICE = 0.005         # Kite vs NSE close
 RECONCILE_VOLUME = 0.05         # Kite vs NSE cash volume
 
 
-def panel_checks(panel, adjustments=()):
+def price_anchor_mask(open_, high, low, close, volume):
+    """Structural validity of raw EOD prices, independent of return size.
+
+    This is not proof of source correctness. A close can be usable as the
+    next interval's anchor even if its incoming return is quarantined.
+    Missing volume is permitted; invalid/negative volume is not.
+    """
+    o, h, l, c, v = map(lambda x: np.asarray(x, dtype=float),
+                         (open_, high, low, close, volume))
+    if any(x.shape != c.shape for x in (o, h, l, v)):
+        raise ValueError("Price anchor axis mismatch")
+    return (np.isfinite(o) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c)
+            & (o > 0) & (h > 0) & (l > 0) & (c > 0)
+            & (l <= np.minimum(o,c) + 1e-9)
+            & (np.maximum(o,c) <= h + 1e-9)
+            & (np.isnan(v) | (np.isfinite(v) & (v >= 0))))
+
+
+def panel_checks(panel, adjustments=(), *, tracked=None):
     """Checks on the daily panel. Returns (valid mask [T, N], per-session coverage, issues).
 
     `adjustments`: (symbol, ex_date) pairs with a recorded corporate action."""
@@ -64,6 +82,52 @@ def panel_checks(panel, adjustments=()):
             "futures_oi": float((~np.isnan(panel.fut_oi[i]) & fno).sum() / fno.sum()) if fno.any() else None,
             "provisional": provisional,
         })
+    if tracked is not None:
+        tracked = np.asarray(tracked)
+
+        if tracked.shape != (T,N) or tracked.dtype.kind != "b":
+            raise ValueError("Invalid quality coverage membership mask")
+
+        for i,day in enumerate(panel.sessions):
+            scope = tracked[i]
+            n = int(scope.sum())
+            fno = panel.fno[i] & scope
+
+            coverage[i]["prices"] = (
+                float(present[i,scope].mean()) if n else None
+            )
+
+            coverage[i]["valid"] = (
+                float(valid[i,scope].mean()) if n else None
+            )
+
+            coverage[i]["delivery"] = (
+                None if coverage[i]["provisional"] or not n
+                else float(
+                    (~np.isnan(panel.delivery_qty[i,scope])).mean()
+                )
+            )
+
+            coverage[i]["futures_oi"] = (
+                float(
+                    (~np.isnan(panel.fut_oi[i]) & fno).sum()
+                    / fno.sum()
+                ) if fno.any() else None
+            )
+
+        row_index = {
+            day:i for i,day in enumerate(panel.sessions)
+        }
+
+        col_index = {
+            symbol:j for j,symbol in enumerate(panel.symbols)
+        }
+
+        issues = [
+            item for item in issues
+            if tracked[row_index[item[0]],col_index[item[2]]]
+        ]
+
     return valid, coverage, issues
 
 

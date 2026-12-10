@@ -127,13 +127,37 @@ class Engine:
 
     # ---- reference data (when NSE data or the model changes) ----------------------------------------
     def setup(self, conn):
+        from . import membership_history
+
         counters = REVISIONS.frozen()
-        key = (counters.eod, counters.instruments, version())
+
+        observation = membership_history.runtime_observation(
+            self.clock
+        )
+
+        key = (
+            counters.eod,
+            counters.instruments,
+            version(),
+            observation.content_sha256
+        )
+
         if key == self.setup_key:
             return
+
         schema.ensure(conn)
-        today = self.clock().date()
-        reference.sync_classification(conn, today)
+        membership_history.ensure(conn)
+        membership_history.record(conn, observation)
+
+        today = observation.observed_at.astimezone(
+            availability.IST
+        ).date()
+
+        _, captured_classification = observation.decode()
+
+        reference.sync_classification(
+            conn, today, current=captured_classification
+        )
         reference.sync_identity(conn)
         reference.sync_contracts(conn)
         reference.sync_adjustments(conn)
@@ -158,7 +182,16 @@ class Engine:
         if session is None:
             self.published.set_status(state="waiting", detail="No NSE end-of-day data loaded yet.")
             return "no data"
-        key = (session, counters.eod, counters.delivery, version(), tuple(sorted(selection_versions().items())))
+        reference_digest = (
+            self.setup_key[-1] if self.setup_key else None
+        )
+
+        key = (
+            session, counters.eod, counters.delivery,
+            version(),
+            tuple(sorted(selection_versions().items())),
+            reference_digest
+        )
         if key == self.daily_key and self.daily_bundle is not None:
             return "unchanged"
         started = clock_time.perf_counter()
@@ -174,9 +207,10 @@ class Engine:
         quality.store(conn, result.coverage, result.issues)
         universe.store(conn, result.inputs.panel, result.eligible, result.reason,
                        sessions=None if not stored else set(sessions[-5:]))
-        fpi = lambda rs: institutional.overlay(conn, availability.daily_decision_time(sessions[-1]),
-                                               sorted({c.sector for c in result.inputs.classification.values()}), rs)
         for t, day in enumerate(sessions):
+            fpi = lambda rs, row=t: institutional.daily_overlay(
+                conn, result, row, rs
+            )
             last = t == len(sessions) - 1
             fp = snapshots.fingerprint(result, t)
             if stored.get(day) == fp and not last:
