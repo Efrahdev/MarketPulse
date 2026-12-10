@@ -81,7 +81,9 @@ test('Pulse uses one context with stock and sector readings from the same publis
   const render = slice(pulse,'export function renderPulse','/** One heading style');
   assert.match(render,/pulsePatterns\(later, rt\)/);
   assert.doesNotMatch(render,/sectorMovers\(|topSectorSwitch\(|Top sectors|pulse-sector-info/);
-  assert.match(render,/unusualBySector\(a, later\), steadyBySector\(later\)/);
+  assert.match(render,/approvedPulse\(a, later, \{ keyRows \}\)/);
+  assert.match(render,/el\.replaceChildren\(workspace, patterns\)/);
+  assert.match(oi,/patternCards\(later, \['conv', 'steady', 'shock'\], true, rotation\)/);
   assert.match(oi,/rotation\?\.stock\(m\.sym\)/);
   assert.doesNotMatch(oi,/\/api\/rotation\//);
 });

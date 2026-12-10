@@ -148,7 +148,8 @@ test('all tracks share width, pulse is uncapped horizontally and O-to-C is plain
   assert.match(s,/minmax\(\$\{c.w\}px, \$\{c.fr\}fr\)/);
   assert.doesNotMatch(s,/maxWidth:total\*11/);
   assert.match(s,/class:'r b mp-oc '/);
-  assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
+  assert.match(css,/--mp-value-size:var\(--mp-stock-value-size\)/);
+  assert.match(css,/--mp-stock-value-size:clamp\(13px,\.86vw,16px\)/);
 });
 test('final refinements preserve numeric and sector typography and place clocks before export',()=>{
   const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');
@@ -157,7 +158,8 @@ test('final refinements preserve numeric and sector typography and place clocks 
   assert.match(css,/--mp-symbol-size:calc\(var\(--mp-value-size\) - 1px\)/);
   assert.match(css,/--mp-location-size:calc\(var\(--mp-value-size\) - 1px\)/);
   assert.match(css,/\.mp-terminal \.sym-cell \.sub \{[^}]*font:450 var\(--mp-secondary-size\)/);
-  assert.match(css,/--mp-value-size:clamp\(13px,\.86vw,16px\)/);
+  assert.match(css,/--mp-value-size:var\(--mp-stock-value-size\)/);
+  assert.match(css,/--mp-stock-value-size:clamp\(13px,\.86vw,16px\)/);
 });
 test('OI pulse contains only squares and day rows use white inset depth',()=>{
   const s=js('stocks.js'),css=fs.readFileSync(path.join(root,'app.css'),'utf8');

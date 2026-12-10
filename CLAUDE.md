@@ -215,6 +215,11 @@ This is the single rules file for every agent. `AGENTS.md` only points here.
 - Rotation intelligence: deployed 7 Dec without a laptop run; the user will do the end-to-end check. Rotation rebuild (tab, buckets, live list, impulse): passed in a container with real NSE data and made-up minute data; Leadership is rare (0 on 4 Dec; 25 stock-days in 40 sessions) because it needs a confirmed accelerating/established industry. Open: 5-minute cadence, Sectors-tab retirement (ask first), impulse validation on real minutes. Data findings: there is no 15:15–15:30 cash slot before 7 Dec because cash closed at 15:15 (calendar), not missing Kite data; on 4 Dec one WebSocket minute holds the whole day's volume (intraday volume is read only through the last complete slot); NSE F&O file for 7 Dec not loaded yet; Kite's last OI print is about 0.75% above NSE's end-of-day OI.
 - Earlier audit: https://claude.ai/artifact/DpfNjKcW7jPTsFwR52qFow
 
+## Unified Rotation research and UI integration (10 December 2026)
+
+- Quant phases 1–4 preserve the original 12 research commits. The live engine's reference-observation table, cache keys and model version change; the specialised phase 2–4 research kernels are not an activated trading strategy. Validate on a disposable database before switching the operating checkout. A Git checkpoint does not restore database state.
+- The integrated UI pairs the approved Pulse branch with PR #25's newer stock card. Keep the earlier experimental card on its own branch. The shared typography token and the three Pulse ledgers are checked by the updated frontend regressions.
+
 ## Keeping this file current
 
 After any change to code, config, launchers or decisions, update the matching section here in the same piece of work, delete anything it makes untrue, and update the "Last checked" date. Keep it short: facts an agent needs, not history.
