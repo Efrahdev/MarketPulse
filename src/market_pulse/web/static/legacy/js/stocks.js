@@ -7,7 +7,7 @@ import {
 import { scatter, oiShade, oiRvolChart } from './charts.js';
 import { dayChart, rollUp, dailyPair, fmtQty } from './stockcharts.js';
 import { board as momBoard } from './momentum.js';
-import { compactIntelTiles } from './stockintel.js';
+import { bucketCapsule, compactIntelTiles } from './stockintel.js';
 import { scanStock } from './scan.js';
 import { LOC_LABEL, LOC_LONG, downloadCSV } from './util.js';
 import { VF, vfLabel, viewKey, linkTo } from './links.js';
@@ -296,10 +296,12 @@ function rotationHeader(m, a) {
   const sector = unique(groups.sector, (g) => norm(g.name) === norm(m.sector));
   const industry = sector ? unique(groups.industry, (g) => g.parent_id === sector.id && norm(g.name) === norm(m.industry)) : null;
   const waiting = !!ROT.pending, missing = waiting ? '…' : '–';
-  const metric = (x, label, signed = false) => {
+  const metric = (x, label, short, signed = false) => {
     const valid = isNum(x), value = valid ? signed ? fmtSigned(x, 1, '%') : fmt(x, 0) : missing;
     const tone = !valid || !signed || x === 0 ? '' : x > 0 ? ' c-up' : ' c-down';
-    return h('span', { class: 'sc2-group-value' + tone, title: label, 'aria-label': label + ': ' + value, text: value });
+    return h('span', { class: 'sc2-group-metric', title: label },
+      h('span', { class: 'sc2-group-label', text: short }),
+      h('b', { class: 'sc2-group-value' + tone, 'aria-label': label + ': ' + value, text: value }));
   };
   const row = (level, name, group) => {
     let namePill;
@@ -309,19 +311,29 @@ function rotationHeader(m, a) {
     else {
       namePill = capsule(m, level, a);
       namePill.textContent = name || (level === 'sector' ? m.sector : m.industry);
+      namePill.classList.add('sc2-group-name');
     }
+    const nameCell = h('span', { class: 'sc2-group-name-cell' },
+      h('span', { class: 'sc2-group-level', text: level }),
+      namePill);
     const state = group?.state, stateMeta = GROUP_STATE[state];
     const stateText = stateMeta?.t || (state ? String(state).replace(/_/g, ' ') : missing);
+    const stateCell = h('span', { class: 'sc2-group-state-cell' },
+      h('span', { class: 'sc2-group-label', text: 'State' }),
+      h('b', { class: 'sc2-group-state', title: 'Rotation state', style: { color: v(stateMeta?.c || 'ink3') }, text: stateText }));
     return h('div', { class: 'sc2-group-row', role: 'group', 'aria-label': level + ' Rotation readings' },
-      namePill,
-      h('span', { class: 'sc2-group-state', title: 'Rotation state', style: { color: v(stateMeta?.c || 'ink3') }, text: stateText }),
-      metric(group?.E, 'Emergence score'),
-      metric(group?.M, 'Momentum score'),
-      metric(group?.x, '20-session relative strength', true),
-      metric(group?.rs5, '5-session relative strength', true));
+      nameCell,
+      stateCell,
+      metric(group?.E, 'Emergence score', 'E'),
+      metric(group?.M, 'Momentum score', 'M'),
+      metric(group?.x, '20-session relative strength', 'RS20', true),
+      metric(group?.rs5, '5-session relative strength', 'RS5', true));
   };
-  const stamp = snap ? `Rotation snapshot · ${snap.session} · ${snap.provisional ? 'provisional' : 'completed'}` : waiting ? 'Loading the published Rotation snapshot' : 'Rotation snapshot unavailable';
+  const stamp = snap ? `Published group reading · ${snap.session} · ${snap.provisional ? 'provisional' : 'completed'}` : waiting ? 'Loading published group reading' : 'Group reading unavailable';
   return h('div', { class: 'sc2-group-header', title: stamp, 'data-rotation-session': snap?.session || '' },
+    h('div', { class: 'sc2-group-stamp' },
+      h('span', { class: 'sc2-group-kicker', text: 'Rotation' }),
+      h('span', { text: stamp })),
     row('sector', m.sector, sector),
     row('industry', m.industry, industry));
 }
@@ -569,7 +581,9 @@ function detailCard(m, later) {
     h('div', { class: 'sc2-r' }, day, dlvC, pxC));
   const card = h('section', { class: 'card detail bento-card sc2-card', id: 'stock-card', 'aria-label': `${m.sym} stock card` },
     h('div', { class: 'det-h sc2-head' },
-      h('div', { class: 'det-id' }, h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc }))),
+      h('div', { class: 'det-id' },
+        h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc })),
+        bucketCapsule(m.sym)),
       rotationHeader(m, a),
       h('button', { type: 'button', class: 'iconbtn sc2-close', 'aria-label': 'Return to All Stocks', title: 'Return to All Stocks', onclick: () => { go('stocks'); } }, icon(ICON.close, 15))),
     grid,
