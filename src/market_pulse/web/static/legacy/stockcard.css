@@ -61,7 +61,7 @@
   .sc2-l .sc2-g .gb-key { font-size: 11px; gap: 4px 10px; }
 }
 
-/* Chart cards: Intraday has only its title, controls and plot; the daily charts retain their own compact keys. */
+/* Chart cards: Intraday has title, controls and plot; OI/RVOL is an on-demand tool, not a static legend. Daily charts retain compact keys. */
 .sc2-r { gap: 8px; }
 .sc2-c { gap: 6px; padding: 8px 14px 8px; }
 .sc2-c .bx-h { flex-wrap: nowrap; min-height: 24px; }
@@ -102,6 +102,27 @@
 .ik.cd i { width: 6px; height: 13px; border-radius: 1px; }
 .ik.cd i:last-child { height: 9px; margin-top: 2px; }
 .ik.est { width: 9px; height: 12px; background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink3) 60%, transparent); }
+
+/* OI vs RVOL (30 Nov 2026, Arhaan): hidden by default; the crossing-lines button pops out a white card with real depth
+   over the intraday chart's OI pane. The card always carries the light palette (class mp-light), so it is white with a
+   black OI line in both themes. */
+.orv-w { position: relative; }
+.orv-b.on { color: var(--ink); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+.orv-pop { position: absolute; z-index: 30; left: 28px; right: 4px; bottom: 6px; padding: 7px 10px 2px; border-radius: 10px;
+  background: #FFFFFF; color: var(--ink2);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .08), 0 22px 44px -10px rgba(15, 23, 42, .45), 0 6px 14px -4px rgba(15, 23, 42, .22);
+  animation: orv-in .16s ease-out; }
+.mp-dark .orv-pop { box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 24px 48px -8px rgba(0, 0, 0, .85), 0 8px 18px -4px rgba(0, 0, 0, .6); }
+.orv-pop[hidden] { display: none; }
+@keyframes orv-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .orv-pop { animation: none; } }
+.orv-h { display: flex; align-items: center; gap: 14px; min-height: 22px; }
+.orv-t { font: 600 12px/1 var(--I); color: var(--ink); }
+.orv-k { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 var(--I); color: var(--ink2); }
+.orv-k i { width: 14px; height: 0; border-top: 2px solid; }
+.orv-k i.oi { border-color: var(--ink); } .orv-k i.rv { border-color: var(--rvol); }
+.orv-x { margin-left: auto; width: 22px; height: 22px; }
+.orv-c > svg { display: block; }
 
 /* knobs: tiny segmented controls in the chart headers */
 .knobs { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
