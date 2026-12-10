@@ -1,6 +1,6 @@
 # CLAUDE.md: Market Pulse Zerodha
 
-Last checked against the code: 9 December 2026 (shared editorial timeline on every retained dashboard tab, Setup editorial UI, Home vital signs: Participation and Positioning merged into one Participation card, four cards; tiny chart mark after every stock name opens its chart; every explanatory caption moved behind a tiny (i) info icon; RVOL fixed for the forming candle and the 15:15–15:30 slot; Stocks table: rotation score columns, full screen width, whole-day OI build-up strip instead of the long/short Build-up column; Control Centre and numbered launchers added; sector rotation intelligence added, then rebuilt as the dashboard's Rotation tab with candidate buckets, live shortlist and Rotation Impulse; latency plan Phases 5 and 6: live candle from memory, chart push, history by priority; storage decision; chart OI change averages, strength shading and OV ratio EMA, trade dots removed; dashboard fixes: earlier days from the date menu, NSE import while today is unpublished). Keep this file current (see "Keeping this file current" at the end).
+Last checked against the code: 10 December 2026 (shared editorial timeline on every retained dashboard tab, Setup editorial UI, Home vital signs: Participation and Positioning merged into one Participation card, four cards; tiny chart mark after every stock name opens its chart; every explanatory caption moved behind a tiny (i) info icon; RVOL fixed for the forming candle and the 15:15–15:30 slot; Stocks table: rotation score columns, full screen width, whole-day OI build-up strip instead of the long/short Build-up column; Control Centre and numbered launchers added; sector rotation intelligence added, then rebuilt as the dashboard's Rotation tab with candidate buckets, live shortlist and Rotation Impulse; latency plan Phases 5 and 6: live candle from memory, chart push, history by priority; storage decision; chart OI change averages, strength shading and OV ratio EMA, trade dots removed; dashboard fixes: earlier days from the date menu, NSE import while today is unpublished). Keep this file current (see "Keeping this file current" at the end).
 
 ## What this is
 
@@ -219,6 +219,10 @@ This is the single rules file for every agent. `AGENTS.md` only points here.
 
 - Quant phases 1–4 preserve the original 12 research commits. The live engine's reference-observation table, cache keys and model version change; the specialised phase 2–4 research kernels are not an activated trading strategy. Validate on a disposable database before switching the operating checkout. A Git checkpoint does not restore database state.
 - The integrated UI pairs the approved Pulse branch with PR #25's newer stock card. Keep the earlier experimental card on its own branch. The shared typography token and the three Pulse ledgers are checked by the updated frontend regressions.
+
+## High-fidelity stock card branch (10 December 2026)
+
+The isolated stock-card branch follows the supplied 680 × 370 prototype: a single identity and Rotation header, six compact decision panels and key moments to the left, with Intraday, Delivery and Price & futures OI stacked to the right. The phone layout stacks those columns and keeps the existing theme. The momentum sparkline and all chart values use the existing published/API data. The card keeps the OIC step algorithm, chart controls and shared historical crosshair. Ancillary tools remain available on hover, focus or touch, and navigation and data warnings sit below the visual frame. No data, engine, or backend changes.
 
 ## Keeping this file current
 

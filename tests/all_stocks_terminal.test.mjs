@@ -203,3 +203,16 @@ test('missing Rotation group arrays stay empty and are never inferred',()=>{
   const snapshot=readRotation(payload,req);
   assert.deepEqual(snapshot.groups,{sector:[],industry:[]});
 });
+
+test('high-fidelity card has the exact six-tile order and separate navigation',()=>{
+  const s=js('stocks.js');
+  const component=s.slice(s.indexOf('function detailCard('),s.indexOf('const ROT ='));
+  const tiles=component.slice(component.indexOf('const tiles ='),component.indexOf('tiles.push(stTile)'));
+  const positions=["text: 'Price'","intel.quality","text: 'Net OI'","intel.momentum","intel.relative","text: 'Steady build-up'"].map(fragment=>tiles.indexOf(fragment));
+  assert.ok(positions.every((index,i)=>index>=0&&(i===0||index>positions[i-1])));
+  assert.match(component,/sc2-l.*sc2-tiles.*k-m/);
+  assert.match(component,/sc2-r.*day, dlvC, pxC/);
+  assert.match(component,/class: 'sc2-frame'.*card, warn/);
+  assert.match(component,/dailyPair\(dBox, dHead, daily, \{ \.\.\.pref, oic: oicD, compact: true \}\)/);
+  assert.match(js('stockintel.js'),/spark\(\(x\.momentum_history \|\| \[\]\)\.slice\(-8\), x\.provisional, true\)/);
+});
