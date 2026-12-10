@@ -289,7 +289,7 @@ const pxS = (x) => (isNum(x) ? x.toLocaleString('en-IN', { minimumFractionDigits
  * intraday group-direction colour and click-through; all five readings are published session values. */
 function rotationHeader(m, a) {
   const snap = ROT.snapshot, groups = snap?.groups || {};
-  const norm = (x) => String(x ?? '').trim().toLowerCase();
+  const norm = (x) => String(x ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   const unique = (xs, test) => {
     const found = (Array.isArray(xs) ? xs : []).filter(test);
     return found.length === 1 ? found[0] : null;
@@ -329,7 +329,8 @@ function rotationHeader(m, a) {
 
 function detailCard(m, later) {
   rotScores();
-  const d = D(), a = A(), oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a), rv = val(m, 'rvol_pct', a);
+  const d = D(), a = A(), thr = cfg().rvol_active, thrE = evThr(), big = pats().shock_min;
+  const oi = val(m, 'oi_pct', a), p = val(m, 'price_pct', a), rv = val(m, 'rvol_pct', a);
   const ea = eventCells(m, 'add', a), er = eventCells(m, 'red', a), run = typeRun(m, a), step = stepWords(a);
   const xs = m.m.day_open || []; let op = null;
   for (let t = a; t >= 0 && op == null; t--) if (isNum(xs[t])) op = xs[t];
@@ -412,6 +413,7 @@ function detailCard(m, later) {
     rsMarker.classList.toggle('c-down', isNum(rs20Value) && rs20Value < 0);
     rsMarker.title = '20-session relative return versus the tracked-universe equal-weight benchmark; separate from the price scale.';
   };
+  paintRsMarker();
   intel.snapshot.then(({ stock }) => { rs20Value = stock?.relative?.rs20_pct ?? null; paintRsMarker(); })
     .catch(() => { rs20Value = null; paintRsMarker(); });
   // a knob: a tiny segmented control, with an optional quiet name in front; each option is [value, label, disabled reason or null]
