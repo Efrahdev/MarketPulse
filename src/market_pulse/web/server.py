@@ -29,6 +29,7 @@ from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistor
                                           available_table, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
 from market_pulse.intelligence import api as rotation_api
+from market_pulse.rulebook import api as signals_api
 from market_pulse.intelligence.engine import Engine as RotationEngine
 
 STATIC = Path(__file__).with_name("static")
@@ -332,6 +333,16 @@ def add_export(rows, cash, futures, months, month_key):
 
 
 # Dashboard products kept until their inputs change (latency plan Phase 3), and how long at most.
+_SIGNALS_STORE = []
+
+
+def signals_store():
+    """The rulebook signals store under runtime/rulebook/ (made on first use, then kept)."""
+    if not _SIGNALS_STORE:
+        _SIGNALS_STORE.append(signals_api.Store(history.collector.ROOT / "runtime/rulebook"))
+    return _SIGNALS_STORE[0]
+
+
 SNAPSHOTS = legacy_view.DAY_DATA | {"/api/market", "/api/scan", "/api/stock", "/api/strategy", "/api/export.csv"}
 SNAPSHOT_SECONDS = 3600
 # Chart event stream (/api/stream): checked for new bars every STREAM_WAIT seconds (the bar store re-reads
@@ -654,6 +665,13 @@ def serve(db, port):
                 return
             if url.path == "/api/rotation/stream":
                 self.rotation_stream()
+                return
+            if url.path.startswith("/api/signals/"):
+                # Rulebook v3.0 evenings and research reports, read from runtime/rulebook/ files (rulebook/api.py):
+                # no database, no calculation, never counted as background work.
+                perf.begin()
+                code, body = signals_api.handle(url.path, args, signals_store(), datetime.now(history.IST).date())
+                self.reply(code, "application/json", body)
                 return
             if url.path.startswith("/api/rotation/"):
                 # Read from the published snapshot in memory: no database, no calculation (intelligence/api.py).
