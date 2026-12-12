@@ -224,6 +224,10 @@ This is the single rules file for every agent. `AGENTS.md` only points here.
 
 The isolated stock-card branch follows the supplied 680 × 370 prototype: a single identity and Rotation header, six compact decision panels and key moments to the left, with Intraday, Delivery and Price & futures OI stacked to the right. The phone layout stacks those columns and keeps the existing theme. The momentum sparkline and all chart values use the existing published/API data. The card keeps the OIC step algorithm, chart controls and shared historical crosshair. Ancillary tools remain available on hover, focus or touch, and navigation and data warnings sit below the visual frame. No data, engine, or backend changes.
 
+## Rulebook v3.0 signal engine (branch `claude/rulebook-v3-step-01`, 12 December 2026)
+
+Arhaan approved the build plan (Claude Doc "MarketPulse v3.0 signal engine: build plan", https://claude.ai/artifact/VbBGqRXpY1fLpoU2yZ9R6r) and asked for it to be built from the ground up, one reviewed step at a time on new branches with draft PRs. Package `src/market_pulse/rulebook/`: core (`measure.py` known-or-unknown values, `hashing.py` canonical JSON, SHA-256, model versions and the 23:59 IST freeze, `registry.py` all 64 lenses and their roles, `schema.py` the `rb` DuckDB schema, `fence.py`), `live/` (only LIVE lenses; may never import `lenses/` or `challengers/`, checked from source), `lenses/`, `challengers/`. Step 1 only: no kernels, no nightly wiring, the `rb` schema is not yet applied at start. The accepted Phase 5 engine is on Arhaan's local branch `quant/phase-01-foundation` (not on GitHub); this package is rebuilt from the strategy thesis and must reconcile with its C05 panel counts. Legacy `sig`/`strategy` code is untouched and unused. Tests: `tests/test_rulebook_foundation.py` (24; the 3 schema tests skip where duckdb is missing).
+
 ## Keeping this file current
 
 After any change to code, config, launchers or decisions, update the matching section here in the same piece of work, delete anything it makes untrue, and update the "Last checked" date. Keep it short: facts an agent needs, not history.
