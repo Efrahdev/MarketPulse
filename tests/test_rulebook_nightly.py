@@ -251,6 +251,66 @@ class Failures(unittest.TestCase):
 
 
 @unittest.skipIf(duckdb is None, "duckdb is not installed")
+class CorporateActions(unittest.TestCase):
+    """The configured corporate-action register reaches every evening (pit.apply_actions and the gap input), is
+    recorded in the payload, and a configured file that cannot be loaded fails the night."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def night(self, p, tax, cfg, folder):
+        store = fresh_db()
+        add_sessions(store, p.sessions)
+        d = p.sessions[NT.WARMUP]
+        root = self.root / folder
+        st = NT.run(store, root, cfg={**CFG, **cfg}, now=evening_at(d), sources=sources(p, tax), session=d)
+        return st, (api.Store(root).evening(d) or {}).get("body")
+
+    def test_register_is_applied_recorded_and_required(self):
+        from market_pulse.intelligence.corporate_actions import VERSION, Event, Registry
+        W = NT.WARMUP
+        p, tax = market(T=W + 1, split=(0, W))          # the source rebased this split itself
+        sym = str(p.symbol[W, 0])
+        reg = Registry((Event(sym, p.sessions[W], "share_count", ("https://example.invalid/split",),
+                              numerator=1, denominator=2),))
+        path = self.root / "actions.json"
+        path.write_text(json.dumps({"version": VERSION, "coverage": reg.coverage, "events": [
+            {"symbol": sym, "ex_date": p.sessions[W].isoformat(), "kind": "share_count",
+             "evidence": ["https://example.invalid/split"], "numerator": 1, "denominator": 2,
+             "prior_close": None, "close": None}]}))
+        plain, plain_body = self.night(p, tax, {}, "plain")
+        self.assertEqual(plain["status"], "ok", plain.get("trace"))
+        self.assertIsNone(plain["corporate_actions"])
+        self.assertTrue(plain_body["corporate_actions"].startswith("none"))
+        st, body = self.night(p, tax, {"actions": str(path)}, "with")
+        self.assertEqual(st["status"], "ok", st.get("trace"))
+        self.assertEqual(st["corporate_actions"], reg.fingerprint)
+        self.assertEqual(body["corporate_actions"]["register"], reg.fingerprint)
+        self.assertEqual((body["corporate_actions"]["source_adjusted"], body["corporate_actions"]["applied"]), (1, 0))
+        # a split the source already rebased: the factor is not applied a second time, so the decisions match
+        self.assertEqual(body["orders"], plain_body["orders"])
+        self.assertEqual(body["decision"], plain_body["decision"])
+        # an unrebased reset on another stock gets the register's factor
+        other = str(p.symbol[W, 1])
+        two = self.root / "two.json"
+        two.write_text(json.dumps({"version": VERSION, "coverage": reg.coverage, "events": [
+            {"symbol": s, "ex_date": p.sessions[W].isoformat(), "kind": "share_count",
+             "evidence": ["https://example.invalid/split"], "numerator": 1, "denominator": 2,
+             "prior_close": None, "close": None} for s in (sym, other)]}))
+        st2, body2 = self.night(p, tax, {"actions": str(two)}, "two")
+        self.assertEqual(st2["status"], "ok", st2.get("trace"))
+        self.assertEqual((body2["corporate_actions"]["source_adjusted"], body2["corporate_actions"]["applied"]),
+                         (1, 1))
+        bad, _ = self.night(p, tax, {"actions": str(self.root / "missing.json")}, "missing")
+        self.assertEqual(bad["status"], "failed")
+        self.assertIn("corporate-action register", bad["message"])
+
+
+@unittest.skipIf(duckdb is None, "duckdb is not installed")
 class Ledger(unittest.TestCase):
     """Review P0.2 and P0.3: tonight's book is carried forward from the stored book, never rebuilt from the replay;
     the freeze deadline is read when the freeze happens."""

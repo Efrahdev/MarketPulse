@@ -150,9 +150,12 @@ class NotEnoughHistory(RuntimeError):
 
 
 def settings() -> dict:
-    """config/rulebook.json "nightly", over these defaults (paths relative to the project root)."""
+    """config/rulebook.json "nightly", over these defaults (paths relative to the project root). `actions`: the
+    audited corporate-action register (intelligence.corporate_actions, or the archived C05 action_evidence.json),
+    applied to every evening's returns, factors and gap input; a configured file that is missing or invalid fails
+    the night rather than running without it."""
     out = {"enabled": True, "research_db": "data/research/rulebook.duckdb", "inbox": "data/nse/inbox/rulebook",
-           "capital": CAPITAL, "refresh_research_db": True, "challengers": True}
+           "capital": CAPITAL, "refresh_research_db": True, "challengers": True, "actions": None}
     if CONFIG.exists():
         out.update(json.loads(CONFIG.read_text(encoding="utf-8")).get("nightly", {}))
     return out
@@ -572,7 +575,7 @@ class Clock:
 
 
 def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, capital=CAPITAL,
-            challengers=True, clock: Clock | None = None, wall=None) -> dict:
+            challengers=True, clock: Clock | None = None, wall=None, actions=None) -> dict:
     """Decide, freeze and publish the paper evening of `session`. Returns the status record (raises on error).
 
     `wall()` is read again at the moment of the freeze, so the 23:59 IST deadline is judged when the decision is
@@ -589,7 +592,12 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
         challenger book; any other evening's orders are discarded (point 3);
       * the challenger books are carried forward from rb.paper_challenger_ledger; promotion evidence starts where
         that forward history starts (point 4);
-      * inputs are taken as they had been received when the run started (point 6)."""
+      * inputs are taken as they had been received when the run started (point 6).
+
+    `actions`: the corporate-action register, applied once to the panel's returns and factors (pit.apply_actions)
+    and to the gap input; the payload records its fingerprint, source file and counts. The register is
+    retrospective (admission times unverified), so a register changed later restates earlier evenings in the
+    research re-walk (logged as restated) and never moves the stored paper book."""
     from . import schema
     clock = clock or Clock()
     wall = wall or ((lambda: now) if now is not None else (lambda: dt.datetime.now(hashing.IST)))
@@ -607,9 +615,13 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
     if panel.sessions[0] != era.panel_start or panel.sessions[-1] != session:
         raise ValueError(f"the panel runs {panel.sessions[0]} to {panel.sessions[-1]}, not "
                          f"{era.panel_start} to {session}: the research calendar changed")
+    applied = None
+    if actions is not None:
+        from . import pit
+        panel, applied = pit.apply_actions(panel, actions)
     panel, ref = tracked_columns(panel, sources.reference(panel))
     clock.lap("load")
-    inp = replay.prepare(panel, ref, _restrict(sources, panel, now), bands=_bands(sources, panel))
+    inp = replay.prepare(panel, ref, _restrict(sources, panel, now), bands=_bands(sources, panel), actions=actions)
     clock.lap("kernels")
     start, t = panel.sessions.index(era.first_session), panel.T - 1
     recorded = reviews(store)
@@ -666,6 +678,8 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
                      "evenings_not_frozen": skipped,
                      "deferred": intraday_oi.status(store, session)}
     body["inputs"] = inputs_evidence(inp, panel)
+    body["corporate_actions"] = applied if applied is not None else \
+        "none: no register configured, so share resets the source left unrebased read as raw returns and gaps"
     body["notes"] = list(body["notes"]) + notes + list(x.notes if x is not None else [])
     body = json.loads(hashing.canonical_json(_finite(body)))   # plain JSON types (NaN -> null), as frozen
 
@@ -693,6 +707,7 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
             "replay_differs_tonight": replay_differs, "evenings_not_frozen": skipped,
             "orders": len(sheet.orders) if executable else 0, "restated": restated, "freeze": frozen,
             "published": published, "available_at": available_at.isoformat(),
+            "corporate_actions": None if applied is None else applied["register"],
             "challengers": "written" if report is not None and executable else
             ("kept earlier" if already else None),
             "notes": notes + ([] if executable else ["tonight's order sheet missed the 23:59 IST deadline: it is "
@@ -1005,11 +1020,20 @@ def run(store, root: Path, *, app_con=None, cfg=None, hold=None, now=None, sourc
         if session is None:
             raise RuntimeError("the research database has no sessions yet; run the backfill first")
         status["session"] = session.isoformat()
+        actions = None
+        if cfg.get("actions"):
+            from .gap_study import load_actions
+            try:
+                actions = load_actions(project / cfg["actions"])
+            except Exception as exc:
+                raise RuntimeError(f"the configured corporate-action register {cfg['actions']} could not be "
+                                   f"loaded: {type(exc).__name__}: {exc}") from exc
         if app_con is not None:
             status["intraday_oi"] = intraday_oi.capture(app_con, store, session)
             clock.lap("intraday_oi")
         status.update(evening(store, sources or db_sources(store), session, root, wall=wall,
-                              capital=cfg["capital"], challengers=cfg["challengers"], clock=clock))
+                              capital=cfg["capital"], challengers=cfg["challengers"], clock=clock,
+                              actions=actions))
     except NotEnoughHistory as exc:
         status.update(status="waiting", message=str(exc))
     except Exception as exc:  # noqa: BLE001 - reported, never allowed to stop the app's nightly

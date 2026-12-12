@@ -5,6 +5,7 @@
     "inbox": "data/nse/inbox/rulebook",
     "capital": 1000000,
     "refresh_research_db": true,
-    "challengers": true
+    "challengers": true,
+    "actions": null
   }
 }
