@@ -13,6 +13,8 @@ Overnight gap on session t = official open / NSE's previous close - 1; NSE adjus
 corporate actions on the ex-date, so a split or bonus is not a gap. Adverse gap = -gap. The 99th percentile is
 taken by linear interpolation over the 500 sessions ending at the evening. With fewer than 500 known gaps the
 largest adverse gap seen is used instead (a stricter figure than a percentile from a short sample), and flagged.
+The checklist recomputes each stock's 99th-percentile gap on the first session of the month, so the caller passes
+the 500 gaps ending at the month's refresh session, not tonight's.
 """
 from __future__ import annotations
 

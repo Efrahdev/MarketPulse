@@ -79,6 +79,7 @@ class Snapshot:
     symbol: dict = field(default_factory=dict)
     week_end: bool = False
     review_written: bool = False
+    data_ok: bool = True               # checklist: day's data loaded and qualified; if not, exits only
 
 
 @dataclass(frozen=True)
@@ -274,6 +275,11 @@ class Engine:
 
     def _choose(self, snap, candidates, slots, allowed, equity, close, held_after, sells_orders, skipped, due):
         if self.ladder.level == 3 or slots <= 0:
+            return []
+        if not snap.data_ok:
+            note = ("*", "data missing: no new buys tonight, exits still run")
+            if note not in skipped:
+                skipped.append(note)
             return []
         sold = {o.security_id: o.shares for o in sells_orders}
         held = {i: self.positions[i].shares - sold.get(i, 0) for i in held_after}
