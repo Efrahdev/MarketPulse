@@ -61,4 +61,6 @@ CREATE TABLE IF NOT EXISTS rb.freeze (                    -- a frozen artifact: 
 
 def apply(con):
     """Create the `rb` schema and its tables on a DuckDB connection (idempotent)."""
+    from . import events
     con.execute(DDL)
+    events.apply(con)

@@ -134,3 +134,14 @@ def year_status(year: int):
     """'official', 'provisional' or None (year not in config/market_calendar.json)."""
     entry = json.loads(market_calendar.CONFIG.read_text()).get("years", {}).get(str(year))
     return entry.get("status") if entry else None
+
+
+def future_sessions(after: date, count: int) -> tuple:
+    """The next `count` regular sessions after `after`, from NSE's published holiday list. Used for
+    forward-looking windows such as "results within the next 5 sessions" on the live evening, when
+    those sessions are not in ref.trading_day yet."""
+    out, day = [], after
+    while len(out) < count:
+        day = availability.next_session(day)
+        out.append(day)
+    return tuple(out)
