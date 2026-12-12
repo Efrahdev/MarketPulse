@@ -123,7 +123,8 @@ class LateCarry(unittest.TestCase):
         out = IO.late_carry(self.history(62))
         self.assertTrue(all(o.value is None and o.reason.startswith("deferred") for o in out[:60]))
         self.assertIn("59 of 60", out[59].reason)
-        self.assertFalse(out[60].reason.startswith("deferred"))    # the 61st day may be computed (flat OI here)
+        self.assertIsNone(out[60].reason)                         # the 61st day is computed:
+        self.assertEqual(out[60].value, 0.0)                      # OI rose, but none of it after 14:30
 
     def test_formula(self):
         h = self.history(63)
