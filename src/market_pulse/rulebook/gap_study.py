@@ -138,6 +138,141 @@ def study(gaps: np.ndarray, index_ret: np.ndarray, rows=None, thresholds=THRESHO
     return out
 
 
+# ---------------------------------------------------------------- MarketPulse.gap/1 qualified input
+GAP1 = "MarketPulse.gap/1"
+GAP1_COLUMNS = ("session", "security_id", "symbol", "status", "comparison", "F20_gap_log", "comparable_simple_gap")
+# The C05 package aligns the two gap expressions within 1e-12 (README, overlap findings); the same bound decides
+# whether our gap equals the corpus value. Rounding differences are about 1e-17 for gaps under 1.
+GAP1_VALUE_TOL = 1e-12
+
+
+def load_gap1(csv_path, acceptance_path) -> dict:
+    """Read and verify a MarketPulse.gap/1 corpus against its acceptance record. Fails closed (ValueError) unless:
+    the record names the contract, research only, no trade authority; the file's SHA-256 is the one recorded
+    (the .gz digest for a .gz file, then the uncompressed digest); every key is unique and the row count and the
+    comparison counts are the recorded ones; only "equivalent" rows carry a value, and there the simple gap is
+    expm1 of the F20 log to the recorded precision plus one rounding unit; every other row carries no value at all
+    (never zero, never the raw gap). Returns {"records": {(session, security_id): (comparison, symbol, gap)},
+    gap NaN where unavailable, "source", "verified"}."""
+    import csv
+    import gzip
+    import hashlib
+    import io
+    import json
+    import math
+    from pathlib import Path
+
+    acc = json.loads(Path(acceptance_path).read_text(encoding="utf-8"))
+    src = acc.get("source") or {}
+    if acc.get("contract") != GAP1 or src.get("format") != GAP1:
+        raise ValueError(f"not a {GAP1} acceptance record")
+    if src.get("research_only") is not True or src.get("trade_authority") is not False:
+        raise ValueError("the corpus must be research only with no trade authority")
+    data = Path(csv_path).read_bytes()
+    if str(csv_path).endswith(".gz"):
+        if hashlib.sha256(data).hexdigest() != src.get("sha256"):
+            raise ValueError("the compressed corpus does not match the acceptance record's sha256")
+        data = gzip.decompress(data)
+    if hashlib.sha256(data).hexdigest() != src.get("sha256_uncompressed"):
+        raise ValueError("the corpus does not match the acceptance record's sha256_uncompressed")
+    rd = csv.DictReader(io.StringIO(data.decode("utf-8")))
+    missing = [c for c in GAP1_COLUMNS if c not in (rd.fieldnames or ())]
+    if missing:
+        raise ValueError(f"the corpus lacks columns {missing}")
+    tol = float((acc.get("verified") or {}).get("max_abs_expm1_vs_simple", 0.0))
+    records, counts, worst = {}, {}, 0.0
+    for row in rd:
+        key = (row["session"], row["security_id"])
+        if key in records:
+            raise ValueError(f"the corpus repeats {key}")
+        kind = row["comparison"]
+        counts[kind] = counts.get(kind, 0) + 1
+        if kind == "equivalent":
+            lg, g = float(row["F20_gap_log"]), float(row["comparable_simple_gap"])
+            if not (math.isfinite(lg) and math.isfinite(g) and g > -1.0):
+                raise ValueError(f"{key}: an equivalent row needs a finite log and simple gap")
+            d = abs(math.expm1(lg) - g)
+            if d > tol + math.ulp(abs(g)):
+                raise ValueError(f"{key}: simple gap is not expm1 of the F20 log ({d:.3g})")
+            worst = max(worst, d)
+        else:
+            if row["F20_gap_log"].strip() or row["comparable_simple_gap"].strip():
+                raise ValueError(f"{key}: a {kind} row must carry no value (no zero, no raw gap)")
+            g = math.nan
+        records[key] = (kind, row["symbol"], g)
+    if len(records) != src.get("rows"):
+        raise ValueError(f"the corpus has {len(records)} rows, the record says {src.get('rows')}")
+    for name, want in (("source", src.get("counts")), ("verified", (acc.get("verified") or {}).get("counts"))):
+        if want is not None and counts != want:
+            raise ValueError(f"comparison counts {counts} differ from the record's {name} counts {want}")
+    return {"records": records, "counts": counts,
+            "source": {k: src.get(k) for k in ("file", "sha256", "sha256_uncompressed", "rows", "membership")},
+            "verified": {"rows": len(records), "counts": counts, "max_abs_expm1_vs_simple": worst,
+                         "acceptance_supersedes": acc.get("supersedes")}}
+
+
+def _gap1_cells(panel, g1):
+    """[(t, j, key, comparison, gap)] for each corpus key, located by (session, security id), falling back to the
+    dated symbol when the panel's ids are symbols; keys the panel lacks get t = j = None."""
+    row = {d.isoformat(): t for t, d in enumerate(panel.sessions)}
+    col = {str(sid): j for j, sid in enumerate(panel.ids)}
+    sym = np.asarray(panel.symbol, dtype=object)
+    out = []
+    for key, (kind, symbol, g) in g1["records"].items():
+        t, j = row.get(key[0]), col.get(key[1])
+        if t is not None and j is None:
+            hit = [k for k in range(panel.N) if sym[t, k] == symbol]
+            j = hit[0] if len(hit) == 1 else None
+        out.append((t, j, key, kind, g))
+    return out
+
+
+def check_gap1(ours, panel, g1, tol: float = GAP1_VALUE_TOL) -> dict:
+    """Our gap input against the corpus, key by key. Passes only when every corpus key is in the panel, every
+    equivalent gap is ours to `tol`, and every unavailable or share-reset key is unknown in ours."""
+    ours = np.asarray(ours, float)
+    res = {"matched": 0, "value_mismatch": [], "ours_known_where_unavailable": [],
+           "ours_unknown_where_equivalent": [], "not_in_panel": [], "max_abs_difference": 0.0}
+    by_kind = {}
+    for t, j, key, kind, g in _gap1_cells(panel, g1):
+        if t is None or j is None:
+            res["not_in_panel"].append(key)
+            continue
+        x = ours[t, j]
+        if kind == "equivalent":
+            if not np.isfinite(x):
+                res["ours_unknown_where_equivalent"].append(key)
+                continue
+            d = abs(x - g)
+            res["max_abs_difference"] = max(res["max_abs_difference"], float(d))
+            if d > tol:
+                res["value_mismatch"].append((key, float(x), g))
+                continue
+            res["matched"] += 1
+        elif np.isfinite(x):
+            res["ours_known_where_unavailable"].append((key, kind, float(x)))
+            continue
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+    res["agreeing_by_comparison"] = {"equivalent": res["matched"], **by_kind}
+    bad = ("value_mismatch", "ours_known_where_unavailable", "ours_unknown_where_equivalent", "not_in_panel")
+    res["passed"] = not any(res[k] for k in bad)
+    for k in bad:
+        res[k] = {"count": len(res[k]), "first": [list(map(str, v)) if isinstance(v, tuple) else v
+                                                   for v in res[k][:20]]}
+    res["tolerance"] = tol
+    return res
+
+
+def apply_gap1(ours, panel, g1) -> np.ndarray:
+    """The qualified input: on the corpus keys the corpus decides (its equivalent gap, or unknown; never zero, never
+    the raw gap); elsewhere our gap. Use only after `check_gap1` passed."""
+    out = np.array(ours, float, copy=True)
+    for t, j, key, kind, g in _gap1_cells(panel, g1):
+        if t is not None and j is not None:
+            out[t, j] = g if kind == "equivalent" else np.nan
+    return out
+
+
 def index_returns(panel, name: str | None = None) -> np.ndarray:
     """[T] daily log returns of the panel's index (the first one when no name is given)."""
     closes = panel.index_close
@@ -169,7 +304,11 @@ def main(argv=None):
                                                          "for an acceptance run; larger only to explore)")
     ap.add_argument("--out", default="runtime/rulebook/gap_study.json")
     ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
+    ap.add_argument("--gap1", help="MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz)")
+    ap.add_argument("--gap1-acceptance", help="its acceptance record (gap_corpus_acceptance.json)")
     a = ap.parse_args(argv)
+    if bool(a.gap1) != bool(a.gap1_acceptance):
+        ap.error("--gap1 and --gap1-acceptance go together")
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
     actions = None
@@ -177,9 +316,23 @@ def main(argv=None):
         from ..intelligence.corporate_actions import Registry
         actions = Registry.load(a.actions)
     gaps = SZ.panel_gaps(panel, actions)
+    g1 = None
+    if a.gap1:
+        g1 = load_gap1(a.gap1, a.gap1_acceptance)
+        chk = check_gap1(gaps, panel, g1)
+        if not chk["passed"]:
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(json.dumps({"status": "not run: the gap input does not match the gap/1 corpus",
+                                               "gap1": {**{k: g1[k] for k in ("source", "verified")}, "check": chk},
+                                               "gap_input": SZ.gap_input_audit(panel, actions)}, indent=2),
+                                   encoding="utf-8")
+            raise SystemExit(f"gap input does not match the gap/1 corpus; see {a.out}")
+        gaps = apply_gap1(gaps, panel, g1)
     rep = study(gaps, index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None),
                 step=a.step)
     rep["gap_input"] = SZ.gap_input_audit(panel, actions)
+    if g1 is not None:
+        rep["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, "check": chk}
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rep, indent=2), encoding="utf-8")
     print(json.dumps(rep["thresholds"], indent=2))

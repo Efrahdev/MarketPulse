@@ -7,6 +7,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from market_pulse.rulebook import gap_study as GS  # noqa: E402
 from market_pulse.rulebook.live import sizing as SZ  # noqa: E402
@@ -91,6 +92,78 @@ class Study(unittest.TestCase):
             if n >= k:
                 self.assertAlmostEqual(loss, GS._loss(np.sort(-w[np.isfinite(w)])))
 
+
+
+class Gap1Corpus(unittest.TestCase):
+    """MarketPulse.gap/1: the qualified input is read, verified and matched key by key; unavailable stays unknown."""
+
+    def setUp(self):
+        import datetime as dt
+        import tempfile
+        from types import SimpleNamespace
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        days = (dt.date(2026, 11, 27), dt.date(2026, 11, 30), dt.date(2026, 12, 1))
+        self.panel = SimpleNamespace(sessions=days, ids=("INE1", "INE2"), N=2, T=3,
+                                     symbol=np.array([["AAA", "TECHM"]] * 3, dtype=object))
+        self.rows = [("2026-11-27", "INE1", "AAA", "canonical_unavailable", None),
+                     ("2026-11-27", "INE2", "TECHM", "canonical_unavailable", None),
+                     ("2026-11-30", "INE1", "AAA", "equivalent", 0.01),
+                     ("2026-11-30", "INE2", "TECHM", "share_reset", None),
+                     ("2026-12-01", "INE1", "AAA", "equivalent", 0.0),
+                     ("2026-12-01", "INE2", "TECHM", "equivalent", -0.02)]
+        # our input: first row unknown, TECHM blanked by the corporate-action register, the rest equal
+        self.ours = np.array([[np.nan, np.nan], [0.01, np.nan], [0.0, -0.02]])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def load(self, **kw):
+        from rulebook_fixtures import write_gap1
+        return GS.load_gap1(*write_gap1(self.dir, self.rows, **kw))
+
+    def test_loads_and_verifies_counts_and_values(self):
+        for gz in (False, True):
+            g1 = self.load(gz=gz)
+            self.assertEqual(g1["counts"], {"canonical_unavailable": 2, "equivalent": 3, "share_reset": 1})
+            self.assertTrue(np.isnan(g1["records"][("2026-11-30", "INE2")][2]))   # the reset carries no value
+            self.assertEqual(g1["records"][("2026-12-01", "INE1")][2], 0.0)       # a real zero gap is kept
+
+    def test_corpus_not_matching_its_record_is_refused(self):
+        from rulebook_fixtures import write_gap1
+        bad = [lambda b: b.replace(b",share_reset,,,", b",share_reset,0.0,0.0,"),    # zero filled
+               lambda b: b + b"2026-12-01,INE1,AAA,available,equivalent,0.0,0.0,cfg,epoch\n"]   # duplicate key
+        for tamper in bad:
+            csv_path, acc = write_gap1(self.dir, self.rows, tamper=tamper)
+            with self.assertRaises(ValueError):
+                GS.load_gap1(csv_path, acc)
+        with self.assertRaises(ValueError):                                          # counts differ from the record
+            self.load(counts={"canonical_unavailable": 3, "equivalent": 3})
+        csv_path, acc = write_gap1(self.dir, self.rows)
+        csv_path.write_bytes(csv_path.read_bytes().replace(b"0.01", b"0.02"))      # file changed after acceptance
+        with self.assertRaises(ValueError):
+            GS.load_gap1(csv_path, acc)
+
+    def test_matching_input_passes_and_the_reset_stays_unknown(self):
+        g1 = self.load()
+        chk = GS.check_gap1(self.ours, self.panel, g1)
+        self.assertTrue(chk["passed"], chk)
+        self.assertEqual(chk["agreeing_by_comparison"], {"equivalent": 3, "canonical_unavailable": 2, "share_reset": 1})
+        q = GS.apply_gap1(self.ours, self.panel, g1)
+        self.assertTrue(np.isnan(q[1, 1]) and np.isnan(q[0]).all())
+
+    def test_a_raw_reset_gap_or_a_zero_fill_fails_the_check(self):
+        g1 = self.load()
+        raw = self.ours.copy(); raw[1, 1] = 911.0 / 1813.9 - 1                      # no register: the raw break
+        chk = GS.check_gap1(raw, self.panel, g1)
+        self.assertFalse(chk["passed"])
+        self.assertEqual(chk["ours_known_where_unavailable"]["count"], 1)
+        zero = self.ours.copy(); zero[0, 0] = 0.0                                     # unknown filled with zero
+        self.assertFalse(GS.check_gap1(zero, self.panel, g1)["passed"])
+        off = self.ours.copy(); off[2, 1] = -0.0201                                   # a value that differs
+        self.assertEqual(GS.check_gap1(off, self.panel, g1)["value_mismatch"]["count"], 1)
+        gone = self.ours.copy(); gone[1, 0] = np.nan                                  # ours unknown, corpus known
+        self.assertEqual(GS.check_gap1(gone, self.panel, g1)["ours_unknown_where_equivalent"]["count"], 1)
 
 if __name__ == "__main__":
     unittest.main()

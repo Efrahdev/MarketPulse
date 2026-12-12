@@ -111,3 +111,35 @@ def factor_market(T, sectors=3, industries=2, per_industry=5, seed=7):
                 taxonomy[sym] = Classification(sym, sym, f"{s}{i}", f"Macro{s}", f"Sector {s}",
                                                f"Industry {s}.{i}", f"Basic {s}.{i}")
     return np.column_stack(cols), taxonomy
+
+
+def write_gap1(folder, rows, *, counts=None, gz=False, tamper=None):
+    """A MarketPulse.gap/1 corpus and acceptance record from rows (session, security_id, symbol, comparison, gap):
+    gap is a simple gap for "equivalent" rows and ignored otherwise. Returns (csv_path, acceptance_path)."""
+    import gzip as _gz
+    import hashlib as _h
+    import json as _j
+    import math as _m
+    from pathlib import Path as _P
+    folder = _P(folder)
+    lines = ["session,security_id,symbol,status,comparison,F20_gap_log,comparable_simple_gap,config,basis_epoch"]
+    have = {}
+    for session, sid, sym, kind, g in rows:
+        have[kind] = have.get(kind, 0) + 1
+        if kind == "equivalent":
+            lines.append(f"{session},{sid},{sym},available,{kind},{_m.log1p(g)!r},{g!r},cfg,epoch")
+        else:
+            lines.append(f"{session},{sid},{sym},warmup_or_reset,{kind},,,cfg,epoch")
+    text = ("\n".join(lines) + "\n").encode()
+    if tamper:
+        text = tamper(text)
+    csv_path = folder / ("gap_comparison.csv" + (".gz" if gz else ""))
+    csv_path.write_bytes(_gz.compress(text) if gz else text)
+    src = {"format": "MarketPulse.gap/1", "research_only": True, "trade_authority": False, "rows": len(rows),
+           "counts": counts or have, "sha256_uncompressed": _h.sha256(text).hexdigest(),
+           "file": "gap_comparison.csv.gz", "sha256": _h.sha256(csv_path.read_bytes()).hexdigest() if gz else None}
+    acc = {"contract": "MarketPulse.gap/1", "source": src,
+           "verified": {"counts": counts or have, "max_abs_expm1_vs_simple": 0.0, "unique_keys": len(rows)}}
+    acc_path = folder / "gap_corpus_acceptance.json"
+    acc_path.write_text(_j.dumps(acc))
+    return csv_path, acc_path

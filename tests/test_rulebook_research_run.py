@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from rulebook_fixtures import factor_market, fresh_db, weekdays, add_sessions  # noqa: E402
+from rulebook_fixtures import factor_market, fresh_db, weekdays, add_sessions, write_gap1  # noqa: E402
 from market_pulse.rulebook import research_run  # noqa: E402
 from market_pulse.rulebook.live import order_sheet  # noqa: E402
 
@@ -46,16 +46,36 @@ def database(halt=None):
     return con, days, tax
 
 
+def corpus(con, days, folder, last=65, tamper=None):
+    """A gap/1 corpus over the last sessions, computed independently from the stored rows: open / NSE previous
+    close - 1 where the stock also traded the session before, otherwise canonical_unavailable."""
+    keep = days[-last:]
+    have = {(d, s): (o, p) for d, s, o, p in con.execute(
+        "SELECT trade_date, symbol, open, prev_close FROM clean.stock_eod_1d").fetchall()}
+    syms = sorted({s for _, s in have})
+    rows = []
+    for k, d in enumerate(keep):
+        before = days[len(days) - last + k - 1]
+        for s in syms:
+            if (d, s) in have and (before, s) in have:
+                o, p = have[(d, s)]
+                rows.append((d.isoformat(), s, s, "equivalent", o / p - 1))
+            else:
+                rows.append((d.isoformat(), s, s, "canonical_unavailable", None))
+    if tamper:
+        rows = tamper(rows)
+    return write_gap1(folder, rows)
+
+
 class OneRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.con, cls.days, cls.tax = database(halt={(0, 530), (0, 531)})
         cls.tmp = tempfile.TemporaryDirectory()
-        acc = Path(cls.tmp.name) / "acceptance.json"
-        acc.write_text(json.dumps({"example": True}))
+        cls.gap1 = corpus(cls.con, cls.days, Path(cls.tmp.name))
         cls.out = Path(cls.tmp.name) / "run"
-        cls.r = research_run.run(cls.con, cls.days[-1], T, out=cls.out, acceptance=acc, members=cls.tax,
-                                 classification=cls.tax, step=5)
+        cls.r = research_run.run(cls.con, cls.days[-1], T, out=cls.out, acceptance=cls.gap1[1], gap1=cls.gap1[0],
+                                 members=cls.tax, classification=cls.tax, step=5)
         cls.m = cls.r["manifest"]
 
     @classmethod
@@ -64,7 +84,9 @@ class OneRun(unittest.TestCase):
 
     def test_manifest_names_every_identity(self):
         m = self.m
-        self.assertEqual(m["status"], "acceptance supplied")
+        self.assertEqual(m["status"], "qualified: gap input matches the gap/1 corpus")
+        self.assertTrue(m["gap1"]["check"]["passed"])
+        self.assertEqual(m["gap1"]["check"]["agreeing_by_comparison"]["canonical_unavailable"], 3)
         self.assertEqual(m["engine_version"], order_sheet.engine_version())
         self.assertEqual(len(m["source_digest"]["sha256"]), 64)
         self.assertEqual(len(m["input_fingerprint"]), 64)
@@ -87,6 +109,20 @@ class OneRun(unittest.TestCase):
         self.assertGreater(self.r["gap_study"]["stock_evenings_with_span"], 0)
         self.assertIn("cagr_net", self.r["replay"]["evaluation"]["returns"])
         self.assertEqual(self.r["gap_study"]["gap_input"], self.m["gap_input"])
+
+    def test_a_corpus_that_disagrees_leaves_the_run_unqualified_and_the_study_unrun(self):
+        def shift(rows):
+            r = list(rows)
+            i = next(k for k, x in enumerate(r) if x[3] == "equivalent")
+            r[i] = r[i][:4] + (r[i][4] + 0.001,)
+            return r
+        with tempfile.TemporaryDirectory() as d:
+            csv_path, acc = corpus(self.con, self.days, Path(d), tamper=shift)
+            r = research_run.run(self.con, self.days[-1], T, out=Path(d) / "run", acceptance=acc, gap1=csv_path,
+                                 members=self.tax, classification=self.tax, step=50)
+        self.assertTrue(r["manifest"]["status"].startswith("unqualified: gap input does not match"))
+        self.assertEqual(r["manifest"]["gap1"]["check"]["value_mismatch"]["count"], 1)
+        self.assertTrue(r["gap_study"]["status"].startswith("not run"))
 
     def test_a_run_without_acceptance_is_labelled_unqualified(self):
         with tempfile.TemporaryDirectory() as d:

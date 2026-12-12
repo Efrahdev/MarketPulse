@@ -32,7 +32,7 @@ from .live import order_sheet, sizing as SZ, tide
 
 def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date | None = None,
         capital: float = 1_000_000.0, acceptance: Path | None = None, members=None, classification=None,
-        step: int = 1, actions=None) -> dict:
+        step: int = 1, actions=None, gap1: Path | None = None) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     panel = pit.load(con, as_of, sessions)
@@ -40,13 +40,23 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
     inp = replay.prepare(panel, ref, restrict, actions=actions)
 
-    acc = None
+    acc, g1, chk = None, None, None
     if acceptance is not None:
+        if gap1 is None:
+            raise ValueError("a corpus-acceptance record needs its corpus (gap1) to be checked")
         data = Path(acceptance).read_bytes()
         acc = {"file": Path(acceptance).name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
         (out / "acceptance_record.json").write_bytes(data)
+        g1 = gap_study.load_gap1(gap1, acceptance)          # fails closed on a corpus that does not match its record
+        chk = gap_study.check_gap1(inp.gaps, panel, g1)
+    if acc is None:
+        status = "unqualified: no corpus acceptance record"
+    elif chk["passed"]:
+        status = "qualified: gap input matches the gap/1 corpus"
+    else:
+        status = "unqualified: gap input does not match the gap/1 corpus"
     manifest = {
-        "status": "acceptance supplied" if acc else "unqualified: no corpus acceptance record",
+        "status": status,
         "as_of": as_of.isoformat(), "first_session": panel.sessions[0].isoformat(),
         "last_session": panel.sessions[-1].isoformat(), "sessions": panel.T, "securities": panel.N,
         "engine_version": order_sheet.engine_version(),
@@ -54,6 +64,7 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         "input_fingerprint": reconcile.input_fingerprint(panel, ref),
         "gap_input": SZ.gap_input_audit(panel, actions),
         "acceptance": acc,
+        "gap1": None if g1 is None else {**{k: g1[k] for k in ("source", "verified")}, "check": chk},
         "gated": "C05 sign-off, UP-1 freeze, UP-2 and feature promotion are not decided by this run",
     }
 
@@ -64,7 +75,10 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
     manifest["c05_cells"] = {"rows": cells["rows"], "sha256": cells["sha256"]}
 
     idx = gap_study.index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None)
-    gaps = gap_study.study(inp.gaps, idx, step=step)
+    if chk is not None and not chk["passed"]:
+        gaps = {"status": "not run: the gap input does not match the gap/1 corpus", "check": chk}
+    else:
+        gaps = gap_study.study(inp.gaps if g1 is None else gap_study.apply_gap1(inp.gaps, panel, g1), idx, step=step)
     gaps["gap_input"] = manifest["gap_input"]
     (out / "gap_study.json").write_text(json.dumps(gaps, indent=2), encoding="utf-8")
 
@@ -91,7 +105,8 @@ def main(argv=None):
     ap.add_argument("--sessions", type=int, default=1500)
     ap.add_argument("--first", type=dt.date.fromisoformat, help="first session of the C05 cells (default: panel start)")
     ap.add_argument("--capital", type=float, default=1_000_000.0)
-    ap.add_argument("--acceptance", help="the corpus-acceptance record (JSON) this run is qualified by")
+    ap.add_argument("--acceptance", help="the corpus-acceptance record (gap_corpus_acceptance.json)")
+    ap.add_argument("--gap1", help="its MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz)")
     ap.add_argument("--step", type=int, default=1)
     ap.add_argument("--out", default="runtime/rulebook/research_run")
     ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
@@ -102,7 +117,8 @@ def main(argv=None):
         from ..intelligence.corporate_actions import Registry
         actions = Registry.load(a.actions)
     r = run(con, a.as_of, a.sessions, out=Path(a.out), first=a.first, capital=a.capital,
-            acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step, actions=actions)
+            acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step, actions=actions,
+            gap1=Path(a.gap1) if a.gap1 else None)
     m = r["manifest"]
     print(json.dumps({k: m[k] for k in ("status", "engine_version", "input_fingerprint", "c05_cells")}, indent=2))
     print("source digest:", m["source_digest"]["sha256"])
