@@ -1,0 +1,58 @@
+"""Step 12: R5 sizing, with the rulebook's worked example."""
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from market_pulse.rulebook.live import sizing as S  # noqa: E402
+
+
+class Loss(unittest.TestCase):
+    def test_floor_and_tail(self):
+        calm = np.full(500, 0.001)
+        self.assertAlmostEqual(S.stressed_loss(calm)[0], 0.083)
+        g = np.r_[np.zeros(490), -np.linspace(0.05, 0.20, 10)]
+        q = np.quantile(-g, 0.99)
+        self.assertAlmostEqual(S.stressed_loss(g)[0], max(0.08, q) + 0.003)
+
+    def test_short_history_uses_the_largest_adverse_gap(self):
+        loss, how = S.stressed_loss(np.r_[np.zeros(100), -0.12])
+        self.assertAlmostEqual(loss, 0.123)
+        self.assertIn("short history", how)
+
+    def test_gap_uses_nse_previous_close(self):
+        self.assertAlmostEqual(S.overnight_gaps([95.0], [100.0])[0], -0.05)
+
+
+class Size(unittest.TestCase):
+    def test_rulebook_example(self):
+        s = S.size(equity=1_000_000, exposure=0.60, start_capital=1_000_000, price=100.0,
+                   gaps_window=np.full(500, 0.0), median_traded_value=1e9)
+        self.assertAlmostEqual(s.amounts["sleeve share"], 40_000)
+        self.assertAlmostEqual(s.amounts["stressed risk"], 60_240.96, places=2)
+        self.assertEqual((s.binding, s.shares, s.amount), ("sleeve share", 400, 40_000.0))
+
+    def test_whole_shares_and_liquidity_cap(self):
+        s = S.size(equity=1_000_000, exposure=0.75, start_capital=1_000_000, price=333.0,
+                   gaps_window=np.zeros(500), median_traded_value=3_000_000.0)
+        self.assertEqual(s.binding, "liquidity cap")
+        self.assertEqual(s.shares, 90)
+
+    def test_minimum_size_skips(self):
+        s = S.size(equity=1_000_000, exposure=0.30, start_capital=1_000_000, price=7_000.0,
+                   gaps_window=np.zeros(500), median_traded_value=1e9)
+        self.assertEqual(s.shares, 0)                       # 20,000 sleeve share: 2 shares = 14,000
+        self.assertIn("below the minimum of Rs 25,000", s.skipped)
+
+    def test_small_account_minimum_is_two_and_a_half_percent(self):
+        s = S.size(equity=400_000, exposure=0.60, start_capital=400_000, price=100.0,
+                   gaps_window=np.zeros(500), median_traded_value=1e9)
+        self.assertEqual(s.shares, 160)                     # 16,000 >= 10,000 minimum
+
+
+if __name__ == "__main__":
+    unittest.main()
