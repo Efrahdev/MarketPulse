@@ -171,9 +171,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
-    gaps = SZ.overnight_gaps(panel.raw["open"], panel.raw["prev_close"])
+    gaps = SZ.panel_gaps(panel)
     rep = study(gaps, index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None),
                 step=a.step)
+    rep["gap_input"] = SZ.gap_input_audit(panel)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rep, indent=2), encoding="utf-8")
     print(json.dumps(rep["thresholds"], indent=2))

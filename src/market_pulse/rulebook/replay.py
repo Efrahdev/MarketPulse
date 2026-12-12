@@ -109,7 +109,7 @@ def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None
     close = panel.index_close.get(index_name)
     tide = T.stress_regime(close) if close is not None else dict(
         state=np.full(panel.T, "unknown", dtype=object), reason=np.full(panel.T, f"no {index_name} series"))
-    gaps = S.overnight_gaps(panel.raw["open"], panel.raw["prev_close"])
+    gaps = S.panel_gaps(panel)
     sec, ind = _classification(ref, panel)
     if bands is not None and np.shape(bands) != (panel.T, panel.N):
         raise ValueError(f"bands must be [T, N] = {(panel.T, panel.N)}, not {np.shape(bands)}")

@@ -61,9 +61,58 @@ MIN_GAP_OBSERVATIONS = 450
 GAP_THRESHOLD_STATUS = "provisional research default (not empirically validated)"
 
 
-def overnight_gaps(open_, prev_close):
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.asarray(open_, float) / np.asarray(prev_close, float) - 1
+GAP_INPUT = "one_session_positive_prices"   # recorded in the engine version (order_sheet.settings)
+
+
+def overnight_gaps(open_, prev_close, prev_session_close=None):
+    """Overnight gap open / previous close - 1, only where it is a real one-session gap:
+      * open and previous close are finite and positive (a zero, negative or missing price gives no gap, never a
+        -100% or infinite "gap");
+      * with `prev_session_close` (the stock's close on the previous analysis row), the stock traded on the
+        previous analysis session. After a day or more without trading, NSE's previous close is the last traded
+        close, so open / previous close spans several sessions (a suspension or halt): that is not an overnight gap
+        and is left unknown, the same rule the panel applies to daily returns (pit promise 4). Such multi-session
+        gaps are counted apart by `gap_input_audit`, so missingness from halts stays visible.
+    Unknown is NaN."""
+    o, p = np.asarray(open_, float), np.asarray(prev_close, float)
+    with np.errstate(invalid="ignore"):
+        ok = np.isfinite(o) & np.isfinite(p) & (o > 0) & (p > 0)
+        if prev_session_close is not None:
+            c = np.asarray(prev_session_close, float)
+            ok &= np.isfinite(c) & (c > 0)
+    out = np.full(np.broadcast(o, p).shape, np.nan)
+    np.divide(o, p, out=out, where=ok)
+    out[ok] -= 1.0
+    return out
+
+
+def previous_session_close(close) -> np.ndarray:
+    """[T, N] close on the previous analysis row (NaN on the first row: unknown, not assumed)."""
+    c = np.asarray(close, float)
+    out = np.full(c.shape, np.nan)
+    out[1:] = c[:-1]
+    return out
+
+
+def panel_gaps(panel) -> np.ndarray:
+    """The qualified gap input for a `pit.Panel` (replay, gap study and the nightly run all use this)."""
+    raw = panel.raw
+    return overnight_gaps(raw["open"], raw["prev_close"], previous_session_close(raw["close"]))
+
+
+def gap_input_audit(panel) -> dict:
+    """Why rows have no qualified gap: counts by cause over the panel (every row with an open price)."""
+    raw = panel.raw
+    o, p = np.asarray(raw["open"], float), np.asarray(raw["prev_close"], float)
+    c = previous_session_close(raw["close"])
+    with np.errstate(invalid="ignore"):
+        traded = np.isfinite(o)
+        bad_price = traded & ~(np.isfinite(p) & (o > 0) & (p > 0))
+        multi = traded & ~bad_price & ~(np.isfinite(c) & (c > 0))
+    g = panel_gaps(panel)
+    return {"rows_with_open": int(traded.sum()), "qualified_gaps": int(np.isfinite(g).sum()),
+            "invalid_price": int(bad_price.sum()), "after_no_trade_or_first_row": int(multi.sum()),
+            "first_row": int(traded[0].sum()) if traded.size else 0, "gap_input": GAP_INPUT}
 
 
 def gap_history(gaps_window) -> int:

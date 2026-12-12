@@ -57,6 +57,31 @@ class Loss(unittest.TestCase):
     def test_gap_uses_nse_previous_close(self):
         self.assertAlmostEqual(S.overnight_gaps([95.0], [100.0])[0], -0.05)
 
+    def test_invalid_prices_give_no_gap(self):
+        g = S.overnight_gaps([0.0, -5.0, 95.0, np.nan, 95.0], [100.0, 100.0, 0.0, 100.0, np.inf])
+        self.assertTrue(np.isnan(g).all())
+
+    def test_a_gap_after_a_day_without_trading_is_not_overnight(self):
+        # open/prev_close after a halt spans several sessions: unknown, like the panel's daily return
+        o = np.array([[np.nan], [np.nan], [90.0], [91.0]])
+        pc = np.array([[np.nan], [np.nan], [99.0], [90.5]])
+        close = np.array([[99.0], [np.nan], [90.5], [92.0]])        # no trade on row 1
+        g = S.overnight_gaps(o, pc, S.previous_session_close(close))
+        self.assertTrue(np.isnan(g[0, 0]) and np.isnan(g[1, 0]))       # first row unknown; row 1 had no trade
+        self.assertTrue(np.isnan(g[2, 0]))                              # row 1 had no close: spans two sessions
+        self.assertAlmostEqual(g[3, 0], 91.0 / 90.5 - 1)
+
+    def test_audit_counts_the_causes(self):
+        from types import SimpleNamespace
+        raw = {"open": np.array([[100.0, 10.0], [101.0, 0.0], [102.0, 11.0]]),
+               "prev_close": np.array([[np.nan, 10.0], [100.0, 10.0], [101.0, 10.5]]),
+               "close": np.array([[100.0, 10.0], [101.0, np.nan], [102.0, 11.0]])}
+        a = S.gap_input_audit(SimpleNamespace(raw=raw))
+        self.assertEqual(a["rows_with_open"], 6)
+        self.assertEqual(a["qualified_gaps"], 2)           # (1,0) and (2,0)
+        self.assertEqual(a["invalid_price"], 2)            # (0,0) prev_close missing, (1,1) open of zero
+        self.assertEqual(a["after_no_trade_or_first_row"], 2)   # (0,1) first row, (2,1) after no close
+
 
 class Size(unittest.TestCase):
     def test_rulebook_example(self):

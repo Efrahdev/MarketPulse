@@ -42,7 +42,7 @@ def settings() -> dict:
         "sizing": dict(risk=sizing.RISK_BUDGET, floor=sizing.LOSS_FLOOR, costs=sizing.COST_ALLOWANCE,
                        gaps=sizing.GAP_WINDOW, q=sizing.GAP_QUANTILE, single=sizing.SINGLE_CAP,
                        liquidity=sizing.LIQUIDITY_SHARE, minimum=[sizing.MIN_AMOUNT, sizing.MIN_SHARE_OF_START],
-                       min_gap_observations=sizing.MIN_GAP_OBSERVATIONS),
+                       min_gap_observations=sizing.MIN_GAP_OBSERVATIONS, gap_input=sizing.GAP_INPUT),
         "portfolio": dict(sleeves=portfolio.SLEEVES, per_sleeve=portfolio.PER_SLEEVE, keep_top=portfolio.KEEP_TOP,
                           max_hold=portfolio.MAX_HOLD, wait=portfolio.WAIT_AFTER_LIMIT,
                           disaster=portfolio.DISASTER, sector=portfolio.SECTOR_CAP,
