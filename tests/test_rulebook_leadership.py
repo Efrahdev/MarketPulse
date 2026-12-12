@@ -43,6 +43,20 @@ class Gates(unittest.TestCase):
         self.assertEqual(out.reason[0, 0], "daily scale below 20 bp")
         self.assertTrue(out.descriptive_leader[0, 0])          # descriptive, but not reliable
 
+    def test_the_boundary_is_exact_with_no_rounding_allowance(self):
+        # UP-1R9 boundary: the next double below 0.002 is below 20 bp; the old 1e-12 allowance let it in.
+        run = fake_run([2.0], [100.0], [6], [0.002], [0.05], [0.03], [True])
+        run.ranking["rankings"]["peer"][20].scale = np.array([np.nextafter(0.002, 0) * np.sqrt(20)])
+        daily = run.ranking["rankings"]["peer"][20].scale / np.sqrt(20)
+        out = L.measure(run)
+        self.assertEqual(out.state[0, 0], L.POSITIVE if daily[0] >= 0.002 else L.UNKNOWN)
+        self.assertLess(np.nextafter(0.002, 0), 0.002)
+        for k in range(1, 4001):                                # the gate is exactly the literal expression
+            sc = np.array([k * 1e-6 * np.sqrt(20)])
+            run.ranking["rankings"]["peer"][20].scale = sc
+            want = L.POSITIVE if (sc / np.sqrt(20))[0] >= 0.002 else L.UNKNOWN
+            self.assertEqual(L.measure(run).state[0, 0], want, k)
+
     def test_rank_eighty_is_inclusive_and_seventy_nine_is_known_not_positive(self):
         self.assertEqual(self.cells(pct=80.0).state[0, 0], L.POSITIVE)
         out = self.cells(pct=79.9)
@@ -88,7 +102,7 @@ class OnKernels(unittest.TestCase):
         pos = h20.state == L.POSITIVE
         self.assertTrue((h20.percentile[pos] >= 80).all())
         self.assertTrue((h20.absolute_log[pos] > 0).all() and (h20.peer_log[pos] > 0).all())
-        self.assertTrue((h20.daily_scale[pos] >= 0.002 * (1 - 1e-12)).all())
+        self.assertTrue((h20.daily_scale[pos] >= 0.002).all())
 
     def test_h60_maturity_labels(self):
         h20, h60 = L.measure(self.out), leadership_h60.measure(self.out)

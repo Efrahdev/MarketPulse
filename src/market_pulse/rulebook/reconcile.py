@@ -233,12 +233,14 @@ def file_sha256(path) -> str:
 
 
 def exact_equivalence(ours: dict, accepted: dict, register: list[dict], *, pin: dict | None,
-                      accepted_sha256: str | None, source_fingerprint: str | None) -> dict:
+                      accepted_sha256: str | None, source_fingerprint: str | None,
+                      source_digest_sha256: str | None = None) -> dict:
     """Verdict 1 (G3): exact equivalence. Passes only when every one of these holds:
       * a pinned acceptance record exists (`pin`: the agreed identity of the frozen Phase 5 checkpoint, written by
         the people who froze it, never by this tool) and the accepted file's sha256 equals pin["accepted_sha256"]
         (G3.2);
       * our input fingerprint, computed from the data the engine consumed, equals pin["source_fingerprint"] (G3.2);
+      * when pinned, the database-level source digest (`source_digest`) equals pin["source_digest"];
       * both sides hold exactly pin["cells"] cells (default EXPECTED_CELLS, 50,380), the same key set, and, when
         pinned, a key set whose hash equals pin["keys_sha256"] and sessions from pin["first_session"] to
         pin["last_session"] (G3.1);
@@ -253,6 +255,8 @@ def exact_equivalence(ours: dict, accepted: dict, register: list[dict], *, pin: 
         fail.append(f"accepted file sha256 {accepted_sha256} does not equal the pinned {pin.get('accepted_sha256')}")
     if pin.get("source_fingerprint") is None or source_fingerprint != pin.get("source_fingerprint"):
         fail.append(f"input fingerprint {source_fingerprint} does not equal the pinned {pin.get('source_fingerprint')}")
+    if pin.get("source_digest") and source_digest_sha256 != pin["source_digest"]:
+        fail.append(f"database source digest {source_digest_sha256} does not equal the pinned {pin['source_digest']}")
     want = int(pin.get("cells", EXPECTED_CELLS))
     if len(accepted) != want or len(ours) != want:
         fail.append(f"cells: ours {len(ours)}, accepted {len(accepted)}, expected {want}")
@@ -291,7 +295,8 @@ def investigation(register: list[dict], refused: list[dict]) -> dict:
 
 
 def report(ours: dict, accepted: dict, register: list[dict], target: dict | None = None, *, pin: dict | None = None,
-           accepted_sha256: str | None = None, source_fingerprint: str | None = None, refused=()) -> dict:
+           accepted_sha256: str | None = None, source_fingerprint: str | None = None, refused=(),
+           source_digest_sha256: str | None = None) -> dict:
     """Summary of a reconciliation: the two separate verdicts, counts by field and kind, totals beside them."""
     by = {}
     for e in register:
@@ -299,7 +304,7 @@ def report(ours: dict, accepted: dict, register: list[dict], target: dict | None
         by[k] = by.get(k, 0) + 1
     found = _totals(ours)
     exact = exact_equivalence(ours, accepted, register, pin=pin, accepted_sha256=accepted_sha256,
-                              source_fingerprint=source_fingerprint)
+                              source_fingerprint=source_fingerprint, source_digest_sha256=source_digest_sha256)
     return {"cells_ours": len(ours), "cells_accepted": len(accepted), "cells_expected": int((pin or {}).get(
                 "cells", EXPECTED_CELLS)), "discrepancies": len(register), "by_field": dict(sorted(by.items())),
             "fields_not_compared": uncompared(accepted),
@@ -340,6 +345,65 @@ def input_fingerprint(panel, ref) -> str:
             put(f"classification.{seen[id(m)]}", sorted(f"{k}={v!r}" for k, v in dict(m).items()))
     put("classification.rows", [seen[id(m)] for m in ref.classification])
     return h.hexdigest()
+
+
+# Database-level source identity (proposed procedure, docs/c05_fingerprint_procedure.md). Unlike
+# input_fingerprint, which hashes this engine's in-memory panel, this digest can be recomputed by any independent
+# implementation from the DuckDB file alone, so both sides can agree they started from the same rows.
+SOURCES = (
+    ("clean.stock_eod_1d", "trade_date"),
+    ("clean.index_eod_1d", "trade_date"),
+    ("ref.trading_day", "trade_date"),
+    ("ref.corporate_action", None),
+    ("ref.symbol_change", None),
+    ("intel.symbol_history", None),
+)
+
+
+def canonical_value(v) -> str:
+    """One value in the agreed text form: NULL -> \\N; float -> float.hex() (exact, platform independent; NaN and
+    infinities are written nan / inf / -inf); date and timestamp -> ISO 8601; bool -> true / false; else str()."""
+    import datetime as _dt
+    import math as _m
+    if v is None:
+        return "\\N"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return ("nan" if _m.isnan(v) else ("inf" if v > 0 else "-inf")) if not _m.isfinite(v) else v.hex()
+    if isinstance(v, (_dt.date, _dt.datetime)):
+        return v.isoformat()
+    return str(v)
+
+
+def table_digest(con, table: str, date_col: str | None, first, last) -> dict:
+    """sha256 of a table's rows in the agreed form: columns in name order, rows sorted by every column's canonical
+    text, fields joined by U+001F and rows by newline. With `date_col`, only rows with first <= date <= last."""
+    schema, name = table.split(".")
+    cols = sorted(r[0] for r in con.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ?",
+        [schema, name]).fetchall())
+    if not cols:
+        return {"table": table, "present": False}
+    sql = "SELECT " + ", ".join(f'"{c}"' for c in cols) + f" FROM {table}"
+    args = []
+    if date_col:
+        sql += f' WHERE "{date_col}" BETWEEN ? AND ?'
+        args = [first, last]
+    lines = sorted("\x1f".join(canonical_value(v) for v in row) for row in con.execute(sql, args).fetchall())
+    h = hashlib.sha256()
+    h.update(("\x1f".join(cols) + "\n").encode("utf-8"))
+    for ln in lines:
+        h.update((ln + "\n").encode("utf-8"))
+    return {"table": table, "present": True, "columns": cols, "rows": len(lines),
+            "window": [str(first), str(last)] if date_col else None, "sha256": h.hexdigest()}
+
+
+def source_digest(con, first, last) -> dict:
+    """Per-table digests of SOURCES and one combined sha256 over their canonical JSON."""
+    tables = [table_digest(con, t, d, first, last) for t, d in SOURCES]
+    combined = hashlib.sha256(json.dumps(tables, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {"procedure": "c05-source-digest-v1", "tables": tables, "sha256": combined}
 
 
 def write_register(register: list[dict], path: Path) -> str:
@@ -384,8 +448,11 @@ def main(argv=None):
     rows = [t for t, d in enumerate(panel.sessions) if d >= a.first]
     out = Path(a.out)
     fingerprint = input_fingerprint(panel, ref)
+    digest = source_digest(con, panel.sessions[0], panel.sessions[-1])
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "source_digest.json").write_text(json.dumps(digest, indent=2, default=str), encoding="utf-8")
     manifest = write_cells(cells(inp, rows), out / "cells_ours.csv", source_fingerprint=fingerprint)
-    result = {"ours": manifest}
+    result = {"ours": manifest, "source_digest": digest["sha256"], "input_fingerprint": fingerprint}
     if a.accepted:
         cols = json.loads(Path(a.columns).read_text()) if a.columns else None
         expl = json.loads(Path(a.explanations).read_text()) if a.explanations else []
@@ -395,7 +462,8 @@ def main(argv=None):
         result["register_sha256"] = write_register(reg, out / "discrepancies.csv")
         result["explanations_refused"] = refused
         result["report"] = report(ours, acc, reg, LN.C05_PANEL, pin=pin, accepted_sha256=file_sha256(a.accepted),
-                                  source_fingerprint=fingerprint, refused=refused)
+                                  source_fingerprint=fingerprint, refused=refused,
+                                  source_digest_sha256=digest["sha256"])
     (out / "c05_report.json").write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     print(json.dumps(result.get("report", manifest), indent=2, default=str))
 

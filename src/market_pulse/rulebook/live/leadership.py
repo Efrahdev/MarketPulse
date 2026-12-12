@@ -7,7 +7,9 @@ From the thesis (F07), on the audited kernel outputs (`stock_leadership`, `stock
                        peer-relative 20-session log returns are positive;
   candidate (L+)       a descriptive leader that is eligible today and whose qualified daily scale is at least
                        20 bp: scale / sqrt(20) >= 0.0020, where scale = 1.4826 x MAD of the prior 60 daily
-                       peer-relative logs x sqrt(20). Exactly 0.0020 qualifies.
+                       peer-relative logs x sqrt(20). Exactly 0.0020 qualifies; the comparison is the literal
+                       floating-point expression, with no rounding allowance, so it matches the audited kernel
+                       cell for cell (an earlier relative allowance of 1e-12 let a value just below 20 bp in).
 
 The numerical guard (the kernel's eps) and this economic gate are separate layers: a score built on a tiny
 scale (the thesis found 3,016.41 on one fixture) is descriptive but not reliable. An invalid score, rank or
@@ -28,8 +30,7 @@ LIVE_INPUTS = ("stock.leadership_h20",)
 
 HORIZON = 20
 RANK_THRESHOLD = 80.0
-MIN_DAILY_SCALE = 0.0020          # 20 bp, inclusive
-_ROUNDING = 1e-12                 # relative: scale / sqrt(20) of exactly 20 bp must not fail by rounding
+MIN_DAILY_SCALE = 0.0020          # 20 bp, inclusive and exact: thesis F07 "scale/sqrt(20)>=0.002", no tolerance
 
 POSITIVE, NOT_POSITIVE, UNKNOWN, INELIGIBLE = "positive", "not_positive", "unknown", "ineligible"
 
@@ -67,7 +68,7 @@ def measure(run, horizon: int = HORIZON, *, scale_gate: bool = True) -> Leadersh
     logs_ok = np.isfinite(a) & np.isfinite(u)
     with np.errstate(invalid="ignore"):
         leader = rank_ok & logs_ok & (pct >= RANK_THRESHOLD) & (a > 0) & (u > 0)
-        scale_ok = daily >= MIN_DAILY_SCALE * (1 - _ROUNDING) if scale_gate else np.isfinite(daily)
+        scale_ok = daily >= MIN_DAILY_SCALE if scale_gate else np.isfinite(daily)
 
     known = eligible & score_ok & rank_ok & logs_ok & scale_ok
     reason[eligible & ~np.isfinite(rk.score)] = "no valid horizon score (identity run, history or scale)"

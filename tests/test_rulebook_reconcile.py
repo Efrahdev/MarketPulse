@@ -204,5 +204,66 @@ class FalsePasses(unittest.TestCase):
         self.assertEqual(RC.uncompared(acc), {"r_beta_peer": 1})
 
 
+class SourceDigest(unittest.TestCase):
+    """The database-level source identity any independent implementation can recompute (proposed procedure)."""
+
+    def db(self, rows, order=1):
+        import datetime as dt
+        import duckdb
+        con = duckdb.connect()
+        con.execute("CREATE SCHEMA clean")
+        con.execute("CREATE TABLE clean.stock_eod_1d (trade_date DATE, symbol VARCHAR, close DOUBLE, volume BIGINT)")
+        for r in rows[::order]:
+            con.execute("INSERT INTO clean.stock_eod_1d VALUES (?, ?, ?, ?)", r)
+        return con, dt.date
+
+    def rows(self):
+        import datetime as dt
+        return [(dt.date(2024, 1, 2), "A", 100.1, 10), (dt.date(2024, 1, 3), "A", 101.0, None),
+                (dt.date(2024, 1, 2), "B", 0.1 + 0.2, 5)]
+
+    def test_same_rows_in_any_order_give_the_same_digest(self):
+        import datetime as dt
+        a, _ = self.db(self.rows())
+        b, _ = self.db(self.rows(), order=-1)
+        da = RC.source_digest(a, dt.date(2024, 1, 1), dt.date(2024, 1, 31))
+        db = RC.source_digest(b, dt.date(2024, 1, 1), dt.date(2024, 1, 31))
+        self.assertEqual(da["sha256"], db["sha256"])
+        t = da["tables"][0]
+        self.assertEqual((t["table"], t["rows"], t["columns"]), ("clean.stock_eod_1d", 3,
+                                                                   ["close", "symbol", "trade_date", "volume"]))
+        self.assertFalse(da["tables"][1]["present"])            # a table the database lacks is named, not skipped
+
+    def test_the_smallest_float_change_changes_it(self):
+        import datetime as dt
+        rows = self.rows()
+        a, _ = self.db(rows)
+        rows[2] = (rows[2][0], "B", float(np.nextafter(0.1 + 0.2, 1)), 5)
+        b, _ = self.db(rows)
+        args = (dt.date(2024, 1, 1), dt.date(2024, 1, 31))
+        self.assertNotEqual(RC.source_digest(a, *args)["sha256"], RC.source_digest(b, *args)["sha256"])
+
+    def test_only_rows_inside_the_window_count(self):
+        import datetime as dt
+        a, _ = self.db(self.rows())
+        d = RC.table_digest(a, "clean.stock_eod_1d", "trade_date", dt.date(2024, 1, 3), dt.date(2024, 1, 3))
+        self.assertEqual(d["rows"], 1)
+
+    def test_canonical_values(self):
+        import datetime as dt
+        self.assertEqual(RC.canonical_value(None), "\\N")
+        self.assertEqual(RC.canonical_value(0.5), "0x1.0000000000000p-1")
+        self.assertEqual(RC.canonical_value(float("nan")), "nan")
+        self.assertEqual(RC.canonical_value(True), "true")
+        self.assertEqual(RC.canonical_value(dt.date(2024, 1, 2)), "2024-01-02")
+
+    def test_a_pinned_digest_must_match(self):
+        ours = {("2024-01-02", "A"): {}}
+        pin = {"accepted_sha256": "x", "source_fingerprint": "f", "cells": 1, "source_digest": "d1"}
+        out = RC.exact_equivalence(ours, ours, [], pin=pin, accepted_sha256="x", source_fingerprint="f",
+                                   source_digest_sha256="d2")
+        self.assertTrue(any("source digest" in f for f in out["failures"]))
+
+
 if __name__ == "__main__":
     unittest.main()

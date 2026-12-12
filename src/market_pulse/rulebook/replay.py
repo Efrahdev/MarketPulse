@@ -471,7 +471,8 @@ def main(argv=None):
     res = walk(inp, a.capital)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    report = dict(stats=res.stats, biases=res.biases)
+    from . import evaluation
+    report = dict(stats=res.stats, evaluation=evaluation.evaluate(res, a.capital), biases=res.biases)
     (out / f"replay_{a.as_of.isoformat()}.json").write_text(json.dumps(report, indent=2, default=str))
     with (out / f"equity_{a.as_of.isoformat()}.csv").open("w") as fh:
         fh.write("session,equity,exposure,allowed,binding\n")

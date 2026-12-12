@@ -11,7 +11,9 @@ For a stock on the evening of session t, with window rows [t-39, t]:
                  (finite, with a daily scale of at least 20 bp). This applies to unfinished runs too: a missing
                  expected-loss Z anywhere in the window makes the evidence incomplete.
   episode        a maximal run of stress days with a known non-stress day immediately before (it may be the
-                 row just outside the window) and immediately after (inside the window). Runs touching an
+                 row just outside the window, but only when that row carries the same peer identity as the
+                 window, as the audited kernel's `conditional_resilience.persistence` requires) and immediately
+                 after (inside the window). Runs touching an
                  unknown boundary, or still open at t, are not completed.
   qualifying     a completed episode with at least one expected-loss day. Its mean is the average Z over its
                  expected-loss days only (non-loss days are not required to have a Z).
@@ -31,8 +33,7 @@ LIVE_INPUTS = ("stock.resilience_h40",)
 
 WINDOW = 40
 MIN_EPISODES = 5
-MIN_DAILY_SCALE = 0.0020          # 20 bp, inclusive
-_ROUNDING = 1e-12
+MIN_DAILY_SCALE = 0.0020          # 20 bp, inclusive and exact (thesis F10: daily scale >= 20 bp; no tolerance)
 
 POSITIVE, NOT_POSITIVE, UNKNOWN, INELIGIBLE = "positive", "not_positive", "unknown", "ineligible"
 
@@ -59,7 +60,7 @@ def score_window(event, loss, z, scale, before) -> Window:
         return Window("incomplete_evidence", "an expected-loss flag is unknown on a stress day", 0, 0, 0, nan, nan)
     el = stress & (loss == 1)
     with np.errstate(invalid="ignore"):
-        reliable = np.isfinite(z) & np.isfinite(scale) & (scale >= MIN_DAILY_SCALE * (1 - _ROUNDING))
+        reliable = np.isfinite(z) & np.isfinite(scale) & (scale >= MIN_DAILY_SCALE)
     if (el & ~reliable).any():
         return Window("incomplete_evidence", "an expected-loss day has no reliable Z", 0, 0, 0, nan, nan)
     means, loss_days = [], 0
@@ -129,7 +130,9 @@ def measure(run, rows=None) -> Resilience:
             if w[-1] == "" or not (w == w[-1]).all():
                 status[t, j], reason[t, j] = "identity", "peer identity not stable over the 40 sessions"
                 continue
-            before = int(ev[s - 1, j]) if s > 0 else -1
+            # The opening boundary just outside the window counts only under the same identity (episode
+            # identity continuity): a stress state computed for another peer identity is not this episode's.
+            before = int(ev[s - 1, j]) if s > 0 and ident[s - 1, j] == w[-1] else -1
             out = score_window(ev[s:t + 1, j], el[s:t + 1, j], z[s:t + 1, j], sc[s:t + 1, j], before)
             status[t, j], reason[t, j] = out.status, out.reason
             episodes[t, j], positive[t, j], days[t, j] = out.episodes, out.positive_episodes, out.loss_days

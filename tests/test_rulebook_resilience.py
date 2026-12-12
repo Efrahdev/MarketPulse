@@ -58,6 +58,8 @@ class Gold(unittest.TestCase):
         self.assertEqual(R.score_window(ev, el, z, sc, b).status, "incomplete_evidence")
         sc[1] = 0.002
         self.assertEqual(R.score_window(ev, el, z, sc, b).status, "supported")
+        sc[1] = np.nextafter(0.002, 0)                     # UP-1R9: no rounding allowance below the floor
+        self.assertEqual(R.score_window(ev, el, z, sc, b).status, "incomplete_evidence")
 
     def test_four_episodes_give_a_diagnostic_only(self):
         out = R.score_window(*window(".L.L.L.L.", [1, 2, 3, 4]))
@@ -92,7 +94,7 @@ def oracle(ev, el, z, sc, before):
     for e, l, zz, s in zip(ev, el, z, sc):
         if e == 1 and l < 0:
             return ("incomplete_evidence", None)
-        if e == 1 and l == 1 and not (np.isfinite(zz) and s >= 0.002 * (1 - 1e-12)):
+        if e == 1 and l == 1 and not (np.isfinite(zz) and s >= 0.002):
             return ("incomplete_evidence", None)
     means, k = [], 0
     for key, grp in itertools.groupby(range(len(ev)), key=lambda i: ev[i] == 1):
@@ -109,6 +111,64 @@ def oracle(ev, el, z, sc, before):
     if len(means) < 5:
         return ("insufficient_episodes", None)
     return ("supported", sum(means) / len(means))
+
+
+def fake_run(ev, el, z, sc, ident):
+    """A KernelRun stand-in with only what resilience.measure reads (one stock)."""
+    col = lambda a, d=None: np.asarray(a, dtype=d).reshape(-1, 1)  # noqa: E731
+    T = len(ev)
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        resilience={"event": col(ev, np.int8), "expected_loss": col(el, np.int8), "z": col(z, float),
+                    "scale": col(sc, float), "identity": col(ident, "U8")},
+        conditional={"beta_market": np.full((T, 1), np.nan), "beta_peer": np.full((T, 1), np.nan)},
+        relative={"eligible": np.ones((T, 1), bool)})
+
+
+class IdentityContinuity(unittest.TestCase):
+    """UP-1R9: the opening boundary outside the window must belong to the window's identity."""
+
+    def build(self, before_identity):
+        pre = "." * 5
+        ev, el, z, sc, _ = window("L.L.L.L.L.L.", [1] * 6)
+        pre_ev = np.zeros(len(pre), np.int8)
+        evs = np.concatenate([pre_ev, ev]); els = np.concatenate([np.full(len(pre), -1, np.int8), el])
+        zs = np.concatenate([np.full(len(pre), np.nan), z]); scs = np.concatenate([np.full(len(pre), 0.01), sc])
+        ident = ["P"] * len(evs)
+        ident[len(pre) - 1] = before_identity
+        return R.measure(fake_run(evs, els, zs, scs, ident), rows=[len(evs) - 1])
+
+    def test_same_identity_boundary_completes_the_first_episode(self):
+        out = self.build("P")
+        self.assertEqual(int(out.episodes[-1, 0]), 6)
+
+    def test_changed_identity_boundary_does_not(self):
+        for other in ("Q", ""):
+            out = self.build(other)
+            self.assertEqual(int(out.episodes[-1, 0]), 5, other)
+
+    def test_agrees_with_the_audited_persistence_kernel_on_starts(self):
+        # conditional_resilience.persistence counts a start at the window's first row only under the same identity
+        from market_pulse.intelligence import conditional_resilience as CR
+        rng = np.random.default_rng(7)
+        T = 200
+        for case in range(40):
+            ev = (rng.random((T, 1)) < 0.3).astype(np.int8)
+            ident = np.where(rng.random((T, 1)) < 0.03, "Q", "P").astype("U1")
+            ident[-W:] = "P"
+            r = rng.normal(0, 0.01, (T, 1))
+            d = {"event": ev, "identity": ident, "z": r * 0 + 1.0, "adjusted_z": r * 0 + 1.0,
+                 "expected_loss": np.where(ev == 1, 1, -1).astype(np.int8)}
+            per = CR.persistence(r, d, W)
+            s = T - W
+            kernel_first = bool(ev[s, 0] == 1 and ev[s - 1, 0] == 0 and ident[s - 1, 0] == ident[-1, 0])
+            got = R.measure(fake_run(ev[:, 0], d["expected_loss"][:, 0], np.ones(T), np.full(T, 0.01), ident[:, 0]),
+                            rows=[T - 1])
+            # our completed count includes the first run iff the kernel would have counted its start
+            alt = R.score_window(ev[s:, 0], d["expected_loss"][s:, 0], np.ones(W), np.full(W, 0.01),
+                                 int(ev[s - 1, 0]) if kernel_first or ev[s, 0] != 1 else -1)
+            self.assertEqual(int(got.episodes[-1, 0]), alt.episodes, case)
+            self.assertGreaterEqual(int(per["known_starts"][-1, 0]), 0)
 
 
 class Oracle(unittest.TestCase):
