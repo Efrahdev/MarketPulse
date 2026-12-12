@@ -62,6 +62,60 @@ class FirstEvening(unittest.TestCase):
         self.assertEqual((sheet.allowed.binding, sheet.allowed.exposure), ("stress", 0.30))
 
 
+class GapUpEntry(unittest.TestCase):
+    """Fix 1 (outside review): a pre-open limit order sized at the limit, so a gap-up cannot overspend."""
+
+    def gappy(self, row=0):
+        s = snap(row)
+        g = np.zeros(500)
+        g[:10] = 0.05                                       # 2% of days gapped up 5%: Q99 = 5%
+        return P.Snapshot(**{**s.__dict__, "gaps": {i: g for i in IDS}})
+
+    def test_limit_is_close_times_one_plus_the_99th_percentile_up_gap(self):
+        from market_pulse.rulebook.live import sizing as S
+        g = np.zeros(500)
+        g[:10] = 0.05
+        limit, u, how = S.entry_limit(100.0, g)
+        self.assertAlmostEqual(u, float(np.quantile(g, 0.99)))
+        self.assertAlmostEqual(limit, 100.0 * (1 + u))
+        self.assertEqual(how, "Q99 of 500 gaps")
+        self.assertEqual(S.entry_limit(100.0, [0.01, 0.07, -0.2])[1:], (0.07, "largest of 3 gaps (short history)"))
+        self.assertEqual(S.entry_limit(100.0, [])[1], 0.08)
+        self.assertEqual(S.entry_limit(100.0, -np.ones(500) * 0.01)[1], 0.0)
+
+    def test_a_fill_at_the_limit_spends_no_more_than_the_r5_amount(self):
+        e = P.Engine(1_000_000)
+        sheet = e.evening(self.gappy())
+        buys = [o for o in sheet.orders if o.side == "buy"]
+        amount = 1_000_000 * sheet.allowed.exposure / 15
+        for o in buys:
+            self.assertAlmostEqual(o.limit, 100.0 * 1.05)
+            self.assertLessEqual(o.shares * o.limit * (1 + C.SLIPPAGE), amount + 1e-6)
+        fills = e.open_session(1, DAY0 + timedelta(days=1), opens(price=104.99))
+        self.assertTrue(all(f.shares > 0 for f in fills))
+        for f in fills:
+            self.assertLessEqual(f.value, amount + 1e-6)
+
+    def test_a_split_at_the_open_restates_a_planned_buy(self):
+        e = P.Engine(1_000_000)
+        sheet = e.evening(self.gappy())
+        o = [o for o in sheet.orders if o.side == "buy"][0]
+        fills = e.open_session(1, DAY0 + timedelta(days=1), opens(price=52.0), factors={o.security_id: 0.5})
+        f = [f for f in fills if f.security_id == o.security_id][0]
+        self.assertEqual(f.shares, 2 * o.shares)
+        self.assertLessEqual(f.value, o.shares * o.limit * (1 + C.SLIPPAGE) + 1e-6)
+
+    def test_an_open_above_the_limit_is_a_no_fill(self):
+        e = P.Engine(1_000_000)
+        e.evening(self.gappy())
+        fills = e.open_session(1, DAY0 + timedelta(days=1), opens(price=112.0))
+        self.assertEqual(fills, [])
+        self.assertTrue(all(f.shares == 0 and f.reason.startswith("no fill: opened above the limit")
+                            for f in e.fills))
+        self.assertEqual(e.positions, {})
+        self.assertAlmostEqual(e.cash, 1_000_000)
+
+
 def run_days(e, n, start=0, **kw):
     sheets = []
     for row in range(start, start + n):

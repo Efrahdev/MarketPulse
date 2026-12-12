@@ -20,6 +20,9 @@ Order of an evening (row t):
      wait, not buyable tonight (R2, restrictions, results within 5 sessions), that would break the 25% sector or
      3-per-industry limit, that would take the book over the allowed exposure, or that is below the minimum
      size. No borrowing: a buy is cut to the cash available.
+Buys are pre-open limit orders (R7; fix 1 of 12 Dec 2026): the limit is the evening close times one plus the stock's
+99th-percentile favourable overnight gap, shares are sized at that limit plus slippage, so a filled buy never spends
+more than its R5 amount, and an open above the limit is a no-fill logged as such (live/sizing.py).
 R1 idle cash: on the week's last session the bank is reset to 5% of equity when it is more than 5% of equity
 away; the rest sits in the liquid fund. Until a fund is named the fund earns nothing (decision Q7).
 Sale proceeds are assumed usable for the same open's buys; R1 says to check this with Zerodha before day 1.
@@ -94,6 +97,7 @@ class Order:
     lane: str | None = None
     fresh: str | None = None
     rank: int | None = None
+    limit: float | None = None         # buys: pre-open limit price (sizing.entry_limit); sells: none
 
 
 @dataclass
@@ -154,6 +158,15 @@ class Engine:
                                                  o.reason, o.sleeve, o.lane, o.fresh, o.rank)
                                            if o.security_id == i and o.side == "sell" else o
                                            for o in self.pending.orders]
+        if self.pending is not None:                          # a buy planned before an ex-date: same rupees, new basis
+            out = []
+            for o in self.pending.orders:
+                f = (factors or {}).get(o.security_id, 1.0)
+                if o.side == "buy" and f and math.isfinite(f) and abs(f - 1.0) > 1e-9:
+                    o = Order(o.side, o.security_id, o.symbol, int(math.floor(o.shares / f + 1e-9)), o.reason,
+                              o.sleeve, o.lane, o.fresh, o.rank, None if o.limit is None else o.limit * f)
+                out.append(o)
+            self.pending.orders = out
 
     # ---- helpers
     @property
@@ -318,7 +331,8 @@ class Engine:
             if industry_count.get(ind, 0) >= PER_INDUSTRY:
                 skipped.append((i, "R4: already 3 stocks from this industry"))
                 continue
-            price = close.get(i, float("nan"))
+            limit, _, _ = S.entry_limit(close.get(i, float("nan")), snap.gaps.get(i, ()))
+            price = limit * (1 + C.SLIPPAGE)       # the most a filled share can cost (R7 limit order, fix 1)
             s = S.size(equity=equity, exposure=allowed.exposure, start_capital=self.start_capital, price=price,
                        gaps_window=snap.gaps.get(i, ()), median_traded_value=snap.mtv.get(i, float("nan")))
             if s.skipped:
@@ -329,7 +343,7 @@ class Engine:
             shares = min(shares, int(max(room, 0) // price))
             room = allowed.exposure * equity - invested
             shares = min(shares, int(max(room, 0) // price))
-            budget = cash / (1 + C.SLIPPAGE) / (1 + C.STT + C.STAMP_BUY + 0.0001)
+            budget = cash / (1 + C.STT + C.STAMP_BUY + 0.0001)
             shares = min(shares, int(max(budget, 0) // price))
             minimum = min(S.MIN_AMOUNT, S.MIN_SHARE_OF_START * self.start_capital)
             if shares * price < minimum:
@@ -339,11 +353,11 @@ class Engine:
                 skipped.append((i, why))
                 continue
             out.append(Order("buy", i, c.symbol, shares, f"R3: rank {c.rank}, lane {c.lane}", due, c.lane, c.fresh,
-                             c.rank))
+                             c.rank, limit))
             sector_value[sec] = sector_value.get(sec, 0.0) + shares * price
             industry_count[ind] = industry_count.get(ind, 0) + 1
             invested += shares * price
-            cash -= shares * price * (1 + C.SLIPPAGE) * (1 + C.STT + C.STAMP_BUY + 0.0001)
+            cash -= shares * price * (1 + C.STT + C.STAMP_BUY + 0.0001)
         return out
 
     # ---- next open
@@ -365,6 +379,10 @@ class Engine:
                                        proxy))
                 if o.side == "sell" and o.security_id in self.positions:
                     self._carry(o)
+                continue
+            if o.side == "buy" and o.limit is not None and op > o.limit:
+                self.fills.append(Fill(row, day, "buy", o.security_id, 0, float("nan"), 0.0, 0.0,
+                                       f"no fill: opened above the limit {o.limit:.2f}"))
                 continue
             px = C.fill_price(o.side, op)
             if o.side == "sell":

@@ -70,6 +70,8 @@ def payload(sheet: portfolio.Sheet, snap: portfolio.Snapshot, *, labels=None, wa
         "orders": [dict(side=o.side, security_id=o.security_id, symbol=o.symbol, shares=o.shares,
                         planned_value=round(o.shares * snap.close.get(o.security_id, 0.0), 2), reason=o.reason,
                         sleeve=o.sleeve, lane=o.lane, fresh=o.fresh, rank=o.rank,
+                        **({"limit": round(o.limit, 2), "most_spent": round(o.shares * o.limit * (1 + costs.SLIPPAGE), 2)}
+                           if o.side == "buy" and o.limit is not None else {}),
                         **((sizes or {}).get(o.security_id, {}) if o.side == "buy" else {}))
                    for o in sheet.orders],
         "ranked": [dict(rank=c.rank, security_id=c.security_id, symbol=c.symbol, lane=c.lane, fresh=c.fresh,

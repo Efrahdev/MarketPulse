@@ -15,6 +15,19 @@ taken by linear interpolation over the 500 sessions ending at the evening. With 
 largest adverse gap seen is used instead (a stricter figure than a percentile from a short sample), and flagged.
 The checklist recomputes each stock's 99th-percentile gap on the first session of the month, so the caller passes
 the 500 gaps ending at the month's refresh session, not tonight's.
+
+Entry limit (fix 1, after the outside review of 12 Dec 2026): R7 buys with an order in the pre-open session, so the
+share count is fixed before the open is known. Sizing at the evening close let a gap-up overspend the budget by the
+size of the gap (a 12% gap spent 12% more). Now every buy is a pre-open limit order:
+
+    u     = the stock's 99th-percentile favourable overnight gap over the same 500 sessions (the mirror of the
+            adverse gap above; with fewer than 500 known gaps the largest favourable gap seen; with none, 8%)
+    limit = evening close x (1 + u)
+    shares = floor(amount / (limit x (1 + paper slippage)))
+
+So a fill at any open up to the limit spends at most the R5 amount, and an open above the limit is a no-fill
+(about 1 buy in 100). The cost is a position about u smaller than before on ordinary days. Nothing after the
+evening is read: u comes from past gaps and the limit is known when the sheet is frozen.
 """
 from __future__ import annotations
 
@@ -63,6 +76,20 @@ class Size:
     loss_fraction: float
     loss_basis: str
     skipped: str | None = None
+
+
+def entry_limit(price, gaps_window) -> tuple[float, float, str]:
+    """(limit price, u, how u was found) for a pre-open buy at the evening close `price`."""
+    g = np.asarray(gaps_window, float)
+    up = g[np.isfinite(g)]
+    if up.size == 0:
+        u, how = LOSS_FLOOR, "no gap history: 8%"
+    elif up.size >= GAP_WINDOW:
+        u, how = float(np.quantile(up[-GAP_WINDOW:], GAP_QUANTILE, method="linear")), "Q99 of 500 gaps"
+    else:
+        u, how = float(up.max()), f"largest of {up.size} gaps (short history)"
+    u = max(u, 0.0)
+    return price * (1 + u), u, how
 
 
 def size(*, equity, exposure, start_capital, price, gaps_window, median_traded_value) -> Size:
