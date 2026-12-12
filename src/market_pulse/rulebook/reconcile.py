@@ -123,28 +123,39 @@ def _totals(rows) -> dict:
     return found
 
 
+MISSING_TOKENS = frozenset({"", "na", "nan", "null", "none"})   # written for an unknown value (case ignored)
+MALFORMED = object()                                             # a value that is neither a number nor unknown
+EXPECTED_CELLS = sum(LN.C05_PANEL.values())                      # 50,380: the thesis C05 panel
+CLASSIFICATIONS = ("data_difference", "definition_difference", "rounding", "defect", "other")
+
+
+def _as_float(v):
+    """None for a value written as unknown (MISSING_TOKENS), MALFORMED for anything else that is not a finite
+    number (G3.4: a corrupted value is never treated as a missing one)."""
+    if v is None or str(v).strip().lower() in MISSING_TOKENS:
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return MALFORMED
+    return x if math.isfinite(x) else MALFORMED
+
+
 def _same_number(a, b) -> tuple[bool, float | None]:
     fa, fb = _as_float(a), _as_float(b)
+    if fa is MALFORMED or fb is MALFORMED:
+        return False, None
     if fa is None or fb is None:
         return fa is None and fb is None, None
     d = abs(fa - fb)
     return d <= ABS_TOL + REL_TOL * max(abs(fa), abs(fb)), d
 
 
-def _as_float(v):
-    if v is None or v == "":
-        return None
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return None
-    return x if math.isfinite(x) else None
-
-
 def compare(ours: dict, accepted: dict, *, fields=None) -> list[dict]:
     """The discrepancy register: a list of entries {session, security_id, field, kind, ours, accepted, difference}.
-    kind is "missing_in_ours", "missing_in_accepted", "identity", "state" or "number". Fields absent from the
-    accepted file (None after the column map) are not compared and are listed by `uncompared`."""
+    kind is "missing_in_ours", "missing_in_accepted", "identity", "state", "number", "malformed" (a numeric field
+    on either side that is neither a number nor written as unknown) or "field_missing" (the accepted row has no
+    value for a required field at all). Nothing is skipped: every required field of every cell is examined."""
     fields = tuple(fields or (IDENTITY + STATES + NUMBERS))
     reg = []
     for key in sorted(set(ours) | set(accepted)):
@@ -156,13 +167,16 @@ def compare(ours: dict, accepted: dict, *, fields=None) -> list[dict]:
                         "accepted": None if b is None else b.get("category"), "difference": None})
             continue
         for f in fields:
-            if b.get(f) is None:
+            if b.get(f) is None or a.get(f) is None:
+                reg.append({"session": key[0], "security_id": key[1], "field": f, "kind": "field_missing",
+                            "ours": a.get(f), "accepted": b.get(f), "difference": None})
                 continue
             if f in NUMBERS:
+                bad = _as_float(a.get(f)) is MALFORMED or _as_float(b.get(f)) is MALFORMED
                 same, d = _same_number(a.get(f), b.get(f))
-                kind = "number"
+                kind = "malformed" if bad else "number"
             else:
-                same, d = (a.get(f) or "") == (b.get(f) or ""), None
+                same, d = a.get(f) == b.get(f), None
                 kind = "identity" if f in IDENTITY else "state"
             if not same:
                 reg.append({"session": key[0], "security_id": key[1], "field": f, "kind": kind,
@@ -170,45 +184,170 @@ def compare(ours: dict, accepted: dict, *, fields=None) -> list[dict]:
     return reg
 
 
-def uncompared(accepted: dict) -> list[str]:
-    """Fields the accepted file does not carry: they were not checked, which the report must say."""
-    first = next(iter(accepted.values()), {})
-    return [f for f in IDENTITY + STATES + NUMBERS if first.get(f) is None]
-
-
-def explain(register: list[dict], explanations: list[dict]) -> list[dict]:
-    """Mark entries explained. Each explanation matches on any of session, security_id, field, kind (all given keys
-    must match) and carries a `reason`. An explanation is evidence written by a person, kept with the register."""
-    out = []
-    for e in register:
-        why = next((x["reason"] for x in explanations
-                    if all(e.get(k) == v for k, v in x.items() if k != "reason")), None)
-        out.append({**e, "explained": why})
+def uncompared(accepted: dict) -> dict:
+    """{field: rows without it} over EVERY accepted row (G3.4): a field some rows lack was not fully checked."""
+    out = {}
+    for row in accepted.values():
+        for f in IDENTITY + STATES + NUMBERS:
+            if row.get(f) is None:
+                out[f] = out.get(f, 0) + 1
     return out
 
 
-def report(ours: dict, accepted: dict, register: list[dict], target: dict | None = None) -> dict:
-    """Summary of a reconciliation: totals beside the cell register, counts by field and kind, and the verdict."""
+def explain(register: list[dict], explanations: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Attach explanations to entries (G3.3). An explanation names ONE discrepancy exactly (session, security_id,
+    field, with field null for a missing cell) and carries a `reason`, a `classification` from CLASSIFICATIONS and
+    the `reviewer` who examined it. Broad rules are refused: one returned in the second list, never applied.
+    Explanations feed only the investigation verdict; they never make cells equivalent. Returns (register with
+    `explained`, `classification` and `reviewer` per entry, refused explanations with their reason)."""
+    index, refused = {}, []
+    for x in explanations:
+        need = [k for k in ("session", "security_id", "field", "reason", "classification", "reviewer") if k not in x]
+        if need or not str(x.get("reason") or "").strip() or not str(x.get("reviewer") or "").strip():
+            refused.append({**x, "refused": f"must name one discrepancy exactly and give reason, classification "
+                                            f"and reviewer (missing: {', '.join(need) or 'a non-empty value'})"})
+            continue
+        if x["classification"] not in CLASSIFICATIONS:
+            refused.append({**x, "refused": f"classification must be one of {', '.join(CLASSIFICATIONS)}"})
+            continue
+        index[(x["session"], x["security_id"], x["field"])] = x
+    keys = {(e["session"], e["security_id"], e["field"]) for e in register}
+    refused += [{**x, "refused": "matches no discrepancy in the register"} for k, x in index.items() if k not in keys]
+    out = []
+    for e in register:
+        x = index.get((e["session"], e["security_id"], e["field"]))
+        out.append({**e, "explained": None if x is None else x["reason"],
+                    "classification": None if x is None else x["classification"],
+                    "reviewer": None if x is None else x["reviewer"]})
+    return out, refused
+
+
+def keys_sha256(cells_: dict) -> str:
+    """Hash of the sorted (session, security_id) key set: names the exact panel, not only its size (G3.1)."""
+    text = "\n".join(f"{s},{i}" for s, i in sorted(cells_))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def file_sha256(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def exact_equivalence(ours: dict, accepted: dict, register: list[dict], *, pin: dict | None,
+                      accepted_sha256: str | None, source_fingerprint: str | None) -> dict:
+    """Verdict 1 (G3): exact equivalence. Passes only when every one of these holds:
+      * a pinned acceptance record exists (`pin`: the agreed identity of the frozen Phase 5 checkpoint, written by
+        the people who froze it, never by this tool) and the accepted file's sha256 equals pin["accepted_sha256"]
+        (G3.2);
+      * our input fingerprint, computed from the data the engine consumed, equals pin["source_fingerprint"] (G3.2);
+      * both sides hold exactly pin["cells"] cells (default EXPECTED_CELLS, 50,380), the same key set, and, when
+        pinned, a key set whose hash equals pin["keys_sha256"] and sessions from pin["first_session"] to
+        pin["last_session"] (G3.1);
+      * every required field is present in every accepted row and no value is malformed (G3.4);
+      * the register is empty: explanations do not count here (G3.3).
+    Returns {"passed", "failures": [...]}; every failure is listed, not only the first."""
+    fail = []
+    pin = pin or {}
+    if not pin:
+        fail.append("no pinned acceptance record: the accepted panel's identity is not established")
+    if pin.get("accepted_sha256") is None or accepted_sha256 != pin.get("accepted_sha256"):
+        fail.append(f"accepted file sha256 {accepted_sha256} does not equal the pinned {pin.get('accepted_sha256')}")
+    if pin.get("source_fingerprint") is None or source_fingerprint != pin.get("source_fingerprint"):
+        fail.append(f"input fingerprint {source_fingerprint} does not equal the pinned {pin.get('source_fingerprint')}")
+    want = int(pin.get("cells", EXPECTED_CELLS))
+    if len(accepted) != want or len(ours) != want:
+        fail.append(f"cells: ours {len(ours)}, accepted {len(accepted)}, expected {want}")
+    if set(ours) != set(accepted):
+        fail.append(f"key sets differ: {len(set(accepted) - set(ours))} accepted cells missing in ours, "
+                    f"{len(set(ours) - set(accepted))} extra")
+    if pin.get("keys_sha256") and keys_sha256(accepted) != pin["keys_sha256"]:
+        fail.append("the accepted key set's hash does not equal the pinned keys_sha256")
+    days = sorted({k[0] for k in accepted})
+    for side, name in ((0, "first_session"), (-1, "last_session")):
+        if pin.get(name) and (not days or days[side] != pin[name]):
+            fail.append(f"{name}: {days[side] if days else None}, pinned {pin[name]}")
+    gaps = uncompared(accepted)
+    if gaps:
+        fail.append(f"required fields absent from accepted rows: {gaps}")
+    bad = sum(1 for e in register if e["kind"] == "malformed")
+    if bad:
+        fail.append(f"{bad} malformed numeric values")
+    if register:
+        fail.append(f"{len(register)} discrepancies (explained or not, a discrepancy is not equivalence)")
+    return {"passed": not fail, "failures": fail}
+
+
+def investigation(register: list[dict], refused: list[dict]) -> dict:
+    """Verdict 2 (G3.3): every discrepancy has been examined, classified and documented by a named reviewer.
+    It never implies exact equivalence."""
+    open_ = [e for e in register if not e.get("explained")]
+    by_class = {}
+    for e in register:
+        if e.get("classification"):
+            by_class[e["classification"]] = by_class.get(e["classification"], 0) + 1
+    return {"complete": not open_ and not refused, "entries": len(register), "unexplained": len(open_),
+            "by_classification": dict(sorted(by_class.items())), "explanations_refused": len(refused),
+            "defects": by_class.get("defect", 0),
+            "note": "a completed investigation documents the differences; it is not equivalence"}
+
+
+def report(ours: dict, accepted: dict, register: list[dict], target: dict | None = None, *, pin: dict | None = None,
+           accepted_sha256: str | None = None, source_fingerprint: str | None = None, refused=()) -> dict:
+    """Summary of a reconciliation: the two separate verdicts, counts by field and kind, totals beside them."""
     by = {}
     for e in register:
         k = f"{e['kind']}:{e['field']}" if e["field"] else e["kind"]
         by[k] = by.get(k, 0) + 1
-    open_ = [e for e in register if not e.get("explained")]
     found = _totals(ours)
-    return {"cells_ours": len(ours), "cells_accepted": len(accepted), "discrepancies": len(register),
-            "unexplained": len(open_), "by_field": dict(sorted(by.items())),
+    exact = exact_equivalence(ours, accepted, register, pin=pin, accepted_sha256=accepted_sha256,
+                              source_fingerprint=source_fingerprint)
+    return {"cells_ours": len(ours), "cells_accepted": len(accepted), "cells_expected": int((pin or {}).get(
+                "cells", EXPECTED_CELLS)), "discrepancies": len(register), "by_field": dict(sorted(by.items())),
             "fields_not_compared": uncompared(accepted),
             "category_totals_ours": found, "category_totals_accepted": _totals(accepted),
             "totals_differ_from_target": LN.reconcile(found, target) if target else None,
-            "passed": not open_ and len(ours) == len(accepted) and not uncompared(accepted),
-            "note": "equal category totals alone are not reconciliation: every cell is compared"}
+            "exact_equivalence": exact, "investigation": investigation(register, list(refused)),
+            "passed": exact["passed"],
+            "note": "passed means exact equivalence only; equal totals or explained differences never pass"}
+
+
+def input_fingerprint(panel, ref) -> str:
+    """sha256 of the inputs the engine consumed: sessions, ids, every raw published field, returns and their
+    reasons, corporate-action factors, series, symbols, index closes, and who was tracked with which classification
+    on each row (G3.2). Two runs on the same inputs give the same fingerprint; any changed input changes it."""
+    h = hashlib.sha256()
+
+    def put(name, a):
+        a = np.asarray(a)
+        h.update(f"|{name}|{a.shape}|".encode())
+        if a.dtype.kind in "fiub":
+            h.update(np.ascontiguousarray(a, dtype=np.float64 if a.dtype.kind == "f" else a.dtype).tobytes())
+        else:
+            h.update("\x1f".join("" if v is None else str(v) for v in a.ravel()).encode("utf-8"))
+    put("sessions", [d.isoformat() for d in panel.sessions])
+    put("ids", [str(i) for i in panel.ids])
+    for k in sorted(panel.raw):
+        put(f"raw.{k}", panel.raw[k])
+    for name in ("ret", "ret_reason", "factor", "series", "symbol"):
+        put(name, getattr(panel, name))
+    for k in sorted(panel.index_close):
+        put(f"index.{k}", panel.index_close[k])
+    put("tracked", ref.tracked)
+    put("provenance", ref.provenance)
+    seen = {}
+    for m in ref.classification:              # usually one mapping repeated: hash each distinct one once, in order
+        if id(m) not in seen:
+            seen[id(m)] = len(seen)
+            put(f"classification.{seen[id(m)]}", sorted(f"{k}={v!r}" for k, v in dict(m).items()))
+    put("classification.rows", [seen[id(m)] for m in ref.classification])
+    return h.hexdigest()
 
 
 def write_register(register: list[dict], path: Path) -> str:
     """The register as CSV (one row per discrepancy); returns its sha256."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    cols = ("session", "security_id", "field", "kind", "ours", "accepted", "difference", "explained")
+    cols = ("session", "security_id", "field", "kind", "ours", "accepted", "difference", "explained",
+            "classification", "reviewer")
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(cols)
@@ -233,23 +372,30 @@ def main(argv=None):
     ap.add_argument("--accepted", help="CSV of the accepted cells (optional: without it, only our cells are written)")
     ap.add_argument("--columns", help="JSON file mapping our column names to the accepted file's")
     ap.add_argument("--explanations", help="JSON list of explanations for known differences")
-    ap.add_argument("--fingerprint", default="unknown", help="the research database's fingerprint, recorded")
+    ap.add_argument("--pin", help="JSON: the pinned identity of the accepted panel (accepted_sha256, "
+                                  "source_fingerprint, cells, keys_sha256, first_session, last_session); "
+                                  "without it exact equivalence cannot pass")
     ap.add_argument("--out", default="runtime/rulebook/c05")
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
-    inp = replay.prepare(panel, kernels.assumed_reference(panel), None)
+    ref = kernels.assumed_reference(panel)
+    inp = replay.prepare(panel, ref, None)
     rows = [t for t, d in enumerate(panel.sessions) if d >= a.first]
     out = Path(a.out)
-    manifest = write_cells(cells(inp, rows), out / "cells_ours.csv", source_fingerprint=a.fingerprint)
+    fingerprint = input_fingerprint(panel, ref)
+    manifest = write_cells(cells(inp, rows), out / "cells_ours.csv", source_fingerprint=fingerprint)
     result = {"ours": manifest}
     if a.accepted:
         cols = json.loads(Path(a.columns).read_text()) if a.columns else None
         expl = json.loads(Path(a.explanations).read_text()) if a.explanations else []
+        pin = json.loads(Path(a.pin).read_text()) if a.pin else None
         ours, acc = read_cells(out / "cells_ours.csv"), read_cells(Path(a.accepted), cols)
-        reg = explain(compare(ours, acc), expl)
+        reg, refused = explain(compare(ours, acc), expl)
         result["register_sha256"] = write_register(reg, out / "discrepancies.csv")
-        result["report"] = report(ours, acc, reg, LN.C05_PANEL)
+        result["explanations_refused"] = refused
+        result["report"] = report(ours, acc, reg, LN.C05_PANEL, pin=pin, accepted_sha256=file_sha256(a.accepted),
+                                  source_fingerprint=fingerprint, refused=refused)
     (out / "c05_report.json").write_text(json.dumps(result, indent=2, default=str), encoding="utf-8")
     print(json.dumps(result.get("report", manifest), indent=2, default=str))
 

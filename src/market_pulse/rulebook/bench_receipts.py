@@ -7,7 +7,10 @@ synthetic database of a realistic size built in memory (default: 2,000 symbols, 
 lists, 150 surveillance entries a day, quarterly results meetings, 1% of band rows revised once).
 
 It reports the time per evening for receipt-time selection (as_of="deadline") and for reading the stored rows as
-they are (as_of="latest"), and the projected cost of a panel of the nightly length.
+they are (as_of="latest"), both recalculated, then receipt-time selection through the evidence snapshots (B.2): a
+cold pass that calculates and stores each evening, and a warm pass that finds them. The projected panel cost is the
+median per evening times the panel's length; on an ordinary night only the new or invalidated evenings are cold.
+On a read-only database (--db) nothing is stored, so the warm pass equals the cold one.
 """
 from __future__ import annotations
 
@@ -77,17 +80,24 @@ def measure(con, sessions, *, evenings=40, universe=500, panel_length=1500) -> d
                                       [universe]).fetchall()]
     picks = [sessions[k] for k in np.linspace(10, len(sessions) - 10, evenings).astype(int)]
     out = {}
-    for mode in ("deadline", "latest"):
-        r = U.restrict_from_db(con, sessions, unknown="block", as_of=mode)
+    runs = (("deadline", "deadline", False), ("latest", "latest", False),
+            ("deadline_snapshot_cold", "deadline", True), ("deadline_snapshot_warm", "deadline", True))
+    for name, mode, snap in runs:
+        t_setup = time.perf_counter()
+        r = U.restrict_from_db(con, sessions, unknown="block", as_of=mode, snapshots=snap)
         times = []
         for d in picks:
             t0 = time.perf_counter()
             r(d, syms)
             times.append(time.perf_counter() - t0)
         times = np.asarray(times)
-        out[mode] = {"evenings": len(picks), "median_seconds": float(np.median(times)),
+        setup = times[0]                       # the first call also reads the watermarks and stored snapshots
+        out[name] = {"evenings": len(picks), "median_seconds": float(np.median(times)),
                      "p90_seconds": float(np.quantile(times, 0.9)), "max_seconds": float(times.max()),
-                     "projected_panel_seconds": float(np.median(times) * panel_length)}
+                     "first_call_seconds": float(setup),
+                     "projected_panel_seconds": float(np.median(times) * panel_length),
+                     **({"snapshots": r.stats()} if snap else {})}
+        del t_setup
     counts = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
               for t in ("rb.price_band", "rb.surveillance", "rb.event", "rb.revision")}
     return {"rows": counts, "universe": universe, "panel_length": panel_length, "timing": out}

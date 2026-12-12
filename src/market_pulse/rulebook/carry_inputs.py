@@ -158,7 +158,9 @@ class Dividends:
     records: tuple          # (column j, known from, ex_date, rupees per share, last session it holds or None,
                             #  evidence): one record per version of an announcement, valid for the evenings whose
                             #  deadline saw that version (review 3, point 6; Track B)
-    spans: tuple            # (covers_from, covers_to) ex-date spans captured complete
+    spans: tuple            # (covers_from, covers_to) ex-date spans captured complete, or, selected by receipt
+                            # time (B.2), (covers_from, covers_to, first evening it was known, None = always)
+    strict: bool = True     # False: a span imported after an evening still covers it, as reconstructed history
 
 
 def _first_evening(at):
@@ -250,12 +252,13 @@ def dividends(con, panel, *, as_of="deadline", strict=False, received_by=None, e
         for j, s in enumerate(sym[t]):
             if s:
                 last[s] = j
-    spans = tuple(con.execute("SELECT covers_from, covers_to FROM rb.capture WHERE source = 'corporate_actions'"
-                              ).fetchall())
     if as_of == "latest":
+        spans = tuple(con.execute("SELECT covers_from, covers_to FROM rb.capture WHERE source = 'corporate_actions'"
+                                  ).fetchall())
         recs = tuple((last[s], k, e, a, None, "latest") for s, e, a, k in con.execute(
             "SELECT symbol, ex_date, amount, known_from FROM rb.dividend").fetchall() if s in last)
-        return Dividends(recs, spans)
+        return Dividends(recs, spans, strict=False)
+    spans = coverage(con, received_by=received_by)
     receipts.apply_revisions(con)
     recs = []
     for (s, ex), vs in receipts.versions(con, "rb.dividend", cutoff=received_by).items():
@@ -271,4 +274,16 @@ def dividends(con, panel, *, as_of="deadline", strict=False, received_by=None, e
             recs.append((last[s], known, ex, content["amount"], until, kind))
             if evidence is not None:
                 evidence[kind] = evidence.get(kind, 0) + 1
-    return Dividends(tuple(sorted(recs, key=lambda r: (r[0], r[2], r[1]))), spans)
+    return Dividends(tuple(sorted(recs, key=lambda r: (r[0], r[2], r[1]))), spans, strict=strict)
+
+
+def coverage(con, *, received_by=None) -> tuple:
+    """Receipt-qualified coverage of the corporate-actions captures (B.2): (covers_from, covers_to, known_from), one
+    per capture, where known_from is the first evening whose 23:59 IST deadline the capture had arrived by. An
+    evening may treat "no dividend record" as "no dividend announced" only for ex-dates inside a span known by that
+    evening; anywhere else the dividend term is unknown, never zero. A capture that arrived after `received_by`
+    does not exist for this run."""
+    rows = con.execute("SELECT covers_from, covers_to, imported_at FROM rb.capture "
+                       "WHERE source = 'corporate_actions'" + (" AND imported_at <= ?" if received_by else ""),
+                       [received_by] if received_by else []).fetchall()
+    return tuple(sorted((a, b, _first_evening(at)) for a, b, at in rows))

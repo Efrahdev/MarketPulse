@@ -36,9 +36,9 @@ class Swaps(unittest.TestCase):
         reg = RC.compare(ours, acc)
         self.assertEqual({(e["security_id"], e["field"]) for e in reg},
                          {("A", "category"), ("A", "r_state"), ("B", "category"), ("B", "r_state")})
-        rep = RC.report(ours, acc, RC.explain(reg, []))
+        rep = RC.report(ours, acc, RC.explain(reg, [])[0])
         self.assertFalse(rep["passed"])
-        self.assertEqual(rep["unexplained"], 4)
+        self.assertEqual(rep["investigation"]["unexplained"], 4)
 
     def test_missing_cells_and_explanations(self):
         acc = {("d", "A"): row("d", "A", "neither", "not_positive", "not_positive"),
@@ -48,8 +48,10 @@ class Swaps(unittest.TestCase):
         reg = RC.compare(ours, acc)
         kinds = sorted((e["security_id"], e["kind"]) for e in reg)
         self.assertEqual(kinds, [("A", "missing_in_ours"), ("B", "number"), ("C", "missing_in_accepted")])
-        reg = RC.explain(reg, [{"security_id": "B", "field": "r_score", "reason": "rounding in the frozen file"}])
-        self.assertEqual(sum(1 for e in reg if e["explained"]), 1)
+        reg, refused = RC.explain(reg, [{"session": "d", "security_id": "B", "field": "r_score",
+                                         "reason": "rounding in the frozen file", "classification": "rounding",
+                                         "reviewer": "Arhaan"}])
+        self.assertEqual((sum(1 for e in reg if e["explained"]), refused), (1, []))
         self.assertFalse(RC.report(ours, acc, reg)["passed"])
 
     def test_numbers_within_rounding_agree(self):
@@ -83,9 +85,17 @@ class FromTheEngine(unittest.TestCase):
         self.assertEqual(man["category_totals"], lanes.counts(cat))          # the totals are the same quantity
         ours = RC.read_cells(self.dir / "ours.csv")
         self.assertEqual(RC.compare(ours, ours), [])
-        rep = RC.report(ours, ours, [], lanes.C05_PANEL)
-        self.assertTrue(rep["passed"])
+        pin = {"accepted_sha256": RC.file_sha256(self.dir / "ours.csv"), "source_fingerprint": "fp",
+               "cells": len(cells), "keys_sha256": RC.keys_sha256(ours),
+               "first_session": self.inp.panel.sessions[710].isoformat(),
+               "last_session": self.inp.panel.sessions[759].isoformat()}
+        rep = RC.report(ours, ours, [], lanes.C05_PANEL, pin=pin, accepted_sha256=pin["accepted_sha256"],
+                        source_fingerprint="fp")
+        self.assertTrue(rep["passed"], rep["exact_equivalence"])
         self.assertTrue(rep["totals_differ_from_target"])                    # synthetic data is not C05
+        # the same comparison without a pin, with the default 50,380-cell panel, cannot pass
+        self.assertFalse(RC.report(ours, ours, [], accepted_sha256=pin["accepted_sha256"],
+                                   source_fingerprint="fp")["passed"])
 
     def test_a_single_cell_difference_is_found_in_its_field(self):
         cells = RC.cells(self.inp, [759])
@@ -113,11 +123,85 @@ class FromTheEngine(unittest.TestCase):
         acc = RC.read_cells(self.dir / "acc.csv", names)
         ours = RC.read_cells(self.dir / "ours2.csv")
         reg = RC.compare(ours, acc)
-        self.assertEqual(reg, [])
+        self.assertEqual({(e["field"], e["kind"]) for e in reg}, {("r_beta_peer", "field_missing")})
         rep = RC.report(ours, acc, reg)
-        self.assertEqual(rep["fields_not_compared"], ["r_beta_peer"])
+        self.assertEqual(rep["fields_not_compared"], {"r_beta_peer": len(acc)})
         self.assertFalse(rep["passed"])                       # a field not checked is not a pass
         json.dumps(rep)
+
+
+class FalsePasses(unittest.TestCase):
+    """B.2: the four ways the first version could pass without proving equivalence (G3.1 to G3.4)."""
+
+    def cell(self, sid="A", **kw):
+        r = row("2026-01-05", sid, "neither", "not_positive", "not_positive")
+        r.update(kw)
+        return {("2026-01-05", sid): r}
+
+    def pin_for(self, cells_, n=None):
+        return {"accepted_sha256": "a" * 64, "source_fingerprint": "f", "cells": n or len(cells_),
+                "keys_sha256": RC.keys_sha256(cells_)}
+
+    def test_g3_1_a_one_cell_file_matching_itself_does_not_pass(self):
+        one = self.cell()
+        rep = RC.report(one, one, [], pin={"accepted_sha256": "a" * 64, "source_fingerprint": "f"},
+                        accepted_sha256="a" * 64, source_fingerprint="f")
+        self.assertFalse(rep["passed"])
+        self.assertEqual(rep["cells_expected"], 50380)
+        self.assertTrue(any("expected 50380" in f for f in rep["exact_equivalence"]["failures"]))
+
+    def test_g3_1_the_key_set_must_be_the_pinned_one(self):
+        a, b = self.cell("A"), self.cell("B")
+        pin = self.pin_for(a)
+        rep = RC.report(b, b, [], pin=pin, accepted_sha256="a" * 64, source_fingerprint="f")
+        self.assertIn("keys_sha256", " ".join(rep["exact_equivalence"]["failures"]))
+
+    def test_g3_2_an_unpinned_or_different_source_does_not_pass(self):
+        one = self.cell()
+        pin = self.pin_for(one)
+        self.assertTrue(RC.report(one, one, [], pin=pin, accepted_sha256="a" * 64, source_fingerprint="f")["passed"])
+        for kw in ({"pin": None}, {"accepted_sha256": "b" * 64}, {"source_fingerprint": "unknown"}):
+            args = {"pin": pin, "accepted_sha256": "a" * 64, "source_fingerprint": "f", **kw}
+            self.assertFalse(RC.report(one, one, [], **args)["passed"], kw)
+
+    def test_g3_2_the_fingerprint_follows_the_inputs(self):
+        p, tax = market(T=120)
+        ref = kernels.assumed_reference(p, members=tax, classification=tax)
+        f0 = RC.input_fingerprint(p, ref)
+        self.assertEqual(f0, RC.input_fingerprint(p, ref))
+        p.raw["close"][50, 3] *= 1.0001
+        self.assertNotEqual(f0, RC.input_fingerprint(p, ref))
+
+    def test_g3_3_explanations_never_make_cells_equivalent(self):
+        a, b = self.cell(r_score="0.5"), self.cell(r_score="0.7")
+        reg = RC.compare(a, b)
+        broad = [{"reason": "known difference"}, {"field": "r_score", "reason": "x", "classification": "rounding",
+                                                    "reviewer": "R"}]
+        reg2, refused = RC.explain(reg, broad)
+        self.assertEqual((len(refused), sum(1 for e in reg2 if e["explained"])), (2, 0))
+        exact = [{"session": "2026-01-05", "security_id": "A", "field": "r_score", "reason": "checked by hand",
+                  "classification": "definition_difference", "reviewer": "Arhaan"}]
+        reg3, refused = RC.explain(reg, exact)
+        rep = RC.report(a, b, reg3, pin=self.pin_for(a), accepted_sha256="a" * 64, source_fingerprint="f",
+                        refused=refused)
+        self.assertTrue(rep["investigation"]["complete"])
+        self.assertFalse(rep["exact_equivalence"]["passed"])
+        self.assertFalse(rep["passed"])
+
+    def test_g3_4_a_malformed_number_is_not_a_missing_one(self):
+        for bad in ("abc", "inf", "-Infinity", "1.2.3"):
+            reg = RC.compare(self.cell(r_score=""), self.cell(r_score=bad))
+            self.assertEqual([e["kind"] for e in reg], ["malformed"], bad)
+        for unknown in ("", "NaN", "NA", "null"):
+            self.assertEqual(RC.compare(self.cell(r_score=""), self.cell(r_score=unknown)), [], unknown)
+
+    def test_g3_4_a_field_missing_in_a_later_row_is_found(self):
+        acc = {**self.cell("A"), **self.cell("B")}
+        acc[("2026-01-05", "B")]["r_beta_peer"] = None          # only the second row lacks it
+        ours = {**self.cell("A"), **self.cell("B")}
+        reg = RC.compare(ours, acc)
+        self.assertEqual([(e["security_id"], e["kind"]) for e in reg], [("B", "field_missing")])
+        self.assertEqual(RC.uncompared(acc), {"r_beta_peer": 1})
 
 
 if __name__ == "__main__":

@@ -182,6 +182,90 @@ class DeadlineAtTheCommit(Night):
 
 
 @unittest.skipIf(duckdb is None, "duckdb is not installed")
+class FailClosedAuthorisation(Night):
+    """B.2: a frozen decision is executable only once an observed, on-time confirmation bound to its run id and hash
+    has been stored. Anything less (a crash before the confirmation, a late observation, a different hash) leaves it
+    unauthorised everywhere: orders, publication, ledger and challenger recovery, and restatement checks."""
+
+    def crash_before_confirmation(self, k, **kw):
+        with mock.patch.object(NT, "_confirm", side_effect=RuntimeError("power cut after COMMIT")):
+            return self.night(k, **kw)
+
+    def assert_unauthorised(self, d):
+        version = NT.order_sheet.engine_version()
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), set())
+        rec = NT.freeze_record(self.store, d, "order_sheet", version)
+        self.assertIsNotNone(rec)                                    # the decision is committed ...
+        self.assertFalse(rec["authorised"])                          # ... but not authorised
+        self.assertNotEqual(rec["status"], "frozen")
+        with self.assertRaisesRegex(RuntimeError, "not authorised"):
+            NT.republish(self.store, self.root, d)
+        self.assertEqual(NT.frozen_decisions(self.store, version, d, d), {})
+
+    def test_a_crash_between_commit_and_confirmation_leaves_the_decision_unauthorised(self):
+        W, d = self.W, self.p.sessions[self.W]
+        st = self.crash_before_confirmation(W)
+        self.assertEqual(st["status"], "failed")
+        self.assertEqual(count(self.store, "rb.freeze_commit", d), 1)  # durable_by was in time: not enough
+        self.assert_unauthorised(d)
+        self.assertIsNone(api.Store(self.root).evening(d))
+        self.assertIsNone(NT.load_ledger(self.store, NT.current_era(self.store, NT.order_sheet.engine_version()),
+                                         self.p.sessions[W + 1]))
+
+    def test_after_the_deadline_nothing_can_authorise_it_and_the_next_night_skips_it(self):
+        W, d = self.W, self.p.sessions[self.W]
+        self.assertEqual(self.night(W)["status"], "ok")
+        d1 = self.p.sessions[W + 1]
+        self.assertEqual(self.crash_before_confirmation(W + 1)["status"], "failed")
+        late = self.night(W + 1, now=evening_at(d1, 0, 10, days=1))          # recovery after midnight
+        self.assertEqual(late["status"], "late", late.get("trace"))
+        self.assertIn("never confirmed", late["freeze"]["status"])
+        self.assert_unauthorised(d1)
+        self.assertIs(api.Store(self.root).evening(d1)["body"]["executable"], False)
+        era = NT.current_era(self.store, NT.order_sheet.engine_version())
+        self.assertEqual(NT.load_ledger(self.store, era, self.p.sessions[W + 2])[0], d)   # not the unconfirmed one
+        self.assertEqual(NT.load_challengers(self.store, era, self.p.sessions[W + 2])[0], d)
+        nxt = self.night(W + 2)
+        self.assertEqual(nxt["status"], "ok", nxt.get("trace"))
+        self.assertEqual(nxt["evenings_not_frozen"], [d1.isoformat()])
+        eng = self.ledger(W + 2)["engine"]
+        self.assertFalse([f for f in eng.fills if f.row == W + 2], "orders of an unconfirmed sheet were executed")
+
+    def test_a_rerun_before_the_deadline_authorises_it_by_reading_the_commit_back(self):
+        W, d = self.W, self.p.sessions[self.W]
+        self.assertEqual(self.crash_before_confirmation(W)["status"], "failed")
+        again = self.night(W, now=evening_at(d, 22))
+        self.assertEqual(again["status"], "ok", again.get("trace"))
+        basis = self.store.execute("SELECT DISTINCT basis FROM rb.freeze_confirm WHERE session_date = ?",
+                                   [d]).fetchall()
+        self.assertEqual(basis, [("read_back_on_rerun",)])
+        self.assertTrue(NT.freeze_record(self.store, d, "order_sheet", NT.order_sheet.engine_version())["authorised"])
+
+    def test_a_confirmation_for_another_hash_or_after_the_deadline_does_not_authorise(self):
+        W, d = self.W, self.p.sessions[self.W]
+        self.assertEqual(self.night(W)["status"], "ok")
+        version = NT.order_sheet.engine_version()
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), {d})
+        run_id = self.store.execute("SELECT run_id FROM rb.freeze WHERE artifact = 'order_sheet'").fetchone()[0]
+        self.store.execute("UPDATE rb.freeze_confirm SET sha256 = ? WHERE run_id = ?", ["0" * 64, run_id])
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), set())
+        self.store.execute("UPDATE rb.freeze_confirm SET sha256 = (SELECT sha256 FROM rb.freeze WHERE run_id = ?), "
+                           "confirmed_at = ? WHERE run_id = ?", [run_id, hashing.deadline(d), run_id])
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), set())
+        self.assertNotEqual(NT.freeze_record(self.store, d, "order_sheet", version)["status"], "frozen")
+
+    def test_the_published_record_carries_the_observed_confirmation(self):
+        W, d = self.W, self.p.sessions[self.W]
+        self.assertEqual(self.night(W)["status"], "ok")
+        rec = api.Store(self.root).evening(d)["body"]["freeze"]
+        self.assertTrue(rec["authorised"])
+        self.assertEqual(rec["confirmation"], "commit_returned")
+        self.assertLess(dt.datetime.fromisoformat(rec["confirmed_at"]), hashing.deadline(d))
+        self.assertGreaterEqual(dt.datetime.fromisoformat(rec["confirmed_at"]),
+                                dt.datetime.fromisoformat(rec["decided_at"]))
+
+
+@unittest.skipIf(duckdb is None, "duckdb is not installed")
 class CrashBetweenWrites(Night):
     def assert_nothing_kept(self, day):
         for table in ("rb.freeze", "rb.run", "rb.paper_ledger", "rb.paper_challenger_ledger"):

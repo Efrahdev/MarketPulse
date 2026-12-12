@@ -133,7 +133,8 @@ def build(panel, reference, restrict, rows=None, *, first_trading_day=None) -> U
                     unknown_allowed, member, buyable, reasons)
 
 
-def restrict_from_db(con, sessions, unknown="block", *, received_by=None, as_of="deadline", strict=False):
+def restrict_from_db(con, sessions, unknown="block", *, received_by=None, as_of="deadline", strict=False,
+                     snapshots=True):
     """`restrict` callable backed by the rb event tables (rulebook.events).
 
     Review 3, point 6: with as_of="deadline" (the default) each evening reads every band, list and event row in the
@@ -141,25 +142,63 @@ def restrict_from_db(con, sessions, unknown="block", *, received_by=None, as_of=
     run's start), so a later revision never leaks into an earlier evening. Rows that arrived later or have no
     receipt time are reconstructed history (left out with `strict`). as_of="latest" reads the stored rows as they
     are (the behaviour before review 3). `restrict.evidence` holds, for each evening, the exact rows the rule used
-    and how each was known (G2); receipts.summarise turns it into counts."""
+    and how each was known (G2); receipts.summarise turns it into counts.
+
+    B.2: with `snapshots` (default) each evening's answer and evidence are kept in rb.evidence_snapshot, keyed by the
+    rule's policy identity, the evening's cutoff and parameters, the symbols and a watermark of every source row
+    version the evening can reach (evidence_store). A later run reuses a snapshot only while that key is unchanged,
+    so ordinary nights calculate only new or invalidated evenings. `snapshots=False` recalculates everything: the
+    independent audit. `restrict.stats` counts hits and misses."""
     from . import events, hashing
     if as_of not in ("deadline", "latest"):
         raise ValueError("as_of must be deadline or latest")
 
     ready = []
+    ordered = sorted(sessions)
 
     def restrict(day, symbols):
         if not ready:                          # the tables are prepared once, not on every evening (Track B)
-            events.apply(con)
             from . import receipts
-            receipts.apply_revisions(con)
-            ready.append(True)
+            try:
+                events.apply(con)
+                receipts.apply_revisions(con)
+            except Exception:                  # a read-only research copy: the tables must already exist
+                if not con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'rb' "
+                                   "AND table_name = 'revision'").fetchone()[0]:
+                    raise
+            ready.append(None)
+            if snapshots:
+                from . import evidence_store
+                ready[0] = evidence_store.Store(con, ordered[0], ordered[-1])
+        store = ready[0]
         by = None
         if as_of == "deadline":
             by = hashing.deadline(day)
             if received_by is not None:
                 by = min(by, received_by)
-        return events.restrictions(con, day, symbols, sessions, unknown=unknown, received_by=by, strict=strict,
+        if store is not None:
+            from . import evidence_store
+            oldest_ok, window_end = evidence_store.context(ordered, day)
+            key, mark = store.key(day, by, strict, unknown, oldest_ok, window_end, symbols)
+            got = store.get(key)
+            if got is not None:
+                store.hits += 1
+                checks, used = got
+                ev = restrict.evidence.setdefault(day, {})
+                for table, rows in used.items():
+                    ev.setdefault(table, {}).update(rows)
+                return checks
+            store.misses += 1
+            used = {}
+            checks = events.restrictions(con, day, symbols, ordered, unknown=unknown, received_by=by,
+                                         strict=strict, evidence=used, ready=True)
+            store.put(key, day, by, mark, checks, used)
+            ev = restrict.evidence.setdefault(day, {})
+            for table, rows in used.items():
+                ev.setdefault(table, {}).update(rows)
+            return checks
+        return events.restrictions(con, day, symbols, ordered, unknown=unknown, received_by=by, strict=strict,
                                    evidence=restrict.evidence.setdefault(day, {}), ready=True)
     restrict.evidence = {}
+    restrict.stats = lambda: {"hits": ready[0].hits, "misses": ready[0].misses} if ready and ready[0] else None
     return restrict

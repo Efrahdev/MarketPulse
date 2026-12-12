@@ -54,6 +54,7 @@ from .live import order_sheet, tide as TD
 
 WARMUP = TD.VOL_HISTORY + TD.VOL_WINDOW + 20     # 540 analysis sessions before the first paper evening
 BUDGET_SECONDS = 60.0
+NOT_CONFIRMED = "not executable: frozen, but its durability was never confirmed before 23:59 IST"
 COMMIT_MARGIN_SECONDS = 2.0     # time allowed for COMMIT itself after the last clock read inside the transaction (G1)
 CAPITAL = 1_000_000.0                            # Rs 10 lakh (rulebook)
 STATUS_FILE = "nightly.json"
@@ -100,13 +101,23 @@ CREATE TABLE IF NOT EXISTS rb.paper_challenger_ledger (  -- review 3, point 4: t
     saved_at        TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (era, session_date)
 );
-CREATE TABLE IF NOT EXISTS rb.freeze_commit (           -- G1: when a nightly decision became durable
+CREATE TABLE IF NOT EXISTS rb.freeze_commit (           -- G1: operational precaution only, never evidence
     run_id          VARCHAR PRIMARY KEY,                 -- the order sheet's rb.run / rb.freeze decision
     session_date    DATE NOT NULL,
     decided_at      TIMESTAMPTZ NOT NULL,                -- the decision body was complete (= rb.freeze.frozen_at)
     checked_at      TIMESTAMPTZ NOT NULL,                -- last clock read inside the transaction, after every write
     durable_by      TIMESTAMPTZ NOT NULL,                -- checked_at + the commit margin: must be before 23:59 IST
     margin_seconds  DOUBLE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rb.freeze_confirm (          -- B.2: the only authorisation of a frozen decision
+    run_id          VARCHAR PRIMARY KEY,                 -- rb.freeze run (order sheet or challenger report)
+    session_date    DATE NOT NULL,
+    artifact        VARCHAR NOT NULL,
+    sha256          VARCHAR NOT NULL CHECK (length(sha256) = 64),  -- must equal rb.freeze.sha256 of that run
+    confirmed_at    TIMESTAMPTZ NOT NULL,                -- clock read after durability was observed: must be before
+                                                         -- 23:59 IST of session_date
+    basis           VARCHAR NOT NULL,                    -- 'commit_returned' or 'read_back_on_rerun'
+    recorded_at     TIMESTAMPTZ NOT NULL                 -- when this record was written (may be later)
 );
 CREATE TABLE IF NOT EXISTS rb.freeze_withdrawn (        -- G1: a decision whose COMMIT overran the deadline
     run_id          VARCHAR PRIMARY KEY,
@@ -387,9 +398,12 @@ def decisions(sheet) -> dict:
 
 def frozen_decisions(con, version, first, last) -> dict:
     out = {}
-    for day, text in con.execute(
-            "SELECT session_date, payload_json FROM rb.freeze WHERE artifact = 'order_sheet' AND model_version = ? "
-            "AND session_date BETWEEN ? AND ?", [version, first, last]).fetchall():
+    ok = authorised_runs(con, version, first, last)
+    for day, text, run_id in con.execute(
+            "SELECT session_date, payload_json, run_id FROM rb.freeze WHERE artifact = 'order_sheet' "
+            "AND model_version = ? AND session_date BETWEEN ? AND ?", [version, first, last]).fetchall():
+        if ok.get(day, (None,))[0] != run_id:        # B.2: an unconfirmed freeze is not a decision
+            continue
         body = json.loads(text)
         out[day] = {"equity": round(float(body["decision"]["equity"]), 2),
                     "orders": sorted((o["side"], o["security_id"], int(o["shares"])) for o in body["orders"])}
@@ -433,9 +447,15 @@ def load_ledger(con, era: Era, before: dt.date):
     """(session, state, source) of the newest stored book before `before`, or None. A record that does not match its
     hash, cannot be read, or is not bound to the frozen order sheet of its evening raises: the night fails visibly
     rather than rebuilding the book from a replay."""
-    row = con.execute("SELECT session_date, state, sha256, source, decision_run_id, order_sheet_sha256 "
-                      "FROM rb.paper_ledger WHERE era = ? AND session_date < ? "
-                      "ORDER BY session_date DESC LIMIT 1", [era.era, before]).fetchone()
+    # B.2, fail closed: only a book that follows an authorised (confirmed in time) order sheet may be resumed; a
+    # book bound to an unconfirmed decision stays in the table as a record and is never carried forward
+    rows = con.execute("SELECT l.session_date, l.state, l.sha256, l.source, l.decision_run_id, l.order_sheet_sha256, "
+                       "c.confirmed_at FROM rb.paper_ledger l JOIN rb.freeze_confirm c "
+                       "ON c.run_id = l.decision_run_id AND c.artifact = 'order_sheet' "
+                       "JOIN rb.freeze f ON f.run_id = c.run_id AND f.sha256 = c.sha256 "  # the ledger's own hash
+                       "WHERE l.era = ? AND l.session_date < ? "                          # binding is checked
+                       "ORDER BY l.session_date DESC", [era.era, before]).fetchall()     # below, loudly
+    row = next((r for r in rows if _in_time(r[0], r[6])), None)
     if row is None:
         return None
     state = _unblob(row[0], bytes(row[1]), row[2])
@@ -460,24 +480,43 @@ def save_challengers(con, era: Era, session: dt.date, state: dict, history: str,
 
 def load_challengers(con, era: Era, before: dt.date):
     """(session, state, history, forward_from) of the newest forward challenger books before `before`, or None."""
-    row = con.execute("SELECT session_date, state, sha256, history, forward_from FROM rb.paper_challenger_ledger "
-                      "WHERE era = ? AND session_date < ? ORDER BY session_date DESC LIMIT 1",
-                      [era.era, before]).fetchone()
+    rows = con.execute("SELECT p.session_date, p.state, p.sha256, p.history, p.forward_from, c.confirmed_at "
+                       "FROM rb.paper_challenger_ledger p JOIN rb.freeze_confirm c ON c.run_id = p.decision_run_id "
+                       "AND c.artifact = 'order_sheet' JOIN rb.freeze f ON f.run_id = c.run_id AND f.sha256 = c.sha256 "
+                       "WHERE p.era = ? AND p.session_date < ? ORDER BY p.session_date DESC",
+                       [era.era, before]).fetchall()
+    row = next((r for r in rows if _in_time(r[0], r[5])), None)   # B.2: authorised decisions only
     if row is None:
         return None
     return row[0], _unblob(row[0], bytes(row[1]), row[2], "challenger ledger"), row[3], row[4]
 
 
-def frozen_sessions(con, version: str, first: dt.date, last: dt.date) -> set:
-    """Sessions whose order sheet was frozen in time under this engine version: the only evenings whose orders may
-    ever be executed (review 3, points 1 and 3)."""
+def _in_time(session: dt.date, confirmed_at) -> bool:
+    return confirmed_at is not None and hashing.may_freeze(session, _aware(confirmed_at))
+
+
+def authorised_runs(con, version: str, first: dt.date, last: dt.date, artifact: str = "order_sheet") -> dict:
+    """{session: (run_id, sha256)} of the frozen decisions that are authorised (B.2, fail closed).
+
+    A freeze is authorised only when rb.freeze_confirm holds a record for its exact run id and hash whose
+    confirmed_at, an observed clock read taken after the decision was seen to be durable, is before 23:59 IST of
+    its session. Anything else (no record, a different hash, a late observation, a withdrawn or failed run) is not
+    authorised: its orders are never executed, it is never published as frozen, its paper book and challenger
+    books are never resumed and it is never compared as a past decision."""
     rows = con.execute(
-        "SELECT f.session_date, c.durable_by FROM rb.freeze f JOIN rb.freeze_commit c ON c.run_id = f.run_id "
-        "WHERE f.artifact = 'order_sheet' AND f.model_version = ? AND f.session_date BETWEEN ? AND ?",
-        [version, first, last]).fetchall()
-    # G1: only a decision that was durable before its deadline counts; a freeze without its commit record (written
-    # outside the nightly transaction) is not an executable evening
-    return {d for d, by in rows if hashing.may_freeze(d, _aware(by))}
+        "SELECT f.session_date, f.run_id, f.sha256, c.confirmed_at FROM rb.freeze f "
+        "JOIN rb.freeze_confirm c ON c.run_id = f.run_id AND c.sha256 = f.sha256 AND c.artifact = f.artifact "
+        "JOIN rb.run r ON r.run_id = f.run_id "
+        "WHERE f.artifact = ? AND f.model_version = ? AND f.session_date BETWEEN ? AND ? "
+        "AND r.status <> 'failed' AND f.run_id NOT IN (SELECT run_id FROM rb.freeze_withdrawn)",
+        [artifact, version, first, last]).fetchall()
+    return {d: (run_id, sha) for d, run_id, sha, at in rows if _in_time(d, at)}
+
+
+def frozen_sessions(con, version: str, first: dt.date, last: dt.date) -> set:
+    """Sessions whose order sheet is authorised under this engine version: the only evenings whose orders may ever
+    be executed (review 3, points 1 and 3; B.2)."""
+    return set(authorised_runs(con, version, first, last))
 
 
 def _aware(at):
@@ -491,14 +530,19 @@ def ledger_sessions(con, era: Era) -> set:
 
 def freeze_record(con, session: dt.date, artifact: str, version: str) -> dict | None:
     """The committed freeze of one artifact, as the published file carries it; rebuilt from the database alone."""
-    row = con.execute("SELECT f.sha256, f.run_id, f.frozen_at, c.durable_by FROM rb.freeze f "
-                      "LEFT JOIN rb.freeze_commit c ON c.run_id = f.run_id WHERE f.session_date = ? "
+    row = con.execute("SELECT f.sha256, f.run_id, f.frozen_at, c.durable_by, k.confirmed_at, k.basis FROM rb.freeze f "
+                      "LEFT JOIN rb.freeze_commit c ON c.run_id = f.run_id "
+                      "LEFT JOIN rb.freeze_confirm k ON k.run_id = f.run_id AND k.sha256 = f.sha256 "
+                      "AND k.artifact = f.artifact WHERE f.session_date = ? "
                       "AND f.artifact = ? AND f.model_version = ?", [session, artifact, version]).fetchone()
     if row is None:
         return None
     iso = lambda at: None if at is None else (at.isoformat() if hasattr(at, "isoformat") else str(at))
-    return {"status": "frozen", "sha256": row[0], "run_id": row[1], "at": iso(row[2]),
-            "decided_at": iso(row[2]), "durable_by": iso(row[3])}
+    ok = session in authorised_runs(con, version, session, session, artifact)
+    # B.2: "frozen" (the only status the API and the tab treat as executable) is reserved for an authorised record
+    return {"status": "frozen" if ok else NOT_CONFIRMED, "authorised": ok, "sha256": row[0], "run_id": row[1],
+            "at": iso(row[2]), "decided_at": iso(row[2]), "durable_by": iso(row[3]),
+            "confirmed_at": iso(row[4]), "confirmation": row[5]}
 
 
 def republish(con, root: Path, session: dt.date, version: str | None = None) -> str:
@@ -508,6 +552,9 @@ def republish(con, root: Path, session: dt.date, version: str | None = None) -> 
     rec = freeze_record(con, session, "order_sheet", version)
     if rec is None:
         raise RuntimeError(f"no frozen order sheet for {session} under {version}")
+    if not rec["authorised"]:                    # B.2: never publish an unconfirmed decision as frozen
+        raise RuntimeError(f"the order sheet for {session} is frozen but has no confirmation before 23:59 IST; it "
+                           f"is not authorised and is not published")
     body = json.loads(con.execute("SELECT payload_json FROM rb.freeze WHERE session_date = ? AND artifact = "
                                   "'order_sheet' AND model_version = ?", [session, version]).fetchone()[0])
     return _publish(root, session, {**body, "freeze": rec}, None)
@@ -668,20 +715,28 @@ def _bands(sources, panel):
 
 
 def _commit(store, era, session, body, res, source, report, cstate, wall, version):
-    """One transaction: the order sheet's freeze, the paper book bound to it, the challenger report's freeze and the
-    forward challenger books (review 3, point 2). Nothing is kept unless all of it is. Returns (freeze record,
-    executable). A late evening keeps nothing and is not executable.
+    """Freeze tonight's decision and authorise it, fail closed (review 3, point 2; G1; B.2). Returns (freeze record,
+    executable).
 
-    The deadline contract (G1). Three moments are kept apart:
-      * decided_at: the decision body is complete (read before the transaction; rb.freeze.frozen_at);
-      * durable_by: the clock read inside the transaction after every write, immediately before COMMIT, plus
-        COMMIT_MARGIN_SECONDS for COMMIT itself (rb.freeze_commit);
-      * confirmed_at: the clock read after COMMIT returned.
-    The event that must precede 23:59 IST is the decision becoming durable. If durable_by is not before the
-    deadline the transaction is rolled back. If COMMIT overran its margin and confirmed_at is at or after the
-    deadline, the decision is withdrawn in a second transaction and recorded in rb.freeze_withdrawn. Publication
-    (executable availability, reported as available_at by `evening`) may follow the deadline: it only ever shows
-    a decision that was durable in time, and it must happen before the next session's open."""
+    Stage 1, one transaction: the order sheet's freeze, the paper book bound to it, the challenger report's freeze
+    and the forward challenger books. Nothing is kept unless all of it is.
+
+    Stage 2, authorisation: after COMMIT has returned the clock is read (confirmed_at). The decision was durable no
+    later than that observed moment. If confirmed_at is before 23:59 IST, a confirmation bound to each new run's id
+    and hash is written to rb.freeze_confirm; otherwise the decision is withdrawn (rb.freeze_withdrawn).
+
+    The deadline contract. The event that must precede 23:59 IST of the session is the decision's OBSERVED
+    durability: a clock read taken after COMMIT returned, or after the committed rows were read back by a rerun.
+    The confirmation record is a durable copy of that observation; it may itself land after the deadline, but no
+    decision is executable, published as frozen, resumed as a paper book or a challenger book, or compared as a
+    past decision until it exists (`authorised_runs`). A crash between COMMIT and the confirmation therefore leaves
+    the decision unauthorised. A rerun on the same session before 23:59 IST may authorise it by reading the
+    committed rows back (basis 'read_back_on_rerun'); after 23:59 IST nothing can authorise it.
+
+    Kept apart, as recorded times: decided_at (decision body complete; rb.freeze.frozen_at), durable_by (the
+    clock read inside the transaction after every write plus COMMIT_MARGIN_SECONDS; rb.freeze_commit: an
+    operational precaution that rolls back early when even the estimate is late, never evidence), confirmed_at
+    (observed durability; rb.freeze_confirm) and available_at (publication, reported by `evening`)."""
     decided_at = wall()
     held = freeze_record(store, session, "order_sheet", version)
     digest = hashing.sha256_hex(body)
@@ -690,13 +745,13 @@ def _commit(store, era, session, body, res, source, report, cstate, wall, versio
     if held is None and not hashing.may_freeze(session, decided_at):
         return late, False
     margin = dt.timedelta(seconds=COMMIT_MARGIN_SECONDS)
-    new_runs = []
+    new_runs, durable_by = [], None
     store.execute("BEGIN TRANSACTION")
     try:
         if held is None:
             out = order_sheet.freeze(store, body, session, kind="nightly", at=decided_at, artifact="order_sheet")
             run_id, sha = out["run_id"], out["sha256"]
-            new_runs.append(run_id)
+            new_runs.append((run_id, "order_sheet", sha))
             save_ledger(store, era, session, res.state, source, decided_at, run_id, sha)
         else:
             run_id, sha = held["run_id"], held["sha256"]
@@ -710,7 +765,7 @@ def _commit(store, era, session, body, res, source, report, cstate, wall, versio
             if freeze_record(store, session, "challengers", version) is None:
                 out = order_sheet.freeze(store, json.loads(hashing.canonical_json(report)), session,
                                          kind="nightly", at=decided_at, artifact="challengers")
-                new_runs.append(out["run_id"])
+                new_runs.append((out["run_id"], "challengers", out["sha256"]))
             h = report["history"]
             save_challengers(store, era, session, cstate, h["kind"], dt.date.fromisoformat(h["forward_from"]),
                              run_id, decided_at)
@@ -728,15 +783,59 @@ def _commit(store, era, session, body, res, source, report, cstate, wall, versio
         store.execute("ROLLBACK")
         raise
     if held is None:
-        confirmed_at = wall()
+        confirmed_at = wall()                         # observed: COMMIT has returned
         if not hashing.may_freeze(session, confirmed_at):
-            _withdraw(store, era, session, run_id, new_runs, decided_at, durable_by, confirmed_at, wall)
+            _withdraw(store, era, session, run_id, [r for r, _, _ in new_runs], decided_at, durable_by,
+                      confirmed_at, wall)
             return {**late, "status": "not frozen: COMMIT finished after 23:59 IST; the decision was withdrawn",
                     "durable_by": durable_by.isoformat(), "confirmed_at": confirmed_at.isoformat()}, False
+        _confirm(store, session, new_runs, confirmed_at, "commit_returned", wall)
+    else:
+        pending = _unconfirmed(store, session, version)
+        if pending:
+            observed = _read_back(store, pending)     # the committed rows, read again now
+            seen_at = wall()                          # durability observed no later than this
+            if observed and hashing.may_freeze(session, seen_at):
+                _confirm(store, session, pending, seen_at, "read_back_on_rerun", wall)
     rec = freeze_record(store, session, "order_sheet", version)
+    if not rec["authorised"]:
+        return rec, False
     if rec["sha256"] != digest:
         rec = {**rec, "status": "frozen earlier; tonight's rerun differs and was not kept"}
     return rec, True
+
+
+def _unconfirmed(store, session, version) -> list:
+    """(run_id, artifact, sha256) of tonight's frozen runs that have no confirmation."""
+    return [tuple(r) for r in store.execute(
+        "SELECT f.run_id, f.artifact, f.sha256 FROM rb.freeze f JOIN rb.run r ON r.run_id = f.run_id "
+        "WHERE f.session_date = ? AND f.model_version = ? AND f.artifact IN ('order_sheet', 'challengers') "
+        "AND r.status <> 'failed' AND f.run_id NOT IN (SELECT run_id FROM rb.freeze_confirm)",
+        [session, version]).fetchall()]
+
+
+def _read_back(store, runs) -> bool:
+    """True when every run's committed freeze is visible now with its hash and verifies against its payload."""
+    for run_id, artifact, sha in runs:
+        row = store.execute("SELECT sha256, payload_json FROM rb.freeze WHERE run_id = ? AND artifact = ?",
+                            [run_id, artifact]).fetchone()
+        if row is None or row[0] != sha or hashing.sha256_hex(json.loads(row[1])) != sha:
+            return False
+    return True
+
+
+def _confirm(store, session, runs, confirmed_at, basis, wall):
+    """Write the authorisation of `runs` (B.2): one record per run, bound to its id and hash, in one transaction."""
+    store.execute("BEGIN TRANSACTION")
+    try:
+        recorded = wall()
+        for run_id, artifact, sha in runs:
+            store.execute("INSERT INTO rb.freeze_confirm VALUES (?,?,?,?,?,?,?)",
+                          [run_id, session, artifact, sha, confirmed_at, basis, recorded])
+        store.execute("COMMIT")
+    except BaseException:
+        store.execute("ROLLBACK")
+        raise
 
 
 def _withdraw(store, era, session, run_id, runs, decided_at, durable_by, confirmed_at, wall):

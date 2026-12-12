@@ -49,16 +49,20 @@ def _loss(adverse: np.ndarray) -> float:
     return max(SZ.LOSS_FLOOR, tail) + SZ.COST_ALLOWANCE
 
 
-def _stress_days(index_ret: np.ndarray, end: int) -> np.ndarray:
-    """[GAP_WINDOW] bool: the window's market stress days, the worst STRESS_SHARE of index daily returns."""
+def _stress_days(index_ret: np.ndarray, end: int) -> tuple[np.ndarray, np.ndarray]:
+    """([GAP_WINDOW] stress, [GAP_WINDOW] classifiable): the window's market stress days (index daily return at or
+    below the window's STRESS_SHARE quantile) and the days whose index return is known at all. Ties at the cut and
+    missing index days make the real stress share differ from STRESS_SHARE, so the expected baseline is taken from
+    these masks, never from the nominal 5%."""
     w = np.asarray(index_ret[max(0, end - SZ.GAP_WINDOW + 1):end + 1], float)
-    out = np.zeros(SZ.GAP_WINDOW, bool)
+    out, valid = np.zeros(SZ.GAP_WINDOW, bool), np.zeros(SZ.GAP_WINDOW, bool)
     ok = np.isfinite(w)
     if ok.sum() < 20:
-        return out
+        return out, valid
     cut = np.quantile(w[ok], STRESS_SHARE)
     out[SZ.GAP_WINDOW - w.size:] = ok & (w <= cut)
-    return out
+    valid[SZ.GAP_WINDOW - w.size:] = ok
+    return out, valid
 
 
 def study(gaps: np.ndarray, index_ret: np.ndarray, rows=None, thresholds=THRESHOLDS, step: int = 1) -> dict:
@@ -68,10 +72,12 @@ def study(gaps: np.ndarray, index_ret: np.ndarray, rows=None, thresholds=THRESHO
     T, N = g.shape
     rows = range(SZ.GAP_WINDOW - 1, T, step) if rows is None else rows
     per = {k: {"qualified": 0, "floor": 0, "support": [], "loo": {j: [] for j in LEAVE_OUT}, "hidden_loss": [],
-               "hidden_size": [], "missing": 0, "missing_on_stress": 0} for k in thresholds}
+               "hidden_size": [], "missing": 0, "missing_on_stress": 0, "expected_on_stress": 0.0,
+               "missing_unclassified": 0} for k in thresholds}
     spans = 0
     for t in rows:
-        stress = _stress_days(index_ret, t)
+        stress, valid = _stress_days(index_ret, t)
+        base_share = stress.sum() / valid.sum() if valid.any() else np.nan   # this window's real stress share
         for j in range(N):
             w = g[t - SZ.GAP_WINDOW + 1:t + 1, j] if t >= SZ.GAP_WINDOW - 1 else g[:t + 1, j]
             if SZ.gap_history(w) < SZ.GAP_WINDOW:
@@ -100,9 +106,13 @@ def study(gaps: np.ndarray, index_ret: np.ndarray, rows=None, thresholds=THRESHO
                         r["loo"][m].append((base - _loss(adverse[:-m])) / base)
                 miss = ~known
                 if miss.any():
-                    r["missing"] += int(miss.sum())
-                    r["missing_on_stress"] += int((miss & stress).sum())
-    out = {"stock_evenings_with_span": spans, "stress_share_expected": STRESS_SHARE, "thresholds": {}}
+                    m_ok = miss & valid                   # a missing gap on a day without an index return
+                    r["missing_unclassified"] += int((miss & ~valid).sum())   # cannot be called stress or not
+                    r["missing"] += int(m_ok.sum())
+                    r["missing_on_stress"] += int((m_ok & stress).sum())
+                    if np.isfinite(base_share):
+                        r["expected_on_stress"] += m_ok.sum() * base_share
+    out = {"stock_evenings_with_span": spans, "stress_quantile": STRESS_SHARE, "thresholds": {}}
     for k in thresholds:
         r = per[k]
         out["thresholds"][k] = {
@@ -115,10 +125,16 @@ def study(gaps: np.ndarray, index_ret: np.ndarray, rows=None, thresholds=THRESHO
             "hidden_risk_size_increase": _stats(r["hidden_size"]) if k < SZ.GAP_WINDOW else None,
             "missing_gaps": r["missing"],
             "missing_on_stress_share": (r["missing_on_stress"] / r["missing"]) if r["missing"] else None,
+            "missing_on_stress_expected_share": (r["expected_on_stress"] / r["missing"]) if r["missing"] else None,
+            "missing_on_stress_ratio": (r["missing_on_stress"] / r["expected_on_stress"])
+            if r["expected_on_stress"] > 0 else None,
+            "missing_unclassified": r["missing_unclassified"],
         }
     out["note"] = ("loss drops and size increases are fractions; hidden risk is the worst case each threshold "
-                   "allows (missing gaps falling on the most adverse days); a stress share well above 5% means "
-                   "missingness clusters in stress and a lower count hides risk")
+                   "allows (missing gaps falling on the most adverse days); the stress baseline is each window's real "
+                   "share of stress days among days with a known index return (ties and missing index days move "
+                   "it off 5%); a ratio well above 1 means missingness clusters in stress and a lower count hides "
+                   "risk; missing gaps on days without an index return are counted apart, unclassified")
     return out
 
 
@@ -149,7 +165,8 @@ def main(argv=None):
     ap.add_argument("--db", default="data/research/rulebook.duckdb")
     ap.add_argument("--as-of", type=dt.date.fromisoformat, required=True)
     ap.add_argument("--sessions", type=int, default=1500)
-    ap.add_argument("--step", type=int, default=5, help="study every n-th evening (speed)")
+    ap.add_argument("--step", type=int, default=1, help="study every n-th evening (1, every eligible evening, "
+                                                         "for an acceptance run; larger only to explore)")
     ap.add_argument("--out", default="runtime/rulebook/gap_study.json")
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)

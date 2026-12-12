@@ -52,8 +52,28 @@ class Study(unittest.TestCase):
         self.assertGreater(t[450]["hidden_risk_size_increase"]["median"], 0)
 
     def test_missingness_on_stress_days_is_detected(self):
-        share = self.rep["thresholds"][450]["missing_on_stress_share"]
-        self.assertGreater(share, 3 * GS.STRESS_SHARE)
+        r = self.rep["thresholds"][450]
+        self.assertGreater(r["missing_on_stress_share"], 3 * r["missing_on_stress_expected_share"])
+        self.assertGreater(r["missing_on_stress_ratio"], 3)
+
+    def test_the_stress_baseline_is_the_window_s_real_share(self):
+        """B.2: with tied index returns and missing index days the expected share is not the nominal 5%."""
+        T, N = 560, 1
+        idx = np.zeros(T)
+        idx[::4] = -0.02                           # a quarter of days tie at the worst return: all are stress
+        idx[1::10] = np.nan                        # and a tenth of days have no index return
+        g = np.full((T, N), 0.01)
+        miss = np.arange(100, 140)
+        g[miss, 0] = np.nan                        # missing at random with respect to stress
+        r = GS.study(g, idx, rows=[T - 1], thresholds=(450,))["thresholds"][450]
+        self.assertGreater(r["missing_on_stress_expected_share"], 0.2)    # far above 5%
+        self.assertAlmostEqual(r["missing_on_stress_ratio"], 1.0, delta=0.35)
+        self.assertEqual(r["missing_unclassified"], int(np.isnan(idx[miss]).sum()))
+
+    def test_the_command_line_studies_every_evening_by_default(self):
+        import inspect
+        src = inspect.getsource(GS.main)
+        self.assertIn('"--step", type=int, default=1', src)
 
     def test_leave_k_out_shows_dependence_on_single_events(self):
         loo = self.rep["thresholds"][500]["leave_k_out_loss_drop"]

@@ -183,11 +183,16 @@ def _dividend_terms(sessions, sid, expiries, divs, T, N):
     if divs is None:
         return div, covered
     spans = sorted(divs.spans)
+    strict = getattr(divs, "strict", True)
     for t in range(T):
         if sid[t] < 0:
             continue
         lo, hi = sessions[t] + dt.timedelta(1), ex[sid[t]]
-        covered[t] = hi < lo or _covers(spans, lo, hi)
+        # B.2: a span counts on an evening only once it had been received by that evening (or, outside strict
+        # mode, as reconstructed history); "no record" is "no dividend" only inside such a span
+        seen = [(sp[0], sp[1]) for sp in spans
+                if len(sp) < 3 or sp[2] is None or not strict or sp[2] <= sessions[t]]
+        covered[t] = hi < lo or _covers(seen, lo, hi)
     for rec in divs.records:
         j, known, exd, amount = rec[:4]
         until = rec[4] if len(rec) > 4 else None       # the version is replaced after this evening (Track B)

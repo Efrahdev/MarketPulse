@@ -218,7 +218,8 @@ class Inputs(unittest.TestCase):
         self.assertEqual(d.records[0][:4], (0, s[15], s[20], 4.0))
         self.assertEqual(d.records[0][5], "reconstructed")
         self.assertEqual(CI.dividends(self.con, self.p, strict=True).records[0][1] > s[-1], True)
-        self.assertEqual(d.spans, ((s[0], s[-1]),))
+        self.assertEqual([sp[:2] for sp in d.spans], [(s[0], s[-1])])
+        self.assertGreater(d.spans[0][2], s[-1])                 # imported today: known only from tonight
 
     def test_financing_rate_and_staleness(self):
         s = self.p.sessions
@@ -266,6 +267,57 @@ class Inputs(unittest.TestCase):
         recs = [r for r in CI.dividends(self.con, self.p, evidence=ev).records if r[5] == receipts.POINT_IN_TIME]
         self.assertEqual([(r[1], r[3], r[4]) for r in recs], [(s[15], 4.0, s[16]), (s[17], 6.0, None)])
         self.assertEqual(ev[receipts.POINT_IN_TIME], 2)
+
+    def coverage_case(self, imported_k):
+        """ABC on every row, one near expiry at s[19], no dividend in the file, the capture imported at s[k] 20:00."""
+        s = self.p.sessions
+        self.p.symbol[:] = "ABC"
+        text = "SYMBOL,COMPANY NAME,SERIES,PURPOSE,FACE VALUE,EX-DATE,RECORD DATE\n"
+        CI.import_corporate_actions(self.con, text, "corporate_actions_c.csv", s, s[0], s[-1])
+        if imported_k is not None:
+            self.con.execute("UPDATE rb.capture SET imported_at = ?", [self.at(imported_k, 20)])
+        else:
+            self.con.execute("DELETE FROM rb.capture")
+
+    def basis(self, strict=True, received_by=None):
+        d = CI.dividends(self.con, self.p, strict=strict, received_by=received_by)
+        return C.measure(self.p, inputs(self.p, divs=d))
+
+    def test_delayed_coverage_counts_only_from_its_receipt(self):
+        """B.2: knowing that no dividend was announced needs a capture that had arrived by the evening."""
+        self.coverage_case(12)
+        m = self.basis()
+        self.assertEqual(m.basis_reason[11, 0], "dividends not captured")     # before the capture arrived
+        self.assertTrue(np.isnan(m.basis[11, 0]))
+        self.assertTrue(np.isfinite(m.basis[12, 0]))                          # from its evening on: no dividend
+        self.assertTrue(np.isfinite(self.basis(strict=False).basis[11, 0]))  # reconstructed history, not strict
+        # a run that started before the capture arrived never sees it
+        early = self.basis(received_by=self.at(11, 21))
+        self.assertTrue(np.isnan(early.basis[12, 0]))
+
+    def test_a_missing_capture_is_unknown_never_zero(self):
+        self.coverage_case(None)
+        m = self.basis(strict=False)
+        self.assertTrue(np.all(np.isnan(m.basis[:, 0])))
+        self.assertTrue(np.isfinite(m.basis_ex_dividend[12, 0]))           # the unadjusted basis is logged apart
+        self.assertEqual(m.basis_reason[12, 0], "dividends not captured")
+
+    def test_a_retrospective_dividend_correction_never_reaches_earlier_evenings(self):
+        s = self.p.sessions
+        self.p.symbol[:] = "ABC"
+        head = "SYMBOL,COMPANY NAME,SERIES,PURPOSE,FACE VALUE,EX-DATE,RECORD DATE\n"
+        CI.import_corporate_actions(self.con, head, "corporate_actions_a.csv", s, s[0], s[-1])
+        self.con.execute("UPDATE rb.capture SET imported_at = ?", [self.at(5, 20)])
+        # weeks later a corrected file adds a dividend with ex-date s[18] that the first capture had missed
+        late = head + f"ABC,Abc Ltd,EQ,Interim Dividend - Rs 5 Per Share,10,{s[18]:%d-%b-%Y},{s[18]:%d-%b-%Y}\n"
+        CI.import_corporate_actions(self.con, late, "corporate_actions_b.csv", s, s[0], s[-1])
+        self.con.execute("UPDATE rb.dividend SET received_at = ?", [self.at(16, 9)])
+        self.con.execute("UPDATE rb.capture SET imported_at = ? WHERE file_name = 'corporate_actions_b.csv'",
+                         [self.at(16, 9)])
+        m = self.basis()
+        self.assertTrue(np.isfinite(m.basis[14, 0]))      # evening 14 believed, from its capture, no dividend
+        self.assertFalse(m.dividend_inside[14, 0])        # and the later correction does not rewrite it
+        self.assertTrue(m.dividend_inside[16, 0])          # from its receipt the corrected record counts
 
     def test_python_selection_matches_the_sql_selection(self):
         """receipts.pick (read in Python) and receipts.as_of (SQL) choose the same version at every moment."""
