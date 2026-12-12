@@ -113,6 +113,8 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(again["cash_bhavcopy_old"], {"loaded": 0, "already": 1, "failed": 0})
         self.assertEqual(con.execute("SELECT count(*) FROM raw.cash_bhavcopy_1d").fetchone()[0], 3)
         self.assertEqual(con.execute("SELECT count(*) FROM raw.fo_bhavcopy_1d").fetchone()[0], 4)
+        self.assertEqual(con.execute("SELECT count(*) FROM meta.file_load WHERE status='loaded' "
+                                     "AND received_at IS NULL").fetchone()[0], 0)    # fix 9: the file's own time
         close = con.execute("SELECT cls_pric FROM raw.cash_bhavcopy_1d WHERE tckr_symb='RELIANCE' "
                             "AND scty_srs='EQ'").fetchone()[0]
         self.assertEqual(close, 2410.5)
