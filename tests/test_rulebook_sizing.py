@@ -30,6 +30,24 @@ class Loss(unittest.TestCase):
         self.assertEqual(s.shares, 0)
         self.assertIn("unknown gap risk", s.skipped)
 
+    def test_sparse_gaps_do_not_qualify_whatever_the_span(self):
+        """Review 3, point 5: one known gap 500 sessions back gives a span of 500 but 1 observation: unknown."""
+        g = np.full(500, np.nan)
+        g[0] = -0.01
+        self.assertEqual(S.gap_history(g), 500)
+        loss, how = S.stressed_loss(g)
+        self.assertTrue(np.isnan(loss))
+        self.assertIn("1 observed gaps", how)
+        self.assertTrue(np.isnan(S.entry_limit(100.0, g)[0]))
+        g = np.zeros(500)
+        g[1:1 + 500 - S.MIN_GAP_OBSERVATIONS] = np.nan          # exactly the minimum observed: qualifies
+        self.assertTrue(S.gap_qualification(g)[0])
+        g[1 + 500 - S.MIN_GAP_OBSERVATIONS] = np.nan            # one fewer: does not
+        self.assertFalse(S.gap_qualification(g)[0])
+        s = S.size(equity=1_000_000, exposure=0.6, start_capital=1_000_000, price=100.0, gaps_window=g,
+                   median_traded_value=1e9)
+        self.assertEqual(s.shares, 0)
+
     def test_a_missing_day_inside_the_window_does_not_shorten_history(self):
         g = np.zeros(500)
         g[200] = np.nan                                   # the session after a halt

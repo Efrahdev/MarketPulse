@@ -57,6 +57,7 @@ class Inputs:
     industry: np.ndarray       # [T, N] object
     data_ok: np.ndarray        # [T] bool
     index_name: str
+    bands: np.ndarray = None   # [T, N] price band % in force at each session's open, NaN unknown (review 3, point 7)
 
 
 def _classification(ref, panel):
@@ -95,7 +96,7 @@ def _data_ok(panel, covered):
     return ok
 
 
-def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None) -> Inputs:
+def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None, bands=None) -> Inputs:
     """Run every causal piece once over the panel. `restrict(day, symbols) -> {symbol: events.Check}`;
     None means no restriction data at all, treated as clear and reported."""
     ref = ref or kernels.assumed_reference(panel)
@@ -110,8 +111,10 @@ def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None
         state=np.full(panel.T, "unknown", dtype=object), reason=np.full(panel.T, f"no {index_name} series"))
     gaps = S.overnight_gaps(panel.raw["open"], panel.raw["prev_close"])
     sec, ind = _classification(ref, panel)
+    if bands is not None and np.shape(bands) != (panel.T, panel.N):
+        raise ValueError(f"bands must be [T, N] = {(panel.T, panel.N)}, not {np.shape(bands)}")
     return Inputs(panel, ref, run, lead, res, lan, uni, tide, _vols(panel), gaps, restrict, sec, ind,
-                  _data_ok(panel, uni.covered), index_name)
+                  _data_ok(panel, uni.covered), index_name, None if bands is None else np.asarray(bands, float))
 
 
 def _assume_clear(day, symbols):
@@ -178,6 +181,20 @@ def snapshot(inp: Inputs, t: int, held=(), *, last_close=None, review_written=Fa
         review_written=review_written, data_ok=bool(inp.data_ok[t]))
 
 
+def open_bands(inp: Inputs, t: int, ids) -> dict:
+    """id -> band % in force at row t's open, for the stocks whose band is known (review 3, point 7). A stock
+    without one is checked by the one-price-all-day proxy, and its fill says so."""
+    if inp.bands is None:
+        return {}
+    col = {i: j for j, i in enumerate(inp.panel.ids)}
+    out = {}
+    for i in ids:
+        b = inp.bands[t, col[i]]
+        if math.isfinite(b):
+            out[i] = float(b)
+    return out
+
+
 def open_prices(inp: Inputs, t: int, ids):
     p, col = inp.panel, {i: j for j, i in enumerate(inp.panel.ids)}
     out = {}
@@ -204,6 +221,7 @@ class Result:
     last_snapshot: object = None         # the final evening's Snapshot (the nightly run freezes it)
     engine: object = None                # the Engine after the final evening (holdings, cash, ladder)
     state: dict = None                   # what walk(state=) needs to carry this book forward
+    unauthorised: list = field(default_factory=list)   # rows whose orders were dropped (no frozen decision)
 
 
 def first_row(inp: Inputs) -> int:
@@ -215,7 +233,7 @@ def first_row(inp: Inputs) -> int:
 
 
 def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review_after=10,
-         reviews=None, state=None) -> Result:
+         reviews=None, state=None, authorised=None) -> Result:
     """Run the live engine evening by evening. After an R9 halt the written review is assumed done
     `review_after` sessions later (live, Arhaan writes it; that delay is an assumption of the replay).
     `reviews`: the session dates on which a written review was actually recorded (the paper log). When given,
@@ -224,7 +242,12 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
     `state`: resume from a saved book (`Result.state` of an earlier walk on the same panel rows): the engine, the
     last closes and the halt row as they stood after the evening of `state["row"]`. The walk then starts at the next
     row by filling that evening's orders at its open, so the book is carried forward, never rebuilt (the nightly
-    paper ledger, review P0.2)."""
+    paper ledger, review P0.2).
+
+    `authorised`: the rows whose order sheet may be executed at the next open (the nightly paper log passes the
+    evenings that were frozen in time, review 3, points 1 and 3). None: every row (research replays). An evening
+    outside it is still marked to market, but its orders are dropped before the next open and nothing it consumed
+    (retried sells, waits) is lost; the row is listed in `Result.unauthorised`."""
     p = inp.panel
     end = p.T - 1 if end is None else end
     if state is not None:
@@ -239,10 +262,11 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
     eq, ex, al, bind, sheets = [], [], [], [], []
     unknown_allowed_buys = 0
     snap = None
+    unauthorised = []
     for t in range(start, end + 1):
         if (t > start or resumed) and eng.pending is not None:
-            want = {o.security_id for o in eng.pending.orders} | set(eng.positions)
-            eng.open_session(t, p.sessions[t], open_prices(inp, t, [i for i in want if i in col]),
+            want = [i for i in {o.security_id for o in eng.pending.orders} | set(eng.positions) if i in col]
+            eng.open_session(t, p.sessions[t], open_prices(inp, t, want), bands=open_bands(inp, t, want),
                              factors={i: float(p.factor[t, col[i]]) for i in eng.positions})
         if eng.ladder.level == 3 and eng.ladder.review_needed:
             halted_at = t if halted_at is None else halted_at
@@ -253,7 +277,14 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
         else:
             halted_at, review = None, False
         snap = snapshot(inp, t, held=tuple(eng.positions), last_close=last_close, review_written=review)
+        allowed_here = authorised is None or t in authorised
+        if not allowed_here:
+            kept_retry, kept_wait = list(eng.retry), dict(eng.wait_until)
         sheet = eng.evening(snap)
+        if not allowed_here:                    # no frozen decision this evening: nothing executes tomorrow
+            eng.pending = None
+            eng.retry, eng.wait_until = kept_retry, kept_wait
+            unauthorised.append(t)
         for i in eng.positions:
             c = p.raw["close"][t, col[i]]
             if math.isfinite(c):
@@ -271,6 +302,7 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
     res = Result(sessions, np.array(eq), np.array(ex), np.array(al), bind, benchmarks(inp, start, end),
                  list(eng.fills), list(eng.realised), sheets)
     res.last_snapshot, res.engine = snap, eng
+    res.unauthorised = unauthorised
     res.state = {"engine": eng, "last_close": dict(last_close), "halted_at": halted_at, "row": end}
     res.stats = statistics(res, start_capital, eng)
     res.biases = biases(inp, res, eng, start, end, unknown_allowed_buys)
@@ -372,6 +404,8 @@ def biases(inp: Inputs, res: Result, eng, start, end, unknown_allowed_buys) -> d
         "band_proxy_no_fills": sum(1 for f in res.fills if f.shares == 0 and f.proxy),
         "band_proxy_fills": {"fills": sum(1 for f in res.fills if f.shares > 0 and f.proxy),
                              "of": sum(1 for f in res.fills if f.shares > 0),
+                             "band_known": sum(1 for f in res.fills if f.shares > 0 and f.open_check == "band"),
+                             "bands_supplied": inp.bands is not None,
                              "note": "no band was known, so the open was checked by the one-price-all-day "
                                      "proxy: a stock that opened locked at its band and traded later in the day "
                                      "is counted as filled at the open, so these fills may be optimistic"},

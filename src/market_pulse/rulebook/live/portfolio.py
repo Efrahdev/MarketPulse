@@ -125,6 +125,7 @@ class Fill:
     charges: float
     reason: str
     proxy: bool = False          # the open was checked against the band by the one-price-all-day proxy (no band known)
+    open_check: str = ""         # "band" (known band), "proxy" (no band: uncertain), "no trade" (review 3, point 7)
 
 
 class Engine:
@@ -376,16 +377,17 @@ class Engine:
         for o in [o for o in sheet.orders if o.side == "sell"] + [o for o in sheet.orders if o.side == "buy"]:
             op, hi, lo, pc = prices.get(o.security_id, (float("nan"),) * 4)
             locked, proxy = C.locked(o.side, op, hi, lo, pc, bands.get(o.security_id))
+            check = "band" if o.security_id in bands else ("proxy" if proxy else "no trade")
             if locked:
                 self.fills.append(Fill(row, day, o.side, o.security_id, 0, float("nan"), 0.0, 0.0,
                                        "no fill: locked at the band or no trade" + (" (proxy)" if proxy else ""),
-                                       proxy))
+                                       proxy, check))
                 if o.side == "sell" and o.security_id in self.positions:
                     self._carry(o)
                 continue
             if o.side == "buy" and o.limit is not None and op > o.limit:
                 self.fills.append(Fill(row, day, "buy", o.security_id, 0, float("nan"), 0.0, 0.0,
-                                       f"no fill: opened above the limit {o.limit:.2f}"))
+                                       f"no fill: opened above the limit {o.limit:.2f}", proxy, check))
                 continue
             px = C.fill_price(o.side, op)
             if o.side == "buy" and o.limit is not None:
@@ -405,7 +407,7 @@ class Engine:
                 p.shares -= n
                 if p.shares == 0:
                     del self.positions[o.security_id]
-                f = Fill(row, day, "sell", o.security_id, n, px, value, ch, o.reason, proxy)
+                f = Fill(row, day, "sell", o.security_id, n, px, value, ch, o.reason, proxy, check)
             else:
                 value = o.shares * px
                 ch = C.charges("buy", value, day).total
@@ -420,7 +422,7 @@ class Engine:
                 self._spend(value + ch)
                 self.positions[o.security_id] = Position(o.security_id, o.symbol, o.sleeve, n, px, row,
                                                          value + ch, o.lane, o.fresh)
-                f = Fill(row, day, "buy", o.security_id, n, px, value, ch, o.reason, proxy)
+                f = Fill(row, day, "buy", o.security_id, n, px, value, ch, o.reason, proxy, check)
             self.fills.append(f)
             out.append(f)
         return out
