@@ -24,10 +24,13 @@ ENGINE = "rulebook-v3.0"
 def settings() -> dict:
     """Every number the live path uses; its hash is the engine version recorded on day 1 (R3, R10)."""
     return {
+        # gate semantics are part of the version (UP-1R9): exact 20 bp comparison, no rounding allowance, and the
+        # window-opening boundary counted only under the window's identity
         "leadership": dict(horizon=leadership.HORIZON, rank=leadership.RANK_THRESHOLD,
-                           min_daily_scale=leadership.MIN_DAILY_SCALE),
+                           min_daily_scale=leadership.MIN_DAILY_SCALE, scale_comparison="exact"),
         "resilience": dict(window=resilience.WINDOW, min_episodes=resilience.MIN_EPISODES,
-                           min_daily_scale=resilience.MIN_DAILY_SCALE),
+                           min_daily_scale=resilience.MIN_DAILY_SCALE, scale_comparison="exact",
+                           opening_boundary="same_identity"),
         "tide": dict(index=tide.INDEX, sma=tide.SMA, vol_window=tide.VOL_WINDOW, vol_history=tide.VOL_HISTORY,
                      quantile=tide.VOL_QUANTILE, cap=tide.STRESS_CAP),
         "exposure": dict(crash=[exposure.CRASH_LOSS, exposure.CRASH_SHOCK, exposure.CRASH_MAX,
