@@ -1,5 +1,6 @@
 """Fix 9: receipt times on ingested rows. New rows carry received_at; rows from before keep NULL (unknown)."""
 import datetime as dt
+import json
 import os
 import sys
 import tempfile
@@ -66,6 +67,41 @@ class Receipts(unittest.TestCase):
 
     def test_missing_tables_are_skipped(self):
         self.assertEqual(receipts.ensure(duckdb.connect()), [])
+
+
+class Revisions(unittest.TestCase):
+    """Review 2, P0.1: a re-import that changes a row keeps the old content, with when it arrived."""
+
+    def test_a_changed_rate_keeps_the_old_value(self):
+        con = duckdb.connect()
+        events.apply(con)
+        CI.apply(con)
+        CI.import_financing_rate(con, "Date,Yield\n03-03-2026,6.5\n", "tb.csv", DAYS[0], DAYS[-1])
+        first = con.execute("SELECT received_at FROM rb.financing_rate").fetchone()[0]
+        CI.import_financing_rate(con, "Date,Yield\n03-03-2026,6.5\n", "tb_again.csv", DAYS[0], DAYS[-1])
+        self.assertEqual(con.execute("SELECT count(*) FROM rb.revision").fetchone()[0], 0)   # same content
+        CI.import_financing_rate(con, "Date,Yield\n03-03-2026,6.6\n", "tb_fixed.csv", DAYS[0], DAYS[-1])
+        table, key, old, new, at, file = con.execute(
+            "SELECT table_name, row_key, old_row, new_row, old_received_at, file_name FROM rb.revision").fetchone()
+        self.assertEqual((table, file), ("rb.financing_rate", "tb_fixed.csv"))
+        self.assertIn("2026-03-03", key)
+        self.assertEqual((json.loads(old)["rate_pct"], json.loads(new)["rate_pct"]), (6.5, 6.6))
+        self.assertEqual(at, first)
+        self.assertEqual(con.execute("SELECT rate_pct FROM rb.financing_rate").fetchone()[0], 6.6)
+
+    def test_a_changed_band_and_an_earlier_event_notice_are_kept(self):
+        con = duckdb.connect()
+        events.import_sec_list(con, "Symbol,Series,Band\nABC,EQ,5\n", "sl.csv", DAYS[3])
+        events.import_sec_list(con, "Symbol,Series,Band\nABC,EQ,10\n", "sl_late.csv", DAYS[3])
+        text = "Symbol,Purpose,Meeting Date,Broadcast Date\nNEW,Financial Results,24-Mar-2026,11-Mar-2026\n"
+        events.import_board_meetings(con, text, "bm.csv", DAYS, DAYS[0], DAYS[-1])
+        events.import_board_meetings(con, text, "bm_same.csv", DAYS, DAYS[0], DAYS[-1])
+        events.import_board_meetings(con, text.replace("11-Mar", "10-Mar"), "bm2.csv", DAYS, DAYS[0], DAYS[-1])
+        rows = con.execute("SELECT table_name, old_row, new_row FROM rb.revision ORDER BY table_name").fetchall()
+        self.assertEqual([r[0] for r in rows], ["rb.event", "rb.price_band"])
+        self.assertEqual(json.loads(rows[0][1])["known_from"], "2026-03-11")
+        self.assertEqual(json.loads(rows[0][2])["known_from"], "2026-03-10")
+        self.assertEqual((json.loads(rows[1][1])["band_pct"], json.loads(rows[1][2])["band_pct"]), (5.0, 10.0))
 
 
 if __name__ == "__main__":

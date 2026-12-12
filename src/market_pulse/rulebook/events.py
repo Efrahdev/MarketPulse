@@ -36,6 +36,8 @@ from pathlib import Path
 
 from market_pulse.intelligence.reference import has_table
 
+from . import receipts
+
 DDL = """
 CREATE SCHEMA IF NOT EXISTS rb;
 
@@ -91,6 +93,7 @@ def apply(con):
     from . import receipts
     con.execute(DDL)
     receipts.ensure(con, ("rb.event", "rb.price_band", "rb.surveillance"))
+    receipts.apply_revisions(con)
 
 
 # ----------------------------------------------------------------------------- reading NSE files
@@ -161,6 +164,11 @@ def import_board_meetings(con, text: str, name: str, sessions, covers_from: dt.d
         known = announced if announced is not None else _sessions_before(sessions, meeting, NOTICE_SESSIONS)
         if announced is not None and announced > meeting:
             continue               # an announcement after the meeting tells the rule nothing in advance
+        key = dict(symbol=symbol.upper(), kind=kind, event_date=meeting)
+        old = receipts.current(con, "rb.event", key, ["known_from", "announced_on"])
+        if old is not None:                # the row after the merge below: earliest known_from, first announced_on
+            receipts.keep_old(con, "rb.event", key, dict(
+                known_from=min(old["known_from"], known), announced_on=old["announced_on"] or announced), name, old)
         con.execute("""INSERT INTO rb.event VALUES (?,?,?,?,?,?, 'nse_board_meetings', now())
                        ON CONFLICT (symbol, kind, event_date) DO UPDATE SET
                          received_at = rb.event.received_at,              -- the first write stays (NULL stays NULL)
@@ -186,8 +194,10 @@ def import_sec_list(con, text: str, name: str, snapshot_date: dt.date):
         value = None
         if band and re.fullmatch(r"\d+(\.\d+)?", band.replace("%", "").strip()):
             value = float(band.replace("%", ""))
-        con.execute("INSERT OR REPLACE INTO rb.price_band VALUES (?,?,?,?, now())",
-                    [snapshot_date, symbol.upper(), series.upper(), value])
+        if receipts.keep_old(con, "rb.price_band", dict(snapshot_date=snapshot_date, symbol=symbol.upper(),
+                                                        series=series.upper()), dict(band_pct=value), name) != "same":
+            con.execute("INSERT OR REPLACE INTO rb.price_band VALUES (?,?,?,?, now())",
+                        [snapshot_date, symbol.upper(), series.upper(), value])
         n += 1
     _record(con, "sec_list", text, name, snapshot_date, snapshot_date, n)
     return n
@@ -206,8 +216,10 @@ def import_surveillance(con, text: str, name: str, snapshot_date: dt.date, list_
         if not symbol:
             continue
         stage = _pick(r, "stage", "asm_stage", "gsm_stage", "current_stage", "stage_of_asm", "list")
-        con.execute("INSERT OR REPLACE INTO rb.surveillance VALUES (?,?,?,?, now())",
-                    [snapshot_date, list_name, symbol.upper(), stage])
+        if receipts.keep_old(con, "rb.surveillance", dict(snapshot_date=snapshot_date, list_name=list_name,
+                                                          symbol=symbol.upper()), dict(stage=stage), name) != "same":
+            con.execute("INSERT OR REPLACE INTO rb.surveillance VALUES (?,?,?,?, now())",
+                        [snapshot_date, list_name, symbol.upper(), stage])
         n += 1
     _record(con, list_name, text, name, snapshot_date, snapshot_date, n)
     return n

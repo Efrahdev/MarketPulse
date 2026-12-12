@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import events
+from . import events, receipts
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS rb;
@@ -59,6 +59,7 @@ def apply(con):
     from . import receipts
     con.execute(DDL)
     receipts.ensure(con, ("rb.financing_rate", "rb.dividend"))
+    receipts.apply_revisions(con)
 
 
 def dividend_amount(purpose: str):
@@ -72,6 +73,7 @@ def dividend_amount(purpose: str):
 
 
 def import_financing_rate(con, text: str, name: str, covers_from: dt.date, covers_to: dt.date) -> int:
+    receipts.apply_revisions(con)
     n = 0
     for row in events._rows(_with_symbol_header(text)):
         day = events._date(events._pick(row, "date", "auction_date", "rate_date") or "")
@@ -82,7 +84,10 @@ def import_financing_rate(con, text: str, name: str, covers_from: dt.date, cover
             pct = None
         if day is None or pct is None or not (covers_from <= day <= covers_to):
             continue
-        con.execute("INSERT OR REPLACE INTO rb.financing_rate VALUES (?,?,?,?, now())", [day, pct, RATE_SERIES, name])
+        if receipts.keep_old(con, "rb.financing_rate", dict(series=RATE_SERIES, rate_date=day),
+                             dict(rate_pct=pct), name) != "same":
+            con.execute("INSERT OR REPLACE INTO rb.financing_rate VALUES (?,?,?,?, now())",
+                        [day, pct, RATE_SERIES, name])
         n += 1
     events._record(con, RATE_SERIES, text, name, covers_from, covers_to, n)
     return n
@@ -98,6 +103,7 @@ def _with_symbol_header(text: str) -> str:
 
 
 def import_corporate_actions(con, text: str, name: str, sessions, covers_from: dt.date, covers_to: dt.date) -> int:
+    receipts.apply_revisions(con)
     n = 0
     for row in events._rows(text):
         symbol = (events._pick(row, "symbol") or "").upper()
@@ -110,8 +116,11 @@ def import_corporate_actions(con, text: str, name: str, sessions, covers_from: d
         if announced is not None and announced > ex:
             continue                   # announced after the ex-date: never known in advance
         known = announced if announced is not None else events._sessions_before(sessions, ex, DIVIDEND_NOTICE_SESSIONS)
-        con.execute("INSERT OR REPLACE INTO rb.dividend VALUES (?,?,?,?,?,?,?, now())",
-                    [symbol, ex, amount, announced, known, purpose, name])
+        if receipts.keep_old(con, "rb.dividend", dict(symbol=symbol, ex_date=ex),
+                             dict(amount=amount, announced_on=announced, known_from=known, purpose=purpose),
+                             name) != "same":
+            con.execute("INSERT OR REPLACE INTO rb.dividend VALUES (?,?,?,?,?,?,?, now())",
+                        [symbol, ex, amount, announced, known, purpose, name])
         n += 1
     events._record(con, "corporate_actions", text, name, covers_from, covers_to, n)
     return n

@@ -275,6 +275,29 @@ def book_risk(inp, res, sheet, snap, t: int) -> dict:
     window = lr[t - X.VOL_WINDOW + 1:t + 1][:, js] if t + 1 >= X.VOL_WINDOW else np.empty((0, len(js)))
     out = X.covariance_risk(values, sheet.equity, window, X.sessions_per_year(p.sessions, t),
                             vols=[snap.vol.get(i, float("nan")) for i in book])
+    # Review 2, P1.3: R6 sizes the crash cap with the H40 fit's beta (rulebook, floored at 0.8). The beta on the
+    # index's down days of the last 250 sessions is logged beside it so a crash-time jump in beta can be seen.
+    betas = [snap.beta.get(i, float("nan")) for i in book]
+    raw = (float(np.dot(values, betas) / np.sum(values)) if book and np.isfinite(betas).all()
+           and np.sum(values) > 0 else None)
+    index = p.index_close.get(inp.index_name)
+    sb, days = (np.full(len(js), np.nan), 0)
+    if index is not None and t >= 1:
+        c = np.asarray(index, float)
+        lo = max(1, t - X.STRESS_DAY_WINDOW + 1)
+        mret = c[lo:t + 1] / c[lo - 1:t] - 1
+        sb, days = X.stress_day_beta(np.asarray(p.ret, float)[lo:t + 1][:, js], mret)
+    known = np.isfinite(sb)
+    out["beta"] = {
+        "book_h40": X.book_beta(values, betas), "book_h40_unfloored": raw,
+        "book_stress_days": (float(np.dot(np.asarray(values)[known], sb[known]) / np.sum(np.asarray(values)[known]))
+                             if known.any() and np.sum(np.asarray(values)[known]) > 0 else None),
+        "stress_days": days, "stocks_with_stress_beta": int(known.sum()), "stocks": len(book),
+        "note": ("R6 uses the H40 beta (floored at 0.8). The stress-day beta is the slope on the index's days "
+                 "down more than 1% over the last 250 sessions, value-weighted over the stocks with 20 or more "
+                 "such days; it is logged, never a cap. A stress-day beta well above the H40 beta means the "
+                 "crash cap is too generous for this book."),
+    }
     out["stressed_loss_note"] = ("R5's stressed loss is an estimate from past overnight gaps, not the most a "
                                  "position can lose: locked limits, suspensions and corporate events can lose more")
     return out

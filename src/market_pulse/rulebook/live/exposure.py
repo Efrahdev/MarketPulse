@@ -47,6 +47,31 @@ def book_beta(values, betas):
     return max(BETA_FLOOR, float((v * b).sum() / v.sum()))
 
 
+STRESS_DAY_MOVE, STRESS_DAY_WINDOW, STRESS_DAY_MIN = -0.01, 250, 20
+
+
+def stress_day_beta(stock_ret, market_ret, *, move=STRESS_DAY_MOVE, min_days=STRESS_DAY_MIN):
+    """Logged beside R6's H40 beta, never used as a cap (review 2, P1.3; build plan 6.4 had proposed it): the
+    slope of each stock's return on the index's return over the window's stress days only (index down more than
+    1%), by ordinary least squares with an intercept. Returns (betas [N], stress days); a stock with fewer than `min_days` stress
+    days of its own returns gets NaN. Rows are sessions up to tonight only."""
+    y = np.asarray(stock_ret, float)
+    m = np.asarray(market_ret, float)
+    if y.ndim == 1:
+        y = y[:, None]
+    days = np.isfinite(m) & (m < move)
+    out = np.full(y.shape[1], np.nan)
+    for j in range(y.shape[1]):
+        ok = days & np.isfinite(y[:, j])
+        if ok.sum() < min_days:
+            continue
+        x, z = m[ok], y[ok, j]
+        vx = ((x - x.mean()) ** 2).sum()
+        if vx > 0:
+            out[j] = float(((x - x.mean()) * (z - z.mean())).sum() / vx)
+    return out, int(days.sum())
+
+
 def crash_cap(beta, drawdown):
     if drawdown >= CRASH_PEAK_BAND:
         return CRASH_FALLBACK, "2% or more below peak"

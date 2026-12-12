@@ -29,6 +29,25 @@ class Crash(unittest.TestCase):
         self.assertEqual(X.crash_cap(None, 0.0), (0.60, "book beta unknown"))
 
 
+class StressDayBeta(unittest.TestCase):
+    """Review 2, P1.3: logged beside the H40 beta. A stock that falls twice as hard on the index's bad days has a
+    stress-day beta of 2 even when its everyday beta is 1."""
+
+    def test_slope_on_down_days_only(self):
+        rng = np.random.default_rng(1)
+        m = rng.normal(0, 0.012, 250)
+        y = np.where(m < -0.01, 2.0 * m, m) + rng.normal(0, 1e-4, 250)
+        b, days = X.stress_day_beta(y, m)
+        self.assertEqual(days, int((m < -0.01).sum()))
+        self.assertAlmostEqual(b[0], 2.0, places=2)
+
+    def test_too_few_down_days_is_unknown(self):
+        m = np.r_[np.full(10, -0.02), np.full(240, 0.001)]
+        b, days = X.stress_day_beta(np.c_[m, m], m)
+        self.assertEqual(days, 10)
+        self.assertTrue(np.isnan(b).all())
+
+
 class Vol(unittest.TestCase):
     def test_rulebook_table_for_fifteen_stocks(self):
         for sigma, cap in ((0.16, 0.75), (0.20, 0.60), (0.25, 0.48), (0.30, 0.40)):

@@ -130,6 +130,12 @@ class PaperLog(unittest.TestCase):
         self.assertIn("not the most a position can lose", risk["stressed_loss_note"])
         if risk["sigma_covariance"] is not None:
             self.assertGreater(risk["sigma_covariance"], 0)
+        # review 2, P1.3: the stress-day beta is logged beside the H40 beta the cap uses
+        beta = risk["beta"]
+        self.assertIn("never a cap", beta["note"])
+        self.assertLessEqual(beta["stocks_with_stress_beta"], beta["stocks"])
+        if beta["book_h40"] is not None:
+            self.assertGreaterEqual(beta["book_h40"], 0.8)
         for o in a["orders"] + b["orders"]:
             if o["side"] == "buy":
                 self.assertGreaterEqual(o["limit"], 0)
