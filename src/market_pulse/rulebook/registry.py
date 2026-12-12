@@ -101,7 +101,8 @@ LENSES = (
     Lens("entry.next_open", "entry", "Next-open entry", L, 14, note="R7"),
     Lens("entry.breakout", "entry", "Breakout entry", C, 23, ("C10",)),
     # ---- Open interest (all in shares, all expiries)
-    Lens("oi.buildup_class", "oi", "Daily build-up class", G, 20, note="input only"),
+    Lens("oi.buildup_class", "oi", "Daily price and OI state (neutral names: price up OI up, ...)", G, 20,
+         note="input only; observed states, not who traded"),
     Lens("oi.positioning_count_20", "oi", "20-session positioning count", C, 20, ("C9",)),
     Lens("oi.series_matched_change", "oi", "Series-matched OI change", C, 20, ("C9",),
          note="removes expiry-roll effects"),

@@ -4,10 +4,14 @@ All OI is in shares, summed over every live expiry, so lot-size revisions and th
 false moves. Shares are put on one basis with q * exp(L) (L = cumulative log corporate-action factor), so a
 split that doubles OI shares is not a build-up. Prices use p * exp(-L).
 
-    Daily class from the underlying's return and the OI change: long build-up (both up), short build-up (OI up,
-    price down), short covering (OI down, price up), long unwinding (both down); no class when either is zero
-    or unknown. Expiry days, lot-revision days and ban days are flagged.
-    N20_t  = long build-up days - short build-up days over t-19..t  (all 20 classified or known-flat)
+    Daily state from the underlying's return and the OI change, named for what is observed (fix 6, outside review,
+    12 Dec 2026: "long build-up" and the like are market conventions that guess who traded; aggregate OI cannot
+    say). price_up_oi_up (rising-price expansion), price_down_oi_up (falling-price expansion), price_up_oi_down
+    (rising-price contraction), price_down_oi_down (falling-price contraction), flat (both known, either one
+    exactly unchanged: no direction established), None (unknown: insufficient qualified data). The conventional
+    names are kept only as a lookup for display (CONVENTIONAL). Expiry days, lot-revision days and ban days are
+    flagged.
+    N20_t  = rising-price expansion days - falling-price expansion days over t-19..t  (all 20 known)
     SM_t   = ln(O_t / O_s0) - mean over the previous 3 series of ln(O_{s-j, k} / O_{s-j, 0}), where s0 is the
              first session of the current series and k the sessions since it (C9 needs SM > 0, ranks by N20)
     U20, D20 = sums of the stock's returns over the last 20 sessions on OI-rising and on OI-falling days
@@ -31,7 +35,9 @@ from .delivery import log_factor
 
 COUNT_WINDOW, QUALITY_WINDOW, INTENSITY_WINDOW, REFERENCE_WINDOW, CROWD_HISTORY = 20, 20, 10, 60, 250
 PREVIOUS_SERIES = 3
-LB, SB, SC, LU = "long_buildup", "short_buildup", "short_covering", "long_unwinding"
+LB, SB, SC, LU = "price_up_oi_up", "price_down_oi_up", "price_up_oi_down", "price_down_oi_down"
+FLAT = "flat"
+CONVENTIONAL = {LB: "long build-up", SB: "short build-up", SC: "short covering", LU: "long unwinding"}
 
 LENS_IDS = ("oi.buildup_class", "oi.positioning_count_20", "oi.series_matched_change", "oi.quality_of_move",
             "oi.next_month_share", "oi.crowding", "oi.holding_intensity_10", "oi.expansion_price_reference")
@@ -129,6 +135,7 @@ def measure(panel, fut: Futures) -> OI:
     dO[1:] = O[1:] - O[:-1]
     cls = np.full((T, N), None, dtype=object)
     with np.errstate(invalid="ignore"):
+        cls[np.isfinite(dO) & np.isfinite(r) & ((dO == 0) | (r == 0))] = FLAT
         cls[(dO > 0) & (r > 0)] = LB
         cls[(dO > 0) & (r < 0)] = SB
         cls[(dO < 0) & (r > 0)] = SC

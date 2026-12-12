@@ -154,3 +154,24 @@ class Loader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NeutralStates(unittest.TestCase):
+    """Fix 6 (outside review): observed states, not participant labels; flat apart from unknown."""
+
+    def test_state_names(self):
+        self.assertEqual((O.LB, O.SB, O.SC, O.LU, O.FLAT),
+                         ("price_up_oi_up", "price_down_oi_up", "price_up_oi_down", "price_down_oi_down", "flat"))
+        self.assertEqual(O.CONVENTIONAL[O.LB], "long build-up")
+        src = (ROOT / "src/market_pulse/rulebook/lenses/oi.py").read_text()
+        self.assertNotIn('"long_buildup"', src)
+
+    def test_flat_is_known_and_unknown_is_none(self):
+        T = 6
+        oi = np.array([1000, 1000, 1010, np.nan, 1020, 1030], float)
+        ret = np.array([0, 0.01, 0.0, 0.01, 0.01, -0.01])
+        m = O.measure(*setup(T, oi, ret))
+        self.assertEqual(m.cls[1, 0], O.FLAT)               # OI unchanged
+        self.assertEqual(m.cls[2, 0], O.FLAT)               # price unchanged
+        self.assertIsNone(m.cls[3, 0])                      # OI unknown
+        self.assertEqual(m.cls[5, 0], O.SB)
