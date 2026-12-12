@@ -16,12 +16,13 @@ export const store = {
 // The Scan tab (scan.js) joined the same day.
 // Rotation became a native tab on 7 Dec 2026 (Arhaan, rotation rebuild, rotation.js): Scan left the navigation (its
 // code and APIs stay on disk) and an old '#scan' address or saved tab lands on Rotation; /rotation redirects here.
-export const TABS = ['pulse', 'rotation', 'sectors', 'stocks', 'stock', 'eod', 'setup'];
+// Signals joined on 12 Dec 2026 (rulebook v3.0 build, step 27, signals.js): the frozen evening order sheet and research.
+export const TABS = ['pulse', 'rotation', 'signals', 'sectors', 'stocks', 'stock', 'eod', 'setup'];
 export const NAV_TABS = TABS.filter((t) => t !== 'pulse' && t !== 'momentum' && t !== 'stock');
-export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', eod: 'End of day', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
+export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', signals: 'Signals', eod: 'End of day', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
 export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' ? 'setup' : t === 'scan' ? 'rotation' : t);
 /** Tabs that draw without a scan in view (they read the nightly snapshots or the server). */
-export const OWN_DATA_TABS = ['setup', 'rotation', 'eod'];
+export const OWN_DATA_TABS = ['setup', 'rotation', 'eod', 'signals'];
 export const hooks = { render: () => {} };
 
 const stockSide = store.get('side', 'all');

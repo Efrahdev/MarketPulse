@@ -1,0 +1,49 @@
+/* Signals tab (rulebook v3.0): uses the theme variables of app.css only, so light and dark both work. */
+.sg { display: grid; gap: 14px; }
+.sg-mast { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.sg-mast h1 { margin: 2px 0 4px; font-size: 26px; }
+.sg-mast p { margin: 0; }
+.sg-mast-r { display: grid; gap: 4px; justify-items: end; }
+.sg-badges { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.sg-ok { color: var(--up); border-color: var(--up); }
+.sg-bad { color: var(--down); border-color: var(--down); }
+.sg-warn { color: var(--warn); border-color: var(--warn); }
+.sg-paper { color: var(--kicker); }
+.sg-pick { height: 32px; border-radius: 8px; border: 1px solid var(--line2); background: var(--surface); color: var(--ink); padding: 0 8px; font-variant-numeric: tabular-nums; }
+.sg-k { font-size: 11px; color: var(--ink3); text-transform: uppercase; letter-spacing: .06em; }
+.sg-decision { padding: 14px 16px; display: grid; gap: 14px; }
+.sg-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px 18px; }
+.sg-kpi { display: grid; gap: 3px; }
+.sg-kpi b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.sg-caps { display: grid; gap: 6px; }
+.sg-cap { display: grid; grid-template-columns: 150px 1fr 48px minmax(120px, 2fr); align-items: center; gap: 10px; font-size: 13px; color: var(--ink2); }
+.sg-cap.on { color: var(--ink); font-weight: 600; }
+.sg-cap-t { height: 6px; border-radius: 3px; background: var(--mid); overflow: hidden; }
+.sg-cap-f { display: block; height: 100%; background: var(--ink3); }
+.sg-cap.on .sg-cap-f { background: var(--accent); }
+.sg-cap b { text-align: right; font-variant-numeric: tabular-nums; }
+.sg-notes { margin: 0; padding-left: 18px; font-size: 12.5px; }
+.sg-sec { padding: 14px 16px; display: grid; gap: 10px; }
+.sg-sec h3 { margin: 8px 0 0; font-size: 14px; }
+.sg-sec-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sg-table td, .sg-table th { white-space: nowrap; }
+.sg-table td.num, .sg-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sg-sym { color: var(--ink); font-weight: 600; text-decoration: none; }
+.sg-sym:hover { text-decoration: underline; }
+.sg-lane { display: inline-block; min-width: 20px; text-align: center; padding: 2px 6px; border-radius: 5px; font: 700 11px/1.2 var(--I); border: 1px solid var(--line2); }
+.sg-lane.up { color: var(--up); border-color: var(--up); }
+.sg-lane.mid { color: var(--accent); border-color: var(--accent); }
+.sg-lane.warn { color: var(--warn); border-color: var(--warn); }
+.sg-side { font: 700 11px/1 var(--I); letter-spacing: .06em; }
+.sg-side.buy { color: var(--up); }
+.sg-side.sell { color: var(--down); }
+.sg-fresh { font-size: 11px; color: var(--kicker); font-weight: 600; }
+.sg-labels { display: inline-flex; gap: 4px; flex-wrap: wrap; white-space: normal; }
+.sg-label { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--raised); color: var(--ink2); border: 1px solid var(--line); }
+.sg-signal td { background: var(--tab-on-bg); }
+.sg-empty { margin: 4px 0; }
+.sg-none h2 { margin: 6px 0; }
+@media (max-width: 720px) {
+  .sg-cap { grid-template-columns: 110px 1fr 40px; }
+  .sg-cap small { display: none; }
+}
