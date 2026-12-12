@@ -317,8 +317,8 @@ def report(ours: dict, accepted: dict, register: list[dict], target: dict | None
 
 def input_fingerprint(panel, ref) -> str:
     """sha256 of the inputs the engine consumed: sessions, ids, every raw published field, returns and their
-    reasons, corporate-action factors, series, symbols, index closes, and who was tracked with which classification
-    on each row (G3.2). Two runs on the same inputs give the same fingerprint; any changed input changes it."""
+    reasons, corporate-action factors (and the register applied to them, if any), series, symbols, index closes,
+    and who was tracked with which classification on each row (G3.2). Two runs on the same inputs give the same fingerprint; any changed input changes it."""
     h = hashlib.sha256()
 
     def put(name, a):
@@ -336,6 +336,8 @@ def input_fingerprint(panel, ref) -> str:
         put(name, getattr(panel, name))
     for k in sorted(panel.index_close):
         put(f"index.{k}", panel.index_close[k])
+    if getattr(panel, "register", None) is not None:          # only when a register was applied (old prints hold)
+        put("register", [panel.register])
     put("tracked", ref.tracked)
     put("provenance", ref.provenance)
     seen = {}

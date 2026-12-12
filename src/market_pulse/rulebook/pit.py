@@ -61,6 +61,7 @@ class Panel:
     index_ret: dict                 # index name -> [T] one-session return
     complete_history: bool          # False when fewer than `lookback` sessions exist
     notes: tuple = field(default_factory=tuple)
+    register: str | None = None     # fingerprint of the corporate-action register applied (apply_actions), once
 
     @property
     def T(self):
@@ -177,6 +178,68 @@ def load(conn, as_of: date, lookback: int, ids=None, indexes=("Nifty 500",)) -> 
     index_close, index_ret = _indexes(conn, indexes, sessions, calendar, lo, as_of)
     return Panel(as_of, tuple(sessions), ids, raw, series, symbol, ret, reason, factor, tuple(events),
                  index_close, index_ret, complete, tuple(notes))
+
+
+def apply_actions(panel: Panel, actions) -> tuple[Panel, dict]:
+    """The panel with an audited corporate-action register (intelligence.corporate_actions) applied to returns and
+    factors, once. Raw prices are never changed. Events match on the dated symbol and the exact ex-date (never a
+    nearby day; an ex-date inside the panel that is not a session is an error). The source's own factor at that
+    cell (`panel.factor`, from NSE's previous close against the last traded close) decides:
+
+      * share_count, source did not rebase the previous close (factor 1): the register's factor takes effect at the
+        ex-date, so the return is close / (previous close x factor) - 1 and earlier prices are restated by
+        `adjusted()` ("applied"). This is the case NSE's EQ bhavcopies show for MCX, KOTAKBANK, ANGELONE, LICI,
+        ANANDRATHI, TRENT, CUB and TECHM in 2026 (raw previous close equal to the previous session's raw close).
+      * share_count, source already rebased: its factor agrees with the register's to half a paisa on the previous
+        close; nothing changes, so the factor is never applied twice ("source_adjusted").
+      * share_count, any other source factor: the return is unknown ("factor_mismatch").
+      * complex: the return is unknown ("unresolved").  verified_extreme: a real move, kept ("verified_extreme").
+    The overnight gap on an unrebased reset stays unknown either way (live.sizing.action_breaks reads the raw
+    prices, not this factor). A panel already carrying a register is refused."""
+    import dataclasses
+    if panel.register is not None:
+        raise ValueError(f"corporate-action register {panel.register} already applied to this panel")
+    days = {d: t for t, d in enumerate(panel.sessions)}
+    ret, reason = panel.ret.copy(), panel.ret_reason.copy()
+    factor = panel.factor.copy()
+    p = np.asarray(panel.raw["prev_close"], float)
+    applied, counts = [], {"applied": 0, "source_adjusted": 0, "factor_mismatch": 0, "unresolved": 0,
+                           "verified_extreme": 0, "event_not_in_panel": 0}
+    for e in actions.events:
+        if not panel.sessions or not panel.sessions[0] <= e.ex_date <= panel.sessions[-1]:
+            continue
+        if e.ex_date not in days:
+            raise ValueError(f"corporate action on a day that is not a session: {e.symbol} {e.ex_date}")
+        t = days[e.ex_date]
+        cols = [j for j in range(panel.N) if panel.symbol[t, j] == e.symbol]
+        if not cols:
+            counts["event_not_in_panel"] += 1
+            continue
+        for j in cols:
+            if e.kind == "complex":
+                ret[t, j], reason[t, j] = math.nan, "corporate action: unresolved complex action"
+                counts["unresolved"] += 1
+            elif e.kind == "share_count":
+                fs = factor[t, j]
+                if fs == 1.0:
+                    factor[t, j] = e.factor
+                    if np.isfinite(ret[t, j]):
+                        ret[t, j] = (1.0 + ret[t, j]) / e.factor - 1.0
+                    applied.append((panel.ids[j], e.ex_date, e.factor))
+                    counts["applied"] += 1
+                elif np.isfinite(p[t, j]) and abs(p[t, j] - e.factor * p[t, j] / fs) <= 0.005 + 1e-9:
+                    counts["source_adjusted"] += 1
+                else:
+                    ret[t, j], reason[t, j] = math.nan, "corporate action: source factor disagrees with register"
+                    counts["factor_mismatch"] += 1
+            else:
+                counts["verified_extreme"] += 1
+    fp = getattr(actions, "fingerprint", "unnamed")
+    out = dataclasses.replace(panel, ret=ret, ret_reason=reason, factor=factor,
+                              events=tuple(sorted(panel.events + tuple(applied), key=lambda x: (x[1], str(x[0])))),
+                              notes=panel.notes + (f"corporate-action register {fp} applied: {counts}",),
+                              register=fp)
+    return out, {"register": fp, "source": getattr(actions, "source", None), **counts}
 
 
 def _column(name):

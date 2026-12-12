@@ -109,24 +109,33 @@ def panel_gaps(panel, actions=None) -> np.ndarray:
     return g
 
 
+# |previous close / previous session close - 1| at or below this: the source did not rebase its previous close
+# (the same 0.1% rounding tolerance pit uses for corporate-action factors).
+SOURCE_UNREBASED_TOLERANCE = 0.001
+
+
 def action_breaks(panel, actions) -> tuple[np.ndarray, dict]:
     """([T, N] mask of gaps left unknown, counts) from the register's events, matched on the dated symbol and the
-    exact ex-date (never shifted to a nearby day; an ex-date inside the panel that is not a session is an error):
-      * share_count, source did not adjust: the previous close is the old-basis close (the panel's factor is 1),
-        so open / previous close mixes two share bases. Unknown ("share_unit_unadjusted").
-      * share_count, source adjusted: the panel's factor agrees with the register's to half a paisa on the
-        previous close (NSE rounds prices to 0.01). The gap is on one basis and kept ("share_unit_adjusted").
-        A factor that disagrees is unknown ("share_unit_factor_mismatch").
+    exact ex-date (never shifted to a nearby day; an ex-date inside the panel that is not a session is an error).
+    The source's treatment is read from the raw prices alone (published previous close against the stock's close on
+    the previous session), so the answer is the same whether or not pit.apply_actions has run:
+      * share_count, source did not rebase: the previous close equals the previous session's close, an old-basis
+        price, so open / previous close mixes two share bases. Unknown ("share_unit_unadjusted"). NSE's EQ
+        bhavcopies show this for all eight 2026 share-count events in the C05 register, TECHM included.
+      * share_count, source rebased: previous close = factor x previous session close to half a paisa (NSE rounds
+        prices to 0.01). The gap is on one basis and kept ("share_unit_adjusted"). Anything else is unknown
+        ("share_unit_factor_mismatch"); with no previous session close the gap is unknown anyway
+        ("share_unit_unverifiable").
       * complex: unknown ("unresolved_action"). verified_extreme: a real move, kept.
     Events whose symbol the panel never shows that day are counted ("event_not_in_panel")."""
     days = {d: t for t, d in enumerate(panel.sessions)}
     sym = np.asarray(panel.symbol, dtype=object)
     raw = panel.raw
     p = np.asarray(raw["prev_close"], float)
-    f = np.asarray(panel.factor, float)
+    c = previous_session_close(raw["close"])
     mask = np.zeros((panel.T, panel.N), bool)
     counts = {"share_unit_unadjusted": 0, "share_unit_adjusted": 0, "share_unit_factor_mismatch": 0,
-              "unresolved_action": 0, "verified_extreme": 0, "event_not_in_panel": 0}
+              "share_unit_unverifiable": 0, "unresolved_action": 0, "verified_extreme": 0, "event_not_in_panel": 0}
     for e in actions.events:
         if not panel.sessions or not panel.sessions[0] <= e.ex_date <= panel.sessions[-1]:
             continue
@@ -142,10 +151,14 @@ def action_breaks(panel, actions) -> tuple[np.ndarray, dict]:
                 mask[t, j] = True
                 counts["unresolved_action"] += 1
             elif e.kind == "share_count":
-                if f[t, j] == 1.0:
+                pt, ct = p[t, j], c[t, j]
+                if not (np.isfinite(pt) and np.isfinite(ct) and pt > 0 and ct > 0):
+                    mask[t, j] = True
+                    counts["share_unit_unverifiable"] += 1
+                elif abs(pt / ct - 1.0) <= SOURCE_UNREBASED_TOLERANCE:
                     mask[t, j] = True
                     counts["share_unit_unadjusted"] += 1
-                elif np.isfinite(p[t, j]) and abs(p[t, j] - e.factor * p[t, j] / f[t, j]) <= 0.005 + 1e-9:
+                elif abs(pt - e.factor * ct) <= 0.005 + 1e-9:
                     counts["share_unit_adjusted"] += 1
                 else:
                     mask[t, j] = True

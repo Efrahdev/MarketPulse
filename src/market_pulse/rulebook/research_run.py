@@ -36,6 +36,9 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     panel = pit.load(con, as_of, sessions)
+    applied = None
+    if actions is not None:
+        panel, applied = pit.apply_actions(panel, actions)    # returns and factors, once; raw prices unchanged
     ref = kernels.assumed_reference(panel, members=members, classification=classification)
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
     inp = replay.prepare(panel, ref, restrict, actions=actions)
@@ -63,6 +66,8 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         "source_digest": reconcile.source_digest(con, panel.sessions[0], panel.sessions[-1]),
         "input_fingerprint": reconcile.input_fingerprint(panel, ref),
         "gap_input": SZ.gap_input_audit(panel, actions),
+        "corporate_actions": applied if applied is not None else
+        "none: share resets the source left unrebased read as raw returns",
         "acceptance": acc,
         "gap1": None if g1 is None else {**{k: g1[k] for k in ("source", "verified")}, "check": chk},
         "gated": "C05 sign-off, UP-1 freeze, UP-2 and feature promotion are not decided by this run",

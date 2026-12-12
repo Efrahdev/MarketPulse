@@ -59,6 +59,134 @@ class CalendarTests(unittest.TestCase):
 
 
 @unittest.skipIf(fx.duckdb is None, "duckdb not installed")
+class RegisteredActions(unittest.TestCase):
+    """Regression expectations from Arhaan's audit of NSE's raw EQ bhavcopies (12 December 2026): on all nine 2026
+    event rows the ex-date previous close equals the previous session's raw close (NSE did not rebase it). Seven
+    share-count factors are confirmed, VEDL is an unresolved complex action, and TECHM is the 1:1 bonus of NSE
+    circular FAOP77656 (raw previous close 1,813.90, open 911.00, close 950.50)."""
+    # symbol, ex-date, numerator, denominator, raw prior close, comparable prior close (INR)
+    SHARE = (("MCX", date(2026, 1, 2), 1, 5, 10989.00, 2197.80),
+             ("KOTAKBANK", date(2026, 1, 14), 1, 5, 2132.60, 426.52),
+             ("ANGELONE", date(2026, 2, 26), 1, 10, 2489.90, 248.99),
+             ("LICI", date(2026, 5, 29), 1, 2, 830.00, 415.00),
+             ("ANANDRATHI", date(2026, 6, 3), 1, 2, 3539.30, 1769.65),
+             ("TRENT", date(2026, 6, 4), 2, 3, 4257.60, 2838.40),
+             ("CUB", date(2026, 6, 12), 3, 4, 256.80, 192.60))
+    VEDL = ("VEDL", date(2026, 4, 30), 773.60, 271.55)
+    TECHM = ("TECHM", date(2026, 11, 30), 1813.90, 911.00, 950.50, 924.45)
+
+    @classmethod
+    def register(cls):
+        from market_pulse.intelligence.corporate_actions import Event, Registry
+        ev = [Event(s, d, "share_count", (f"https://example.invalid/{s}",), numerator=n, denominator=m)
+              for s, d, n, m, _, _ in cls.SHARE]
+        ev.append(Event(cls.VEDL[0], cls.VEDL[1], "complex", ("https://example.invalid/VEDL",)))
+        ev.append(Event("TECHM", cls.TECHM[1], "share_count",
+                        ("https://nsearchives.nseindia.com/content/circulars/FAOP77656.pdf",),
+                        numerator=1, denominator=2))
+        return Registry(tuple(ev))
+
+    def build(self, techm_prev_close=None):
+        con = fx.fresh_db()
+        days = fx.weekdays(date(2025, 12, 29), 245)
+        fx.add_sessions(con, days)
+        nxt = {d: days[i + 1] for i, d in enumerate(days[:-1])}
+        prv = {d: days[i - 1] for i, d in enumerate(days[1:], 1)}
+        for s, d, n, m, raw_prior, comparable in self.SHARE:
+            close = comparable * 1.01
+            fx.add_bar(con, prv[d], s, raw_prior, raw_prior)
+            fx.add_bar(con, d, s, close, raw_prior, open_=comparable)       # previous close not rebased
+            fx.add_bar(con, nxt[d], s, close, close)
+        s, d, raw_prior, close = self.VEDL
+        fx.add_bar(con, prv[d], s, raw_prior, raw_prior)
+        fx.add_bar(con, d, s, close, raw_prior)
+        fx.add_bar(con, nxt[d], s, close, close)
+        s, d, raw_prior, open_, close, after = self.TECHM
+        fx.add_bar(con, prv[d], s, raw_prior, raw_prior)
+        fx.add_bar(con, d, s, close, raw_prior if techm_prev_close is None else techm_prev_close, open_=open_)
+        fx.add_bar(con, nxt[d], s, after, close)
+        as_of = nxt[d]
+        return pit.load(con, as_of, lookback=days.index(as_of) + 1)
+
+    def test_unrebased_resets_get_the_register_factor_once(self):
+        from market_pulse.rulebook.live import sizing as SZ
+        p = self.build()
+        row = {d: t for t, d in enumerate(p.sessions)}
+        t, j = row[self.TECHM[1]], p.col("TECHM")
+        self.assertAlmostEqual(p.ret[t, j], 950.50 / 1813.90 - 1, places=12)           # raw ratio, -47.5991%
+        self.assertAlmostEqual(p.ret[t, j], -0.475991, places=6)
+        self.assertEqual(p.factor[t, j], 1.0)
+        reg = self.register()
+        before = SZ.action_breaks(p, reg)
+        q, audit = pit.apply_actions(p, reg)
+        self.assertEqual({k: audit[k] for k in ("applied", "source_adjusted", "factor_mismatch", "unresolved",
+                                               "event_not_in_panel")},
+                         {"applied": 8, "source_adjusted": 0, "factor_mismatch": 0, "unresolved": 1,
+                          "event_not_in_panel": 0})
+        self.assertEqual(q.register, reg.fingerprint)
+        # TECHM: +4.8018% on the comparable basis, prior close 906.95; the next day is untouched
+        self.assertAlmostEqual(q.ret[t, j], 950.50 / 906.95 - 1, places=12)
+        self.assertAlmostEqual(q.ret[t, j], 0.048018, places=6)
+        self.assertEqual(q.factor[t, j], 0.5)
+        self.assertAlmostEqual(q.adjusted("close")[t - 1, j], 906.95, places=9)
+        self.assertEqual(q.ret[t + 1, j], p.ret[t + 1, j])
+        self.assertAlmostEqual(q.ret[t + 1, j], 924.45 / 950.50 - 1, places=12)
+        for s, d, n, m, raw_prior, comparable in self.SHARE:
+            k, c = row[d], p.col(s)
+            self.assertAlmostEqual(raw_prior * n / m, comparable, delta=0.005, msg=s)   # Arhaan's comparable close
+            self.assertAlmostEqual(q.ret[k, c], 0.01, places=12, msg=s)
+            self.assertEqual(q.factor[k, c], n / m, msg=s)
+            self.assertAlmostEqual(q.adjusted("close")[k - 1, c], comparable, delta=0.005, msg=s)
+        k, c = row[self.VEDL[1]], p.col("VEDL")
+        self.assertTrue(math.isfinite(p.ret[k, c]))
+        self.assertTrue(math.isnan(q.ret[k, c]))
+        self.assertEqual(q.ret_reason[k, c], "corporate action: unresolved complex action")
+        self.assertEqual(q.factor[k, c], 1.0)
+        # raw prices never change, and the factor is never applied twice
+        for name in p.raw:
+            np.testing.assert_array_equal(q.raw[name], p.raw[name])
+        with self.assertRaises(ValueError):
+            pit.apply_actions(q, reg)
+        # gaps: all nine stay unknown, read from raw prices, before and after the factors are applied
+        mask, counts = SZ.action_breaks(q, reg)
+        np.testing.assert_array_equal(mask, before[0])
+        self.assertEqual(counts, before[1])
+        self.assertEqual(counts["share_unit_unadjusted"], 8)
+        self.assertEqual(counts["unresolved_action"], 1)
+        g = SZ.panel_gaps(q, reg)
+        self.assertEqual(int(mask.sum()), 9)
+        self.assertTrue(np.isnan(g[mask]).all())
+        self.assertAlmostEqual(SZ.panel_gaps(q)[t, j], 911.00 / 1813.90 - 1, places=12)  # what the raw gap would be
+
+    def test_rebased_source_is_left_alone(self):
+        from market_pulse.rulebook.live import sizing as SZ
+        p = self.build(techm_prev_close=906.95)
+        t, j = list(p.sessions).index(self.TECHM[1]), p.col("TECHM")
+        self.assertEqual(p.factor[t, j], 906.95 / 1813.90)
+        self.assertAlmostEqual(p.ret[t, j], 950.50 / 906.95 - 1, places=12)
+        q, audit = pit.apply_actions(p, self.register())
+        self.assertEqual((audit["applied"], audit["source_adjusted"]), (7, 1))
+        self.assertEqual(q.ret[t, j], p.ret[t, j])
+        self.assertEqual(q.factor[t, j], p.factor[t, j])
+        mask, counts = SZ.action_breaks(q, self.register())
+        self.assertFalse(mask[t, j])
+        self.assertEqual(counts["share_unit_adjusted"], 1)
+        self.assertAlmostEqual(SZ.panel_gaps(q, self.register())[t, j], 911.00 / 906.95 - 1, places=12)
+
+    def test_wrong_factor_and_off_calendar_date(self):
+        from market_pulse.intelligence.corporate_actions import Event, Registry
+        p = self.build(techm_prev_close=1813.90 / 3)
+        t, j = list(p.sessions).index(self.TECHM[1]), p.col("TECHM")
+        q, audit = pit.apply_actions(p, self.register())
+        self.assertEqual(audit["factor_mismatch"], 1)
+        self.assertTrue(math.isnan(q.ret[t, j]))
+        sat = Registry((Event("TECHM", date(2026, 11, 28), "share_count", ("https://example.invalid/x",),
+                              numerator=1, denominator=2),))
+        with self.assertRaises(ValueError):
+            pit.apply_actions(p, sat)
+
+
+@unittest.skipIf(fx.duckdb is None, "duckdb not installed")
 class PanelTests(unittest.TestCase):
     def setUp(self):
         self.con = fx.fresh_db()

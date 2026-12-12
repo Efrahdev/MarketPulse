@@ -99,7 +99,15 @@ def _data_ok(panel, covered):
 def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None, bands=None,
             actions=None) -> Inputs:
     """Run every causal piece once over the panel. `restrict(day, symbols) -> {symbol: events.Check}`;
-    None means no restriction data at all, treated as clear and reported."""
+    None means no restriction data at all, treated as clear and reported. `actions`: the audited corporate-action
+    register, applied to returns and factors once (pit.apply_actions) and to the gap input (sizing.action_breaks);
+    `Inputs.panel` is the panel with it applied."""
+    if actions is not None:
+        from . import pit
+        if panel.register is None:
+            panel = pit.apply_actions(panel, actions)[0]
+        elif panel.register != getattr(actions, "fingerprint", "unnamed"):
+            raise ValueError("panel carries a different corporate-action register than `actions`")
     ref = ref or kernels.assumed_reference(panel)
     if restrict is None:
         restrict = _assume_clear
@@ -442,7 +450,7 @@ def prefix_panel(panel, t: int):
                      tuple(e for e in panel.events if e[1] <= panel.sessions[t]),
                      {k: np.asarray(v)[cut] for k, v in panel.index_close.items()},
                      {k: np.asarray(v)[cut] for k, v in panel.index_ret.items()}, panel.complete_history,
-                     panel.notes)
+                     panel.notes, panel.register)
 
 
 def prefix_reference(ref: kernels.Reference, t: int):
