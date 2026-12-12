@@ -42,6 +42,7 @@ SEED = 20261212
 BREAKOUT_LOOKBACK, BREAKOUT_WAIT = 5, 5
 HEDGE_ROLL_COST = 0.0007
 SECTOR_BREADTH = 0.5
+LATE_START = ("C8",)
 BOOKS = (                                          # C3 and C4 are computed in report()
     "live", "C1", "C2_neither", "C2_leaders_without_resilience", "C5", "C6", "C7", "C8", "C9",
     "C10")
@@ -331,6 +332,20 @@ class Runner:
             curve.append(curve[-1] * (1 + r - hedge * m - roll))
         return np.array(curve) * self.capital
 
+    def curves(self) -> dict:
+        """Equity curves on the run's sessions: every engine book, C4 (when known) and the C3 benchmark."""
+        out = {name: np.asarray(b.equity, float) for name, b in self.books.items()}
+        h = self.hedged() if "live" in self.books else None
+        if h is not None:
+            out["C4"] = h
+        out["C3"] = RP.benchmarks(self.inp, self.start, self.end)["universe_equal_weight"] * self.capital
+        return out
+
+    def started(self) -> dict:
+        """Books that wait for an input before they can start (C8 waits for ED20): first buy date, or None while
+        not started. Every other book is judged from the run's first session."""
+        return {name: self.books[name].started for name in LATE_START if name in self.books}
+
     def report(self) -> dict:
         p = self.inp.panel
         sessions = list(p.sessions[self.start:self.end + 1])
@@ -395,7 +410,11 @@ def main(argv=None):
     fut = OI.load(con, panel)
     dl = DL.measure(panel, deal_day=DL.deal_days(con, panel), short_sold=DL.short_sold(con, panel))
     x = prepare_extras(inp, oi=(fut, OI.measure(panel, fut)), delivery=dl)
-    report = Runner(inp, x, a.capital, seed=a.seed).run()
+    runner = Runner(inp, x, a.capital, seed=a.seed)
+    report = runner.run()
+    from . import promotion as PR
+    sessions = list(panel.sessions[runner.start:runner.end + 1])
+    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(), seed=a.seed))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"challengers_{a.as_of.isoformat()}.json").write_text(json.dumps(report, indent=2, default=str))
