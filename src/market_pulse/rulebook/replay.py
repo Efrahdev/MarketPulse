@@ -119,7 +119,15 @@ def _assume_clear(day, symbols):
 
 # ---------------------------------------------------------------- one evening
 def _week_end(sessions, t):
-    return t + 1 >= len(sessions) or sessions[t + 1].isocalendar()[:2] != sessions[t].isocalendar()[:2]
+    """True when session t is the last session of its ISO week. The next session comes from the panel when the
+    panel has it, else from the exchange calendar (calendar.next_open), never from the panel simply ending: the last
+    row of a prefix is not a week end unless the calendar says so (review P1.6)."""
+    if t + 1 < len(sessions):
+        nxt = sessions[t + 1]
+    else:
+        from . import calendar as CAL
+        nxt = CAL.next_open(sessions[t]).day
+    return nxt.isocalendar()[:2] != sessions[t].isocalendar()[:2]
 
 
 def snapshot(inp: Inputs, t: int, held=(), *, last_close=None, review_written=False, extra=(),

@@ -166,3 +166,21 @@ class Rules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeekEnd(unittest.TestCase):
+    """Review P1.6: the last row of a prefix is a week end only when the exchange calendar says so."""
+
+    def test_last_row_uses_the_calendar(self):
+        from datetime import date as D
+        tue, fri, thu_before_holiday = D(2026, 12, 8), D(2026, 12, 11), D(2026, 12, 24)
+        self.assertFalse(replay._week_end([D(2026, 12, 7), tue], 1))
+        self.assertTrue(replay._week_end([D(2026, 12, 10), fri], 1))
+        self.assertTrue(replay._week_end([D(2026, 12, 23), thu_before_holiday], 1))   # 25 Dec is a holiday
+        self.assertFalse(replay._week_end([tue, D(2026, 12, 9)], 0))
+
+    def test_prefix_and_full_panel_agree(self):
+        from datetime import date as D
+        full = [D(2026, 12, 7), D(2026, 12, 8), D(2026, 12, 9), D(2026, 12, 10), D(2026, 12, 11), D(2026, 12, 14)]
+        for t in range(len(full) - 1):
+            self.assertEqual(replay._week_end(full[:t + 1], t), replay._week_end(full, t), full[t])
