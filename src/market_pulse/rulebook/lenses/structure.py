@@ -82,6 +82,32 @@ def compression_ratio(tr, short=CR_SHORT, long=CR_LONG):
     return out
 
 
+def compression_before(cr, surprise, window=20):
+    """Fix 4 (outside review): CR measured on the session just before the delivery window starts.
+
+    The delivery window at t is the last `window` sessions with a known delivery surprise (the ED20 window). CR_t
+    covers t-79..t, so it overlaps the very days whose delivery is judged; this value is CR at the session before
+    the first of those days, so the compression is known to come first. A separate feature from CR_t, which
+    still answers the joint question "compressed and accumulating now". NaN where the window or CR is unknown."""
+    cr = np.asarray(cr, float)
+    known = np.isfinite(np.asarray(surprise, float))
+    T, N = cr.shape
+    out = np.full((T, N), np.nan)
+    t_all = np.arange(T)
+    for j in range(N):
+        rows = np.flatnonzero(known[:, j])
+        if rows.size < window:
+            continue
+        k = np.searchsorted(rows, t_all, side="right")           # known rows <= t
+        ok = k >= window
+        start = rows[k[ok] - window]
+        prev = start - 1
+        good = prev >= 0
+        tt = t_all[ok][good]
+        out[tt, j] = cr[prev[good], j]
+    return out
+
+
 def own_percentile(x, history=ATR_HISTORY):
     """Mid-rank percentile of x_t against its own previous `history` values (all finite), 0..100."""
     T, N = x.shape

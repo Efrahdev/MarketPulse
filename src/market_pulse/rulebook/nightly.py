@@ -233,6 +233,8 @@ def labels(inp, x, t: int, ids) -> dict:
                            excess_pct=_num(dl.ed20_fallback_pct[t, j], 2),
                            persistence=_num(dl.persistence[t, j], 0),
                            concentration=_num(dl.concentration[t, j], 4))
+            if getattr(x, "cr_before", None) is not None:
+                row.update(cr_before=_num(x.cr_before[t, j], 4))
             ab = getattr(x, "absorption", None)
             if ab is not None:
                 row.update(a20=_num(ab.a20[t, j], 0), d20=_num(ab.d20[t, j], 4), ab20=_num(ab.ab20[t, j], 0))

@@ -209,3 +209,29 @@ class LookAhead(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompressionBefore(unittest.TestCase):
+    """Fix 4 (outside review): CR on the session before the 20-session delivery window."""
+
+    def test_reads_cr_just_before_the_window(self):
+        T = 60
+        cr = np.arange(T, dtype=float)[:, None]
+        sur = np.ones((T, 1))
+        sur[[30, 33]] = np.nan                               # two sessions without a delivery surprise
+        out = S.compression_before(cr, sur, window=20)
+        rows = np.flatnonzero(np.isfinite(sur[:, 0]))
+        t = 45
+        start = rows[rows <= t][-20]
+        self.assertEqual(out[t, 0], cr[start - 1, 0])
+        self.assertEqual(start, 24)                          # 45 back 20 known sessions, skipping 30 and 33
+        self.assertTrue(np.isnan(out[19, 0]))                # window starts at row 0: nothing before it
+        self.assertEqual(out[20, 0], 0.0)
+
+    def test_no_look_ahead(self):
+        rng = np.random.default_rng(2)
+        cr, sur = rng.normal(1, 0.2, (120, 2)), rng.normal(0, 1, (120, 2))
+        base = S.compression_before(cr, sur)
+        cr2, sur2 = cr.copy(), sur.copy()
+        cr2[81:], sur2[81:] = 9.0, np.nan
+        np.testing.assert_array_equal(S.compression_before(cr2, sur2)[:81], base[:81])

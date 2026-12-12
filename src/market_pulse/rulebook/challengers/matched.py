@@ -287,6 +287,12 @@ def lens_flags(inp, extras) -> dict:
         flags["excess_delivery_above_own_median"] = np.where(np.isfinite(pct), (pct > 50).astype(float), np.nan)
         flags["accumulation_joint_state_signed"] = np.where(np.isfinite(pos) & np.isfinite(cr_low) & np.isfinite(res),
                                                             pos * cr_low * res, np.nan)
+        crb = getattr(extras, "cr_before", None)
+        if crb is not None:                                   # fix 4: compression known before the delivery window
+            crb_low = 1.0 - median_split(crb, member)
+            flags["compression_before_lower_half"] = crb_low
+            flags["accumulation_after_compression"] = np.where(
+                np.isfinite(pos) & np.isfinite(crb_low) & np.isfinite(res), pos * crb_low * res, np.nan)
     ab = getattr(extras, "absorption", None)
     if ab is not None:                                        # fix 2: A20 beside the displacement residual
         flags["absorption_a20_upper_half"] = median_split(ab.a20, member)
