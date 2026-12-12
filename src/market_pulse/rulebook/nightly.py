@@ -226,6 +226,9 @@ def labels(inp, x, t: int, ids) -> dict:
             row.update(delivery_only=_num(x.delivery_only[t, j], 4), oi_only=_num(x.oi_only[t, j], 4),
                        cr=_num(x.cr[t, j], 4), ed20=_num(x.ed20[t, j], 6), sm=_num(x.sm[t, j], 4),
                        n20=_num(x.n20[t, j], 0))
+            ab = getattr(x, "absorption", None)
+            if ab is not None:
+                row.update(a20=_num(ab.a20[t, j], 0), d20=_num(ab.d20[t, j], 4), ab20=_num(ab.ab20[t, j], 0))
         out[i] = row
     return out
 

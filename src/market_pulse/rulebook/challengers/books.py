@@ -61,6 +61,7 @@ class Extras:
     sector_ok: np.ndarray      # bool: Leading or Improving with breadth >= 50%
     nifty50: np.ndarray | None  # [T] close
     notes: list = field(default_factory=list)
+    absorption: object = None  # lenses.absorption.Absorption when delivery was passed (fix 2), else None
 
 
 def prepare_extras(inp: RP.Inputs, *, oi=None, delivery=None, index50="Nifty 50") -> Extras:
@@ -97,8 +98,13 @@ def prepare_extras(inp: RP.Inputs, *, oi=None, delivery=None, index50="Nifty 50"
     n50 = p.index_close.get(index50)
     if n50 is None:
         notes.append(f"C4: no {index50} series; hedged book unknown")
+    ab = None
+    if delivery is not None:
+        from ..lenses import absorption as AB
+        ab = AB.measure(p, delivery, np.asarray(inp.run.resilience["z"], float))
+        notes.extend(f"absorption: {n}" for n in ab.d_notes)
     return Extras(part.delivery_only, part.oi_only, cr, ed20, sm, n20, fno, ok,
-                  None if n50 is None else np.asarray(n50, float), notes)
+                  None if n50 is None else np.asarray(n50, float), notes, ab)
 
 
 # ------------------------------------------------------------------------------------------- engines

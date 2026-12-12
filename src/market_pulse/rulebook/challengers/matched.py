@@ -278,6 +278,10 @@ def lens_flags(inp, extras) -> dict:
         "compression_lower_half": cr_low,
         "accumulation_joint_state": acc,
     }
+    ab = getattr(extras, "absorption", None)
+    if ab is not None:                                        # fix 2: A20 beside the displacement residual
+        flags["absorption_a20_upper_half"] = median_split(ab.a20, member)
+        flags["displacement_residual_positive"] = np.where(np.isfinite(ab.d20), (ab.d20 > 0).astype(float), np.nan)
     return {k: np.where(member, v, np.nan) for k, v in flags.items()}
 
 
