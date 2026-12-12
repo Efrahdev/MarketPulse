@@ -51,7 +51,7 @@ class FirstEvening(unittest.TestCase):
         e.evening(snap(0))
         fills = e.open_session(1, DAY0 + timedelta(days=1), opens())
         f = fills[0]
-        self.assertAlmostEqual(f.price, 100.05)
+        self.assertAlmostEqual(f.price, 100.0)        # open 100 plus slippage, capped at the limit (no up gaps: 100)
         self.assertAlmostEqual(f.charges, C.charges("buy", f.value, f.day).total)
         spent = sum(x.value + x.charges for x in fills)
         self.assertAlmostEqual(e.cash, 1_000_000 - spent)
@@ -95,6 +95,17 @@ class GapUpEntry(unittest.TestCase):
         self.assertTrue(all(f.shares > 0 for f in fills))
         for f in fills:
             self.assertLessEqual(f.value, amount + 1e-6)
+
+    def test_a_buy_never_fills_above_its_limit(self):
+        """Review P1.5: an open just under the limit plus slippage would cost more than the limit; it is capped."""
+        e = P.Engine(1_000_000)
+        e.evening(self.gappy())
+        fills = e.open_session(1, DAY0 + timedelta(days=1), opens(price=104.99))
+        self.assertTrue(fills)
+        for f in fills:
+            self.assertLessEqual(f.price, 105.0 + 1e-9)
+            self.assertAlmostEqual(f.price, min(104.99 * (1 + C.SLIPPAGE), 105.0))
+            self.assertTrue(f.proxy)               # no band was given: the open was checked by the proxy
 
     def test_a_split_at_the_open_restates_a_planned_buy(self):
         e = P.Engine(1_000_000)
@@ -156,7 +167,7 @@ class Exits(unittest.TestCase):
         e = P.Engine(1_000_000)
         run_days(e, 2)
         close = {i: 100.0 for i in IDS}
-        close["S0"] = 100.05 * 0.88
+        close["S0"] = e.positions["S0"].buy_price * 0.88
         sheet = e.evening(snap(2, close=close))
         self.assertIn(("S0", "R8: disaster exit, 12% below buy price"),
                       [(o.security_id, o.reason) for o in sheet.orders if o.side == "sell"])

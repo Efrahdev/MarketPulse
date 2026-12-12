@@ -93,12 +93,15 @@ class Walk(unittest.TestCase):
 
     def test_every_buy_fills_at_the_next_open_plus_slippage(self):
         col = {i: j for j, i in enumerate(self.p.ids)}
-        planned = {(sh.row + 1, o.security_id) for sh in self.out.sheets for o in sh.orders if o.side == "buy"}
+        planned = {(sh.row + 1, o.security_id): o.limit for sh in self.out.sheets for o in sh.orders
+                   if o.side == "buy"}
         buys = [f for f in self.out.fills if f.side == "buy" and f.shares > 0]
         self.assertTrue(buys)
         for f in buys:
             self.assertIn((f.row, f.security_id), planned)
-            self.assertAlmostEqual(f.price, self.p.raw["open"][f.row, col[f.security_id]] * 1.0005)
+            limit = planned[(f.row, f.security_id)]
+            self.assertAlmostEqual(f.price, min(self.p.raw["open"][f.row, col[f.security_id]] * 1.0005, limit))
+            self.assertLessEqual(f.price, limit + 1e-9)          # never above the limit (review P1.5)
             self.assertAlmostEqual(f.charges, C.charges("buy", f.value, f.day).total)
 
     def test_never_more_invested_than_equity(self):
@@ -121,10 +124,12 @@ class Walk(unittest.TestCase):
 class Rules(unittest.TestCase):
     def test_minimum_size_blocks_every_buy_at_the_30pct_cap_with_10_lakh(self):
         """A rulebook interaction worth knowing: 30% / 15 positions = 2% of Rs 10 lakh = Rs 20,000, under the
-        Rs 25,000 minimum, so while the tide is in stress (or unknown) no new position is opened."""
-        p, tax = market(T=400)
+        Rs 25,000 minimum, so while the tide is in stress (or unknown) no new position is opened. Gap windows
+        refresh with the universe, so the first with 500 sessions of history (row 520) is also where the tide's
+        warm-up ends: the tide is held at unknown for the whole replay to keep the 30% cap."""
+        p, tax = market()
         inp = prepared(p, tax)
-        self.assertTrue(all(s == "unknown" for s in inp.tide["state"]))
+        inp.tide["state"] = np.array(["unknown"] * len(inp.tide["state"]), dtype=object)
         out = replay.walk(inp, 1_000_000)
         self.assertEqual(out.stats["fills"], 0)
         self.assertTrue(any("below the minimum" in r for sh in out.sheets for _, r in sh.skipped))

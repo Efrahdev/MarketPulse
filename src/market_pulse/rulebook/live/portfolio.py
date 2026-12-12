@@ -124,7 +124,7 @@ class Fill:
     value: float
     charges: float
     reason: str
-    proxy: bool = False
+    proxy: bool = False          # the open was checked against the band by the one-price-all-day proxy (no band known)
 
 
 class Engine:
@@ -388,6 +388,8 @@ class Engine:
                                        f"no fill: opened above the limit {o.limit:.2f}"))
                 continue
             px = C.fill_price(o.side, op)
+            if o.side == "buy" and o.limit is not None:
+                px = min(px, o.limit)              # a limit order never fills above its limit (review P1.5)
             if o.side == "sell":
                 p = self.positions.get(o.security_id)
                 if p is None:
@@ -403,7 +405,7 @@ class Engine:
                 p.shares -= n
                 if p.shares == 0:
                     del self.positions[o.security_id]
-                f = Fill(row, day, "sell", o.security_id, n, px, value, ch, o.reason)
+                f = Fill(row, day, "sell", o.security_id, n, px, value, ch, o.reason, proxy)
             else:
                 value = o.shares * px
                 ch = C.charges("buy", value, day).total
@@ -418,7 +420,7 @@ class Engine:
                 self._spend(value + ch)
                 self.positions[o.security_id] = Position(o.security_id, o.symbol, o.sleeve, n, px, row,
                                                          value + ch, o.lane, o.fresh)
-                f = Fill(row, day, "buy", o.security_id, n, px, value, ch, o.reason)
+                f = Fill(row, day, "buy", o.security_id, n, px, value, ch, o.reason, proxy)
             self.fills.append(f)
             out.append(f)
         return out

@@ -65,6 +65,16 @@ class Size(unittest.TestCase):
                    gaps_window=np.zeros(500), median_traded_value=1e9)
         self.assertEqual(s.shares, 160)                     # 16,000 >= 10,000 minimum
 
+    def test_minimum_is_the_smaller_of_25000_and_two_and_a_half_percent(self):
+        """Rulebook R5 words it "if that is smaller": Rs 4 lakh -> Rs 10,000; Rs 20 lakh -> Rs 25,000."""
+        small = S.size(equity=400_000, exposure=0.30, start_capital=400_000, price=100.0,
+                       gaps_window=np.zeros(500), median_traded_value=1e9)
+        self.assertEqual(small.shares, 0)                   # 400,000 x 30% / 15 = 8,000 < 10,000
+        self.assertIn("below the minimum", small.skipped)
+        big = S.size(equity=2_000_000, exposure=0.30, start_capital=2_000_000, price=100.0,
+                     gaps_window=np.zeros(500), median_traded_value=1e9)
+        self.assertIsNone(big.skipped)                      # 40,000 >= 25,000 (2.5% would be 50,000)
+
 
 if __name__ == "__main__":
     unittest.main()

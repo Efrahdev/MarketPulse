@@ -17,7 +17,9 @@ What the replay cannot know is reported, never hidden (`Result.biases`):
     taxonomy ("assumed"), so stocks that left the index are missing and the result is flattered;
   - restriction lists (bands, ASM/GSM, results dates) not captured for a year are treated as clear
     (unknown="allow"); the share of buys that passed only that way is counted;
-  - historical price bands are unknown, so a "locked" open is detected by the one-price-all-day proxy;
+  - historical price bands are unknown, so a "locked" open is detected by the one-price-all-day proxy; every
+    fill says whether its open was checked that way, and the fills the proxy let through are counted, since a
+    stock that opened locked and traded later in the day passes the proxy (optimistic);
   - dividends are not credited (a small underestimate) and idle cash earns nothing (Q7);
   - a held stock with no trade is valued at its last close and cannot be sold until it trades again.
 """
@@ -339,6 +341,7 @@ def statistics(res: Result, start_capital, eng) -> dict:
         "average_allowed": float(np.mean(res.allowed)) if len(e) else 0.0,
         "binding_share": {b: res.binding.count(b) / len(res.binding) for b in sorted(set(res.binding))},
         "fills": len(fills), "no_fills": len(nofill), "no_fills_proxy": sum(1 for f in nofill if f.proxy),
+        "fills_open_checked_by_proxy": sum(1 for f in fills if f.proxy),
         "charges": float(sum(f.charges for f in fills)),
         "traded_value": float(sum(f.value for f in fills)),
         "round_trips": len(rounds), "hit_rate": (sum(1 for x in rounds if x > 0) / len(rounds)) if rounds else
@@ -367,6 +370,11 @@ def biases(inp: Inputs, res: Result, eng, start, end, unknown_allowed_buys) -> d
                                  "removed stocks are missing, so the result is flattered"},
         "restrictions_unknown_allowed_buys": unknown_allowed_buys, "buys": buys,
         "band_proxy_no_fills": sum(1 for f in res.fills if f.shares == 0 and f.proxy),
+        "band_proxy_fills": {"fills": sum(1 for f in res.fills if f.shares > 0 and f.proxy),
+                             "of": sum(1 for f in res.fills if f.shares > 0),
+                             "note": "no band was known, so the open was checked by the one-price-all-day "
+                                     "proxy: a stock that opened locked at its band and traded later in the day "
+                                     "is counted as filled at the open, so these fills may be optimistic"},
         "dividends": "not credited (small underestimate)",
         "idle_cash": "earns nothing until a fund is named (Q7)",
         "evenings_data_missing": int((~inp.data_ok[start:end + 1]).sum()),
