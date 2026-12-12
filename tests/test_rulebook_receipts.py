@@ -41,19 +41,33 @@ class Receipts(unittest.TestCase):
                 "NEW,Financial Results,24-Mar-2026,11-Mar-2026\n")
         events.import_board_meetings(con, text, "bm.csv", DAYS, DAYS[0], DAYS[-1])
         rows = dict(con.execute("SELECT symbol, received_at FROM rb.event").fetchall())
-        self.assertIsNone(rows["OLD"])                 # existed before the column: unknown, not guessed
         self.assertIsNotNone(rows["NEW"])
         known = con.execute("SELECT known_from FROM rb.event WHERE symbol='OLD'").fetchone()[0]
         self.assertEqual(known, dt.date(2026, 3, 10))  # the import still did its normal update
+        # review 3: that update is new content, so it has a receipt now; the old content, which existed before the
+        # column, went to rb.revision with an unknown receipt (never guessed)
+        self.assertIsNotNone(rows["OLD"])
+        old = con.execute("SELECT old_row, old_received_at FROM rb.revision WHERE table_name='rb.event'").fetchall()
+        self.assertEqual(len(old), 1)
+        self.assertIn("2026-03-16", old[0][0])
+        self.assertIsNone(old[0][1])
         self.assertEqual(receipts.ensure(con), [])     # idempotent
 
-    def test_first_receipt_of_an_event_is_kept(self):
+    def test_an_event_keeps_its_receipt_until_its_content_changes(self):
+        """Review 3, point 6: the same content keeps its first receipt; new content (an earlier known_from) is new
+        evidence with a new receipt, and the first receipt stays with the old content in rb.revision. Keeping the
+        first receipt on new content (the rule before review 3) would date the earlier known_from to a moment when
+        it was not yet known."""
         con = duckdb.connect()
         text = "Symbol,Purpose,Meeting Date,Broadcast Date\nNEW,Financial Results,24-Mar-2026,11-Mar-2026\n"
         events.import_board_meetings(con, text, "bm.csv", DAYS, DAYS[0], DAYS[-1])
         first = con.execute("SELECT received_at FROM rb.event").fetchone()[0]
-        events.import_board_meetings(con, text.replace("11-Mar", "10-Mar"), "bm2.csv", DAYS, DAYS[0], DAYS[-1])
+        events.import_board_meetings(con, text, "bm_same_again.csv", DAYS, DAYS[0], DAYS[-1])
         self.assertEqual(con.execute("SELECT received_at FROM rb.event").fetchone()[0], first)
+        events.import_board_meetings(con, text.replace("11-Mar", "10-Mar"), "bm2.csv", DAYS, DAYS[0], DAYS[-1])
+        self.assertGreater(con.execute("SELECT received_at FROM rb.event").fetchone()[0], first)
+        self.assertEqual(con.execute("SELECT old_received_at FROM rb.revision WHERE table_name='rb.event'")
+                         .fetchone()[0], first)
 
     def test_file_time_is_aware_utc(self):
         with tempfile.NamedTemporaryFile(delete=False) as f:

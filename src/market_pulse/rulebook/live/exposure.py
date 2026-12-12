@@ -31,6 +31,10 @@ import numpy as np
 LIVE_INPUTS = ("stock.resilience_h40", "tide.stress_regime")
 
 CRASH_LOSS, CRASH_SHOCK, CRASH_MAX, CRASH_FALLBACK = 0.06, 0.10, 0.75, 0.60
+# Rulebook R6, verbatim: "Book stress beta = the value-weighted average market slope (β_m) of the stocks held and to
+# be bought, from the frozen H40 fit, never taken below 0.8." The H40 fit is the prior-90 regression
+# r = a + b_m m + b_p p of resilience.conditional (kernels.py); b_m is the beta here. The build plan's stress-day
+# beta (6.4) is not the rulebook's: it is logged beside this one (stress_day_beta) and never sets a cap.
 BETA_FLOOR = 0.8
 CRASH_PEAK_BAND = 0.02
 VOL_TARGET, CORRELATION, VOL_WINDOW = 0.08, 0.4, 60

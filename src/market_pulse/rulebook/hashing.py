@@ -85,6 +85,12 @@ def freeze_deadline(session_date):
     return datetime.combine(session_date, FREEZE_AT, tzinfo=IST)
 
 
+def deadline(session_date) -> datetime:
+    """The freeze deadline of a session: 23:59 IST on its day. Also the moment by which an input must have arrived
+    to count as point-in-time evidence for that evening (review 3, point 6)."""
+    return datetime.combine(session_date, FREEZE_AT, IST)
+
+
 def may_freeze(session_date, at):
     """True when a freeze at `at` (time-zone aware) is on time for `session_date`: on that day, before 23:59 IST.
 

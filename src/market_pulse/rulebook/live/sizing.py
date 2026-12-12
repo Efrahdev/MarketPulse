@@ -140,9 +140,10 @@ def size(*, equity, exposure, start_capital, price, gaps_window, median_traded_v
         return Size(0, 0.0, binding, amounts, loss, basis, "no valid price")
     shares = int(math.floor(cap / price + 1e-9))
     amount = shares * price
-    # Rulebook R5: "below Rs 25,000 (or 2.5% of starting capital, if that is smaller), skip". The smaller of the
-    # two, so a small account can still trade; a larger account is held to Rs 25,000. (Review P1.1 read it as the
-    # larger; the build plan's summary had misquoted it that way.)
+    # Rulebook R5, verbatim: "Minimum size (new in v2.0): if the amount is below ₹25,000 (or 2.5% of starting
+    # capital, if that is smaller), skip the stock and try the next one on the list. If none qualifies, leave the
+    # slot in cash." The smaller of the two, so a small account can still trade; a larger account is held to
+    # Rs 25,000. (Review P1.1 read it as the larger; the build plan's summary had misquoted it that way.)
     minimum = min(MIN_AMOUNT, MIN_SHARE_OF_START * start_capital)
     if amount < minimum:
         return Size(0, 0.0, binding, amounts, loss, basis, f"below the minimum of Rs {minimum:,.0f}")

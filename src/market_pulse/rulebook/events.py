@@ -166,15 +166,19 @@ def import_board_meetings(con, text: str, name: str, sessions, covers_from: dt.d
             continue               # an announcement after the meeting tells the rule nothing in advance
         key = dict(symbol=symbol.upper(), kind=kind, event_date=meeting)
         old = receipts.current(con, "rb.event", key, ["known_from", "announced_on"])
+        changed = False
         if old is not None:                # the row after the merge below: earliest known_from, first announced_on
-            receipts.keep_old(con, "rb.event", key, dict(
-                known_from=min(old["known_from"], known), announced_on=old["announced_on"] or announced), name, old)
+            changed = receipts.keep_old(con, "rb.event", key, dict(
+                known_from=min(old["known_from"], known), announced_on=old["announced_on"] or announced),
+                name, old) == "changed"
         con.execute("""INSERT INTO rb.event VALUES (?,?,?,?,?,?, 'nse_board_meetings', now())
                        ON CONFLICT (symbol, kind, event_date) DO UPDATE SET
-                         received_at = rb.event.received_at,              -- the first write stays (NULL stays NULL)
+                         -- review 3: new content arrived now (its old content is in rb.revision); the same content
+                         -- keeps its receipt (NULL stays NULL)
+                         received_at = CASE WHEN ? THEN now() ELSE rb.event.received_at END,
                          known_from = least(rb.event.known_from, excluded.known_from),
                          announced_on = coalesce(rb.event.announced_on, excluded.announced_on)""",
-                    [symbol.upper(), kind, meeting, announced, known, purpose[:300]])
+                    [symbol.upper(), kind, meeting, announced, known, purpose[:300], changed])
         n += 1
     _record(con, "board_meetings", text, name, covers_from, covers_to, n)
     return n
@@ -280,43 +284,67 @@ class Check:
         return self.status == "clear"
 
 
-def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block") -> dict:
+def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block", *, received_by=None,
+                 strict: bool = False, evidence: dict | None = None) -> dict:
     """symbol -> Check for the evening of session t. `sessions` are the analysis sessions (for the
     5-session results window and snapshot age). Nothing dated after t is read, except meeting dates
-    already announced by t (that is the point of the results check)."""
+    already announced by t (that is the point of the results check).
+
+    Review 3, point 6: with `received_by`, each band, list and event row is read in the version that had arrived by
+    then (receipts.as_of): point-in-time evidence where the receipt says so, reconstructed history otherwise (or, with
+    `strict`, left out). `evidence`, when given, counts the rows used of each kind."""
     if unknown not in ("block", "allow"):
         raise ValueError("unknown must be block or allow")
     apply(con)
+    if received_by is not None:
+        receipts.apply_revisions(con)
     sessions = sorted(sessions)
     k = sessions.index(t)
     window_end = sessions[k + RESULTS_WINDOW] if k + RESULTS_WINDOW < len(sessions) else None
     oldest_ok = sessions[max(0, k - SNAPSHOT_MAX_AGE)]
 
+    def src(table, where, params):
+        return receipts.as_of(table, received_by, strict=strict, where=where, params=params)
+
+    def count(kinds):
+        if evidence is not None:
+            for e in kinds:
+                key = e or "latest"
+                evidence[key] = evidence.get(key, 0) + 1
+
     series = dict(con.execute("SELECT symbol, series FROM clean.stock_eod_1d WHERE trade_date = ?",
                               [t]).fetchall()) if has_table(con, "clean", "stock_eod_1d") else {}
-    band_day = con.execute("SELECT max(snapshot_date) FROM rb.price_band WHERE snapshot_date <= ?",
-                           [t]).fetchone()[0]
-    bands = {}
-    if band_day is not None and band_day >= oldest_ok:
-        bands = {(s, sr): b for s, sr, b in con.execute(
-            "SELECT symbol, series, band_pct FROM rb.price_band WHERE snapshot_date = ?", [band_day]).fetchall()}
+    sql, prm = src("rb.price_band", "snapshot_date <= ? AND snapshot_date >= ?", [t, oldest_ok])
+    rows = con.execute(f"SELECT snapshot_date, symbol, series, band_pct, evidence FROM {sql} b "
+                       f"WHERE snapshot_date = (SELECT max(snapshot_date) FROM {sql} c)", prm + prm).fetchall()
+    bands = {(s, sr): b for _, s, sr, b, _ in rows}
+    count(e for *_, e in rows)
     lists = {}
     for name in ("asm", "gsm"):
-        day = con.execute("SELECT max(snapshot_date) FROM rb.surveillance WHERE list_name = ? "
-                          "AND snapshot_date <= ?", [name, t]).fetchone()[0]
+        sql, prm = src("rb.surveillance", "list_name = ? AND snapshot_date <= ? AND snapshot_date >= ?",
+                       [name, t, oldest_ok])
+        day = con.execute(f"SELECT max(snapshot_date) FROM {sql} s", prm).fetchone()[0]
         if day is None:
-            day = con.execute("SELECT max(covers_to) FROM rb.capture WHERE source = ? AND covers_to <= ?",
-                              [name, t]).fetchone()[0]     # an imported list that happened to be empty
-        lists[name] = (None if day is None or day < oldest_ok else {s for (s,) in con.execute(
-            "SELECT symbol FROM rb.surveillance WHERE list_name = ? AND snapshot_date = ?", [name, day]).fetchall()})
+            cap = "" if received_by is None or not strict else " AND imported_at <= ?"
+            day = con.execute("SELECT max(covers_to) FROM rb.capture WHERE source = ? AND covers_to <= ?" + cap,
+                              [name, t] + ([] if not cap else [received_by])).fetchone()[0]
+            lists[name] = None if day is None or day < oldest_ok else set()   # an imported list that was empty
+        else:
+            got = con.execute(f"SELECT symbol, evidence FROM {sql} s WHERE snapshot_date = ?", prm + [day]).fetchall()
+            lists[name] = {s for s, _ in got}
+            count(e for _, e in got)
+    cap = "" if received_by is None or not strict else " AND imported_at <= ?"
     covered = con.execute("SELECT count(*) FROM rb.capture WHERE source = 'board_meetings' "
-                          "AND covers_from <= ? AND covers_to >= ?", [t, t]).fetchone()[0] > 0
+                          "AND covers_from <= ? AND covers_to >= ?" + cap,
+                          [t, t] + ([] if not cap else [received_by])).fetchone()[0] > 0
     results = {}
     if window_end is not None:
-        for s, d in con.execute("""SELECT symbol, min(event_date) FROM rb.event
-                                   WHERE kind = 'results' AND known_from <= ? AND event_date > ?
-                                     AND event_date <= ? GROUP BY 1""", [t, t, window_end]).fetchall():
-            results[s] = d
+        sql, prm = src("rb.event", "kind = 'results' AND event_date > ? AND event_date <= ?", [t, window_end])
+        got = con.execute(f"SELECT symbol, event_date, evidence FROM {sql} e WHERE known_from <= ?",
+                          prm + [t]).fetchall()
+        for s, d, e in got:
+            results[s] = min(d, results.get(s, d))
+        count(e for *_, e in got)
 
     out = {}
     for sym in symbols:
@@ -350,4 +378,43 @@ def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block") -> 
             out[sym] = Check("unknown", tuple(unknown_why))
         else:
             out[sym] = Check("clear", tuple(f"assumed clear: {w}" for w in unknown_why))
+    return out
+
+
+BAND_MAX_AGE = 1              # sessions: the list dated the session itself, or the evening before
+
+
+def band_panel(con, panel) -> "np.ndarray":
+    """[T, N] price band (per cent) in force at each session's open, for the replay's opening fills (review 3,
+    point 7). A band counts only from an NSE security list dated that session or the session before (EQ series);
+    otherwise, and for stocks with no band (NULL: dynamic circuits), the cell is NaN and the fill falls back to the
+    one-price-all-day proxy, which the fill records. This is the market's actual band, an outcome of the day, so the
+    latest stored content is used (not what was known the evening before)."""
+    import numpy as np
+    apply(con)
+    sessions = list(panel.sessions)
+    out = np.full((len(sessions), len(panel.ids)), np.nan)
+    if not sessions:
+        return out
+    rows = con.execute("SELECT snapshot_date, symbol, band_pct FROM rb.price_band WHERE series = 'EQ' "
+                       "AND band_pct IS NOT NULL AND snapshot_date BETWEEN ? AND ?",
+                       [sessions[0] - dt.timedelta(days=10), sessions[-1]]).fetchall()
+    by_day = {}
+    for d, s, b in rows:
+        by_day.setdefault(d, {})[s] = b
+    days = sorted(by_day)
+    import bisect
+    for t, day in enumerate(sessions):
+        k = bisect.bisect_right(days, day) - 1
+        if k < 0:
+            continue
+        snap = days[k]
+        oldest = sessions[max(0, t - BAND_MAX_AGE)]
+        if snap < oldest:
+            continue
+        col = {s: j for j, s in enumerate(panel.symbol[t]) if s}      # symbols as traded on that row
+        for s, b in by_day[snap].items():
+            j = col.get(s)
+            if j is not None:
+                out[t, j] = float(b)
     return out

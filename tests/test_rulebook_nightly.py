@@ -154,11 +154,19 @@ class PaperLog(unittest.TestCase):
         self.assertEqual(rec["body"]["paper"]["restated"], [self.tampered.isoformat()])
 
     def test_late_run_is_shown_but_not_frozen(self):
-        self.assertEqual(self.late["status"], "ok")
+        # review 3, point 1: a late evening is reported as late, never ok; it is shown, marked not executable,
+        # creates no orders, and the paper book does not move
+        self.assertEqual(self.late["status"], "late")
+        self.assertEqual(self.late["orders"], 0)
         self.assertTrue(self.late["freeze"]["status"].startswith("not frozen"))
         rec = api.Store(self.root).evening(self.p.sessions[self.W + 12])
         self.assertTrue(rec["verified"])
         self.assertTrue(rec["body"]["freeze"]["status"].startswith("not frozen"))
+        self.assertIs(rec["body"]["executable"], False)
+        self.assertEqual(self.store.execute("SELECT count(*) FROM rb.paper_ledger WHERE session_date=?",
+                                            [self.p.sessions[self.W + 12]]).fetchone()[0], 0)
+        status = json.loads((self.root / NT.STATUS_FILE).read_text())
+        self.assertEqual(status["last_ok"]["session"], self.p.sessions[self.W + 11].isoformat())
         n = self.store.execute("SELECT count(*) FROM rb.freeze WHERE session_date=?",
                                [self.p.sessions[self.W + 12]]).fetchone()[0]
         self.assertEqual(n, 0)
@@ -168,7 +176,9 @@ class PaperLog(unittest.TestCase):
         self.assertEqual(status["last_attempt"]["session"], self.p.sessions[self.W + 12].isoformat())
         self.assertIn("kernels", status["last_attempt"]["stages"])
         rows = self.store.execute("SELECT count(*) FROM rb.nightly_log WHERE status='ok'").fetchone()[0]
-        self.assertEqual(rows, 7)
+        self.assertEqual(rows, 6)
+        self.assertEqual(self.store.execute("SELECT count(*) FROM rb.nightly_log WHERE status='late'")
+                         .fetchone()[0], 1)
 
     def test_labels_are_logged_and_unknown_is_null(self):
         body = api.Store(self.root).evening(self.p.sessions[self.W + 10])["body"]
@@ -301,10 +311,10 @@ class Ledger(unittest.TestCase):
         d = self.p.sessions[NT.WARMUP]
         times = iter([evening_at(d, 23, 58)] + [evening_at(d, 0, 1, days=1)] * 10)
         st = self.night(NT.WARMUP, now=None, wall=lambda: next(times))
-        self.assertEqual(st["status"], "ok", st.get("trace"))
+        self.assertEqual(st["status"], "late", st.get("trace"))
         self.assertTrue(st["freeze"]["status"].startswith("not frozen"))
-        self.assertEqual(self.store.execute("SELECT count(*) FROM rb.freeze WHERE artifact='order_sheet'")
-                         .fetchone()[0], 0)
+        for table in ("rb.freeze", "rb.paper_ledger", "rb.paper_challenger_ledger"):
+            self.assertEqual(self.store.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
 
 
 @unittest.skipIf(duckdb is None, "duckdb is not installed")

@@ -133,10 +133,25 @@ def build(panel, reference, restrict, rows=None, *, first_trading_day=None) -> U
                     unknown_allowed, member, buyable, reasons)
 
 
-def restrict_from_db(con, sessions, unknown="block"):
-    """`restrict` callable backed by the rb event tables (rulebook.events)."""
-    from . import events
+def restrict_from_db(con, sessions, unknown="block", *, received_by=None, as_of="deadline", strict=False):
+    """`restrict` callable backed by the rb event tables (rulebook.events).
+
+    Review 3, point 6: with as_of="deadline" (the default) each evening reads every band, list and event row in the
+    version that had arrived by that evening's 23:59 IST deadline (and by `received_by`, when given: the nightly
+    run's start), so a later revision never leaks into an earlier evening. Rows that arrived later or have no
+    receipt time are reconstructed history (left out with `strict`). as_of="latest" reads the stored rows as they
+    are (the behaviour before review 3). `restrict.evidence` counts the rows used of each kind."""
+    from . import events, hashing
+    if as_of not in ("deadline", "latest"):
+        raise ValueError("as_of must be deadline or latest")
 
     def restrict(day, symbols):
-        return events.restrictions(con, day, symbols, sessions, unknown=unknown)
+        by = None
+        if as_of == "deadline":
+            by = hashing.deadline(day)
+            if received_by is not None:
+                by = min(by, received_by)
+        return events.restrictions(con, day, symbols, sessions, unknown=unknown, received_by=by, strict=strict,
+                                   evidence=restrict.evidence)
+    restrict.evidence = {}
     return restrict

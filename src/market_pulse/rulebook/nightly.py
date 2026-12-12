@@ -83,6 +83,20 @@ CREATE TABLE IF NOT EXISTS rb.paper_ledger (            -- the operational paper
     sha256          VARCHAR NOT NULL CHECK (length(sha256) = 64),
     source          VARCHAR NOT NULL,                    -- 'ledger' (carried forward) or 'replay' (first evening or bootstrap)
     saved_at        TIMESTAMPTZ NOT NULL,
+    decision_run_id VARCHAR,                             -- review 3: the rb.run / rb.freeze decision this book follows
+    order_sheet_sha256 VARCHAR,                          -- and the frozen order sheet's hash, committed together
+    PRIMARY KEY (era, session_date)
+);
+CREATE TABLE IF NOT EXISTS rb.paper_challenger_ledger (  -- review 3, point 4: the forward-carried challenger books
+    era             INTEGER NOT NULL,
+    session_date    DATE NOT NULL,
+    row_index       INTEGER NOT NULL,
+    state           BLOB NOT NULL,                       -- books.Runner.state() plus the forward history record
+    sha256          VARCHAR NOT NULL CHECK (length(sha256) = 64),
+    history         VARCHAR NOT NULL,                    -- 'forward' or 'recalculated' (research, not evidence)
+    forward_from    DATE NOT NULL,                       -- promotion evidence starts here
+    decision_run_id VARCHAR NOT NULL,
+    saved_at        TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (era, session_date)
 );
 CREATE TABLE IF NOT EXISTS rb.nightly_log (             -- every nightly attempt, success or not
@@ -99,6 +113,8 @@ CREATE TABLE IF NOT EXISTS rb.nightly_log (             -- every nightly attempt
 
 def apply(con):
     con.execute(DDL)
+    for col in ("decision_run_id", "order_sheet_sha256"):        # a ledger table from before review 3
+        con.execute(f"ALTER TABLE rb.paper_ledger ADD COLUMN IF NOT EXISTS {col} VARCHAR")
 
 
 class NotEnoughHistory(RuntimeError):
@@ -182,12 +198,14 @@ class Sources:
     """Where an evening's inputs come from: the research database (`db_sources`), or synthetic in tests.
 
     analysis(as_of) -> analysis sessions up to as_of; panel(as_of, start) -> pit.Panel from start to as_of;
-    reference(panel) -> kernels.Reference; restrict(panel) -> restrict callable; extras(inp) -> books.Extras."""
+    reference(panel) -> kernels.Reference; restrict(panel, received_by=) -> restrict callable; extras(inp) ->
+    books.Extras; bands(panel) -> [T, N] price bands at each open, or None (review 3, point 7)."""
     analysis: object
     panel: object
     reference: object
     restrict: object
     extras: object
+    bands: object = None
 
 
 def db_sources(con) -> Sources:
@@ -209,8 +227,13 @@ def db_sources(con) -> Sources:
         return books.prepare_extras(inp, oi=(fut, OI.measure(p, fut)), delivery=dl)
 
     # live rule: an unknown band, surveillance list or results date blocks a buy (events.py)
+    # review 3, point 6: each evening sees the rows as received by its own deadline, and none received after the run
+    # started; point 7: the price bands at each open go to the replay's fills
+    from . import events as EV
     return Sources(analysis, panel, kernels.assumed_reference,
-                   lambda p: U.restrict_from_db(con, p.sessions, unknown="block"), extras)
+                   lambda p, received_by=None: U.restrict_from_db(con, p.sessions, unknown="block",
+                                                                  received_by=received_by),
+                   extras, lambda p: EV.band_panel(con, p))
 
 
 # ------------------------------------------------------------------------------------------- labels
@@ -354,37 +377,110 @@ def frozen_decisions(con, version, first, last) -> dict:
 
 
 # ------------------------------------------------------------------------------------------- the paper ledger
-def save_ledger(con, era: Era, session: dt.date, state: dict, source: str, at) -> bool:
-    """Store the book after the evening of `session`, once. A rerun keeps the first record (it carries the frozen
-    order sheet). Returns True when written."""
+def _blob(state) -> tuple[bytes, str]:
     import hashlib
     import pickle
+    blob = pickle.dumps(state, protocol=4)
+    return blob, hashlib.sha256(blob).hexdigest()
+
+
+def _unblob(day, blob: bytes, digest: str, what="paper ledger"):
+    import hashlib
+    import pickle
+    if hashlib.sha256(blob).hexdigest() != digest:
+        raise RuntimeError(f"the {what} for {day} does not match its hash")
+    try:
+        return pickle.loads(blob)
+    except Exception as exc:  # noqa: BLE001 - say what failed; never fall back silently
+        raise RuntimeError(f"the {what} for {day} cannot be read by this code: {type(exc).__name__}") from exc
+
+
+def save_ledger(con, era: Era, session: dt.date, state: dict, source: str, at, decision_run_id: str,
+                order_sheet_sha256: str) -> bool:
+    """Store the book after the evening of `session`, once, bound to the frozen decision it follows (review 3,
+    point 2). Called only inside the freeze transaction and only for a frozen evening. Returns True when written."""
     if con.execute("SELECT 1 FROM rb.paper_ledger WHERE era = ? AND session_date = ?",
                    [era.era, session]).fetchone():
         return False
-    blob = pickle.dumps(state, protocol=4)
-    con.execute("INSERT INTO rb.paper_ledger VALUES (?,?,?,?,?,?,?)",
-                [era.era, session, int(state["row"]), blob, hashlib.sha256(blob).hexdigest(), source, at])
+    blob, digest = _blob(state)
+    con.execute("INSERT INTO rb.paper_ledger (era, session_date, row_index, state, sha256, source, saved_at, "
+                "decision_run_id, order_sheet_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
+                [era.era, session, int(state["row"]), blob, digest, source, at, decision_run_id, order_sheet_sha256])
     return True
 
 
 def load_ledger(con, era: Era, before: dt.date):
     """(session, state, source) of the newest stored book before `before`, or None. A record that does not match its
-    hash or cannot be read raises: the night fails visibly rather than rebuilding the book from a replay."""
-    import hashlib
-    import pickle
-    row = con.execute("SELECT session_date, state, sha256, source FROM rb.paper_ledger WHERE era = ? AND session_date < ? "
+    hash, cannot be read, or is not bound to the frozen order sheet of its evening raises: the night fails visibly
+    rather than rebuilding the book from a replay."""
+    row = con.execute("SELECT session_date, state, sha256, source, decision_run_id, order_sheet_sha256 "
+                      "FROM rb.paper_ledger WHERE era = ? AND session_date < ? "
                       "ORDER BY session_date DESC LIMIT 1", [era.era, before]).fetchone()
     if row is None:
         return None
-    blob = bytes(row[1])
-    if hashlib.sha256(blob).hexdigest() != row[2]:
-        raise RuntimeError(f"the paper ledger for {row[0]} does not match its hash")
-    try:
-        state = pickle.loads(blob)
-    except Exception as exc:  # noqa: BLE001 - say what failed; never fall back silently
-        raise RuntimeError(f"the paper ledger for {row[0]} cannot be read by this code: {type(exc).__name__}") from exc
+    state = _unblob(row[0], bytes(row[1]), row[2])
+    if row[5] is not None:
+        frozen = con.execute("SELECT run_id, sha256 FROM rb.freeze WHERE session_date = ? AND artifact = 'order_sheet' "
+                             "AND run_id = ?", [row[0], row[4]]).fetchone()
+        if frozen is None or frozen[1] != row[5]:
+            raise RuntimeError(f"the paper ledger for {row[0]} is not bound to a frozen order sheet with its hash")
     return row[0], state, row[3]
+
+
+def save_challengers(con, era: Era, session: dt.date, state: dict, history: str, forward_from: dt.date,
+                     decision_run_id: str, at) -> bool:
+    if con.execute("SELECT 1 FROM rb.paper_challenger_ledger WHERE era = ? AND session_date = ?",
+                   [era.era, session]).fetchone():
+        return False
+    blob, digest = _blob(state)
+    con.execute("INSERT INTO rb.paper_challenger_ledger VALUES (?,?,?,?,?,?,?,?,?)",
+                [era.era, session, int(state["row"]), blob, digest, history, forward_from, decision_run_id, at])
+    return True
+
+
+def load_challengers(con, era: Era, before: dt.date):
+    """(session, state, history, forward_from) of the newest forward challenger books before `before`, or None."""
+    row = con.execute("SELECT session_date, state, sha256, history, forward_from FROM rb.paper_challenger_ledger "
+                      "WHERE era = ? AND session_date < ? ORDER BY session_date DESC LIMIT 1",
+                      [era.era, before]).fetchone()
+    if row is None:
+        return None
+    return row[0], _unblob(row[0], bytes(row[1]), row[2], "challenger ledger"), row[3], row[4]
+
+
+def frozen_sessions(con, version: str, first: dt.date, last: dt.date) -> set:
+    """Sessions whose order sheet was frozen in time under this engine version: the only evenings whose orders may
+    ever be executed (review 3, points 1 and 3)."""
+    return {d for (d,) in con.execute(
+        "SELECT session_date FROM rb.freeze WHERE artifact = 'order_sheet' AND model_version = ? "
+        "AND session_date BETWEEN ? AND ?", [version, first, last]).fetchall()}
+
+
+def ledger_sessions(con, era: Era) -> set:
+    return {d for (d,) in con.execute("SELECT session_date FROM rb.paper_ledger WHERE era = ?", [era.era]).fetchall()}
+
+
+def freeze_record(con, session: dt.date, artifact: str, version: str) -> dict | None:
+    """The committed freeze of one artifact, as the published file carries it; rebuilt from the database alone."""
+    row = con.execute("SELECT sha256, run_id, frozen_at FROM rb.freeze WHERE session_date = ? AND artifact = ? "
+                      "AND model_version = ?", [session, artifact, version]).fetchone()
+    if row is None:
+        return None
+    at = row[2]
+    return {"status": "frozen", "sha256": row[0], "run_id": row[1],
+            "at": at.isoformat() if hasattr(at, "isoformat") else str(at)}
+
+
+def republish(con, root: Path, session: dt.date, version: str | None = None) -> str:
+    """Publish the evening of `session` again from its committed record (rb.freeze), for a crash after the commit
+    and before the file was written (review 3, point 2). The same body is a no-op."""
+    version = version or order_sheet.engine_version()
+    rec = freeze_record(con, session, "order_sheet", version)
+    if rec is None:
+        raise RuntimeError(f"no frozen order sheet for {session} under {version}")
+    body = json.loads(con.execute("SELECT payload_json FROM rb.freeze WHERE session_date = ? AND artifact = "
+                                  "'order_sheet' AND model_version = ?", [session, version]).fetchone()[0])
+    return _publish(root, session, {**body, "freeze": rec}, None)
 
 
 # ------------------------------------------------------------------------------------------- one evening
@@ -402,9 +498,21 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
             challengers=True, clock: Clock | None = None, wall=None) -> dict:
     """Decide, freeze and publish the paper evening of `session`. Returns the status record (raises on error).
 
-    `wall()` is read again at the moment of each freeze, so the 23:59 IST deadline is judged when the decision is
+    `wall()` is read again at the moment of the freeze, so the 23:59 IST deadline is judged when the decision is
     actually stored, not when the run started (review P0.3). With only `now` given (tests), the clock stands still
-    at `now`."""
+    at `now`.
+
+    Review 3:
+      * an evening that misses the deadline creates no executable orders, does not move the paper ledger and is
+        reported as status "late", never "ok" (point 1);
+      * the frozen order sheet, the paper book that follows it, the challenger report and the forward challenger
+        books are committed in one database transaction, bound by the decision's run id and the order sheet's
+        hash; the published file is built from that committed record (point 2);
+      * only evenings with a frozen order sheet ever have their orders executed, in the paper book and in every
+        challenger book; any other evening's orders are discarded (point 3);
+      * the challenger books are carried forward from rb.paper_challenger_ledger; promotion evidence starts where
+        that forward history starts (point 4);
+      * inputs are taken as they had been received when the run started (point 6)."""
     from . import schema
     clock = clock or Clock()
     wall = wall or ((lambda: now) if now is not None else (lambda: dt.datetime.now(hashing.IST)))
@@ -424,25 +532,35 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
                          f"{era.panel_start} to {session}: the research calendar changed")
     panel, ref = tracked_columns(panel, sources.reference(panel))
     clock.lap("load")
-    inp = replay.prepare(panel, ref, sources.restrict(panel))
+    inp = replay.prepare(panel, ref, _restrict(sources, panel, now), bands=_bands(sources, panel))
     clock.lap("kernels")
     start, t = panel.sessions.index(era.first_session), panel.T - 1
     recorded = reviews(store)
+    # evenings whose orders may be executed: the frozen ones, and tonight (whose orders are discarded again below
+    # if tonight misses the deadline: the ledger is then not saved)
+    frozen_days = frozen_sessions(store, version, era.first_session, session)
+    authorised = {k for k, d in enumerate(panel.sessions) if d in frozen_days} | {t}
     # research replay: the whole era re-walked on tonight's data, only to find evenings that would now be decided
     # differently (restatements). It never supplies tonight's book.
-    check = replay.walk(inp, era.capital, start=start, end=t, reviews=recorded)
+    check = replay.walk(inp, era.capital, start=start, end=t, reviews=recorded, authorised=authorised)
     clock.lap("walk")
     # operational ledger: the book carried forward from the last stored evening (review P0.2)
     prev = load_ledger(store, era, session)
     notes = []
     if prev is not None:
-        res = replay.walk(inp, era.capital, end=t, reviews=recorded, state=prev[1])
+        kept = ledger_sessions(store, era)
+        missing = sorted(d for d in frozen_days if prev[0] < d < session and d not in kept)
+        if missing:
+            raise RuntimeError(f"the paper ledger has no book for the frozen evening(s) "
+                               f"{', '.join(d.isoformat() for d in missing)}: the record is incomplete")
+        res = replay.walk(inp, era.capital, end=t, reviews=recorded, state=prev[1], authorised=authorised)
         source = "ledger"
     else:
         res, source = check, "replay"
         if session != era.first_session:
             notes.append(f"the paper ledger starts tonight from the replay of the era (no stored book before "
-                         f"{session.isoformat()})")
+                         f"{session.isoformat()}); only frozen evenings' orders were executed in it")
+    skipped = [panel.sessions[k].isoformat() for k in res.unauthorised]
     sheet, snap = res.sheets[-1], res.last_snapshot
     clock.lap("ledger")
 
@@ -468,43 +586,148 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
     body["paper"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital,
                      "evenings": t - start + 1, "reviews_recorded": len(recorded),
                      "restated": restated, "book_source": source, "replay_differs_tonight": replay_differs,
+                     "evenings_not_frozen": skipped,
                      "deferred": intraday_oi.status(store, session)}
+    body["inputs"] = inputs_evidence(store, panel, now)
     body["notes"] = list(body["notes"]) + notes + list(x.notes if x is not None else [])
     body = json.loads(hashing.canonical_json(_finite(body)))   # plain JSON types (NaN -> null), as frozen
 
-    frozen = _freeze(store, body, session, wall(), "order_sheet")
-    save_ledger(store, era, session, res.state, source, wall())
-    clock.lap("freeze")
-
-    report = None
-    if challengers and x is not None:
-        report = paper_books(inp, x, era, start, t)
-        report["freeze"] = _freeze(store, json.loads(hashing.canonical_json(report)), session, wall(), "challengers")
-        _write_json(root / "paper" / f"paper_{session.isoformat()}.json", report)
+    report, cstate = None, None
+    already = store.execute("SELECT 1 FROM rb.paper_challenger_ledger WHERE era = ? AND session_date = ?",
+                            [era.era, session]).fetchone() is not None
+    if challengers and x is not None and not already:
+        report, cstate = paper_books(store, inp, x, era, start, t, authorised)
     clock.lap("challengers")
 
-    published = _publish(root, session, {**body, "freeze": frozen}, wall())
+    frozen, executable = _commit(store, era, session, body, res, source, report, cstate, wall, version)
+    clock.lap("freeze")
+    if report is not None and executable:
+        report["freeze"] = freeze_record(store, session, "challengers", version)
+        _write_json(root / "paper" / f"paper_{session.isoformat()}.json", report)
+    if executable:
+        published = republish(store, root, session, version)
+    else:                                       # late: shown, marked not frozen and not executable, never kept
+        published = _publish(root, session, {**body, "freeze": frozen, "executable": False}, wall())
     clock.lap("publish")
-    return {"session": session.isoformat(), "status": "ok", "era": era.era,
+    status = "ok" if executable else "late"
+    return {"session": session.isoformat(), "status": status, "era": era.era,
             "first_session": era.first_session.isoformat(), "evenings": t - start + 1, "book_source": source,
-            "replay_differs_tonight": replay_differs,
-            "orders": len(sheet.orders), "restated": restated, "freeze": frozen, "published": published,
-            "challengers": None if report is None else "written", "notes": notes}
+            "replay_differs_tonight": replay_differs, "evenings_not_frozen": skipped,
+            "orders": len(sheet.orders) if executable else 0, "restated": restated, "freeze": frozen,
+            "published": published,
+            "challengers": "written" if report is not None and executable else
+            ("kept earlier" if already else None),
+            "notes": notes + ([] if executable else ["tonight's order sheet missed the 23:59 IST deadline: it is "
+                                                      "not frozen, its orders will never be executed and the "
+                                                      "paper book did not move"]),
+            **({} if executable else {"message": frozen["status"]})}
 
 
-def paper_books(inp, x, era: Era, start: int, t: int) -> dict:
-    """The challenger and control books over the paper era, with the promotion report (paper only)."""
+def _restrict(sources, panel, received_by):
+    """Restrictions as received by `received_by` where the source can say (review 3, point 6)."""
+    try:
+        return sources.restrict(panel, received_by=received_by)
+    except TypeError:                          # a source without receipt times (older test fakes)
+        return sources.restrict(panel)
+
+
+def _bands(sources, panel):
+    f = getattr(sources, "bands", None)
+    return None if f is None else f(panel)
+
+
+def _commit(store, era, session, body, res, source, report, cstate, wall, version):
+    """One transaction: the order sheet's freeze, the paper book bound to it, the challenger report's freeze and the
+    forward challenger books (review 3, point 2). Nothing is kept unless all of it is. Returns (freeze record,
+    executable). A late evening keeps nothing and is not executable."""
+    at = wall()
+    held = freeze_record(store, session, "order_sheet", version)
+    digest = hashing.sha256_hex(body)
+    if held is None and not hashing.may_freeze(session, at):
+        return {"status": "not frozen: run after 23:59 IST on the session's day", "sha256": digest}, False
+    store.execute("BEGIN TRANSACTION")
+    try:
+        if held is None:
+            out = order_sheet.freeze(store, body, session, kind="nightly", at=at, artifact="order_sheet")
+            run_id, sha = out["run_id"], out["sha256"]
+            save_ledger(store, era, session, res.state, source, at, run_id, sha)
+        else:
+            run_id, sha = held["run_id"], held["sha256"]
+            if store.execute("SELECT 1 FROM rb.paper_ledger WHERE era = ? AND session_date = ?",
+                             [era.era, session]).fetchone() is None:
+                if sha != digest:
+                    raise RuntimeError(f"the order sheet for {session} was frozen earlier without its paper book, "
+                                       f"and tonight's rerun differs from it: the book cannot be rebuilt honestly")
+                save_ledger(store, era, session, res.state, source, at, run_id, sha)
+        if report is not None:
+            if freeze_record(store, session, "challengers", version) is None:
+                order_sheet.freeze(store, json.loads(hashing.canonical_json(report)), session, kind="nightly",
+                                   at=at, artifact="challengers")
+            h = report["history"]
+            save_challengers(store, era, session, cstate, h["kind"], dt.date.fromisoformat(h["forward_from"]),
+                             run_id, at)
+        store.execute("COMMIT")
+    except BaseException:
+        store.execute("ROLLBACK")
+        raise
+    rec = freeze_record(store, session, "order_sheet", version)
+    if rec["sha256"] != digest:
+        rec = {**rec, "status": "frozen earlier; tonight's rerun differs and was not kept"}
+    return rec, True
+
+
+def inputs_evidence(store, panel, received_by) -> dict:
+    """How tonight's event and restriction inputs were known (review 3, point 6): rows with a receipt time at or
+    before the run are point-in-time evidence; rows without one are reconstructed history."""
+    from . import receipts
+    try:
+        return receipts.evidence(store, panel.sessions[0], panel.sessions[-1], received_by)
+    except Exception as exc:  # noqa: BLE001 - descriptive only: say so rather than guess
+        return {"unknown": f"{type(exc).__name__}: {str(exc)[:120]}"}
+
+
+def paper_books(store, inp, x, era: Era, start: int, t: int, authorised=None):
+    """The challenger and control books over the paper era, carried forward from the stored books (review 3,
+    point 4), with the promotion report judged only on the forward history. Returns (report, state to store)."""
     from .challengers import books, promotion as PR
-    runner = books.Runner(inp, x, era.capital, start=start, end=t)
-    report = runner.run()
     sessions = list(inp.panel.sessions[start:t + 1])
-    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(),
-                                               exposure=runner.exposures()))
+    session = sessions[-1]
+    prev = load_challengers(store, era, session)
+    recalculated = []
+    if prev is None:
+        runner = books.Runner(inp, x, era.capital, start=start, end=t, authorised=authorised)
+        forward_from = era.first_session
+        if session != era.first_session:          # no stored books: everything before tonight is a re-walk
+            recalculated = [d.isoformat() for d in sessions[:-1]]
+            forward_from = session
+    else:
+        _, st, _, forward_from = prev
+        recalculated = list(st["recalculated"])
+        runner = books.Runner(inp, x, era.capital, start=start, end=t, state=st["runner"], authorised=authorised)
+        gap = [inp.panel.sessions[k] for k in range(runner.first, t) if authorised is None or k in authorised]
+        if gap:                                   # frozen evenings with no stored books: walked again tonight
+            recalculated += [d.isoformat() for d in gap]
+            forward_from = session
+    report = runner.run()
+    k0 = sessions.index(forward_from)
+    curves = {k: np.asarray(v)[k0:] for k, v in runner.curves().items()}
+    exposure = {k: np.asarray(v)[k0:] for k, v in runner.exposures().items()}
+    started = {k: (None if v is None else max(v, forward_from)) for k, v in runner.started().items()}
+    report["promotion"] = PR.to_json(PR.report(curves, sessions[k0:], started, exposure=exposure))
     report["kind"] = "paper"
+    report["history"] = {"kind": "forward" if forward_from == era.first_session else "partly recalculated",
+                         "forward_from": forward_from.isoformat(), "recalculated_sessions": recalculated,
+                         "promotion_evidence_from": forward_from.isoformat()}
     report["era"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital}
     report["notes"].append("the challenger books assume the R9 review 10 sessions after a halt; "
                            "the live paper book uses the reviews actually recorded")
-    return json.loads(hashing.canonical_json(_finite(report)))
+    report["notes"].append("every book executes only the orders of evenings whose order sheet was frozen")
+    report["notes"].append("C3 (benchmark) and C4 (hedge) are recomputed from tonight's index and price data")
+    if recalculated:
+        report["notes"].append(f"{len(recalculated)} evening(s) were walked again on later data, not carried "
+                               f"forward; promotion evidence starts {forward_from.isoformat()}")
+    state = {"runner": runner.state(), "recalculated": recalculated, "row": t}
+    return json.loads(hashing.canonical_json(_finite(report))), state
 
 
 def _finite(x):
@@ -679,6 +902,8 @@ def from_pipeline(db, progress=print, *, hold=None, project: Path | None = None)
     finally:
         store.close()
     msg = {"ok": f"evening {status.get('session')} frozen and published", "waiting": status.get("message"),
+           "late": f"evening {status.get('session')} missed the 23:59 IST deadline: shown, not frozen, its orders "
+                   f"will never be executed",
            "failed": f"failed, yesterday's evening stays up and is marked stale: {status.get('message')}"}
     progress(f"Rulebook paper log: {msg.get(status['status'], status['status'])} ({status['seconds']:.1f} s)")
     if status.get("over_budget"):
@@ -703,6 +928,10 @@ def main(argv=None):
     v.add_argument("--note", required=True)
     v.add_argument("--db", default=None)
     s = sub.add_parser("status", help="print the last nightly attempt")
+    u = sub.add_parser("republish", help="write an evening's published file again from its committed record "
+                                         "(after a crash between the commit and the file)")
+    u.add_argument("--date", type=dt.date.fromisoformat, required=True)
+    u.add_argument("--db", default=None)
     a = ap.parse_args(argv)
     cfg = settings()
     root = PROJECT / "runtime" / "rulebook"
@@ -712,6 +941,9 @@ def main(argv=None):
         return 0
     con = duckdb.connect(str(a.db or PROJECT / cfg["research_db"]))
     try:
+        if a.cmd == "republish":
+            print(republish(con, root, a.date))
+            return 0
         if a.cmd == "review":
             record_review(con, a.date, a.note)
             print(f"Review recorded for {a.date}. The next nightly run lifts the halt from that evening.")

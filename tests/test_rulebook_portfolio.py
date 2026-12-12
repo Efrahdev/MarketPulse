@@ -1,6 +1,7 @@
 """Step 14: the portfolio engine on hand-built evenings."""
 import sys
 import unittest
+import unittest.mock
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -153,6 +154,31 @@ class Reviews(unittest.TestCase):
         self.assertNotIn("S0", [o.security_id for o in sheet.orders if o.side == "buy"])
         e.open_session(21, DAY0 + timedelta(days=21), opens())
         self.assertEqual(e.wait_until["S0"], 24)
+
+    def test_when_caps_fall_the_rest_after_the_first_misfit_are_sold(self):
+        """Review 3, point 8. Rulebook R8: "holdings under review are kept in rank order only while the book stays
+        within the allowed exposure; the rest are sold." S0 (rank 1) no longer fits; S1 is smaller and would fit,
+        but it ranks below the first misfit, so it is sold too."""
+        import dataclasses
+        from market_pulse.rulebook.live import exposure as X
+        e = P.Engine(1_000_000)
+        run_days(e, 5)
+        close = {i: 100.0 for i in IDS}
+        close["S1"] = 90.0                                  # smaller, still above the 12% disaster line
+        v = {i: e.positions[i].shares * close[i] for i in e.positions}
+        equity = e.cash + sum(v.values())
+        others = sum(v.values()) - (v["S0"] + v["S1"] + v["S2"])
+        room = 0.95 * v["S0"]                               # S0 does not fit; S1 alone would
+        self.assertLess(v["S1"], room)
+        real = X.allowed
+
+        def squeezed(**kw):
+            return dataclasses.replace(real(**kw), exposure=(room + others) / equity)
+        with unittest.mock.patch.object(P.X, "allowed", side_effect=squeezed):
+            sheet = e.evening(snap(5, close=close))
+        sells = {o.security_id: o.reason for o in sheet.orders if o.side == "sell"}
+        why = "R8: caps fell, kept in rank order within allowed exposure"
+        self.assertEqual({k: sells.get(k) for k in ("S0", "S1", "S2")}, {"S0": why, "S1": why, "S2": why})
 
     def test_results_meeting_within_five_sessions_sells_and_blocks(self):
         e = P.Engine(1_000_000)

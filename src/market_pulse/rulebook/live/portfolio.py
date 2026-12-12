@@ -252,16 +252,24 @@ class Engine:
                                for c in candidates[:max(slots, 0)]]
         allowed = X.allowed(drawdown=dd, stress_state=snap.stress_state, ladder=self.ladder, **book(trial))
 
-        # caps fell: keep the due sleeve's survivors in rank order while within the allowed exposure
+        # caps fell. Rulebook R8, verbatim: "When caps fall: if allowed exposure (R6) is below what is invested,
+        # holdings under review are kept in rank order only while the book stays within the allowed exposure; the
+        # rest are sold. Every holding is reviewed within 5 sessions, so the book comes down as fast as in v1.0."
+        # Review 3, point 8: "only while ... the rest are sold" stops at the first holding that does not fit; every
+        # lower-ranked holding under review is sold too, even a smaller one that would fit (before review 3 the
+        # code skipped over the one that did not fit and kept looking). Holdings not under review run off with
+        # their sleeves, as R6 says: "It applies to new buys; existing positions run off as their sleeves roll."
         invested = sum(v for _, v in held_values)
         if invested > allowed.exposure * equity + 1e-6:
             others = invested - sum(self.positions[i].shares * close[i] for i in kept)
             room = allowed.exposure * equity - others
+            full = False
             for i in kept[:]:
                 v = self.positions[i].shares * close[i]
-                if v <= room + 1e-6:
+                if not full and v <= room + 1e-6:
                     room -= v
                 else:
+                    full = True
                     sell(i, "R8: caps fell, kept in rank order within allowed exposure")
                     kept.remove(i)
         orders = [Order("sell", i, self.positions[i].symbol, self.positions[i].shares, why, self.positions[i].sleeve)

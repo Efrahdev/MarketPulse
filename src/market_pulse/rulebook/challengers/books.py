@@ -182,33 +182,52 @@ def _pool_candidates(inp, t, pool_mask, held, seed, label):
 
 
 class Runner:
+    """Runs the books over rows start..end. `state` (from `Runner.state()` of an earlier run on the same panel rows)
+    carries the books forward from the row after the saved one, with their stored history, never recomputing it
+    (review 3, point 4): the nightly paper log keeps the forward books in rb.paper_challenger_ledger. `authorised`
+    as in replay.walk: only those evenings' orders are executed, so every book works under the live book's
+    operational constraints."""
+
     def __init__(self, inp: RP.Inputs, extras: Extras, start_capital=1_000_000.0, start=None, end=None, *,
-                 seed=SEED, books=BOOKS, review_after=10):
+                 seed=SEED, books=BOOKS, review_after=10, state=None, authorised=None):
         self.inp, self.x, self.seed, self.review_after = inp, extras, seed, review_after
         p = inp.panel
         self.start = RP.first_row(inp) if start is None else start
         self.end = p.T - 1 if end is None else end
         self.capital = start_capital
         self.col = {i: j for j, i in enumerate(p.ids)}
-        self.books = {}
-        for name in books:
-            eng = (EntryFilter if name == "C10" else P.Engine)(start_capital, start_row=self.start)
-            if name == "C1":
-                eng.ladder = NoLadder()
-            self.books[name] = Book(name, eng)
+        self.authorised = authorised
+        self.unauthorised = []
+        self.resumed = state is not None
+        if state is not None:
+            if int(state["start"]) != self.start:
+                raise ValueError(f"the saved books start at row {state['start']}, not {self.start}")
+            self.books, self.signals = state["books"], state["signals"]
+            self.c10_skipped = state["c10_skipped"]
+            self.first = int(state["row"]) + 1
+        else:
+            self.books, self.signals, self.c10_skipped, self.first = {}, {}, 0, self.start
+            for name in books:
+                eng = (EntryFilter if name == "C10" else P.Engine)(start_capital, start_row=self.start)
+                if name == "C1":
+                    eng.ladder = NoLadder()
+                self.books[name] = Book(name, eng)
         cat = LN.category(inp.lead.state, inp.res.state)
         self.pool = {"C2_neither": (cat == "neither") & inp.uni.member,
                      "C2_leaders_without_resilience": (cat == "l_only") & inp.uni.member}
-        self.signals = {}                                  # C10: id -> (signal row, frozen level, candidate)
-        L = log_factor(p.factor)
+        L = log_factor(p.factor)                           # C10 signals: id -> (signal row, frozen level, candidate)
         self.high_bf = p.raw["high"] * np.exp(-L)
         self.close_bf = p.raw["close"] * np.exp(-L)
-        self.c10_skipped = 0
+
+    def state(self) -> dict:
+        """What Runner(state=) needs to carry every book forward from the run's last row."""
+        return {"books": self.books, "signals": self.signals, "c10_skipped": self.c10_skipped, "row": self.end,
+                "start": self.start}
 
     # one evening of one book, mirroring replay.walk
     def _evening(self, book: Book, t, ranked, live_sheet):
         inp, p, eng = self.inp, self.inp.panel, book.engine
-        if t > self.start and eng.pending is not None:
+        if (t > self.first or self.resumed) and eng.pending is not None:
             want = {o.security_id for o in eng.pending.orders} | set(eng.positions)
             eng.open_session(t, p.sessions[t], RP.open_prices(inp, t, [i for i in want if i in self.col]),
                              factors={i: float(p.factor[t, self.col[i]]) for i in eng.positions})
@@ -226,12 +245,18 @@ class Runner:
         if book.name == "C1":
             changes["stress_state"] = "calm"
         snap = dataclasses.replace(snap, **changes)
+        allowed_here = self.authorised is None or t in self.authorised
+        if not allowed_here:
+            kept_retry, kept_wait = list(eng.retry), dict(eng.wait_until)
         sheet = eng.evening(snap)
+        if not allowed_here:                     # no frozen decision this evening: nothing executes (replay.walk)
+            eng.pending = None
+            eng.retry, eng.wait_until = kept_retry, kept_wait
         for i in eng.positions:
             c = p.raw["close"][t, self.col[i]]
             if math.isfinite(c):
                 book.last_close[i] = float(c)
-        for o in sheet.orders:
+        for o in (sheet.orders if allowed_here else ()):
             if o.side == "buy":
                 book.picks.append((t, o.security_id))
                 if book.started is None:
@@ -307,12 +332,15 @@ class Runner:
     def run(self) -> dict:
         inp, p = self.inp, self.inp.panel
         live_book = self.books.get("live")
-        for t in range(self.start, self.end + 1):
+        for t in range(self.first, self.end + 1):
             ranked = LN.ranked(inp.lanes, inp.res, t, p.ids, p.symbol, inp.uni.median_traded_value)
             live_sheet = None
+            if self.authorised is not None and t not in self.authorised:
+                self.unauthorised.append(t)
             if live_book is not None:
                 live_sheet = self._evening(live_book, t, ranked, None)
-                self._note_live_buys(t, live_sheet, ranked)
+                if self.authorised is None or t in self.authorised:
+                    self._note_live_buys(t, live_sheet, ranked)
             for name, book in self.books.items():
                 if name != "live":
                     self._evening(book, t, ranked, live_sheet)

@@ -409,6 +409,7 @@ def biases(inp: Inputs, res: Result, eng, start, end, unknown_allowed_buys) -> d
                              "note": "no band was known, so the open was checked by the one-price-all-day "
                                      "proxy: a stock that opened locked at its band and traded later in the day "
                                      "is counted as filled at the open, so these fills may be optimistic"},
+        "restriction_inputs": _evidence_note(inp),
         "dividends": "not credited (small underestimate)",
         "idle_cash": "earns nothing until a fund is named (Q7)",
         "evenings_data_missing": int((~inp.data_ok[start:end + 1]).sum()),
@@ -416,6 +417,19 @@ def biases(inp: Inputs, res: Result, eng, start, end, unknown_allowed_buys) -> d
         "positions_without_a_last_trade": stuck,
         "review_assumption": "after an R9 halt the written review is assumed 10 sessions later",
     }
+
+
+def _evidence_note(inp: Inputs) -> dict:
+    """Review 3, point 6: how the band, list and event rows behind the restrictions were known."""
+    ev = getattr(inp.restrict, "evidence", None)
+    if inp.restrict is _assume_clear:
+        return {"source": "none: every stock assumed clear"}
+    if ev is None:
+        return {"source": "supplied restrictions without receipt evidence"}
+    return {"rows": dict(ev),
+            "note": "point_in_time rows had arrived by the evening's 23:59 IST deadline; reconstructed rows are "
+                    "historical archives fetched later or rows without a receipt time, so they are not proof of "
+                    "what was known that evening"}
 
 
 # ---------------------------------------------------------------- point-in-time check helper
