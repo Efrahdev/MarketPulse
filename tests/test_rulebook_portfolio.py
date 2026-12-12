@@ -1,0 +1,153 @@
+"""Step 14: the portfolio engine on hand-built evenings."""
+import sys
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from market_pulse.rulebook.live import costs as C, portfolio as P  # noqa: E402
+from market_pulse.rulebook.live.lanes import Candidate  # noqa: E402
+
+IDS = [f"S{k}" for k in range(8)]
+DAY0 = date(2026, 1, 5)
+
+
+def snap(row, *, close=None, ranked=IDS, r_pos=None, sector=None, industry=None, stress="calm", vol=0.20,
+         restricted=None, results=(), buyable=None, review=False):
+    close = close or {i: 100.0 for i in IDS}
+    cands = [Candidate(k + 1, i, i, "A", None, 1.0 - k * 0.01, 1e10, 6) for k, i in enumerate(ranked)]
+    return P.Snapshot(
+        row=row, day=DAY0 + timedelta(days=row), ranked=cands,
+        r_positive=set(ranked if r_pos is None else r_pos),
+        buyable=buyable or {i: True for i in IDS}, restricted=restricted or {}, results_soon=set(results),
+        close=close, factor={}, beta={i: 1.0 for i in IDS}, vol={i: vol for i in IDS},
+        gaps={i: np.zeros(500) for i in IDS}, mtv={i: 1e10 for i in IDS},
+        sector=sector or {i: f"Sector {k}" for k, i in enumerate(IDS)},
+        industry=industry or {i: f"Industry {k}" for k, i in enumerate(IDS)},
+        stress_state=stress, review_written=review)
+
+
+def opens(price=100.0, ids=IDS):
+    return {i: (price, price * 1.01, price * 0.99, price) for i in ids}
+
+
+class FirstEvening(unittest.TestCase):
+    def test_buys_three_at_the_sleeve_share_of_the_binding_cap(self):
+        e = P.Engine(1_000_000)
+        sheet = e.evening(snap(0))
+        buys = [o for o in sheet.orders if o.side == "buy"]
+        self.assertEqual([o.security_id for o in buys], ["S0", "S1", "S2"])
+        self.assertEqual(sheet.allowed.binding, "volatility")
+        x = 0.08 / (0.20 * np.sqrt(0.4 + 0.6 / 3))
+        self.assertAlmostEqual(sheet.allowed.exposure, x)
+        self.assertEqual(buys[0].shares, int(1_000_000 * x / 15 // 100))
+
+    def test_fill_at_open_plus_slippage_with_charges(self):
+        e = P.Engine(1_000_000)
+        e.evening(snap(0))
+        fills = e.open_session(1, DAY0 + timedelta(days=1), opens())
+        f = fills[0]
+        self.assertAlmostEqual(f.price, 100.05)
+        self.assertAlmostEqual(f.charges, C.charges("buy", f.value, f.day).total)
+        spent = sum(x.value + x.charges for x in fills)
+        self.assertAlmostEqual(e.cash, 1_000_000 - spent)
+        self.assertEqual(e.positions["S0"].buy_row, 1)
+
+    def test_stress_regime_caps_at_thirty_percent(self):
+        sheet = P.Engine(1_000_000).evening(snap(0, stress="stress"))
+        self.assertEqual((sheet.allowed.binding, sheet.allowed.exposure), ("stress", 0.30))
+
+
+def run_days(e, n, start=0, **kw):
+    sheets = []
+    for row in range(start, start + n):
+        sheets.append(e.evening(snap(row, **kw)))
+        e.open_session(row + 1, DAY0 + timedelta(days=row + 1), opens())
+    return sheets
+
+
+class Reviews(unittest.TestCase):
+    def test_first_review_on_the_fifth_session_sells_a_stock_no_longer_r_plus(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 5)                                      # rows 0-4: one sleeve bought each evening
+        self.assertEqual(len(e.positions), 8)
+        sheet = e.evening(snap(5, r_pos=[i for i in IDS if i != "S0"]))
+        sells = {o.security_id: o.reason for o in sheet.orders if o.side == "sell"}
+        self.assertEqual(sells, {"S0": "R8: no longer R+"})
+
+    def test_twenty_session_limit_then_five_session_wait(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 20)
+        sheet = e.evening(snap(20))
+        sells = {o.security_id: o.reason for o in sheet.orders if o.side == "sell"}
+        self.assertEqual(sells.get("S0"), "R8: 20-session limit")
+        self.assertNotIn("S0", [o.security_id for o in sheet.orders if o.side == "buy"])
+        e.open_session(21, DAY0 + timedelta(days=21), opens())
+        self.assertEqual(e.wait_until["S0"], 24)
+
+    def test_results_meeting_within_five_sessions_sells_and_blocks(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 5)
+        sheet = e.evening(snap(5, results=["S1"]))
+        sells = {o.security_id: o.reason for o in sheet.orders if o.side == "sell"}
+        self.assertEqual(sells.get("S1"), "R8: results meeting within 5 sessions")
+
+
+class Exits(unittest.TestCase):
+    def test_disaster_exit_any_evening(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 2)
+        close = {i: 100.0 for i in IDS}
+        close["S0"] = 100.05 * 0.88
+        sheet = e.evening(snap(2, close=close))
+        self.assertIn(("S0", "R8: disaster exit, 12% below buy price"),
+                      [(o.security_id, o.reason) for o in sheet.orders if o.side == "sell"])
+
+    def test_forced_exit_on_asm(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 1)
+        sheet = e.evening(snap(1, restricted={"S2": ("on the ASM list",)}))
+        self.assertIn("R8: forced exit, on the ASM list",
+                      [o.reason for o in sheet.orders if o.security_id == "S2"])
+
+    def test_locked_sell_is_retried(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 1)
+        e.evening(snap(1, restricted={"S2": ("on the GSM list",)}))
+        prices = opens()
+        prices["S2"] = (90.0, 90.0, 90.0, 100.0)          # one price all day below the previous close
+        e.open_session(2, DAY0 + timedelta(days=2), prices)
+        self.assertIn("S2", e.positions)
+        sheet = e.evening(snap(2))
+        self.assertIn("retried after a locked open", [o for o in sheet.orders if o.security_id == "S2"][0].reason)
+
+    def test_eight_percent_drawdown_sells_everything_and_buys_nothing(self):
+        e = P.Engine(1_000_000)
+        run_days(e, 5)
+        sheet = e.evening(snap(5, close={i: 10.0 for i in IDS}))
+        self.assertEqual(e.ladder.level, 3)
+        self.assertEqual({o.side for o in sheet.orders}, {"sell"})
+        self.assertEqual(len([o for o in sheet.orders]), len(e.positions))
+
+
+class Limits(unittest.TestCase):
+    def test_three_per_industry(self):
+        e = P.Engine(1_000_000)
+        ind = {i: "Banks" for i in IDS}
+        sheets = run_days(e, 2, industry=ind)
+        self.assertEqual(sum(o.side == "buy" for o in sheets[0].orders), 3)
+        self.assertEqual(sum(o.side == "buy" for o in sheets[1].orders), 0)
+        self.assertIn("R4: already 3 stocks from this industry", [r for _, r in sheets[1].skipped])
+
+    def test_not_buyable_or_held_is_skipped(self):
+        e = P.Engine(1_000_000)
+        sheet = e.evening(snap(0, buyable={i: i != "S0" for i in IDS}))
+        self.assertEqual([o.security_id for o in sheet.orders], ["S1", "S2", "S3"])
+
+
+if __name__ == "__main__":
+    unittest.main()
