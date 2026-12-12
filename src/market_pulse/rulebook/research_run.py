@@ -109,13 +109,14 @@ def main(argv=None):
     ap.add_argument("--gap1", help="its MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz)")
     ap.add_argument("--step", type=int, default=1)
     ap.add_argument("--out", default="runtime/rulebook/research_run")
-    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
+    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions, "
+                                      "or the archived C05 action_evidence.json)")
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)
     actions = None
     if a.actions:
-        from ..intelligence.corporate_actions import Registry
-        actions = Registry.load(a.actions)
+        from .gap_study import load_actions
+        actions = load_actions(a.actions)
     r = run(con, a.as_of, a.sessions, out=Path(a.out), first=a.first, capital=a.capital,
             acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step, actions=actions,
             gap1=Path(a.gap1) if a.gap1 else None)

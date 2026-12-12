@@ -165,5 +165,94 @@ class Gap1Corpus(unittest.TestCase):
         gone = self.ours.copy(); gone[1, 0] = np.nan                                  # ours unknown, corpus known
         self.assertEqual(GS.check_gap1(gone, self.panel, g1)["ours_unknown_where_equivalent"]["count"], 1)
 
+class ArchivedActions(unittest.TestCase):
+    """--actions takes the archived C05 action_evidence.json as well as the versioned register."""
+
+    EVENTS = [
+        {"symbol": "TECHM", "ex_date": "2026-11-30", "kind": "share_count", "evidence": ["https://example.invalid/a"],
+         "numerator": 1, "denominator": 2, "prior_close": None, "close": None, "factor": 0.5,
+         "official_return": -0.476, "old_accepted_return": None, "corrected_return": 0.048,
+         "reason": "confirmed_adjustment_raw_reference", "next_exchange_return": -0.027},
+        {"symbol": "TRENT", "ex_date": "2026-06-04", "kind": "share_count", "evidence": ["https://example.invalid/b"],
+         "numerator": 2, "denominator": 3, "prior_close": None, "close": None, "factor": 2 / 3,
+         "official_return": None, "old_accepted_return": None, "corrected_return": None, "reason": "x",
+         "next_exchange_return": None},
+        {"symbol": "VEDL", "ex_date": "2026-04-30", "kind": "complex", "evidence": ["https://example.invalid/c"],
+         "numerator": None, "denominator": None, "prior_close": None, "close": None, "factor": None,
+         "official_return": -0.65, "old_accepted_return": None, "corrected_return": None,
+         "reason": "unresolved_corporate_action", "next_exchange_return": 0.085},
+        {"symbol": "POLICYBZR", "ex_date": "2026-09-24", "kind": "verified_extreme",
+         "evidence": ["https://example.invalid/d"], "numerator": None, "denominator": None, "prior_close": 1886.3,
+         "close": 1207.2, "factor": None, "official_return": -0.36, "old_accepted_return": None,
+         "corrected_return": -0.36, "reason": "corroborated_market_extreme", "next_exchange_return": -0.034},
+    ]
+
+    def write(self, folder, events=None, top=None):
+        import json
+        path = Path(folder) / "action_evidence.json"
+        body = top if top is not None else {"scope": "accepted research adjustments only",
+                                            "source_reports": {"4D3": ["r.json", "0" * 64]},
+                                            "events": self.EVENTS if events is None else events}
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def test_maps_to_the_register(self):
+        import copy
+        import hashlib
+        import json
+        import tempfile
+        from market_pulse.intelligence.corporate_actions import VERSION, Registry
+        with tempfile.TemporaryDirectory() as d:
+            path = self.write(d)
+            reg = GS.load_actions(path)
+            self.assertEqual(reg.source["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertEqual(reg.source["events"], 4)
+            self.assertEqual({(e.symbol, e.kind) for e in reg.events},
+                             {("TECHM", "share_count"), ("TRENT", "share_count"), ("VEDL", "complex"),
+                              ("POLICYBZR", "verified_extreme")})
+            self.assertEqual([e.factor for e in reg.events if e.symbol == "TECHM"], [0.5])
+            # the same events in the versioned format give the same fingerprint; diagnostic returns play no part
+            keep = ("symbol", "ex_date", "kind", "evidence", "numerator", "denominator", "prior_close", "close")
+            versioned = Path(d) / "register.json"
+            versioned.write_text(json.dumps({"version": VERSION, "coverage": "partial_unverified_vintage",
+                                             "events": [{k: e[k] for k in keep} for e in self.EVENTS]}))
+            self.assertEqual(reg.fingerprint, Registry.load(versioned).fingerprint)
+            self.assertEqual(GS.load_actions(versioned).fingerprint, reg.fingerprint)
+            self.assertEqual(GS.load_actions(versioned).source["format"], VERSION)
+            changed = copy.deepcopy(self.EVENTS)
+            changed[0]["corrected_return"] = 0.9
+            self.assertEqual(GS.load_actions(self.write(d, changed)).fingerprint, reg.fingerprint)
+
+    def test_refusals(self):
+        import copy
+        import tempfile
+
+        def bad(**edit):
+            ev = copy.deepcopy(self.EVENTS)
+            i = edit.pop("i")
+            for k, v in edit.items():
+                if v is ...:
+                    ev[i].pop(k)
+                else:
+                    ev[i][k] = v
+            return ev
+        with tempfile.TemporaryDirectory() as d:
+            for events in (bad(i=0, factor=0.2),             # stated factor is not 1/2
+                           bad(i=0, factor=None),            # share-count event without its factor
+                           bad(i=2, factor=0.5),             # complex event carrying a factor
+                           bad(i=1, adjusted_close=1.0),     # unknown key
+                           bad(i=0, evidence=...),           # evidence missing
+                           bad(i=0, evidence=["http://x"]),  # not https
+                           []):
+                with self.subTest(events=events[:1]), self.assertRaises(ValueError):
+                    GS.load_actions(self.write(d, events))
+            with self.assertRaises(ValueError):
+                GS.load_actions(self.write(d, top={"scope": "x", "events": self.EVENTS}))
+            p = Path(d) / "dup.json"
+            p.write_text('{"scope": "x", "scope": "y", "source_reports": {}, "events": []}')
+            with self.assertRaises(ValueError):
+                GS.load_actions(p)
+
+
 if __name__ == "__main__":
     unittest.main()

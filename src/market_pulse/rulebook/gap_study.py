@@ -26,9 +26,84 @@ with a recommendation, and a new threshold would be a new engine version.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date
+import hashlib
+import json
+from pathlib import Path
+
 import numpy as np
 
 from .live import sizing as SZ
+
+ARCHIVED_ACTIONS_KEYS = {"scope", "source_reports", "events"}
+_EVENT_FIELDS = ("symbol", "ex_date", "kind", "evidence", "numerator", "denominator", "prior_close", "close")
+# Diagnostic fields of the archived C05 action_evidence.json. They are read only to check `factor`; the returns are
+# never used (the gap input comes from prices and the register's ratio, not from a stated return).
+_ARCHIVED_DIAGNOSTIC = ("factor", "official_return", "old_accepted_return", "corrected_return", "reason",
+                        "next_exchange_return")
+
+
+@dataclass(frozen=True)
+class ActionRegister:
+    """The audited register (`events`, `fingerprint`) plus where it came from (`source`: file, sha256, format)."""
+    events: tuple
+    fingerprint: str
+    source: dict
+
+
+def load_actions(path) -> ActionRegister:
+    """Load --actions: the versioned register (intelligence.corporate_actions) or, mapped field for field, the
+    archived C05 action_evidence.json ({scope, source_reports, events}). The mapping keeps the eight Event fields,
+    requires each stated factor to equal numerator/denominator (null for complex and verified_extreme events),
+    refuses any other key, and records the file's sha256 with the register fingerprint."""
+    from ..intelligence.corporate_actions import VERSION, Event, Registry
+
+    def unique(pairs):
+        out = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError("duplicate key in actions file: " + k)
+            out[k] = v
+        return out
+
+    data = Path(path).read_bytes()
+    raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    source = {"file": Path(path).name, "sha256": hashlib.sha256(data).hexdigest()}
+    if not isinstance(raw, dict) or set(raw) != ARCHIVED_ACTIONS_KEYS:
+        reg = Registry.load(path)
+        return ActionRegister(reg.events, reg.fingerprint, {**source, "format": VERSION})
+    if not isinstance(raw["events"], list) or not raw["events"]:
+        raise ValueError("archived actions file has no events")
+    events = []
+    for i, v in enumerate(raw["events"]):
+        if not isinstance(v, dict):
+            raise ValueError(f"archived event {i} is not an object")
+        extra = set(v) - set(_EVENT_FIELDS) - set(_ARCHIVED_DIAGNOSTIC)
+        if extra:
+            raise ValueError(f"archived event {i} has unknown keys: {sorted(extra)}")
+        missing = {"symbol", "ex_date", "kind", "evidence"} - set(v)
+        if missing:
+            raise ValueError(f"archived event {i} lacks {sorted(missing)}")
+        if not isinstance(v["evidence"], list):
+            raise ValueError(f"archived event {i}: evidence list required")
+        fields = {k: v.get(k) for k in _EVENT_FIELDS}
+        fields["ex_date"] = date.fromisoformat(v["ex_date"])
+        fields["evidence"] = tuple(v["evidence"])
+        e = Event(**fields)
+        stated = v.get("factor")
+        if e.kind == "share_count":
+            if type(stated) not in (int, float) or stated != e.factor:
+                raise ValueError(f"archived event {i} ({e.symbol} {e.ex_date}): stated factor {stated!r} "
+                                 f"is not numerator/denominator {e.factor!r}")
+        elif stated is not None:
+            raise ValueError(f"archived event {i} ({e.symbol} {e.ex_date}): a {e.kind} event carries no factor")
+        events.append(e)
+    reg = Registry(tuple(events))
+    return ActionRegister(reg.events, reg.fingerprint,
+                          {**source, "format": "C05 action_evidence.json (archived)", "scope": raw["scope"],
+                           "events": len(events), "mapped_to": VERSION})
+
 
 THRESHOLDS = (450, 475, 490, 500)
 LEAVE_OUT = (1, 2, 3)
@@ -303,7 +378,8 @@ def main(argv=None):
     ap.add_argument("--step", type=int, default=1, help="study every n-th evening (1, every eligible evening, "
                                                          "for an acceptance run; larger only to explore)")
     ap.add_argument("--out", default="runtime/rulebook/gap_study.json")
-    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
+    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions, "
+                                      "or the archived C05 action_evidence.json)")
     ap.add_argument("--gap1", help="MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz)")
     ap.add_argument("--gap1-acceptance", help="its acceptance record (gap_corpus_acceptance.json)")
     a = ap.parse_args(argv)
@@ -313,8 +389,7 @@ def main(argv=None):
     panel = pit.load(con, a.as_of, a.sessions)
     actions = None
     if a.actions:
-        from ..intelligence.corporate_actions import Registry
-        actions = Registry.load(a.actions)
+        actions = load_actions(a.actions)
     gaps = SZ.panel_gaps(panel, actions)
     g1 = None
     if a.gap1:

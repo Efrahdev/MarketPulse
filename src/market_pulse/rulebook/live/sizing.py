@@ -173,6 +173,7 @@ def gap_input_audit(panel, actions=None) -> dict:
         out["action_breaks"] = "not checked: no register, so a share reset the source left unadjusted reads as a gap"
     else:
         out["corporate_action_register"] = getattr(actions, "fingerprint", "unnamed")
+        out["corporate_action_source"] = getattr(actions, "source", None)
         out["action_breaks"] = action_breaks(panel, actions)[1]
     return out
 
