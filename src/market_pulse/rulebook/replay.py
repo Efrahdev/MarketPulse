@@ -193,6 +193,7 @@ class Result:
     biases: dict = field(default_factory=dict)
     last_snapshot: object = None         # the final evening's Snapshot (the nightly run freezes it)
     engine: object = None                # the Engine after the final evening (holdings, cash, ladder)
+    state: dict = None                   # what walk(state=) needs to carry this book forward
 
 
 def first_row(inp: Inputs) -> int:
@@ -204,21 +205,32 @@ def first_row(inp: Inputs) -> int:
 
 
 def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review_after=10,
-         reviews=None) -> Result:
+         reviews=None, state=None) -> Result:
     """Run the live engine evening by evening. After an R9 halt the written review is assumed done
     `review_after` sessions later (live, Arhaan writes it; that delay is an assumption of the replay).
     `reviews`: the session dates on which a written review was actually recorded (the paper log). When given,
-    no review is assumed: the halt lifts only once a review dated on or after the halt's first session exists."""
+    no review is assumed: the halt lifts only once a review dated on or after the halt's first session exists.
+
+    `state`: resume from a saved book (`Result.state` of an earlier walk on the same panel rows): the engine, the
+    last closes and the halt row as they stood after the evening of `state["row"]`. The walk then starts at the next
+    row by filling that evening's orders at its open, so the book is carried forward, never rebuilt (the nightly
+    paper ledger, review P0.2)."""
     p = inp.panel
-    start = first_row(inp) if start is None else start
     end = p.T - 1 if end is None else end
-    eng = P.Engine(start_capital, start_row=start)
+    if state is not None:
+        eng, last_close, halted_at = state["engine"], dict(state["last_close"]), state["halted_at"]
+        start = int(state["row"]) + 1
+        resumed = True
+    else:
+        start = first_row(inp) if start is None else start
+        eng = P.Engine(start_capital, start_row=start)
+        last_close, halted_at, resumed = {}, None, False
     col = {i: j for j, i in enumerate(p.ids)}
     eq, ex, al, bind, sheets = [], [], [], [], []
-    last_close, halted_at = {}, None
     unknown_allowed_buys = 0
+    snap = None
     for t in range(start, end + 1):
-        if t > start and eng.pending is not None:
+        if (t > start or resumed) and eng.pending is not None:
             want = {o.security_id for o in eng.pending.orders} | set(eng.positions)
             eng.open_session(t, p.sessions[t], open_prices(inp, t, [i for i in want if i in col]),
                              factors={i: float(p.factor[t, col[i]]) for i in eng.positions})
@@ -249,6 +261,7 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
     res = Result(sessions, np.array(eq), np.array(ex), np.array(al), bind, benchmarks(inp, start, end),
                  list(eng.fills), list(eng.realised), sheets)
     res.last_snapshot, res.engine = snap, eng
+    res.state = {"engine": eng, "last_close": dict(last_close), "halted_at": halted_at, "row": end}
     res.stats = statistics(res, start_capital, eng)
     res.biases = biases(inp, res, eng, start, end, unknown_allowed_buys)
     return res

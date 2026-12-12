@@ -235,6 +235,73 @@ class Failures(unittest.TestCase):
 
 
 @unittest.skipIf(duckdb is None, "duckdb is not installed")
+class Ledger(unittest.TestCase):
+    """Review P0.2 and P0.3: tonight's book is carried forward from the stored book, never rebuilt from the replay;
+    the freeze deadline is read when the freeze happens."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.p, self.tax = market(T=NT.WARMUP + 6)
+        self.store = fresh_db()
+        add_sessions(self.store, self.p.sessions)
+        self.src = sources(self.p, self.tax)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def night(self, k, **kw):
+        d = self.p.sessions[k]
+        kw.setdefault("now", evening_at(d))
+        return NT.run(self.store, self.root, cfg=CFG, sources=self.src, session=d, **kw)
+
+    def test_unchanged_data_gives_the_replay_book_and_later_nights_use_the_ledger(self):
+        W = NT.WARMUP
+        first, second, fourth = self.night(W), self.night(W + 1), self.night(W + 3)
+        for st in (first, second, fourth):
+            self.assertEqual(st["status"], "ok", st.get("trace"))
+            self.assertFalse(st["replay_differs_tonight"])
+        self.assertEqual(first["book_source"], "replay")       # the era's first evening
+        self.assertEqual((second["book_source"], fourth["book_source"]), ("ledger", "ledger"))
+        rows = self.store.execute("SELECT session_date, source FROM rb.paper_ledger ORDER BY 1").fetchall()
+        self.assertEqual([r[0] for r in rows], [self.p.sessions[k] for k in (W, W + 1, W + 3)])
+
+    def test_tonight_trades_from_the_stored_book_not_the_replay(self):
+        import pickle
+        W = NT.WARMUP
+        self.assertEqual(self.night(W)["status"], "ok")
+        blob = bytes(self.store.execute("SELECT state FROM rb.paper_ledger").fetchone()[0])
+        state = pickle.loads(blob)
+        state["engine"].bank += 50_000.0                   # the stored book differs from what a replay would build
+        new = pickle.dumps(state, protocol=4)
+        import hashlib
+        self.store.execute("UPDATE rb.paper_ledger SET state=?, sha256=?", [new, hashlib.sha256(new).hexdigest()])
+        st = self.night(W + 1)
+        self.assertEqual(st["status"], "ok", st.get("trace"))
+        self.assertTrue(st["replay_differs_tonight"])
+        body = api.Store(self.root).evening(self.p.sessions[W + 1])["body"]
+        self.assertGreater(body["book"]["cash"], 50_000.0)
+        self.assertEqual(body["paper"]["book_source"], "ledger")
+
+    def test_a_damaged_ledger_fails_the_night_instead_of_rebuilding(self):
+        W = NT.WARMUP
+        self.night(W)
+        self.store.execute("UPDATE rb.paper_ledger SET sha256=?", ["0" * 64])
+        st = self.night(W + 1)
+        self.assertEqual(st["status"], "failed")
+        self.assertIn("does not match its hash", st["message"])
+
+    def test_deadline_is_read_at_the_freeze(self):
+        d = self.p.sessions[NT.WARMUP]
+        times = iter([evening_at(d, 23, 58)] + [evening_at(d, 0, 1, days=1)] * 10)
+        st = self.night(NT.WARMUP, now=None, wall=lambda: next(times))
+        self.assertEqual(st["status"], "ok", st.get("trace"))
+        self.assertTrue(st["freeze"]["status"].startswith("not frozen"))
+        self.assertEqual(self.store.execute("SELECT count(*) FROM rb.freeze WHERE artifact='order_sheet'")
+                         .fetchone()[0], 0)
+
+
+@unittest.skipIf(duckdb is None, "duckdb is not installed")
 class Columns(unittest.TestCase):
     def test_untracked_columns_change_nothing(self):
         """Dropping columns tracked on no row leaves every evening identical (they only cost time)."""
