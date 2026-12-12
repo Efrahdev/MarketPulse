@@ -41,7 +41,8 @@ class Books(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.p, cls.tax, cls.inp, cls.x = build()
-        cls.start = replay.first_row(cls.inp)
+        # the first universe refresh with 500 sessions of gap history (row 520): before it no stock can be sized
+        cls.start = max(replay.first_row(cls.inp), 520)
         cls.end = cls.start + WINDOW
         cls.runner = B.Runner(cls.inp, cls.x, 1e7, cls.start, cls.end)
         cls.out = cls.runner.run()
