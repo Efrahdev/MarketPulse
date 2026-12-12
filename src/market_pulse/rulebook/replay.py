@@ -96,7 +96,8 @@ def _data_ok(panel, covered):
     return ok
 
 
-def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None, bands=None) -> Inputs:
+def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None, bands=None,
+            actions=None) -> Inputs:
     """Run every causal piece once over the panel. `restrict(day, symbols) -> {symbol: events.Check}`;
     None means no restriction data at all, treated as clear and reported."""
     ref = ref or kernels.assumed_reference(panel)
@@ -109,7 +110,7 @@ def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None
     close = panel.index_close.get(index_name)
     tide = T.stress_regime(close) if close is not None else dict(
         state=np.full(panel.T, "unknown", dtype=object), reason=np.full(panel.T, f"no {index_name} series"))
-    gaps = S.panel_gaps(panel)
+    gaps = S.panel_gaps(panel, actions)
     sec, ind = _classification(ref, panel)
     if bands is not None and np.shape(bands) != (panel.T, panel.N):
         raise ValueError(f"bands must be [T, N] = {(panel.T, panel.N)}, not {np.shape(bands)}")

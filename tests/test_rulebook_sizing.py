@@ -83,6 +83,58 @@ class Loss(unittest.TestCase):
         self.assertEqual(a["after_no_trade_or_first_row"], 2)   # (0,1) first row, (2,1) after no close
 
 
+class ActionBreaks(unittest.TestCase):
+    """C05 package, MarketPulse.gap/1: a share reset the source left unadjusted is unknown, never a -50% gap."""
+
+    def panel(self, prev_close, factor):
+        import datetime as dt
+        from types import SimpleNamespace
+        days = (dt.date(2026, 11, 27), dt.date(2026, 11, 30), dt.date(2026, 12, 1))
+        raw = {"open": np.array([[1800.0, 50.0], [911.0, 51.0], [950.0, 52.0]]),
+               "prev_close": np.array([[1790.0, 49.0], [prev_close, 50.0], [950.5, 51.0]]),
+               "close": np.array([[1813.9, 50.0], [950.5, 51.0], [960.0, 52.0]])}
+        f = np.ones((3, 2)); f[1, 0] = factor
+        sym = np.array([["TECHM", "XYZ"]] * 3, dtype=object)
+        return SimpleNamespace(raw=raw, sessions=days, T=3, N=2, symbol=sym, factor=f)
+
+    def register(self, kind="share_count", day=None):
+        import datetime as dt
+        from market_pulse.intelligence.corporate_actions import Event, Registry
+        kw = dict(numerator=1, denominator=2) if kind == "share_count" else {}
+        return Registry((Event("TECHM", day or dt.date(2026, 11, 30), kind, ("https://example.invalid/a",), **kw),))
+
+    def test_unadjusted_reset_is_unknown_not_a_loss(self):
+        p = self.panel(1813.9, 1.0)                        # stored previous close is the old-basis close
+        self.assertAlmostEqual(S.panel_gaps(p)[1, 0], 911.0 / 1813.9 - 1)   # without a register: a false -49.8%
+        g = S.panel_gaps(p, self.register())
+        self.assertTrue(np.isnan(g[1, 0]))
+        self.assertAlmostEqual(g[1, 1], 51.0 / 50.0 - 1)   # other stocks untouched
+        self.assertAlmostEqual(g[2, 0], 950.0 / 950.5 - 1)  # the next session is on one basis again
+        a = S.gap_input_audit(p, self.register())
+        self.assertEqual(a["action_breaks"]["share_unit_unadjusted"], 1)
+        self.assertEqual(a["qualified_gaps"], 3)          # row 0 is a first row; TECHM on row 1 is blanked
+        self.assertIn("not checked", S.gap_input_audit(p)["action_breaks"])
+
+    def test_source_adjusted_reset_keeps_the_gap(self):
+        p = self.panel(906.95, 906.95 / 1813.9)            # NSE adjusted the previous close; pit saw factor 0.5
+        g = S.panel_gaps(p, self.register())
+        self.assertAlmostEqual(g[1, 0], 911.0 / 906.95 - 1)
+        self.assertEqual(S.action_breaks(p, self.register())[1]["share_unit_adjusted"], 1)
+
+    def test_disagreeing_factor_and_unresolved_action_are_unknown(self):
+        p = self.panel(604.63, 604.63 / 1813.9)            # a 1:3 basis where the register says 1:2
+        self.assertTrue(np.isnan(S.panel_gaps(p, self.register())[1, 0]))
+        q = self.panel(1813.9, 1.0)
+        m, c = S.action_breaks(q, self.register("complex"))
+        self.assertTrue(m[1, 0])
+        self.assertEqual(c["unresolved_action"], 1)
+
+    def test_ex_date_off_the_calendar_is_an_error(self):
+        import datetime as dt
+        with self.assertRaises(ValueError):
+            S.action_breaks(self.panel(1813.9, 1.0), self.register(day=dt.date(2026, 11, 29)))
+
+
 class Size(unittest.TestCase):
     def test_rulebook_example(self):
         s = S.size(equity=1_000_000, exposure=0.60, start_capital=1_000_000, price=100.0,

@@ -9,8 +9,12 @@ must pass the minimum size:
   liquidity cap     1% of the stock's 20-day median traded value (R2's value).
 Minimum: below Rs 25,000 (or 2.5% of starting capital, if smaller) the stock is skipped and the next one tried.
 
-Overnight gap on session t = official open / NSE's previous close - 1; NSE adjusts the previous close for
-corporate actions on the ex-date, so a split or bonus is not a gap. Adverse gap = -gap. The 99th percentile is
+Overnight gap on session t = official open / NSE's previous close - 1; NSE normally adjusts the previous close for
+corporate actions on the ex-date, so a split or bonus is not a gap. Not always: on 30 November 2026 TECHM's stored
+previous close was the unadjusted last close although its shares had been reset 1:2, which would read as a -49.8%
+gap. So, given the audited corporate-action register (intelligence.corporate_actions), a registered share-count
+change the source did not visibly adjust, and an unresolved (complex) action, leave that gap unknown; a raw break
+is never a loss (C05 package, MarketPulse.gap/1). Adverse gap = -gap. The 99th percentile is
 taken by linear interpolation over the 500 sessions ending at the evening. With fewer than 500 known gaps the
 largest adverse gap seen is used instead (a stricter figure than a percentile from a short sample), and flagged.
 The checklist recomputes each stock's 99th-percentile gap on the first session of the month, so the caller passes
@@ -61,7 +65,7 @@ MIN_GAP_OBSERVATIONS = 450
 GAP_THRESHOLD_STATUS = "provisional research default (not empirically validated)"
 
 
-GAP_INPUT = "one_session_positive_prices"   # recorded in the engine version (order_sheet.settings)
+GAP_INPUT = "one_session_positive_prices;registered_share_unit_breaks_unknown"   # in the engine version (order_sheet.settings)
 
 
 def overnight_gaps(open_, prev_close, prev_session_close=None):
@@ -94,13 +98,64 @@ def previous_session_close(close) -> np.ndarray:
     return out
 
 
-def panel_gaps(panel) -> np.ndarray:
-    """The qualified gap input for a `pit.Panel` (replay, gap study and the nightly run all use this)."""
+def panel_gaps(panel, actions=None) -> np.ndarray:
+    """The qualified gap input for a `pit.Panel` (replay, gap study and the nightly run all use this). `actions`:
+    the audited corporate-action register (intelligence.corporate_actions.Registry); its unadjusted share-count
+    changes and unresolved actions leave the gap unknown (`action_breaks`)."""
     raw = panel.raw
-    return overnight_gaps(raw["open"], raw["prev_close"], previous_session_close(raw["close"]))
+    g = overnight_gaps(raw["open"], raw["prev_close"], previous_session_close(raw["close"]))
+    if actions is not None:
+        g[action_breaks(panel, actions)[0]] = np.nan
+    return g
 
 
-def gap_input_audit(panel) -> dict:
+def action_breaks(panel, actions) -> tuple[np.ndarray, dict]:
+    """([T, N] mask of gaps left unknown, counts) from the register's events, matched on the dated symbol and the
+    exact ex-date (never shifted to a nearby day; an ex-date inside the panel that is not a session is an error):
+      * share_count, source did not adjust: the previous close is the old-basis close (the panel's factor is 1),
+        so open / previous close mixes two share bases. Unknown ("share_unit_unadjusted").
+      * share_count, source adjusted: the panel's factor agrees with the register's to half a paisa on the
+        previous close (NSE rounds prices to 0.01). The gap is on one basis and kept ("share_unit_adjusted").
+        A factor that disagrees is unknown ("share_unit_factor_mismatch").
+      * complex: unknown ("unresolved_action"). verified_extreme: a real move, kept.
+    Events whose symbol the panel never shows that day are counted ("event_not_in_panel")."""
+    days = {d: t for t, d in enumerate(panel.sessions)}
+    sym = np.asarray(panel.symbol, dtype=object)
+    raw = panel.raw
+    p = np.asarray(raw["prev_close"], float)
+    f = np.asarray(panel.factor, float)
+    mask = np.zeros((panel.T, panel.N), bool)
+    counts = {"share_unit_unadjusted": 0, "share_unit_adjusted": 0, "share_unit_factor_mismatch": 0,
+              "unresolved_action": 0, "verified_extreme": 0, "event_not_in_panel": 0}
+    for e in actions.events:
+        if not panel.sessions or not panel.sessions[0] <= e.ex_date <= panel.sessions[-1]:
+            continue
+        if e.ex_date not in days:
+            raise ValueError(f"corporate action on a day that is not a session: {e.symbol} {e.ex_date}")
+        t = days[e.ex_date]
+        cols = [j for j in range(panel.N) if sym[t, j] == e.symbol]
+        if not cols:
+            counts["event_not_in_panel"] += 1
+            continue
+        for j in cols:
+            if e.kind == "complex":
+                mask[t, j] = True
+                counts["unresolved_action"] += 1
+            elif e.kind == "share_count":
+                if f[t, j] == 1.0:
+                    mask[t, j] = True
+                    counts["share_unit_unadjusted"] += 1
+                elif np.isfinite(p[t, j]) and abs(p[t, j] - e.factor * p[t, j] / f[t, j]) <= 0.005 + 1e-9:
+                    counts["share_unit_adjusted"] += 1
+                else:
+                    mask[t, j] = True
+                    counts["share_unit_factor_mismatch"] += 1
+            else:
+                counts["verified_extreme"] += 1
+    return mask, counts
+
+
+def gap_input_audit(panel, actions=None) -> dict:
     """Why rows have no qualified gap: counts by cause over the panel (every row with an open price)."""
     raw = panel.raw
     o, p = np.asarray(raw["open"], float), np.asarray(raw["prev_close"], float)
@@ -109,10 +164,17 @@ def gap_input_audit(panel) -> dict:
         traded = np.isfinite(o)
         bad_price = traded & ~(np.isfinite(p) & (o > 0) & (p > 0))
         multi = traded & ~bad_price & ~(np.isfinite(c) & (c > 0))
-    g = panel_gaps(panel)
-    return {"rows_with_open": int(traded.sum()), "qualified_gaps": int(np.isfinite(g).sum()),
-            "invalid_price": int(bad_price.sum()), "after_no_trade_or_first_row": int(multi.sum()),
-            "first_row": int(traded[0].sum()) if traded.size else 0, "gap_input": GAP_INPUT}
+    g = panel_gaps(panel, actions)
+    out = {"rows_with_open": int(traded.sum()), "qualified_gaps": int(np.isfinite(g).sum()),
+           "invalid_price": int(bad_price.sum()), "after_no_trade_or_first_row": int(multi.sum()),
+           "first_row": int(traded[0].sum()) if traded.size else 0, "gap_input": GAP_INPUT}
+    if actions is None:
+        out["corporate_action_register"] = None
+        out["action_breaks"] = "not checked: no register, so a share reset the source left unadjusted reads as a gap"
+    else:
+        out["corporate_action_register"] = getattr(actions, "fingerprint", "unnamed")
+        out["action_breaks"] = action_breaks(panel, actions)[1]
+    return out
 
 
 def gap_history(gaps_window) -> int:

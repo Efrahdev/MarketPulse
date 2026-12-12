@@ -32,13 +32,13 @@ from .live import order_sheet, sizing as SZ, tide
 
 def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date | None = None,
         capital: float = 1_000_000.0, acceptance: Path | None = None, members=None, classification=None,
-        step: int = 1) -> dict:
+        step: int = 1, actions=None) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     panel = pit.load(con, as_of, sessions)
     ref = kernels.assumed_reference(panel, members=members, classification=classification)
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
-    inp = replay.prepare(panel, ref, restrict)
+    inp = replay.prepare(panel, ref, restrict, actions=actions)
 
     acc = None
     if acceptance is not None:
@@ -52,7 +52,7 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         "engine_version": order_sheet.engine_version(),
         "source_digest": reconcile.source_digest(con, panel.sessions[0], panel.sessions[-1]),
         "input_fingerprint": reconcile.input_fingerprint(panel, ref),
-        "gap_input": SZ.gap_input_audit(panel),
+        "gap_input": SZ.gap_input_audit(panel, actions),
         "acceptance": acc,
         "gated": "C05 sign-off, UP-1 freeze, UP-2 and feature promotion are not decided by this run",
     }
@@ -94,10 +94,15 @@ def main(argv=None):
     ap.add_argument("--acceptance", help="the corpus-acceptance record (JSON) this run is qualified by")
     ap.add_argument("--step", type=int, default=1)
     ap.add_argument("--out", default="runtime/rulebook/research_run")
+    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)
+    actions = None
+    if a.actions:
+        from ..intelligence.corporate_actions import Registry
+        actions = Registry.load(a.actions)
     r = run(con, a.as_of, a.sessions, out=Path(a.out), first=a.first, capital=a.capital,
-            acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step)
+            acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step, actions=actions)
     m = r["manifest"]
     print(json.dumps({k: m[k] for k in ("status", "engine_version", "input_fingerprint", "c05_cells")}, indent=2))
     print("source digest:", m["source_digest"]["sha256"])

@@ -168,13 +168,18 @@ def main(argv=None):
     ap.add_argument("--step", type=int, default=1, help="study every n-th evening (1, every eligible evening, "
                                                          "for an acceptance run; larger only to explore)")
     ap.add_argument("--out", default="runtime/rulebook/gap_study.json")
+    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions)")
     a = ap.parse_args(argv)
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
-    gaps = SZ.panel_gaps(panel)
+    actions = None
+    if a.actions:
+        from ..intelligence.corporate_actions import Registry
+        actions = Registry.load(a.actions)
+    gaps = SZ.panel_gaps(panel, actions)
     rep = study(gaps, index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None),
                 step=a.step)
-    rep["gap_input"] = SZ.gap_input_audit(panel)
+    rep["gap_input"] = SZ.gap_input_audit(panel, actions)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rep, indent=2), encoding="utf-8")
     print(json.dumps(rep["thresholds"], indent=2))

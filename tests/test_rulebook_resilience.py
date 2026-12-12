@@ -147,6 +147,26 @@ class IdentityContinuity(unittest.TestCase):
             out = self.build(other)
             self.assertEqual(int(out.episodes[-1, 0]), 5, other)
 
+    def test_c05_control_five_runs_after_a_different_identity_give_four(self):
+        # the C05 v2 package's synthetic control: a clear predecessor of a different identity, then five separated
+        # one-day stress runs. The canonical rule completes four episodes (not supported); the old PR rule gave five.
+        pre = "." * 5
+        ev, el, z, sc, _ = window("L.L.L.L.L.", [1] * 5)
+        evs = np.concatenate([np.zeros(5, np.int8), ev]); els = np.concatenate([np.full(5, -1, np.int8), el])
+        zs = np.concatenate([np.full(5, np.nan), z]); scs = np.concatenate([np.full(5, 0.01), sc])
+        ident = ["P"] * len(evs); ident[len(pre) - 1] = "Q"
+        out = R.measure(fake_run(evs, els, zs, scs, ident), rows=[len(evs) - 1])
+        self.assertEqual(int(out.episodes[-1, 0]), 4)
+        self.assertEqual(str(out.status[-1, 0]), "insufficient_episodes")
+        ident[len(pre) - 1] = "P"
+        out = R.measure(fake_run(evs, els, zs, scs, ident), rows=[len(evs) - 1])
+        self.assertEqual((int(out.episodes[-1, 0]), str(out.status[-1, 0])), (5, "supported"))
+
+    def test_c05_control_scale_a_hair_under_the_floor_withholds_evidence(self):
+        ev, el, z, sc, b = window(".L.L.L.L.L.", [1] * 5)
+        sc[3] = 0.002 * (1 - 5e-13)                       # the package's boundary control
+        self.assertEqual(R.score_window(ev, el, z, sc, b).status, "incomplete_evidence")
+
     def test_agrees_with_the_audited_persistence_kernel_on_starts(self):
         # conditional_resilience.persistence counts a start at the window's first row only under the same identity
         from market_pulse.intelligence import conditional_resilience as CR

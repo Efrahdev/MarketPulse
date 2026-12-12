@@ -14,5 +14,5 @@ each is to be fixed only if it turns out to matter.
 | 7 | Idle cash earns nothing; dividends not credited (replay biases) | Reported in `biases` | With the T-bill series in replay |
 | 8 | The signals API HTTP test needs websockets (skipped) | Historical research never needs websockets | Only if Arhaan approves the dependency |
 | 9 | H20 gate is the literal `scale / sqrt(20) >= 0.002`: a true 20 bp MAD can round just below after the division | It matches the authenticated kernel, which C05 requires | Only if the kernel's owners change F07 |
-| 10 | `research_run --acceptance` hashes and stores the corpus-acceptance record but does not yet check its contents | Its format arrives with Arhaan's corrected gap1 handoff | When that file is uploaded |
+| 10 | `research_run --acceptance` hashes and stores the corpus-acceptance record but does not yet check its contents; the gap input has not been compared row by row with the MarketPulse.gap/1 fixture | The fixture file `gap_comparison.csv.gz` has not reached the cloud | When that file is uploaded |
 | 11 | Multi-session gaps after a halt are excluded from R5's one-session Q99 and only counted (`gap_input_audit`); suspension risk is not modelled separately | The gap study reports where missing gaps fall | If the gap study shows missingness clusters in stress |
