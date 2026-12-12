@@ -117,9 +117,23 @@ def _finite(c, a, b) -> bool:
 NOT_STARTED = "not started"
 
 
-def verdict(curves, sessions, name, started=None, draws=DRAWS, seed=SEED) -> dict:
+NO_STOCK = "unknown (held no stock in the window: its inputs were unknown, so the window says nothing about its rule)"
+
+
+def _held_stock(exposure, name, a, b) -> bool:
+    """True when the book held stock on some close in [a, b], or when its exposure is not recorded."""
+    x = None if exposure is None else exposure.get(name)
+    if x is None:
+        return True
+    x = np.asarray(x, float)[a:b + 1]
+    return bool(np.any(x > 0))
+
+
+def verdict(curves, sessions, name, started=None, draws=DRAWS, seed=SEED, exposure=None) -> dict:
     """One challenger's status: promote, passed the first window and waiting, failed, not complete or unknown.
-    `started`: None judges from the first session, NOT_STARTED for a book still waiting for its input."""
+    `started`: None judges from the first session, NOT_STARTED for a book still waiting for its input.
+    `exposure`: {book: share in stocks at each close}; a window in which the challenger held no stock at all is
+    no evidence for or against its rule (a cash book "wins" any falling window), so it reads unknown."""
     if started == NOT_STARTED:
         return {"book": name, "status": "not started", "windows": []}
     a = 0 if started is None else int(np.searchsorted(np.array(sessions, dtype=object), started, side="left"))
@@ -135,6 +149,9 @@ def verdict(curves, sessions, name, started=None, draws=DRAWS, seed=SEED) -> dic
         names = ["live", name, *CONTROLS]
         if not all(n in curves and _finite(curves[n], a0, b0) for n in names):
             out["status"] = "unknown (missing values or a missing control)"
+            return out
+        if not _held_stock(exposure, name, a0, b0):
+            out["status"] = NO_STOCK
             return out
         j = judge(curves, sessions, name, a0, b0, draws, seed)
         out["windows"].append(j)
@@ -167,17 +184,19 @@ def reality_check(curves, sessions, names, a, b, draws=DRAWS, seed=SEED) -> dict
             "p": float((centred >= stat[best]).mean())}
 
 
-def report(curves: dict, sessions, started: dict | None = None, draws=DRAWS, seed=SEED) -> dict:
+def report(curves: dict, sessions, started: dict | None = None, draws=DRAWS, seed=SEED, exposure=None) -> dict:
     """Verdicts for every challenger in `curves` (equity curves on `sessions`), plus the family-wise check on
-    the first window for the books that ran from the start. `started`: {book: start date, or None while the
-    book waits for its input} for books that start late; every other book is judged from the first session."""
+    the first window for the books that ran from the start and held stock in it. `started`: {book: start date,
+    or None while the book waits for its input} for books that start late; every other book is judged from the
+    first session. `exposure`: {book: share in stocks at each close} (Runner.exposures())."""
     started = {k: (NOT_STARTED if v is None else v) for k, v in (started or {}).items()}
     names = [n for n in curves if n not in NOT_CHALLENGERS]
-    rows = [verdict(curves, sessions, n, started.get(n), draws, seed) for n in names]
+    rows = [verdict(curves, sessions, n, started.get(n), draws, seed, exposure) for n in names]
     w = window(sessions, 0)
     fam = None
     if w is not None and "live" in curves:
-        fam = reality_check(curves, sessions, [n for n in names if n not in started], *w, draws=draws, seed=seed)
+        family = [n for n in names if n not in started and _held_stock(exposure, n, *w)]
+        fam = reality_check(curves, sessions, family, *w, draws=draws, seed=seed)
     notes = ["Backtested results are evidence, not proof; the rule needs two consecutive windows",
              "C3 is a no-cost benchmark and is not a challenger"]
     return {"rule": {"months": WINDOW_MONTHS, "min_gap": MIN_GAP, "max_deeper": MAX_DEEPER,

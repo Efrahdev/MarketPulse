@@ -341,6 +341,13 @@ class Runner:
         out["C3"] = RP.benchmarks(self.inp, self.start, self.end)["universe_equal_weight"] * self.capital
         return out
 
+    def exposures(self) -> dict:
+        """Share in stocks at each close for every engine book (C4 follows the live book's)."""
+        out = {name: np.asarray(b.exposure, float) for name, b in self.books.items()}
+        if "live" in out:
+            out["C4"] = out["live"]
+        return out
+
     def started(self) -> dict:
         """Books that wait for an input before they can start (C8 waits for ED20): first buy date, or None while
         not started. Every other book is judged from the run's first session."""
@@ -414,7 +421,8 @@ def main(argv=None):
     report = runner.run()
     from . import promotion as PR
     sessions = list(panel.sessions[runner.start:runner.end + 1])
-    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(), seed=a.seed))
+    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(), seed=a.seed,
+                                               exposure=runner.exposures()))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"challengers_{a.as_of.isoformat()}.json").write_text(json.dumps(report, indent=2, default=str))

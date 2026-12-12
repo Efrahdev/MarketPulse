@@ -134,6 +134,21 @@ class Rule(unittest.TestCase):
         self.assertEqual(next(r for r in rep["verdicts"] if r["book"] == "C8")["status"], "not started")
         self.assertNotIn("C8", rep["family_check"]["books"])
 
+    def test_a_book_that_held_no_stock_is_no_evidence(self):
+        """A cash book "beats" live in a falling window; with no stock held the window says nothing."""
+        cv = market(4)
+        cv["live"] = cv["live"] * np.exp(-0.001 * np.arange(len(S)))       # live loses steadily
+        cv["C2_neither"] = book(cv["live"], -0.0002)
+        cv["C2_leaders_without_resilience"] = book(cv["live"], -0.0001)
+        cv["C6"] = np.full(len(S), 1e6)                                      # never bought: inputs unknown
+        exp = {"C6": np.zeros(len(S)), "live": np.full(len(S), 0.8)}
+        self.assertTrue(PR.verdict(cv, S, "C6")["status"].startswith("won the first window"))  # the flaw, unguarded
+        self.assertEqual(PR.verdict(cv, S, "C6", exposure=exp)["status"], PR.NO_STOCK)
+        rep = PR.report(cv, S, draws=100, exposure=exp)
+        self.assertNotIn("C6", rep["family_check"]["books"])
+        exp["C6"] = np.r_[np.zeros(10), np.full(len(S) - 10, 0.5)]           # held stock after 10 sessions: judged
+        self.assertNotEqual(PR.verdict(cv, S, "C6", exposure=exp)["status"], PR.NO_STOCK)
+
 
 class Evidence(unittest.TestCase):
     def test_p_gap_tracks_the_edge(self):
@@ -182,10 +197,13 @@ class WithBooks(unittest.TestCase):
         self.assertTrue({"live", "C3", "C2_neither", "C5"} <= set(cv))
         self.assertTrue(all(len(v) == WINDOW for v in cv.values()))
         self.assertEqual(set(r.started()), {"C8"})
-        rep = PR.report(cv, list(p.sessions[r.start:r.end + 1]), r.started(), draws=200)
+        ex = r.exposures()
+        self.assertEqual(set(ex), set(r.books) | {"C4"})
+        self.assertTrue(all(len(v) == WINDOW for v in ex.values()))
+        rep = PR.report(cv, list(p.sessions[r.start:r.end + 1]), r.started(), draws=200, exposure=ex)
         known = ("promote: won both windows", "won the first window; second not complete",
                  "won the first window; failed the second", "failed the first window", "first window not complete",
-                 "not started")
+                 "not started", PR.NO_STOCK)
         self.assertTrue(all(v["status"] in known for v in rep["verdicts"]), rep["verdicts"])
         self.assertEqual({v["book"] for v in rep["verdicts"]}, set(cv) - {"live", "C3", *PR.CONTROLS})
 

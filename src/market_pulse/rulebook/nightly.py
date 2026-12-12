@@ -369,7 +369,8 @@ def paper_books(inp, x, era: Era, start: int, t: int) -> dict:
     runner = books.Runner(inp, x, era.capital, start=start, end=t)
     report = runner.run()
     sessions = list(inp.panel.sessions[start:t + 1])
-    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started()))
+    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(),
+                                               exposure=runner.exposures()))
     report["kind"] = "paper"
     report["era"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital}
     report["notes"].append("the challenger books assume the R9 review 10 sessions after a halt; "
