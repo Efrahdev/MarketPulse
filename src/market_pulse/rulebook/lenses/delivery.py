@@ -22,7 +22,22 @@ after t.
     volume without delivery = robust z of ln V_t against its prior 60 qualified sessions, with the delivery
                   surprise ln D_t - ln D_hat_t beside it; flagged when z > 3 and the surprise is not positive
                   (provisional, stated parameter; no intent label)
-Every output is NaN where unknown.
+Fix 3 (outside review, 12 Dec 2026). A positive-part sum grows on pure noise: residuals of +1, -1, +1, -1, +1, -1
+sum to 0 but their positive parts sum to 3. So beside ED20:
+
+    expected delivery is capped at the traded volume (D_hat_k <= V_k; delivery cannot exceed volume), and the
+                  number of capped sessions is counted
+    signed sum    = sum over the last 20 qualified sessions of (D_k - D_hat_k), on the basis of t; ED20 signed (over
+                  free float) and its fallback (over the median delivered quantity) are logged under their own names
+    percentiles   = mid-rank of ED20 and of the ED20 fallback against their own previous 250 values (how unusual this
+                  much positive excess is for this stock, which a raw level cannot say)
+    persistence   = qualified sessions in the last 20 with delivery above expected
+    concentration = the largest single session's share of the positive excess over the last 20 (1 = one day did it)
+    median baseline (versioned separately): D_med_k = V_k x median(D/V) over the 60 qualified sessions before k
+                  (a ratio, so splits do not move it), with its own surprise and its own fallback ED20
+Zero delivery, zero or unknown volume and delivery above volume are not qualified sessions (unchanged).
+Duan's smearing makes exp(residual) average to one inside the fit window; it is not an unbiased conditional
+estimate for every residual distribution, which is one reason the median baseline is kept beside it.
 """
 from __future__ import annotations
 
@@ -35,6 +50,7 @@ FIT_WINDOW = 60
 SUM_WINDOW = 20
 MAD_SCALE = 1.4826
 VOLUME_Z = 3.0
+PCT_HISTORY = 250
 
 LENS_IDS = ("delivery.ed20", "delivery.vs_own_normal", "delivery.pct", "delivery.contamination",
             "events.deals_short_selling", "quality.volume_without_delivery")
@@ -107,6 +123,17 @@ class Delivery:
     volume_z: np.ndarray
     volume_without_delivery: np.ndarray   # 1.0 / 0.0 / NaN
     short_sold_share: np.ndarray  # short-sold quantity / volume
+    capped: np.ndarray = None             # fix 3: bool, D_hat was above V and was capped at V
+    signed_sum: np.ndarray = None         # sum of (D - D_hat) over the last 20 qualified sessions, basis t
+    ed20_signed: np.ndarray = None
+    ed20_signed_fallback: np.ndarray = None
+    ed20_pct: np.ndarray = None
+    ed20_fallback_pct: np.ndarray = None
+    persistence: np.ndarray = None        # count of positive residuals in the last 20 qualified sessions
+    concentration: np.ndarray = None      # largest day's share of the positive excess
+    expected_median: np.ndarray = None    # the median-ratio baseline
+    surprise_median: np.ndarray = None
+    ed20_fallback_median: np.ndarray = None
 
 
 def measure(panel, *, deal_day=None, rebalance_day=None, free_float=None, short_sold=None,
@@ -119,11 +146,21 @@ def measure(panel, *, deal_day=None, rebalance_day=None, free_float=None, short_
     qual = qualified(D, V, deal_day, rebalance_day)
     L = log_factor(panel.factor)
     dhat = expected_delivery(D, V, qual, panel.factor, fit_window)
+    with np.errstate(invalid="ignore"):
+        capped = np.isfinite(dhat) & np.isfinite(V) & (dhat > V)
+    dhat = np.where(capped, V, dhat)
     with np.errstate(divide="ignore", invalid="ignore"):
         surprise = np.where(qual & np.isfinite(dhat), np.log(D) - np.log(dhat), np.nan)
         lnD, lnV = np.log(D), np.log(V)
     excess = np.where(np.isfinite(surprise), np.maximum(D - dhat, 0.0), np.nan)
+    signed = np.where(np.isfinite(surprise), D - dhat, np.nan)
     num = np.full((T, N), np.nan)
+    sgn = np.full((T, N), np.nan)
+    pers = np.full((T, N), np.nan)
+    conc = np.full((T, N), np.nan)
+    sfb = np.full((T, N), np.nan)
+    dmed = np.full((T, N), np.nan)
+    fbm = np.full((T, N), np.nan)
     fb = np.full((T, N), np.nan)
     normal = np.full((T, N), np.nan)
     vz = np.full((T, N), np.nan)
@@ -144,6 +181,16 @@ def measure(panel, *, deal_day=None, rebalance_day=None, free_float=None, short_
         full = (G[kk] - G[kk - sum_window]) == sum_window
         tt = t_all[ok][full]
         num[tt, j] = (S[kk[full]] - S[kk[full] - sum_window]) * np.exp(-L[tt, j])
+        # fix 3: signed sum, persistence and concentration over the same 20 qualified sessions
+        sg = signed[rows, j] * np.exp(Lq)
+        Ws, We = sliding_window_view(sg, sum_window), sliding_window_view(e, sum_window)
+        wok = np.isfinite(Ws).all(axis=1)
+        m20 = kk[full] - sum_window                                # window index: qualified rows m .. m+19
+        sgn[tt, j] = np.where(wok[m20], Ws[m20].sum(axis=1) * np.exp(-L[tt, j]), np.nan)
+        pers[tt, j] = np.where(wok[m20], (Ws[m20] > 0).sum(axis=1), np.nan)
+        tot = We[m20].sum(axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            conc[tt, j] = np.where(wok[m20] & (tot > 0), We[m20].max(axis=1) / np.where(tot > 0, tot, 1.0), np.nan)
         # prior 60 qualified sessions strictly before t, all on a basis-free scale
         if rows.size < fit_window:
             continue
@@ -159,6 +206,25 @@ def measure(panel, *, deal_day=None, rebalance_day=None, free_float=None, short_
         tt = t_all[ok]
         base = np.exp(med_d[m] - L[tt, j])                        # median delivered quantity, basis t
         fb[tt, j] = np.where(np.isfinite(num[tt, j]) & (base > 0), num[tt, j] / base, np.nan)
+        sfb[tt, j] = np.where(np.isfinite(sgn[tt, j]) & (base > 0), sgn[tt, j] / base, np.nan)
+        # fix 3: the median-ratio baseline, D_med_t = V_t x median(D/V) of the 60 qualified sessions before t
+        rho = D[rows, j] / V[rows, j]
+        med_rho = np.median(sliding_window_view(rho, fit_window), axis=1)
+        dmed[tt, j] = V[tt, j] * med_rho[m]
+        mexcess = np.where(qual[:, j] & np.isfinite(dmed[:, j]), np.maximum(D[:, j] - dmed[:, j], 0.0), np.nan)
+        me = mexcess[rows] * np.exp(Lq)
+        Wm = sliding_window_view(me, sum_window)
+        okm = np.isfinite(Wm).all(axis=1)
+        k20 = np.searchsorted(rows, t_all, side="right")
+        has = k20 >= sum_window
+        t20 = t_all[has]
+        mm = k20[has] - sum_window
+        msum = np.where(okm[mm], Wm[mm].sum(axis=1) * np.exp(-L[t20, j]), np.nan)
+        kb = np.searchsorted(rows, t20, side="left")
+        bok = kb >= fit_window
+        b2 = np.full(t20.shape, np.nan)
+        b2[bok] = np.exp(med_d[kb[bok] - fit_window] - L[t20[bok], j])
+        fbm[t20, j] = np.where(np.isfinite(msum) & (b2 > 0), msum / b2, np.nan)
         q = qual[tt, j]
         normal[tt[q], j] = lnD[tt[q], j] + L[tt[q], j] - med_d[m[q]]
         mv, sv = med_v[m[q]], mad_v[m[q]]
@@ -183,7 +249,13 @@ def measure(panel, *, deal_day=None, rebalance_day=None, free_float=None, short_
         with np.errstate(divide="ignore", invalid="ignore"):
             ss[1:] = np.where(np.isfinite(V[:-1]) & (V[:-1] > 0), np.asarray(short_sold, float)[:-1] / V[:-1],
                               np.nan)
-    return Delivery(dhat, surprise, num, ed20, reason, fb, normal, pct, contam, vz, vwd, ss)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ed20_signed = np.where(np.isfinite(ff) & (ff > 0), sgn / ff, np.nan)
+        smed = np.where(qual & np.isfinite(dmed) & (dmed > 0), np.log(D) - np.log(dmed), np.nan)
+    from .structure import own_percentile                  # local import: structure imports this module
+    return Delivery(dhat, surprise, num, ed20, reason, fb, normal, pct, contam, vz, vwd, ss,
+                    capped, sgn, ed20_signed, sfb, own_percentile(ed20, PCT_HISTORY),
+                    own_percentile(fb, PCT_HISTORY), pers, conc, dmed, smed, fbm)
 
 
 # ---------------------------------------------------------------- loaders (research database)

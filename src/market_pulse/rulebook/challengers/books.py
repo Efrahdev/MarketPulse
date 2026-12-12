@@ -62,6 +62,7 @@ class Extras:
     nifty50: np.ndarray | None  # [T] close
     notes: list = field(default_factory=list)
     absorption: object = None  # lenses.absorption.Absorption when delivery was passed (fix 2), else None
+    delivery: object = None    # lenses.delivery.Delivery as passed (fix 3: signed sum, percentiles)
 
 
 def prepare_extras(inp: RP.Inputs, *, oi=None, delivery=None, index50="Nifty 50") -> Extras:
@@ -104,7 +105,7 @@ def prepare_extras(inp: RP.Inputs, *, oi=None, delivery=None, index50="Nifty 50"
         ab = AB.measure(p, delivery, np.asarray(inp.run.resilience["z"], float))
         notes.extend(f"absorption: {n}" for n in ab.d_notes)
     return Extras(part.delivery_only, part.oi_only, cr, ed20, sm, n20, fno, ok,
-                  None if n50 is None else np.asarray(n50, float), notes, ab)
+                  None if n50 is None else np.asarray(n50, float), notes, ab, delivery)
 
 
 # ------------------------------------------------------------------------------------------- engines

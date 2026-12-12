@@ -278,6 +278,15 @@ def lens_flags(inp, extras) -> dict:
         "compression_lower_half": cr_low,
         "accumulation_joint_state": acc,
     }
+    dl = getattr(extras, "delivery", None)
+    if dl is not None and getattr(dl, "signed_sum", None) is not None:   # fix 3: the sign, not the positive part
+        sg = np.asarray(dl.signed_sum, float)
+        pos = np.where(np.isfinite(sg), (sg > 0).astype(float), np.nan)
+        flags["delivery_signed_sum_positive"] = pos
+        pct = np.asarray(dl.ed20_fallback_pct, float)
+        flags["excess_delivery_above_own_median"] = np.where(np.isfinite(pct), (pct > 50).astype(float), np.nan)
+        flags["accumulation_joint_state_signed"] = np.where(np.isfinite(pos) & np.isfinite(cr_low) & np.isfinite(res),
+                                                            pos * cr_low * res, np.nan)
     ab = getattr(extras, "absorption", None)
     if ab is not None:                                        # fix 2: A20 beside the displacement residual
         flags["absorption_a20_upper_half"] = median_split(ab.a20, member)
