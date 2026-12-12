@@ -31,8 +31,8 @@ from market_pulse.intelligence.reference import has_table
 @dataclass(frozen=True, slots=True)
 class Session:
     day: date
-    kind: str             # "regular", "special" (e.g. a Saturday session) or "muhurat"
-    in_analysis: bool     # False only for sessions too short to be a normal day (Muhurat)
+    kind: str             # "regular", "special" (a full Saturday session), "muhurat" or "short"
+    in_analysis: bool     # False only for sessions too short to be a normal day (Muhurat, DR test)
 
 
 @dataclass(frozen=True)

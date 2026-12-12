@@ -1,0 +1,20 @@
+{
+  "about": "Sessions the rulebook treats specially when history is backfilled. Short sessions (Muhurat and NSE's disaster-recovery test sessions) are real sessions but too short to be a normal day: they are kept out of every window and their price move is folded into the next normal session. Extra sessions are weekend days NSE traded a full day. The backfill tries every weekday plus these days; a weekday with no cash bhavcopy is a holiday.",
+  "status": "unverified: written from memory on 12 December 2026, check each date against NSE circulars. The backfill also flags any session whose market turnover is below 30% of the median of the previous 20 sessions, so a missing or wrong entry is caught.",
+  "short_sessions": [
+    {"date": "2019-10-27", "kind": "muhurat", "note": "Diwali Muhurat, Sunday"},
+    {"date": "2020-11-14", "kind": "muhurat", "note": "Diwali Muhurat, Saturday"},
+    {"date": "2021-11-04", "kind": "muhurat", "note": "Diwali Muhurat"},
+    {"date": "2022-10-24", "kind": "muhurat", "note": "Diwali Muhurat"},
+    {"date": "2023-11-12", "kind": "muhurat", "note": "Diwali Muhurat, Sunday"},
+    {"date": "2024-03-02", "kind": "short", "note": "Saturday special session from the disaster-recovery site"},
+    {"date": "2024-05-18", "kind": "short", "note": "Saturday special session from the disaster-recovery site"},
+    {"date": "2024-11-01", "kind": "muhurat", "note": "Diwali Muhurat"},
+    {"date": "2025-10-21", "kind": "muhurat", "note": "Diwali Muhurat"},
+    {"date": "2026-11-08", "kind": "muhurat", "note": "Diwali Muhurat (also in nse_pipeline.json)"}
+  ],
+  "extra_sessions": [
+    {"date": "2024-01-20", "note": "full Saturday session (Monday 22 January 2024 was a holiday)"},
+    {"date": "2025-02-01", "note": "full Saturday session on Union Budget day"}
+  ]
+}
