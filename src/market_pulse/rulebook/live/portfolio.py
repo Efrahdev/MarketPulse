@@ -4,7 +4,8 @@ The engine never places orders. `evening()` turns one evening's signal snapshot 
 `open_session()` fills that sheet on paper at the next official open (R7/R8 fill rules, Zerodha charges).
 
 Order of an evening (row t):
-  1. corporate-action factors on holdings (a split or bonus changes shares and buy price, not value);
+  1. corporate-action factors on holdings (a split or bonus changes shares and buy price, not value; applied at
+     the ex-date open by open_session when an open is simulated, else here);
   2. mark equity at the official close (bank + liquid fund + holdings) and step the R9 ladder;
   3. exits: R9 8% stop (everything), disaster exit (close 12% or more below the buy price), forced exit
      (2%/5% band, trade-for-trade, ASM, GSM), then the review of the sleeve due tonight (keep if still R+, in the
@@ -136,6 +137,23 @@ class Engine:
         self.log: list = []
         self.pending: Sheet | None = None
         self.retry: list = []
+        self._factored_row = None
+
+    def _apply_factors(self, factors, row):
+        """A split or bonus taking effect at `row` changes shares and buy price, not value. Applied at that
+        session's open, before any fill, so a sell planned the evening before sells the post-split count at the
+        post-split price, and a stock bought at the ex-date open is not adjusted twice."""
+        self._factored_row = row
+        for i, p in self.positions.items():
+            f = (factors or {}).get(i, 1.0)
+            if f and math.isfinite(f) and abs(f - 1.0) > 1e-9:
+                p.shares = int(round(p.shares / f))
+                p.buy_price *= f
+                if self.pending is not None:
+                    self.pending.orders = [Order(o.side, o.security_id, o.symbol, int(round(o.shares / f)),
+                                                 o.reason, o.sleeve, o.lane, o.fresh, o.rank)
+                                           if o.security_id == i and o.side == "sell" else o
+                                           for o in self.pending.orders]
 
     # ---- helpers
     @property
@@ -156,11 +174,8 @@ class Engine:
     # ---- evening
     def evening(self, snap: Snapshot) -> Sheet:
         t = snap.row
-        for i, p in self.positions.items():
-            f = snap.factor.get(i, 1.0)
-            if f and abs(f - 1.0) > 1e-9:
-                p.shares = int(round(p.shares / f))
-                p.buy_price *= f
+        if self._factored_row != t:        # no open was simulated for this row: apply tonight's factors here
+            self._apply_factors(snap.factor, t)
         missing = [i for i in self.positions if not math.isfinite(snap.close.get(i, float("nan")))]
         close = dict(snap.close)
         notes = []
@@ -332,8 +347,10 @@ class Engine:
         return out
 
     # ---- next open
-    def open_session(self, row, day, prices: dict, bands: dict | None = None) -> list:
-        """Fill the pending sheet at the open of `row`. prices: id -> (open, high, low, prev_close)."""
+    def open_session(self, row, day, prices: dict, bands: dict | None = None, factors: dict | None = None) -> list:
+        """Fill the pending sheet at the open of `row`. prices: id -> (open, high, low, prev_close).
+        factors: id -> corporate-action factor taking effect at `row` (applied before any fill)."""
+        self._apply_factors(factors, row)
         sheet, self.pending = self.pending, None
         if sheet is None:
             return []
