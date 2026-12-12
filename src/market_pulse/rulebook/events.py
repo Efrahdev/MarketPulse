@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS rb.event (                     -- results and other b
     known_from     DATE NOT NULL,                         -- the first evening the rule may use it
     purpose        VARCHAR,
     source         VARCHAR NOT NULL,
+    received_at    TIMESTAMPTZ,                           -- fix 9: first write; NULL for rows from before it
     PRIMARY KEY (symbol, kind, event_date)
 );
 CREATE TABLE IF NOT EXISTS rb.capture (                   -- one row per imported file: what it covers
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS rb.price_band (                -- NSE security list, 
     symbol         VARCHAR NOT NULL,
     series         VARCHAR NOT NULL,
     band_pct       DOUBLE,                                -- 2, 5, 10, 20; NULL = no band
+    received_at    TIMESTAMPTZ,                           -- fix 9: latest write
     PRIMARY KEY (snapshot_date, symbol, series)
 );
 CREATE TABLE IF NOT EXISTS rb.surveillance (              -- ASM / GSM lists, one snapshot per day
@@ -72,6 +74,7 @@ CREATE TABLE IF NOT EXISTS rb.surveillance (              -- ASM / GSM lists, on
     list_name      VARCHAR NOT NULL CHECK (list_name IN ('asm', 'gsm')),
     symbol         VARCHAR NOT NULL,
     stage          VARCHAR,
+    received_at    TIMESTAMPTZ,                           -- fix 9: latest write
     PRIMARY KEY (snapshot_date, list_name, symbol)
 );
 """
@@ -85,7 +88,9 @@ RESULTS_WORDS = re.compile(r"financial result|results", re.I)
 
 
 def apply(con):
+    from . import receipts
     con.execute(DDL)
+    receipts.ensure(con, ("rb.event", "rb.price_band", "rb.surveillance"))
 
 
 # ----------------------------------------------------------------------------- reading NSE files
@@ -156,8 +161,9 @@ def import_board_meetings(con, text: str, name: str, sessions, covers_from: dt.d
         known = announced if announced is not None else _sessions_before(sessions, meeting, NOTICE_SESSIONS)
         if announced is not None and announced > meeting:
             continue               # an announcement after the meeting tells the rule nothing in advance
-        con.execute("""INSERT INTO rb.event VALUES (?,?,?,?,?,?, 'nse_board_meetings')
+        con.execute("""INSERT INTO rb.event VALUES (?,?,?,?,?,?, 'nse_board_meetings', now())
                        ON CONFLICT (symbol, kind, event_date) DO UPDATE SET
+                         received_at = rb.event.received_at,              -- the first write stays (NULL stays NULL)
                          known_from = least(rb.event.known_from, excluded.known_from),
                          announced_on = coalesce(rb.event.announced_on, excluded.announced_on)""",
                     [symbol.upper(), kind, meeting, announced, known, purpose[:300]])
@@ -180,7 +186,7 @@ def import_sec_list(con, text: str, name: str, snapshot_date: dt.date):
         value = None
         if band and re.fullmatch(r"\d+(\.\d+)?", band.replace("%", "").strip()):
             value = float(band.replace("%", ""))
-        con.execute("INSERT OR REPLACE INTO rb.price_band VALUES (?,?,?,?)",
+        con.execute("INSERT OR REPLACE INTO rb.price_band VALUES (?,?,?,?, now())",
                     [snapshot_date, symbol.upper(), series.upper(), value])
         n += 1
     _record(con, "sec_list", text, name, snapshot_date, snapshot_date, n)
@@ -200,7 +206,7 @@ def import_surveillance(con, text: str, name: str, snapshot_date: dt.date, list_
         if not symbol:
             continue
         stage = _pick(r, "stage", "asm_stage", "gsm_stage", "current_stage", "stage_of_asm", "list")
-        con.execute("INSERT OR REPLACE INTO rb.surveillance VALUES (?,?,?,?)",
+        con.execute("INSERT OR REPLACE INTO rb.surveillance VALUES (?,?,?,?, now())",
                     [snapshot_date, list_name, symbol.upper(), stage])
         n += 1
     _record(con, list_name, text, name, snapshot_date, snapshot_date, n)

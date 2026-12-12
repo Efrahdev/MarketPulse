@@ -289,6 +289,8 @@ def connect(db: Path):
 
 def load_range(con, start: dt.date, end: dt.date, folder_root: Path | None = None) -> dict:
     """Import every downloaded file dated within [start, end] that is not loaded yet."""
+    from . import receipts
+    receipts.ensure(con, ("meta.file_load",))
     root = folder_root or S.path("source_daily")
     done = {r[0] for r in con.execute(
         "SELECT file_sha256 FROM meta.file_load WHERE status IN ('loaded','duplicate')").fetchall()}
@@ -321,8 +323,8 @@ def load_range(con, start: dt.date, end: dt.date, folder_root: Path | None = Non
                     load_raw.check(con, load_id, d, None, "non_numeric_cells_to_null", "info", f"{bad} cells")
                 load_raw.validate(con, key.replace("_old", ""), load_id, d)
                 con.execute("INSERT INTO meta.file_load (load_id, source, file_name, file_path, file_sha256, "
-                            "data_date, row_count, status) VALUES (?,?,?,?,?,?,?, 'loaded')",
-                            [load_id, key, f.name, str(f), h, d, n])
+                            "data_date, row_count, status, received_at) VALUES (?,?,?,?,?,?,?, 'loaded', ?)",
+                            [load_id, key, f.name, str(f), h, d, n, receipts.file_received_at(f)])
                 con.execute("COMMIT")
                 done.add(h)
                 loaded += 1
@@ -332,8 +334,8 @@ def load_range(con, start: dt.date, end: dt.date, folder_root: Path | None = Non
                 except Exception:  # noqa: BLE001
                     pass
                 con.execute("INSERT INTO meta.file_load (load_id, source, file_name, file_path, file_sha256, "
-                            "data_date, row_count, status, message) VALUES (?,?,?,?,?,?,0,'failed',?)",
-                            [load_id, key, f.name, str(f), h, nd, str(e)[:500]])
+                            "data_date, row_count, status, message, received_at) VALUES (?,?,?,?,?,?,0,'failed',?,?)",
+                            [load_id, key, f.name, str(f), h, nd, str(e)[:500], receipts.file_received_at(f)])
                 failed += 1
         summary[key] = {"loaded": loaded, "already": already, "failed": failed}
     return summary

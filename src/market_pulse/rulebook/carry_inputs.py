@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS rb.financing_rate (            -- one row per auction
     rate_pct       DOUBLE NOT NULL,                        -- annual yield, per cent
     series         VARCHAR NOT NULL,                       -- 'tbill91'
     source         VARCHAR NOT NULL,
+    received_at    TIMESTAMPTZ,                            -- fix 9: latest write
     PRIMARY KEY (series, rate_date)
 );
 CREATE TABLE IF NOT EXISTS rb.dividend (
@@ -43,6 +44,7 @@ CREATE TABLE IF NOT EXISTS rb.dividend (
     known_from     DATE NOT NULL,
     purpose        VARCHAR,
     source         VARCHAR NOT NULL,
+    received_at    TIMESTAMPTZ,                            -- fix 9: latest write
     PRIMARY KEY (symbol, ex_date)
 );
 """
@@ -54,7 +56,9 @@ AMOUNT = re.compile(r"\b(?:rs|re|inr)\.?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 
 
 def apply(con):
+    from . import receipts
     con.execute(DDL)
+    receipts.ensure(con, ("rb.financing_rate", "rb.dividend"))
 
 
 def dividend_amount(purpose: str):
@@ -78,7 +82,7 @@ def import_financing_rate(con, text: str, name: str, covers_from: dt.date, cover
             pct = None
         if day is None or pct is None or not (covers_from <= day <= covers_to):
             continue
-        con.execute("INSERT OR REPLACE INTO rb.financing_rate VALUES (?,?,?,?)", [day, pct, RATE_SERIES, name])
+        con.execute("INSERT OR REPLACE INTO rb.financing_rate VALUES (?,?,?,?, now())", [day, pct, RATE_SERIES, name])
         n += 1
     events._record(con, RATE_SERIES, text, name, covers_from, covers_to, n)
     return n
@@ -106,7 +110,7 @@ def import_corporate_actions(con, text: str, name: str, sessions, covers_from: d
         if announced is not None and announced > ex:
             continue                   # announced after the ex-date: never known in advance
         known = announced if announced is not None else events._sessions_before(sessions, ex, DIVIDEND_NOTICE_SESSIONS)
-        con.execute("INSERT OR REPLACE INTO rb.dividend VALUES (?,?,?,?,?,?,?)",
+        con.execute("INSERT OR REPLACE INTO rb.dividend VALUES (?,?,?,?,?,?,?, now())",
                     [symbol, ex, amount, announced, known, purpose, name])
         n += 1
     events._record(con, "corporate_actions", text, name, covers_from, covers_to, n)
