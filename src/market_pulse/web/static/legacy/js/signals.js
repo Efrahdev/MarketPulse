@@ -54,11 +54,15 @@ function header(rec, evenings) {
       : h('span', { class: 'badge sg-bad', title: 'The file no longer matches its published hash. Do not act on it.', text: 'NOT VERIFIED' }),
     k.stale ? h('span', { class: 'badge sg-warn', text: `${k.age} DAYS OLD` }) : null,
     k.dataOk ? null : h('span', { class: 'badge sg-warn', title: 'Data was missing tonight: no new buys, exits still run.', text: 'DATA MISSING' }),
+    k.frozen ? h('span', { class: 'badge sg-ok', title: 'Frozen before 23:59 IST on its day: this is the logged paper decision.', text: 'FROZEN' })
+      : h('span', { class: 'badge sg-warn', title: k.freezeNote, text: 'NOT FROZEN' }),
   ];
   return h('header', { class: 'sg-mast' },
     h('div', {}, h('div', { class: 'eyebrow', text: `Rulebook v3.0 · ${k.engine}` }),
       h('h1', { text: 'Signals' }),
       h('p', { class: 'muted', text: 'Decided each evening from end-of-day data, carried out at the next morning’s open.' }),
+      k.paper ? h('p', { class: 'muted small', text: `Paper evening ${k.paper.evenings} of the 6-month test that began ${k.paper.first} (era ${k.paper.era}).`
+        + (k.paper.restated.length ? ` Restated after a data fix: ${k.paper.restated.join(', ')}.` : '') }) : null,
       h('div', { class: 'sg-badges' }, ...badges.filter(Boolean))),
     h('div', { class: 'sg-mast-r' }, h('label', { class: 'sg-k', text: 'Evening' }), pick));
 }
@@ -111,6 +115,55 @@ function shortlistTable(rec) {
     ], rows, 'No candidates in this lane tonight.'));
 }
 
+function statusBanner() {
+  const st = load('/api/signals/status', 60000);
+  const n = M.nightly(st.data);
+  if (!n.text && !n.overBudget) return null;
+  return h('section', { class: `card pad sg-banner ${n.failed || n.stale ? 'warn' : ''}`, role: 'status' },
+    n.text ? h('p', { text: n.text }) : null,
+    n.overBudget ? h('p', { class: 'muted small', text: `The last run took ${Math.round(n.seconds)} s, over the 60 s budget.` }) : null);
+}
+
+function holdingsTable(rec) {
+  const v = M.holdings(rec);
+  return h('section', { class: 'card sg-sec' }, h('div', { class: 'sg-sec-h' }, h('div', { class: 'eyebrow', text: 'Paper book after tonight’s close' }),
+    h('span', { class: 'muted small', text: `Cash ${M.rupees(v.cash)} · in stocks ${M.pct(v.share, 0)}` })),
+    table([
+      { label: 'Stock', cell: sym },
+      { label: 'Sleeve', num: true, cell: (r) => r.sleeve ?? '–' },
+      { label: 'Shares', num: true, cell: (r) => (M.isNum(r.shares) ? r.shares.toLocaleString('en-IN') : '–') },
+      { label: 'Bought', cell: (r) => r.bought || '–' },
+      { label: 'Value', num: true, cell: (r) => M.rupees(r.value) },
+      { label: 'Weight', num: true, cell: (r) => M.pct(r.weight) },
+      { label: 'Gain', num: true, title: 'Close against the fill price, before charges', cell: (r) => M.signedPct(r.gain) },
+      { label: 'Lane', cell: (r) => laneTag(r.lane) },
+    ], v.rows, 'The paper book holds no stocks tonight.'));
+}
+
+function watchTable(rec) {
+  const rows = M.watch(rec);
+  return h('section', { class: 'card sg-sec' }, h('div', { class: 'eyebrow', text: 'Watch list: leaders never bought (R3)' }),
+    table([
+      { label: 'Stock', cell: sym },
+      { label: 'State', cell: (r) => r.label },
+      { label: 'H20 percentile', num: true, cell: (r) => (M.isNum(r.h20_percentile) ? r.h20_percentile.toFixed(0) : '–') },
+      { label: 'H40 score', num: true, cell: (r) => (M.isNum(r.h40_score) ? r.h40_score.toFixed(3) : '–') },
+    ], rows.slice(0, 30), 'No leaders on the watch list tonight.'));
+}
+
+function booksTable(sec, report, title) {
+  const v = M.challengers(report);
+  sec.append(h('h3', { text: title }), table([
+    { label: 'Book', cell: (r) => r.name },
+    { label: 'CAGR', num: true, cell: (r) => M.signedPct(r.cagr) },
+    { label: 'Worst fall', num: true, cell: (r) => M.pct(r.maxDrawdown) },
+    { label: 'Gap to live', num: true, cell: (r) => (r.name === 'live' ? '' : M.pts(r.gap)) },
+    { label: 'Fall vs live', num: true, cell: (r) => (r.name === 'live' ? '' : M.pts(r.deeper)) },
+    { label: 'Promotion', cell: (r) => r.status || '–' },
+  ], v.rows, 'No books in this report.'));
+  if (v.family) sec.append(h('p', { class: 'muted small', text: `Best of ${v.family.books.length} books: ${v.family.best ?? '–'}. Chance the lead is luck of picking the best (reality check): ${M.isNum(v.family.p) ? v.family.p.toFixed(2) : '–'}.` }));
+}
+
 function research() {
   const btn = h('button', { type: 'button', class: 'btn', 'aria-expanded': String(ui.research), onclick: () => { ui.research = !ui.research; hooks.render(); } },
     ui.research ? 'Hide research' : 'Show research (paper only)');
@@ -120,20 +173,13 @@ function research() {
     sec.append(h('p', { class: 'muted', text: 'Evidence, not proof. A challenger can replace a live rule only after beating the live book by 3 points with no more than 1 point deeper fall and beating both controls, two 6-month windows in a row.' }));
     return sec;
   }
+  const pp = load('/api/signals/paper', 300000);
+  if (pp.data) booksTable(sec, pp.data.report, `Paper era books (the real 6-month test) · ${pp.data.file}`);
+  else if (pp.error && pp.error.status !== 404) sec.append(h('p', { class: 'muted', text: pp.error.message }));
   const ch = load('/api/signals/challengers', 300000);
   if (ch.error) sec.append(h('p', { class: 'muted', text: ch.error.message }));
-  else if (ch.data) {
-    const v = M.challengers(ch.data.report);
-    sec.append(h('h3', { text: `Challenger books · ${ch.data.file}` }), table([
-      { label: 'Book', cell: (r) => r.name },
-      { label: 'CAGR', num: true, cell: (r) => M.signedPct(r.cagr) },
-      { label: 'Worst fall', num: true, cell: (r) => M.pct(r.maxDrawdown) },
-      { label: 'Gap to live', num: true, cell: (r) => (r.name === 'live' ? '' : M.pts(r.gap)) },
-      { label: 'Fall vs live', num: true, cell: (r) => (r.name === 'live' ? '' : M.pts(r.deeper)) },
-      { label: 'Promotion', cell: (r) => r.status || '–' },
-    ], v.rows, 'No books in this report.'));
-    if (v.family) sec.append(h('p', { class: 'muted small', text: `Best of ${v.family.books.length} books: ${v.family.best ?? '–'}. Chance the lead is luck of picking the best (reality check): ${M.isNum(v.family.p) ? v.family.p.toFixed(2) : '–'}.` }));
-  } else sec.append(h('p', { class: 'muted', text: 'Loading challenger books…' }));
+  else if (ch.data) booksTable(sec, ch.data.report, `Backtest books (evidence, not proof) · ${ch.data.file}`);
+  else sec.append(h('p', { class: 'muted', text: 'Loading challenger books…' }));
   const mt = load('/api/signals/matched', 300000);
   if (mt.error) sec.append(h('p', { class: 'muted', text: mt.error.message }));
   else if (mt.data) {
@@ -159,5 +205,6 @@ export function renderSignals(el) {
   if (ev.error) { emptyState(el, ev.error); return; }
   if (!ev.data) { el.append(h('p', { class: 'card pad muted', role: 'status', text: 'Loading tonight’s signals…' })); return; }
   const rec = ev.data;
-  el.append(header(rec, evenings.length ? evenings : [rec.session]), decision(rec), orderTable(rec), shortlistTable(rec), research());
+  el.append(...[header(rec, evenings.length ? evenings : [rec.session]), statusBanner(), decision(rec), orderTable(rec),
+    holdingsTable(rec), shortlistTable(rec), watchTable(rec), research()].filter(Boolean));
 }

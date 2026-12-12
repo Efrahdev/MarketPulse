@@ -1,0 +1,594 @@
+"""The nightly rulebook run and the paper log (build plan step 29).
+
+Each evening, after the app's own nightly import, this run:
+  1. refreshes the research database from the same downloaded files (only files not loaded yet; the clean
+     tables are rebuilt only when something new was loaded), and imports the restriction and carry inbox
+     files (data/nse/inbox/rulebook: sec_list_, asm_, gsm_, board_meetings_, tbill91_, corporate_actions_);
+  2. summarises today's intraday futures OI from the app database (step 28) while the app holds it;
+  3. walks the paper book from the first paper evening to tonight with the live engine (replay.walk), so the
+     paper book's holdings are never stored and re-read: they are re-derived each night from the data;
+  4. checks that every earlier frozen evening is decided the same way tonight; a difference (a corrected
+     bhavcopy, a coverage change) is logged as a restatement under R10 and the frozen record is left alone;
+  5. freezes tonight's order sheet (rb.freeze, before 23:59 IST) and publishes it for the dashboard;
+  6. runs the challenger and control books over the same paper evenings, with the promotion report, and
+     freezes and publishes that too.
+
+The paper era. The first nightly run under an engine version starts an era: its first paper evening is that
+session, and its panel always starts WARMUP analysis sessions before it. Because every lens is causal (the
+prefix test in test_rulebook_replay), the panel of a later night is the earlier night's panel plus rows, so
+re-walking the era reproduces every earlier evening exactly; the restatement check relies on that and tests
+it. A new engine version (any rule change, R10) starts a new era with its own 6-month clock.
+
+Speed. The kernels cost grows with the panel's length and width. Columns never tracked on any row are dropped
+before the kernels run (they are excluded from every kernel already; a test checks the result is identical).
+The run times each stage and reports when the evening's work went past BUDGET_SECONDS; the plan's budget is 60
+seconds on the laptop, which only Arhaan's PC can measure on real data.
+
+Failure. Nothing here may stop the app's nightly import: `from_pipeline` catches every error, writes the
+reason to runtime/rulebook/nightly.json and rb.nightly_log, and leaves the last published evening as it was;
+the signals API reports it as stale with the reason.
+
+Paper only: no order ever leaves this process.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import json
+import math
+import os
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from . import api, hashing, intraday_oi, kernels, replay
+from .live import order_sheet, tide as TD
+
+WARMUP = TD.VOL_HISTORY + TD.VOL_WINDOW + 20     # 540 analysis sessions before the first paper evening
+BUDGET_SECONDS = 60.0
+CAPITAL = 1_000_000.0                            # Rs 10 lakh (rulebook)
+STATUS_FILE = "nightly.json"
+PROJECT = Path(__file__).resolve().parents[3]           # the project root (the same as the collector's ROOT)
+CONFIG = PROJECT / "config" / "rulebook.json"
+
+DDL = """
+CREATE SCHEMA IF NOT EXISTS rb;
+CREATE TABLE IF NOT EXISTS rb.paper_era (               -- one paper era per engine version (R10)
+    era             INTEGER PRIMARY KEY,
+    model_version   VARCHAR NOT NULL,
+    first_session   DATE NOT NULL,                       -- the first paper evening; the 6-month clock starts here
+    panel_start     DATE NOT NULL,                       -- WARMUP analysis sessions earlier, fixed for the era
+    capital         DOUBLE NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL,
+    note            VARCHAR
+);
+CREATE TABLE IF NOT EXISTS rb.paper_review (            -- R9: the written review after a halt, recorded by Arhaan
+    session_date    DATE PRIMARY KEY,
+    recorded_at     TIMESTAMPTZ NOT NULL,
+    note            VARCHAR NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rb.nightly_log (             -- every nightly attempt, success or not
+    session_date    DATE,
+    started_at      TIMESTAMPTZ NOT NULL,
+    seconds         DOUBLE NOT NULL,
+    status          VARCHAR NOT NULL,
+    message         VARCHAR,
+    stages_json     VARCHAR NOT NULL,
+    era             INTEGER
+);
+"""
+
+
+def apply(con):
+    con.execute(DDL)
+
+
+class NotEnoughHistory(RuntimeError):
+    pass
+
+
+def settings() -> dict:
+    """config/rulebook.json "nightly", over these defaults (paths relative to the project root)."""
+    out = {"enabled": True, "research_db": "data/research/rulebook.duckdb", "inbox": "data/nse/inbox/rulebook",
+           "capital": CAPITAL, "refresh_research_db": True, "challengers": True}
+    if CONFIG.exists():
+        out.update(json.loads(CONFIG.read_text(encoding="utf-8")).get("nightly", {}))
+    return out
+
+
+# ------------------------------------------------------------------------------------------- the era
+@dataclass(frozen=True)
+class Era:
+    era: int
+    model_version: str
+    first_session: dt.date
+    panel_start: dt.date
+    capital: float
+
+
+def current_era(con, version: str) -> Era | None:
+    apply(con)
+    row = con.execute("SELECT era, model_version, first_session, panel_start, capital FROM rb.paper_era "
+                      "WHERE model_version = ? ORDER BY era DESC LIMIT 1", [version]).fetchone()
+    return None if row is None else Era(*row)
+
+
+def start_era(con, version: str, analysis: list, session: dt.date, capital: float, now) -> Era:
+    """Start the paper era of `version` at `session` (WARMUP analysis sessions of history are required)."""
+    apply(con)
+    k = analysis.index(session)
+    if k < WARMUP:
+        raise NotEnoughHistory(f"the paper log needs {WARMUP} analysis sessions before its first evening; the "
+                               f"research database holds {k} before {session}. Run the backfill first.")
+    previous = con.execute("SELECT max(era) FROM rb.paper_era").fetchone()[0]
+    era = Era(1 if previous is None else previous + 1, version, session, analysis[k - WARMUP], float(capital))
+    note = "first paper era" if previous is None else f"engine version changed; era {previous} ends (R10)"
+    con.execute("INSERT INTO rb.paper_era VALUES (?,?,?,?,?,?,?)",
+                [era.era, era.model_version, era.first_session, era.panel_start, era.capital, now, note])
+    return era
+
+
+def reviews(con) -> list:
+    apply(con)
+    return [r[0] for r in con.execute("SELECT session_date FROM rb.paper_review ORDER BY 1").fetchall()]
+
+
+def record_review(con, session: dt.date, note: str, now=None):
+    """Arhaan's written R9 review, dated by the session it was written on (lifts a halt from that evening)."""
+    if not note or not note.strip():
+        raise ValueError("A review needs its text (what went wrong and what was checked).")
+    apply(con)
+    con.execute("INSERT INTO rb.paper_review VALUES (?,?,?)",
+                [session, now or dt.datetime.now(hashing.IST), note.strip()])
+
+
+# ------------------------------------------------------------------------------------------- columns
+def tracked_columns(panel, ref: kernels.Reference):
+    """The panel and reference with only the columns tracked on at least one row. Untracked columns are left
+    out of every kernel, so the evenings are the same; they only cost time (checked by a test)."""
+    keep = np.flatnonzero((np.asarray(ref.tracked) == 1).any(axis=0))
+    if len(keep) == panel.N:
+        return panel, ref
+    k = keep
+    p = dataclasses.replace(
+        panel, ids=tuple(panel.ids[j] for j in k), raw={f: v[:, k] for f, v in panel.raw.items()},
+        series=panel.series[:, k], symbol=panel.symbol[:, k], ret=panel.ret[:, k],
+        ret_reason=panel.ret_reason[:, k], factor=panel.factor[:, k],
+        events=tuple(e for e in panel.events if e[0] in set(panel.ids[j] for j in k)))
+    return p, kernels.Reference(np.asarray(ref.tracked)[:, k], ref.classification, ref.provenance)
+
+
+# ------------------------------------------------------------------------------------------- sources
+@dataclass
+class Sources:
+    """Where an evening's inputs come from: the research database (`db_sources`), or synthetic in tests.
+
+    analysis(as_of) -> analysis sessions up to as_of; panel(as_of, start) -> pit.Panel from start to as_of;
+    reference(panel) -> kernels.Reference; restrict(panel) -> restrict callable; extras(inp) -> books.Extras."""
+    analysis: object
+    panel: object
+    reference: object
+    restrict: object
+    extras: object
+
+
+def db_sources(con) -> Sources:
+    from . import calendar as cal_mod, pit, universe as U
+    from .challengers import books
+    from .lenses import delivery as DL, oi as OI
+
+    def analysis(as_of):
+        return list(cal_mod.load(con, as_of).analysis)
+
+    def panel(as_of, start):
+        a = analysis(as_of)
+        return pit.load(con, as_of, a.index(as_of) - a.index(start) + 1)
+
+    def extras(inp):
+        p = inp.panel
+        fut = OI.load(con, p)
+        dl = DL.measure(p, deal_day=DL.deal_days(con, p), short_sold=DL.short_sold(con, p))
+        return books.prepare_extras(inp, oi=(fut, OI.measure(p, fut)), delivery=dl)
+
+    # live rule: an unknown band, surveillance list or results date blocks a buy (events.py)
+    return Sources(analysis, panel, kernels.assumed_reference,
+                   lambda p: U.restrict_from_db(con, p.sessions, unknown="block"), extras)
+
+
+# ------------------------------------------------------------------------------------------- labels
+def _num(x, nd=6):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return round(x, nd) if math.isfinite(x) else None
+
+
+def labels(inp, x, t: int, ids) -> dict:
+    """The rulebook's logged labels for each id on the evening of row t: H60 maturity, sector, quadrant and
+    breadth, and the positioning features (unknown is null, never zero)."""
+    from .lenses import leadership_h60 as H60, sectors as SC
+    p = inp.panel
+    col = {i: j for j, i in enumerate(p.ids)}
+    mat = H60.maturity(inp.lead, H60.measure(inp.run))
+    sec = SC.measure(inp.run)
+    out = {}
+    for i in ids:
+        j = col.get(i)
+        if j is None:
+            continue
+        name, quad, breadth = sec.for_stock(t, j)
+        row = {"h60": mat[t, j], "sector": name, "quadrant": quad, "breadth": _num(breadth, 4)}
+        if x is not None:
+            row.update(delivery_only=_num(x.delivery_only[t, j], 4), oi_only=_num(x.oi_only[t, j], 4),
+                       cr=_num(x.cr[t, j], 4), ed20=_num(x.ed20[t, j], 6), sm=_num(x.sm[t, j], 4),
+                       n20=_num(x.n20[t, j], 0))
+        out[i] = row
+    return out
+
+
+WATCH = {"l_only": "L+R-", "l_positive_r_unknown": "L+R?"}
+
+
+def watch_list(inp, t: int) -> list:
+    """Leaders never bought (rulebook R3): leaders without resilience and leaders whose resilience cannot be
+    measured yet, covered stocks only, by H20 percentile."""
+    p = inp.panel
+    rows = []
+    for j in range(p.N):
+        state = WATCH.get(inp.lanes.category[t, j])
+        if state is None or not inp.uni.covered[t, j]:
+            continue
+        rows.append(dict(security_id=p.ids[j], symbol=p.symbol[t, j], state=state,
+                         h20_percentile=_num(inp.lead.percentile[t, j], 2),
+                         h40_score=_num(inp.res.score[t, j], 6)))
+    rows.sort(key=lambda r: (-(r["h20_percentile"] or -1), r["security_id"]))
+    return rows
+
+
+def book_state(res, snap) -> dict:
+    eng = res.engine
+    sessions = res.sessions
+    start_row = eng.start_row
+    pos = []
+    for i, ps in sorted(eng.positions.items()):
+        close = snap.close.get(i, float("nan"))
+        pos.append(dict(security_id=i, symbol=ps.symbol, sleeve=ps.sleeve, shares=ps.shares,
+                        buy_price=_num(ps.buy_price, 4), bought=sessions[ps.buy_row - start_row]
+                        if 0 <= ps.buy_row - start_row < len(sessions) else None,
+                        lane=ps.lane, fresh=ps.fresh, close=_num(close, 4),
+                        value=_num(ps.shares * close, 2), gain=_num(close / ps.buy_price - 1, 6)))
+    return {"cash": _num(eng.cash, 2), "positions": pos}
+
+
+def decisions(sheet) -> dict:
+    """The part of an evening the restatement check compares: equity and the orders."""
+    return {"equity": round(sheet.equity, 2),
+            "orders": sorted((o.side, o.security_id, int(o.shares)) for o in sheet.orders)}
+
+
+def frozen_decisions(con, version, first, last) -> dict:
+    out = {}
+    for day, text in con.execute(
+            "SELECT session_date, payload_json FROM rb.freeze WHERE artifact = 'order_sheet' AND model_version = ? "
+            "AND session_date BETWEEN ? AND ?", [version, first, last]).fetchall():
+        body = json.loads(text)
+        out[day] = {"equity": round(float(body["decision"]["equity"]), 2),
+                    "orders": sorted((o["side"], o["security_id"], int(o["shares"])) for o in body["orders"])}
+    return out
+
+
+# ------------------------------------------------------------------------------------------- one evening
+class Clock:
+    def __init__(self):
+        self.stages, self._t = {}, time.perf_counter()
+
+    def lap(self, name):
+        now = time.perf_counter()
+        self.stages[name] = round(self.stages.get(name, 0.0) + now - self._t, 3)
+        self._t = now
+
+
+def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, capital=CAPITAL,
+            challengers=True, clock: Clock | None = None) -> dict:
+    """Decide, freeze and publish the paper evening of `session`. Returns the status record (raises on error)."""
+    from . import schema
+    clock = clock or Clock()
+    now = now or dt.datetime.now(hashing.IST)
+    schema.apply(store)
+    apply(store)
+    version = order_sheet.engine_version()
+    analysis = sources.analysis(session)
+    if session not in analysis:
+        raise ValueError(f"{session} is not an analysis session in the research database")
+    era = current_era(store, version) or start_era(store, version, analysis, session, capital, now)
+    if session < era.first_session:
+        raise ValueError(f"{session} is before the paper era's first evening {era.first_session}")
+    panel = sources.panel(session, era.panel_start)
+    if panel.sessions[0] != era.panel_start or panel.sessions[-1] != session:
+        raise ValueError(f"the panel runs {panel.sessions[0]} to {panel.sessions[-1]}, not "
+                         f"{era.panel_start} to {session}: the research calendar changed")
+    panel, ref = tracked_columns(panel, sources.reference(panel))
+    clock.lap("load")
+    inp = replay.prepare(panel, ref, sources.restrict(panel))
+    clock.lap("kernels")
+    start, t = panel.sessions.index(era.first_session), panel.T - 1
+    res = replay.walk(inp, era.capital, start=start, end=t, reviews=reviews(store))
+    sheet, snap = res.sheets[-1], res.last_snapshot
+    clock.lap("walk")
+
+    restated = []
+    old = frozen_decisions(store, version, era.first_session, session)
+    for d, sh in zip(res.sessions, res.sheets):
+        if d in old and old[d] != decisions(sh):
+            restated.append(d.isoformat())
+
+    notes = []
+    try:
+        x = sources.extras(inp)
+    except Exception as exc:  # noqa: BLE001 - labels are logged, never decisive: say so and carry on
+        x = None
+        notes.append(f"positioning labels unknown tonight: {type(exc).__name__}: {str(exc)[:160]}")
+    clock.lap("lenses")
+    ids = [c.security_id for c in snap.ranked]
+    body = order_sheet.payload(sheet, snap, labels=labels(inp, x, t, ids), watch=watch_list(inp, t),
+                               tide_state={"state": str(inp.tide["state"][t]), "reason": inp.tide["reason"][t]})
+    body["checklist"] = order_sheet.checklist(sheet, snap)
+    body["book"] = book_state(res, snap)
+    body["paper"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital,
+                     "evenings": len(res.sessions), "reviews_recorded": len(reviews(store)),
+                     "restated": restated,
+                     "deferred": intraday_oi.status(store, session)}
+    body["notes"] = list(body["notes"]) + notes + list(x.notes if x is not None else [])
+    body = json.loads(hashing.canonical_json(_finite(body)))   # plain JSON types (NaN -> null), as frozen
+
+    frozen = _freeze(store, body, session, now, "order_sheet")
+    clock.lap("freeze")
+
+    report = None
+    if challengers and x is not None:
+        report = paper_books(inp, x, era, start, t)
+        report["freeze"] = _freeze(store, json.loads(hashing.canonical_json(report)), session, now, "challengers")
+        _write_json(root / "paper" / f"paper_{session.isoformat()}.json", report)
+    clock.lap("challengers")
+
+    published = _publish(root, session, {**body, "freeze": frozen}, now)
+    clock.lap("publish")
+    return {"session": session.isoformat(), "status": "ok", "era": era.era,
+            "first_session": era.first_session.isoformat(), "evenings": len(res.sessions),
+            "orders": len(sheet.orders), "restated": restated, "freeze": frozen, "published": published,
+            "challengers": None if report is None else "written", "notes": notes}
+
+
+def paper_books(inp, x, era: Era, start: int, t: int) -> dict:
+    """The challenger and control books over the paper era, with the promotion report (paper only)."""
+    from .challengers import books, promotion as PR
+    runner = books.Runner(inp, x, era.capital, start=start, end=t)
+    report = runner.run()
+    sessions = list(inp.panel.sessions[start:t + 1])
+    report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started()))
+    report["kind"] = "paper"
+    report["era"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital}
+    report["notes"].append("the challenger books assume the R9 review 10 sessions after a halt; "
+                           "the live paper book uses the reviews actually recorded")
+    return json.loads(hashing.canonical_json(_finite(report)))
+
+
+def _finite(x):
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: _finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_finite(v) for v in x]
+    if isinstance(x, np.generic):
+        return _finite(x.item())
+    return x
+
+
+def _freeze(store, body, session, now, artifact) -> dict:
+    """Freeze once. The same payload again is a no-op; a different one keeps the first (it is the record)."""
+    digest = hashing.sha256_hex(body)
+    version = order_sheet.engine_version()
+    row = store.execute("SELECT sha256, run_id, frozen_at FROM rb.freeze WHERE session_date = ? AND artifact = ? "
+                        "AND model_version = ?", [session, artifact, version]).fetchone()
+    if row is not None:
+        status = "frozen" if row[0] == digest else "frozen earlier; tonight's rerun differs and was not kept"
+        return {"status": status, "sha256": row[0], "run_id": row[1], "at": str(row[2])}
+    if not hashing.may_freeze(session, now):
+        return {"status": "not frozen: run after 23:59 IST on the session's day", "sha256": digest}
+    out = order_sheet.freeze(store, body, session, kind="nightly", at=now, artifact=artifact)
+    return {"status": "frozen", "sha256": out["sha256"], "run_id": out["run_id"], "at": now.isoformat()}
+
+
+def _publish(root, session, body, now) -> str:
+    try:
+        return str(api.publish(root, session, body, at=now))
+    except api.AlreadyPublished:
+        return "already published with a different body; the first stands"
+
+
+def _write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# ------------------------------------------------------------------------------------------- the run
+def refresh(store, cfg: dict, root: Path, hold: dt.date | None, today: dt.date) -> dict:
+    """Load downloaded files not yet in the research database, rebuild when anything new came, import the
+    rulebook inbox. Returns counts."""
+    from . import backfill, carry_inputs, events
+    from market_pulse.intelligence.reference import has_table
+    out = {}
+    if not has_table(store, "ref", "trading_day"):
+        raise RuntimeError("the research database has no calendar yet; run the backfill first")
+    last = store.execute("SELECT max(trade_date) FROM ref.trading_day").fetchone()[0]
+    if cfg.get("refresh_research_db", True) and last is not None:
+        end = (hold - dt.timedelta(days=1)) if hold else today
+        loaded = backfill.load_range(store, last - dt.timedelta(days=10), end)
+        out["loaded"] = sum(v["loaded"] for v in loaded.values())
+        out["failed"] = sum(v["failed"] for v in loaded.values())
+        if out["loaded"]:
+            backfill.build(store)
+    inbox = root / cfg["inbox"]
+    if inbox.exists():
+        sessions = [r[0] for r in store.execute(
+            "SELECT trade_date FROM ref.trading_day WHERE use_in_analysis ORDER BY 1").fetchall()]
+        out["events"] = len(events.import_inbox(store, inbox, sessions))
+        out["carry"] = len(carry_inputs.import_inbox(store, inbox, sessions))
+    return out
+
+
+def latest_session(store) -> dt.date | None:
+    row = store.execute("SELECT max(trade_date) FROM ref.trading_day WHERE use_in_analysis").fetchone()
+    return None if row is None else row[0]
+
+
+def run(store, root: Path, *, app_con=None, cfg=None, hold=None, now=None, sources=None, session=None) -> dict:
+    """One nightly attempt on an open research database. Never raises: the status record says what happened."""
+    cfg = {**settings(), **(cfg or {})}
+    now = now or dt.datetime.now(hashing.IST)
+    clock, began = Clock(), time.perf_counter()
+    status = {"at": now.isoformat(), "status": "failed", "session": None}
+    try:
+        project = Path(cfg.get("project_root", root.parents[1] if root.name == "rulebook" else root))
+        status["refresh"] = refresh(store, cfg, project, hold, now.date())
+        clock.lap("refresh")
+        session = session or latest_session(store)
+        if session is None:
+            raise RuntimeError("the research database has no sessions yet; run the backfill first")
+        status["session"] = session.isoformat()
+        if app_con is not None:
+            status["intraday_oi"] = intraday_oi.capture(app_con, store, session)
+            clock.lap("intraday_oi")
+        status.update(evening(store, sources or db_sources(store), session, root, now=now,
+                              capital=cfg["capital"], challengers=cfg["challengers"], clock=clock))
+    except NotEnoughHistory as exc:
+        status.update(status="waiting", message=str(exc))
+    except Exception as exc:  # noqa: BLE001 - reported, never allowed to stop the app's nightly
+        status.update(status="failed", message=f"{type(exc).__name__}: {str(exc)[:300]}",
+                      trace=traceback.format_exc()[-2000:])
+    status["seconds"] = round(time.perf_counter() - began, 3)
+    status["stages"] = clock.stages
+    work = sum(v for k, v in clock.stages.items() if k not in ("refresh", "intraday_oi"))
+    status["evening_seconds"] = round(work, 3)
+    status["over_budget"] = work > BUDGET_SECONDS
+    _record(store, status, now)
+    write_status(root, status)
+    return status
+
+
+def _record(store, status, now):
+    try:
+        apply(store)
+        store.execute("INSERT INTO rb.nightly_log VALUES (?,?,?,?,?,?,?)",
+                      [status.get("session"), now, status["seconds"], status["status"], status.get("message"),
+                       json.dumps(status["stages"]), status.get("era")])
+    except Exception:  # noqa: BLE001 - the status file still says what happened
+        pass
+
+
+def write_status(root: Path, status: dict):
+    """runtime/rulebook/nightly.json: the last attempt and, kept from earlier files, the last success."""
+    path = Path(root) / STATUS_FILE
+    previous = {}
+    if path.exists():
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = {}
+    last_ok = status if status["status"] == "ok" else previous.get("last_ok")
+    slim = {k: v for k, v in status.items() if k != "trace"}
+    _write_json(path, {"last_attempt": slim, "last_ok": None if last_ok is None else
+                       {k: v for k, v in last_ok.items() if k != "trace"}})
+    if status.get("trace"):
+        (Path(root) / "nightly_error.log").write_text(status["trace"], encoding="utf-8")
+
+
+def from_pipeline(db, progress=print, *, hold=None, project: Path | None = None) -> dict | None:
+    """Called by the app's nightly after its own steps. Opens the research database only for this run and the
+    app database only for the intraday OI summary; any error is reported, never raised."""
+    cfg = settings()
+    if not cfg.get("enabled", True):
+        return None
+    project = Path(project or PROJECT)
+    root = project / "runtime" / "rulebook"
+    db_path = project / cfg["research_db"]
+    now = dt.datetime.now(hashing.IST)
+    if not db_path.exists():
+        status = {"at": now.isoformat(), "status": "waiting", "session": None, "seconds": 0.0, "stages": {},
+                  "message": "no research database yet: run the backfill on the PC first "
+                             "(python -I -m market_pulse.rulebook.backfill all --start 2020-01-01 --end ...)"}
+        write_status(root, status)
+        progress("Rulebook paper log: waiting for the research database (run the backfill).")
+        return status
+    import duckdb
+    try:
+        store = duckdb.connect(str(db_path))
+    except Exception as exc:  # noqa: BLE001
+        status = {"at": now.isoformat(), "status": "failed", "session": None, "seconds": 0.0, "stages": {},
+                  "message": f"the research database could not be opened (is a research command running?): {exc}"}
+        write_status(root, status)
+        progress(f"Rulebook paper log: {status['message']}")
+        return status
+    try:
+        app_con = db.cursor() if db is not None else None
+        try:
+            status = run(store, root, app_con=app_con, cfg={**cfg, "project_root": str(project)}, hold=hold)
+        finally:
+            if app_con is not None:
+                app_con.close()
+    finally:
+        store.close()
+    msg = {"ok": f"evening {status.get('session')} frozen and published", "waiting": status.get("message"),
+           "failed": f"failed, yesterday's evening stays up and is marked stale: {status.get('message')}"}
+    progress(f"Rulebook paper log: {msg.get(status['status'], status['status'])} ({status['seconds']:.1f} s)")
+    if status.get("over_budget"):
+        progress(f"Rulebook paper log: the evening took {status['evening_seconds']:.0f} s, over the "
+                 f"{BUDGET_SECONDS:.0f} s budget")
+    return status
+
+
+# ------------------------------------------------------------------------------------------- command line
+def main(argv=None):
+    import argparse
+
+    import duckdb
+
+    ap = argparse.ArgumentParser(description="Rulebook v3.0 nightly paper log (runs inside the app's nightly; "
+                                             "use this with the app stopped)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run tonight's evening now (no intraday OI capture: the app holds that DB)")
+    r.add_argument("--db", default=None)
+    v = sub.add_parser("review", help="record the written R9 review that lifts a halt")
+    v.add_argument("--date", type=dt.date.fromisoformat, required=True)
+    v.add_argument("--note", required=True)
+    v.add_argument("--db", default=None)
+    s = sub.add_parser("status", help="print the last nightly attempt")
+    a = ap.parse_args(argv)
+    cfg = settings()
+    root = PROJECT / "runtime" / "rulebook"
+    if a.cmd == "status":
+        path = root / STATUS_FILE
+        print(path.read_text(encoding="utf-8") if path.exists() else "No nightly run yet.")
+        return 0
+    con = duckdb.connect(str(a.db or PROJECT / cfg["research_db"]))
+    try:
+        if a.cmd == "review":
+            record_review(con, a.date, a.note)
+            print(f"Review recorded for {a.date}. The next nightly run lifts the halt from that evening.")
+            return 0
+        status = run(con, root, cfg={**cfg, "project_root": str(PROJECT)})
+        print(json.dumps({k: v for k, v in status.items() if k != "trace"}, indent=2, default=str))
+        return 0 if status["status"] in ("ok", "waiting") else 1
+    finally:
+        con.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

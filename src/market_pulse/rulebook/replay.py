@@ -191,6 +191,8 @@ class Result:
     sheets: list
     stats: dict = field(default_factory=dict)
     biases: dict = field(default_factory=dict)
+    last_snapshot: object = None         # the final evening's Snapshot (the nightly run freezes it)
+    engine: object = None                # the Engine after the final evening (holdings, cash, ladder)
 
 
 def first_row(inp: Inputs) -> int:
@@ -201,9 +203,12 @@ def first_row(inp: Inputs) -> int:
     return inp.panel.T - 1
 
 
-def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review_after=10) -> Result:
+def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review_after=10,
+         reviews=None) -> Result:
     """Run the live engine evening by evening. After an R9 halt the written review is assumed done
-    `review_after` sessions later (live, Arhaan writes it; that delay is an assumption of the replay)."""
+    `review_after` sessions later (live, Arhaan writes it; that delay is an assumption of the replay).
+    `reviews`: the session dates on which a written review was actually recorded (the paper log). When given,
+    no review is assumed: the halt lifts only once a review dated on or after the halt's first session exists."""
     p = inp.panel
     start = first_row(inp) if start is None else start
     end = p.T - 1 if end is None else end
@@ -219,7 +224,10 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
                              factors={i: float(p.factor[t, col[i]]) for i in eng.positions})
         if eng.ladder.level == 3 and eng.ladder.review_needed:
             halted_at = t if halted_at is None else halted_at
-            review = t - halted_at >= review_after
+            if reviews is None:
+                review = t - halted_at >= review_after
+            else:
+                review = any(p.sessions[halted_at] <= d <= p.sessions[t] for d in reviews)
         else:
             halted_at, review = None, False
         snap = snapshot(inp, t, held=tuple(eng.positions), last_close=last_close, review_written=review)
@@ -240,6 +248,7 @@ def walk(inp: Inputs, start_capital=1_000_000.0, start=None, end=None, *, review
     sessions = list(p.sessions[start:end + 1])
     res = Result(sessions, np.array(eq), np.array(ex), np.array(al), bind, benchmarks(inp, start, end),
                  list(eng.fills), list(eng.realised), sheets)
+    res.last_snapshot, res.engine = snap, eng
     res.stats = statistics(res, start_capital, eng)
     res.biases = biases(inp, res, eng, start, end, unknown_allowed_buys)
     return res

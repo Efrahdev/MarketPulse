@@ -47,3 +47,6 @@
   .sg-cap { grid-template-columns: 110px 1fr 40px; }
   .sg-cap small { display: none; }
 }
+.sg-banner { padding: 10px 14px; }
+.sg-banner p { margin: 2px 0; }
+.sg-banner.warn { border-left: 3px solid var(--warn); }

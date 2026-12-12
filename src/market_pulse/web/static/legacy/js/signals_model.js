@@ -38,6 +38,9 @@ export function headline(rec, today) {
     engine: b.engine || '–', equity: d.equity, drawdown: d.drawdown, exposure: d.allowed_exposure,
     binding: CAP_NAME[d.binding] || d.binding || '–', stress: d.stress_state || 'unknown',
     dueSleeve: d.due_sleeve ?? null, dataOk: d.data_ok !== false, caps,
+    frozen: (b.freeze || {}).status === 'frozen', freezeNote: (b.freeze || {}).status || 'no freeze record',
+    paper: b.paper ? { era: b.paper.era, first: b.paper.first_session, evenings: b.paper.evenings,
+      restated: b.paper.restated || [], reviews: b.paper.reviews_recorded ?? 0 } : null,
     buys: (b.orders || []).filter((o) => o.side === 'buy').length,
     sells: (b.orders || []).filter((o) => o.side === 'sell').length,
     notes: b.notes || [],
@@ -90,4 +93,33 @@ export function matched(rows) {
     underpowered: r.underpowered !== false,
     signal: isNum(r.p_adjusted) && r.p_adjusted < 0.05 && r.underpowered === false,
   }));
+}
+
+/** The paper book after tonight's close: holdings by value, with cash and the invested share. */
+export function holdings(rec) {
+  const book = (rec.body || {}).book || {};
+  const rows = [...(book.positions || [])].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const invested = rows.reduce((t, r) => t + (isNum(r.value) ? r.value : 0), 0);
+  const total = invested + (isNum(book.cash) ? book.cash : 0);
+  return { rows: rows.map((r) => ({ ...r, laneInfo: LANE[r.lane] || null, weight: total > 0 && isNum(r.value) ? r.value / total : null })),
+    cash: book.cash ?? null, invested, share: total > 0 ? invested / total : null };
+}
+
+const WATCH = { 'L+R-': 'Leader without resilience', 'L+R?': 'Leader, resilience not yet measurable' };
+/** Leaders never bought (R3 watch list). */
+export function watch(rec) {
+  return (((rec.body || {}).watch) || []).filter((w) => w && typeof w === 'object')
+    .map((w) => ({ ...w, label: WATCH[w.state] || w.state }));
+}
+
+/** The last nightly attempt from /api/signals/status: whether the shown evening is stale and why. */
+export function nightly(status) {
+  const n = (status && status.nightly) || null;
+  if (!n) return { known: false, stale: false, text: null };
+  const when = n.session ? ` for ${n.session}` : '';
+  const text = n.status === 'failed' ? `Tonight’s run${when} failed, so the evening shown is the last good one. ${n.message || ''}`.trim()
+    : n.status === 'waiting' ? (n.message || 'The paper log is waiting for its history.')
+      : status.stale ? `A newer run${when} finished but its evening is not published.` : null;
+  return { known: true, stale: status.stale === true, failed: n.status === 'failed', waiting: n.status === 'waiting',
+    text, restated: n.restated || [], overBudget: n.over_budget === true, seconds: n.seconds ?? null };
 }

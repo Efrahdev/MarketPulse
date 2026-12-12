@@ -7,18 +7,21 @@ Published layout (written by `publish()` and the research CLIs):
     challengers/challengers_*.json the challenger books and promotion report (challengers/books.py)
     matched/matched_*.json         matched comparisons (challengers/matched.py)
     replay/replay_*.json           the walk-forward replay (replay.py)
+    paper/paper_*.json             the challenger books and promotion over the paper era (nightly.py)
+    nightly.json                   the last nightly attempt and the last success (nightly.py)
 
 An evening file is written once: publishing a different body for a session already published is refused, the
 same rule as the frozen record in the database. Every read rehashes the body and reports `verified`, so an
 edited file shows as unverified instead of being served as the frozen decision.
 
 Routes (GET):
-    /api/signals/status                 what is published, how old, and whether the latest evening verifies
+    /api/signals/status                 what is published, how old, whether the latest evening verifies, and the
+                                        last nightly attempt (stale when it failed or is newer than the evening)
     /api/signals/latest                 the newest evening
     /api/signals/evening?date=YYYY-MM-DD
     /api/signals/evenings               the published sessions, newest first
     /api/signals/stock?id=SECURITY_ID   one stock across the published evenings (rank, lane, labels, orders)
-    /api/signals/challengers | matched | replay   the newest research report of that kind
+    /api/signals/challengers | matched | replay | paper   the newest report of that kind
 """
 from __future__ import annotations
 
@@ -33,7 +36,9 @@ from threading import Lock
 from .hashing import canonical_json, sha256_hex
 
 SIGNALS = "signals"
-REPORTS = {"challengers": "challengers_*.json", "matched": "matched_*.json", "replay": "replay_*.json"}
+REPORTS = {"challengers": "challengers_*.json", "matched": "matched_*.json", "replay": "replay_*.json",
+           "paper": "paper_*.json"}
+NIGHTLY = "nightly.json"
 EVENING = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 STOCK_EVENINGS = 120        # how far back /stock looks
 
@@ -125,6 +130,9 @@ class Store:
         verified = body is not None and sha256_hex(body) == rec.get("sha256")
         return {**rec, "verified": verified}
 
+    def nightly(self):
+        return self._read(self.root / NIGHTLY)
+
     def report(self, kind: str):
         folder = self.root / kind
         if not folder.is_dir():
@@ -167,7 +175,18 @@ def handle(path: str, args: dict, store: Store, today: dt.date | None = None):
             for kind in REPORTS:
                 file, data = store.report(kind)
                 reports[kind] = file
+            night = store.nightly() or {}
+            attempt = night.get("last_attempt") or {}
+            stale = None
+            if attempt:
+                newer = attempt.get("session") and (not sessions or attempt["session"] > sessions[0].isoformat())
+                stale = attempt.get("status") == "failed" or bool(newer)
             return 200, dumps({
+                "nightly": {"status": attempt.get("status"), "session": attempt.get("session"),
+                            "at": attempt.get("at"), "message": attempt.get("message"),
+                            "seconds": attempt.get("seconds"), "over_budget": attempt.get("over_budget"),
+                            "restated": attempt.get("restated") or []} if attempt else None,
+                "stale": stale,
                 "published": len(sessions), "latest": None if not sessions else sessions[0].isoformat(),
                 "days_old": None if not sessions else (today - sessions[0]).days,
                 "latest_verified": None if latest is None else latest["verified"],

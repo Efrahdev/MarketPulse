@@ -104,6 +104,53 @@ class ViewModel(unittest.TestCase):
         self.assertEqual(got["money"], ["₹1.02 cr", "₹2.50 L", "−₹9,000", "–"])
         self.assertEqual(got["pcts"], ["60%", "−1.23%", "+4.0 pts", "–"])
 
+    def test_paper_book_watch_list_and_nightly_status(self):
+        """Step 29: the paper book, the watch list, the freeze badge and the stale banner."""
+        ev = json.loads(json.dumps(EVENING))
+        ev["body"]["book"] = {"cash": 600000.0, "positions": [
+            {"security_id": "I1", "symbol": "AAA", "shares": 10, "value": 100000.0, "lane": "A", "gain": 0.05},
+            {"security_id": "I2", "symbol": "BBB", "shares": 5, "value": 300000.0, "lane": "B", "gain": -0.01}]}
+        ev["body"]["watch"] = [{"security_id": "I7", "symbol": "LLL", "state": "L+R-", "h20_percentile": 95.0},
+                               "not a row"]
+        ev["body"]["freeze"] = {"status": "frozen", "sha256": "y"}
+        ev["body"]["paper"] = {"era": 1, "first_session": "2026-12-01", "evenings": 9, "restated": ["2026-12-03"]}
+        late = json.loads(json.dumps(ev))
+        late["body"]["freeze"] = {"status": "not frozen: run after 23:59 IST on the session's day"}
+        failed = {"stale": True, "nightly": {"status": "failed", "session": "2026-12-12", "message": "ValueError: x",
+                                             "over_budget": False, "restated": []}}
+        fine = {"stale": False, "nightly": {"status": "ok", "session": "2026-12-11", "over_budget": True,
+                                            "seconds": 71.2}}
+        script = r"""
+const M = await import(process.argv[2]);
+const [ev, late, failed, fine] = JSON.parse(process.argv[3]);
+const hold = M.holdings(ev);
+console.log(JSON.stringify({
+  order: hold.rows.map((r) => r.symbol), weight: hold.rows[0].weight, share: hold.share, cash: hold.cash,
+  watch: M.watch(ev).map((w) => [w.symbol, w.label]),
+  frozen: [M.headline(ev, '2026-12-12').frozen, M.headline(late, '2026-12-12').frozen],
+  paper: M.headline(ev, '2026-12-12').paper,
+  failed: M.nightly(failed), fine: M.nightly(fine), none: M.nightly(null),
+}));
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "check.mjs"
+            path.write_text(script)
+            res = subprocess.run([NODE, str(path), (STATIC / "js/signals_model.js").as_uri(),
+                                  json.dumps([ev, late, failed, fine])], capture_output=True, text=True, timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        got = json.loads(res.stdout)
+        self.assertEqual(got["order"], ["BBB", "AAA"])                       # largest holding first
+        self.assertAlmostEqual(got["weight"], 0.3)
+        self.assertAlmostEqual(got["share"], 0.4)
+        self.assertEqual(got["watch"], [["LLL", "Leader without resilience"]])  # non-rows dropped
+        self.assertEqual(got["frozen"], [True, False])
+        self.assertEqual(got["paper"]["restated"], ["2026-12-03"])
+        self.assertTrue(got["failed"]["stale"] and got["failed"]["failed"])
+        self.assertIn("failed", got["failed"]["text"])
+        self.assertIsNone(got["fine"]["text"])
+        self.assertTrue(got["fine"]["overBudget"])
+        self.assertFalse(got["none"]["known"])
+
 
 class Registration(unittest.TestCase):
     def test_tab_is_registered_and_served(self):
