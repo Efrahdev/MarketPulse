@@ -122,12 +122,15 @@ def _week_end(sessions, t):
     return t + 1 >= len(sessions) or sessions[t + 1].isocalendar()[:2] != sessions[t].isocalendar()[:2]
 
 
-def snapshot(inp: Inputs, t: int, held=(), *, last_close=None, review_written=False) -> P.Snapshot:
-    """Everything the evening of row t reads, all known at t's close."""
+def snapshot(inp: Inputs, t: int, held=(), *, last_close=None, review_written=False, extra=(),
+             ranked=None) -> P.Snapshot:
+    """Everything the evening of row t reads, all known at t's close. `extra`: more ids to describe (challenger
+    books whose candidates are not on the live ranked list); `ranked`: the live list when already built."""
     p, ids = inp.panel, inp.panel.ids
     col = {i: j for j, i in enumerate(ids)}
-    ranked = lanes.ranked(inp.lanes, inp.res, t, ids, p.symbol, inp.uni.median_traded_value)
-    want = {c.security_id for c in ranked} | set(held)
+    if ranked is None:
+        ranked = lanes.ranked(inp.lanes, inp.res, t, ids, p.symbol, inp.uni.median_traded_value)
+    want = {c.security_id for c in ranked} | set(held) | set(extra)
     js = [col[i] for i in want if i in col]
     close = {}
     for j in js:
