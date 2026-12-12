@@ -58,3 +58,56 @@ def add_path(con, symbol, days, closes, start_prev=None):
 def add_index(con, day, name, close):
     con.execute("INSERT INTO clean.index_eod_1d (trade_date, index_name, close) VALUES (?,?,?)",
                 [day, name, close])
+
+
+def synthetic_panel(sessions, ids, close, *, turnover=None, symbols=None, series="EQ"):
+    """A rulebook.pit.Panel built directly from arrays (no database): close [T, N], NaN where absent.
+
+    Returns are close-to-close with no corporate actions; a return needs a row on the previous session."""
+    import numpy as np
+    from market_pulse.rulebook import pit
+
+    close = np.asarray(close, dtype=float)
+    T, N = close.shape
+    raw = {f: np.full((T, N), np.nan) for f in pit.FIELDS}
+    for f in ("open", "high", "low", "close", "vwap"):
+        raw[f] = close.copy()
+    raw["prev_close"][1:] = close[:-1]
+    raw["volume"] = np.where(np.isfinite(close), 1_000_000.0, np.nan)
+    raw["turnover"] = (np.where(np.isfinite(close), close * 1_000_000.0, np.nan) if turnover is None
+                       else np.asarray(turnover, dtype=float))
+    raw["trades"] = np.where(np.isfinite(close), 1000.0, np.nan)
+    ret = np.full((T, N), np.nan)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ret[1:] = close[1:] / close[:-1] - 1
+    reason = np.where(np.isfinite(ret), None, "gap: no trade on the previous session").astype(object)
+    reason[0] = "first session"
+    names = np.empty((T, N), dtype=object)
+    for j, s in enumerate(symbols or ids):
+        names[:, j] = s
+    names[~np.isfinite(close)] = None
+    ser = np.where(np.isfinite(close), series, None).astype(object)
+    return pit.Panel(sessions[-1], tuple(sessions), tuple(ids), raw, ser, names, ret, reason,
+                     np.ones((T, N)), (), {}, {}, True)
+
+
+def factor_market(T, sectors=3, industries=2, per_industry=5, seed=7):
+    """Closes [T, N] from a two-level factor model, plus a {symbol: Classification} taxonomy."""
+    import numpy as np
+    from market_pulse.intelligence.reference import Classification
+
+    rng = np.random.default_rng(seed)
+    market = rng.normal(0.0004, 0.010, T)
+    cols, taxonomy = [], {}
+    for s in range(sectors):
+        sec = rng.normal(0, 0.006, T)
+        for i in range(industries):
+            ind = rng.normal(0, 0.004, T)
+            for k in range(per_industry):
+                beta = 0.6 + 0.8 * rng.random()
+                r = beta * market + sec + ind + rng.normal(0, 0.012, T)
+                sym = f"S{s}I{i}K{k}"
+                cols.append(100 * np.exp(np.cumsum(np.log1p(r))))
+                taxonomy[sym] = Classification(sym, sym, f"{s}{i}", f"Macro{s}", f"Sector {s}",
+                                               f"Industry {s}.{i}", f"Basic {s}.{i}")
+    return np.column_stack(cols), taxonomy
