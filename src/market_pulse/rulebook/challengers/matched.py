@@ -195,6 +195,22 @@ def compare(lens, flag, panel, st: Strata, h, *, draws=DRAWS, seed=SEED, y=None,
     if n < 2:
         return Comparison(lens, h, keys, nan if n == 0 else float(np.nanmean(d)), nan, nan, nan, nan, nan, n, nan,
                           flagged, matched, controls / matched if matched else nan, nan, True)
+    z = date_summary(d, h, draws, seed)
+    return Comparison(lens, h, keys, z["estimate"], z["se"], z["ci_low"], z["ci_high"], z["p"], z["p"], n,
+                      z["effective_dates"], flagged, matched, controls / matched, z["mde"], z["underpowered"])
+
+
+def date_summary(d, h, draws=DRAWS, seed=SEED) -> dict:
+    """Mean of a per-session series (NaN where no value; each date counts once) with a moving-block bootstrap
+    (blocks of h sessions): standard error, 95% interval, two-sided p against zero, effective dates and the
+    minimum detectable effect. Shared by the matched comparisons and the discovery tests."""
+    d = np.asarray(d, float)
+    n = int(np.isfinite(d).sum())
+    nan = float("nan")
+    if n < 2:
+        est = nan if n == 0 else float(np.nanmean(d))
+        return dict(estimate=est, se=nan, ci_low=nan, ci_high=nan, p=nan, dates=n, effective_dates=nan, mde=nan,
+                    underpowered=True)
     first, last = np.flatnonzero(np.isfinite(d))[[0, -1]]
     seq = d[first:last + 1]
     est = float(np.nanmean(seq))
@@ -207,8 +223,8 @@ def compare(lens, flag, panel, st: Strata, h, *, draws=DRAWS, seed=SEED, y=None,
     var_d = float(np.nanvar(seq, ddof=1))
     eff = min(float(n), var_d / se ** 2) if se > 0 else nan   # never more than the dates themselves
     mde = MDE_FACTOR * se
-    return Comparison(lens, h, keys, est, se, lo, hi, p, p, n, eff, flagged, matched, controls / matched, mde,
-                      abs(est) < mde)
+    return dict(estimate=est, se=se, ci_low=lo, ci_high=hi, p=p, dates=n, effective_dates=eff, mde=mde,
+                underpowered=abs(est) < mde)
 
 
 def benjamini_hochberg(p) -> np.ndarray:
