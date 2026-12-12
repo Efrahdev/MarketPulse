@@ -125,6 +125,15 @@ class PaperLog(unittest.TestCase):
         # tonight's book can hold only what last night held or ordered for this morning's open
         self.assertTrue(held_b <= held_a | buys_a)
         self.assertTrue(held_a | held_b)
+        # fix 7: the book's covariance volatility is logged beside R6's assumed figure; fix 1: buys carry a limit
+        risk = b["risk"]
+        self.assertIn("not the most a position can lose", risk["stressed_loss_note"])
+        if risk["sigma_covariance"] is not None:
+            self.assertGreater(risk["sigma_covariance"], 0)
+        for o in a["orders"] + b["orders"]:
+            if o["side"] == "buy":
+                self.assertGreaterEqual(o["limit"], 0)
+                self.assertLessEqual(o["most_spent"], o["shares"] * o["limit"] * 1.0006)
 
     def test_rerun_the_same_night_changes_nothing(self):
         self.assertEqual(self.rerun["status"], "ok")

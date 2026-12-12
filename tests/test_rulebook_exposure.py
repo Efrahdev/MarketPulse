@@ -106,3 +106,38 @@ class Allowed(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CovarianceRisk(unittest.TestCase):
+    """Fix 7 (outside review): the book's volatility from actual co-movement, logged beside R6's assumption."""
+
+    @staticmethod
+    def returns_with(cov, seed=0):
+        """60 rows whose sample covariance is exactly `cov`."""
+        n = cov.shape[0]
+        z = np.random.default_rng(seed).normal(size=(60, n))
+        z -= z.mean(axis=0)
+        z = z @ np.linalg.inv(np.linalg.cholesky(np.cov(z, rowvar=False, ddof=1))).T
+        return z @ np.linalg.cholesky(cov).T
+
+    def test_equals_the_assumed_model_when_its_assumptions_hold(self):
+        n, daily = 15, 0.30 / np.sqrt(250)
+        cov = daily ** 2 * (0.4 * np.ones((n, n)) + 0.6 * np.eye(n))
+        r = X.covariance_risk([60_000.0] * n, 1_000_000.0, self.returns_with(cov), 250, vols=[0.30] * n)
+        self.assertAlmostEqual(r["sigma_covariance"], r["sigma_assumed"], places=10)
+        self.assertAlmostEqual(r["sigma_covariance"], 0.9 * 0.30 * np.sqrt(0.4 + 0.6 / 15), places=10)
+        self.assertAlmostEqual(r["average_correlation"], 0.4, places=10)
+        self.assertAlmostEqual(r["exposure_for_target"], 0.08 / (0.30 * np.sqrt(0.4 + 0.6 / 15)), places=8)
+
+    def test_higher_correlation_gives_more_risk_than_assumed(self):
+        n, daily = 10, 0.25 / np.sqrt(250)
+        cov = daily ** 2 * (0.8 * np.ones((n, n)) + 0.2 * np.eye(n))
+        r = X.covariance_risk([50_000.0] * n, 1_000_000.0, self.returns_with(cov, 1), 250, vols=[0.25] * n)
+        self.assertGreater(r["sigma_covariance"], r["sigma_assumed"])
+
+    def test_unknown_without_a_full_window(self):
+        R = np.full((60, 2), 0.01)
+        R[5, 1] = np.nan
+        r = X.covariance_risk([1.0, 1.0], 10.0, R, 250)
+        self.assertIsNone(r["sigma_covariance"])
+        self.assertIn("complete 60-session", r["reason"])

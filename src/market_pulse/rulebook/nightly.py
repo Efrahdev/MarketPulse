@@ -242,6 +242,29 @@ def labels(inp, x, t: int, ids) -> dict:
     return out
 
 
+def book_risk(inp, res, sheet, snap, t: int) -> dict:
+    """Fix 7: the book after tonight's orders (held less sells, plus buys at the evening close), its volatility
+    from the stocks' actual co-movement beside R6's assumed-correlation figure; logged, never a cap. The R5
+    stressed loss is an estimate from past overnight gaps, not the most a position can lose (fix 7 wording)."""
+    from .live import exposure as X
+    p = inp.panel
+    col = {i: j for j, i in enumerate(p.ids)}
+    shares = {i: ps.shares for i, ps in res.engine.positions.items()}
+    for o in sheet.orders:
+        shares[o.security_id] = shares.get(o.security_id, 0) + (o.shares if o.side == "buy" else -o.shares)
+    book = sorted(i for i, n in shares.items() if n > 0 and i in col)
+    values = [shares[i] * snap.close.get(i, float("nan")) for i in book]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        lr = np.log1p(np.asarray(p.ret, float))
+    js = [col[i] for i in book]
+    window = lr[t - X.VOL_WINDOW + 1:t + 1][:, js] if t + 1 >= X.VOL_WINDOW else np.empty((0, len(js)))
+    out = X.covariance_risk(values, sheet.equity, window, X.sessions_per_year(p.sessions, t),
+                            vols=[snap.vol.get(i, float("nan")) for i in book])
+    out["stressed_loss_note"] = ("R5's stressed loss is an estimate from past overnight gaps, not the most a "
+                                 "position can lose: locked limits, suspensions and corporate events can lose more")
+    return out
+
+
 WATCH = {"l_only": "L+R-", "l_positive_r_unknown": "L+R?"}
 
 
@@ -350,6 +373,7 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
                                tide_state={"state": str(inp.tide["state"][t]), "reason": inp.tide["reason"][t]})
     body["checklist"] = order_sheet.checklist(sheet, snap)
     body["book"] = book_state(res, snap)
+    body["risk"] = book_risk(inp, res, sheet, snap, t)
     body["paper"] = {"era": era.era, "first_session": era.first_session, "capital": era.capital,
                      "evenings": len(res.sessions), "reviews_recorded": len(reviews(store)),
                      "restated": restated,

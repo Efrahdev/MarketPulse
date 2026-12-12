@@ -84,6 +84,51 @@ def vol_cap(vols):
     return (VOL_TARGET / est if est > 0 else 1.0), why
 
 
+def covariance_risk(values, equity, returns, periods_per_year, vols=None) -> dict:
+    """Fix 7 (outside review, 12 Dec 2026): the book's volatility from how its stocks actually moved together.
+
+    R6's volatility cap assumes every pair of stocks has correlation 0.4 and every stock the average volatility;
+    that is exact only for an equal-weight, equal-volatility book with that correlation. This logs, beside it,
+
+        sigma_P = sqrt(w' S w x periods),  w = rupee value / equity of each stock held and to be bought,
+        S = sample covariance (n - 1) of their last 60 daily log returns
+
+    with the average pairwise correlation and the assumed-model figure at the same invested share. It is logged,
+    never a cap: the rule keeps its stated assumption until evidence says otherwise. `returns`: [60, n] log
+    returns, columns in the order of `values`. Unknown (with the reason) when any stock lacks a full window."""
+    v = np.asarray(values, float)
+    n = v.size
+    out = {"stocks": n, "invested_share": float(v.sum() / equity) if equity > 0 else None,
+           "sigma_covariance": None, "sigma_assumed": None, "average_correlation": None,
+           "exposure_for_target": None, "reason": None}
+    if n == 0 or equity <= 0:
+        out["reason"] = "no stocks"
+        return out
+    R = np.asarray(returns, float)
+    if vols is not None:
+        vv = np.asarray(vols, float)
+        if np.isfinite(vv).all():
+            out["sigma_assumed"] = float(out["invested_share"] * vv.mean()
+                                         * math.sqrt(CORRELATION + (1 - CORRELATION) / n))
+    if R.shape != (VOL_WINDOW, n) or not np.isfinite(R).all():
+        out["reason"] = "a stock in the book lacks a complete 60-session return window"
+        return out
+    w = v / equity
+    S = np.atleast_2d(np.cov(R, rowvar=False, ddof=1))
+    var = float(w @ S @ w) * periods_per_year
+    out["sigma_covariance"] = math.sqrt(max(var, 0.0))
+    if n > 1:
+        sd = np.sqrt(np.diag(S))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            C = S / np.outer(sd, sd)
+        iu = np.triu_indices(n, 1)
+        c = C[iu]
+        out["average_correlation"] = float(np.nanmean(c)) if np.isfinite(c).any() else None
+    if out["sigma_covariance"] > 0:
+        out["exposure_for_target"] = float(VOL_TARGET * out["invested_share"] / out["sigma_covariance"])
+    return out
+
+
 @dataclass
 class Ladder:
     """R9 state, stepped once per evening with closing equity."""
