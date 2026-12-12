@@ -54,17 +54,27 @@ def overnight_gaps(open_, prev_close):
         return np.asarray(open_, float) / np.asarray(prev_close, float) - 1
 
 
-def stressed_loss(gaps_window) -> tuple[float, str]:
-    """(stressed loss fraction, how it was found) from the gaps of the last 500 sessions of one stock."""
+def gap_history(gaps_window) -> int:
+    """Sessions of gap history in the window: from the first known gap to the end (a missing day inside the window,
+    such as a session after a halt, does not shorten the history; a stock listed 120 sessions ago has 120)."""
     g = np.asarray(gaps_window, float)
-    adverse = -g[np.isfinite(g)]
-    if adverse.size == 0:
-        return LOSS_FLOOR + COST_ALLOWANCE, "no gap history: 8% floor"
-    if adverse.size >= GAP_WINDOW:
-        tail, how = float(np.quantile(adverse[-GAP_WINDOW:], GAP_QUANTILE, method="linear")), "Q99 of 500 gaps"
-    else:
-        tail, how = float(adverse.max()), f"largest of {adverse.size} gaps (short history)"
-    return max(LOSS_FLOOR, tail) + COST_ALLOWANCE, how
+    known = np.isfinite(g)
+    return int(g.size - np.argmax(known)) if known.any() else 0
+
+
+def stressed_loss(gaps_window) -> tuple[float, str]:
+    """(stressed loss fraction, how it was found) from the gaps of the last 500 sessions of one stock.
+
+    A stock with fewer than 500 sessions of gap history has unknown gap risk (NaN): it is skipped, never sized on a
+    short window or a floor (build plan 6.3; review P1.2). Before 12 December 2026 the largest gap seen, or the 8%
+    floor with no history, stood in."""
+    g = np.asarray(gaps_window, float)
+    n = gap_history(g)
+    if n < GAP_WINDOW:
+        return float("nan"), f"unknown gap risk: {n} of {GAP_WINDOW} sessions of history"
+    adverse = -g[-GAP_WINDOW:][np.isfinite(g[-GAP_WINDOW:])]
+    tail = float(np.quantile(adverse, GAP_QUANTILE, method="linear"))
+    return max(LOSS_FLOOR, tail) + COST_ALLOWANCE, f"Q99 of {adverse.size} gaps in {GAP_WINDOW} sessions"
 
 
 @dataclass(frozen=True)
@@ -79,21 +89,22 @@ class Size:
 
 
 def entry_limit(price, gaps_window) -> tuple[float, float, str]:
-    """(limit price, u, how u was found) for a pre-open buy at the evening close `price`."""
+    """(limit price, u, how u was found) for a pre-open buy at the evening close `price`: u is the 99th percentile
+    of the favourable gaps over 500 sessions, floored at 0. NaN with fewer than 500 sessions of history (the stock
+    is not bought, as in stressed_loss)."""
     g = np.asarray(gaps_window, float)
-    up = g[np.isfinite(g)]
-    if up.size == 0:
-        u, how = LOSS_FLOOR, "no gap history: 8%"
-    elif up.size >= GAP_WINDOW:
-        u, how = float(np.quantile(up[-GAP_WINDOW:], GAP_QUANTILE, method="linear")), "Q99 of 500 gaps"
-    else:
-        u, how = float(up.max()), f"largest of {up.size} gaps (short history)"
-    u = max(u, 0.0)
-    return price * (1 + u), u, how
+    n = gap_history(g)
+    if n < GAP_WINDOW:
+        return float("nan"), float("nan"), f"unknown gap risk: {n} of {GAP_WINDOW} sessions of history"
+    up = g[-GAP_WINDOW:][np.isfinite(g[-GAP_WINDOW:])]
+    u = max(float(np.quantile(up, GAP_QUANTILE, method="linear")), 0.0)
+    return price * (1 + u), u, f"Q99 of {up.size} gaps in {GAP_WINDOW} sessions"
 
 
 def size(*, equity, exposure, start_capital, price, gaps_window, median_traded_value) -> Size:
     loss, basis = stressed_loss(gaps_window)
+    if not np.isfinite(loss):
+        return Size(0, 0.0, "unknown gap risk", {}, loss, basis, basis)
     amounts = {
         "stressed risk": RISK_BUDGET * equity / loss,
         "sleeve share": equity * exposure / SLEEVES / PER_SLEEVE,

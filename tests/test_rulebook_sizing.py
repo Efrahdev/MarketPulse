@@ -19,10 +19,22 @@ class Loss(unittest.TestCase):
         q = np.quantile(-g, 0.99)
         self.assertAlmostEqual(S.stressed_loss(g)[0], max(0.08, q) + 0.003)
 
-    def test_short_history_uses_the_largest_adverse_gap(self):
+    def test_short_history_is_unknown_and_skipped(self):
+        """Build plan 6.3 (review P1.2): under 500 sessions of history the gap risk is unknown, never a floor."""
         loss, how = S.stressed_loss(np.r_[np.zeros(100), -0.12])
-        self.assertAlmostEqual(loss, 0.123)
-        self.assertIn("short history", how)
+        self.assertTrue(np.isnan(loss))
+        self.assertIn("101 of 500", how)
+        self.assertTrue(np.isnan(S.stressed_loss([])[0]))
+        s = S.size(equity=1_000_000, exposure=0.6, start_capital=1_000_000, price=100.0,
+                   gaps_window=np.r_[np.full(400, np.nan), np.zeros(100)], median_traded_value=1e9)
+        self.assertEqual(s.shares, 0)
+        self.assertIn("unknown gap risk", s.skipped)
+
+    def test_a_missing_day_inside_the_window_does_not_shorten_history(self):
+        g = np.zeros(500)
+        g[200] = np.nan                                   # the session after a halt
+        self.assertEqual(S.gap_history(g), 500)
+        self.assertAlmostEqual(S.stressed_loss(g)[0], 0.083)
 
     def test_gap_uses_nse_previous_close(self):
         self.assertAlmostEqual(S.overnight_gaps([95.0], [100.0])[0], -0.05)

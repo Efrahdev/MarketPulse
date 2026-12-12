@@ -78,9 +78,9 @@ class GapUpEntry(unittest.TestCase):
         limit, u, how = S.entry_limit(100.0, g)
         self.assertAlmostEqual(u, float(np.quantile(g, 0.99)))
         self.assertAlmostEqual(limit, 100.0 * (1 + u))
-        self.assertEqual(how, "Q99 of 500 gaps")
-        self.assertEqual(S.entry_limit(100.0, [0.01, 0.07, -0.2])[1:], (0.07, "largest of 3 gaps (short history)"))
-        self.assertEqual(S.entry_limit(100.0, [])[1], 0.08)
+        self.assertEqual(how, "Q99 of 500 gaps in 500 sessions")
+        self.assertTrue(np.isnan(S.entry_limit(100.0, [0.01, 0.07, -0.2])[0]))     # short history: not bought
+        self.assertTrue(np.isnan(S.entry_limit(100.0, [])[0]))
         self.assertEqual(S.entry_limit(100.0, -np.ones(500) * 0.01)[1], 0.0)
 
     def test_a_fill_at_the_limit_spends_no_more_than_the_r5_amount(self):

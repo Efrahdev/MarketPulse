@@ -331,7 +331,10 @@ class Engine:
             if industry_count.get(ind, 0) >= PER_INDUSTRY:
                 skipped.append((i, "R4: already 3 stocks from this industry"))
                 continue
-            limit, _, _ = S.entry_limit(close.get(i, float("nan")), snap.gaps.get(i, ()))
+            limit, _, how = S.entry_limit(close.get(i, float("nan")), snap.gaps.get(i, ()))
+            if not math.isfinite(limit):
+                skipped.append((i, "R5: " + how))
+                continue
             price = limit * (1 + C.SLIPPAGE)       # the most a filled share can cost (R7 limit order, fix 1)
             s = S.size(equity=equity, exposure=allowed.exposure, start_capital=self.start_capital, price=price,
                        gaps_window=snap.gaps.get(i, ()), median_traded_value=snap.mtv.get(i, float("nan")))
