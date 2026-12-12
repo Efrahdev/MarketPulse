@@ -1,7 +1,13 @@
 """Carry-adjusted basis, rollover against its own normal, roll cost, arbitrage shadow (build plan 5.10, step 21).
 Logged only; F&O stocks only; never in the live path.
 
-    b      = ln(F / S) - r_f * tau + ln(1 + Div / S)
+    b      = ln F - ln[(S - PV(Div)) x (1 + r_f * tau)],   PV(Div) = sum over dividends k of Div_k / (1 + r_f * tau_k)
+             (fix 5, outside review, 12 Dec 2026: the discrete-dividend cost-of-carry fair value F* =
+             (S - PV(Div)) x G(t, T), in logs, b = ln(F / F*). G is simple interest, 1 + r_f * tau, because the 91-day
+             T-bill yield is quoted as a simple annual yield on a 365-day year; tau_k counts calendar days from t to
+             the ex-date of dividend k. ln(F / F*) is used, not (F - F*) / S: the two agree to first order, and the log
+             adds across horizons and does not depend on the price level.)
+             The earlier approximation b_approx = ln(F / S) - r_f * tau + ln(1 + Div / S) is logged as basis_log_approx.
              F the near-month futures settlement price, S the underlying close (both closing-session averages),
              r_f the 91-day T-bill yield known that evening, tau calendar days to the near expiry / 365, Div the
              rupees per share of dividends known by t with ex-date after t and on or before the near expiry.
@@ -65,6 +71,7 @@ class Carry:
     roll_cost: np.ndarray
     roll_excess: np.ndarray
     arbitrage_shadow: np.ndarray     # float 1/0, NaN unknown
+    basis_log_approx: np.ndarray = None   # fix 5: the earlier first-order formula, kept for comparison
 
 
 def sessions_to_expiry(sessions, expiries, holidays=()):
@@ -118,7 +125,15 @@ def measure(panel, inp: CarryInputs, a1=None, a3=None, oi_change=None) -> Carry:
     ex_div[expiry_day] = np.nan
     div, covered = _dividend_terms(sessions, sid, inp.expiries, inp.dividends, T, N)
     with np.errstate(invalid="ignore"):
-        basis = ex_div + np.log1p(np.where(S > 0, div / S, np.nan))
+        approx = ex_div + np.log1p(np.where(S > 0, div / S, np.nan))
+    approx[~covered[:, None] & np.ones((1, N), bool)] = np.nan
+    pv = _dividend_pv(sessions, sid, inp.expiries, inp.dividends, np.asarray(inp.rate, float), T, N)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = 1.0 + r * tau_y
+        net = S - pv
+        basis = np.where((F > 0) & (net > 0) & (g > 0), np.log(F) - np.log(np.where(net > 0, net, 1.0)) - np.log(g),
+                         np.nan)
+    basis[expiry_day] = np.nan
     basis[~covered[:, None] & np.ones((1, N), bool)] = np.nan
     reason[~np.isfinite(raw)] = "no futures or spot price"
     reason[np.isfinite(raw) & ~np.isfinite(r * np.ones((1, N)))] = "financing rate unknown"
@@ -158,7 +173,7 @@ def measure(panel, inp: CarryInputs, a1=None, a3=None, oi_change=None) -> Carry:
         with np.errstate(invalid="ignore"):
             flag = (a1 > 0) & (dO > 0) & (a3 < 1) & (pct >= RICH_PCT)
         shadow = np.where(known, flag.astype(float), np.nan)
-    return Carry(left, tau, raw, ex_div, basis, reason, inside, pct, share, matched, roll, excess, shadow)
+    return Carry(left, tau, raw, ex_div, basis, reason, inside, pct, share, matched, roll, excess, shadow, approx)
 
 
 def _dividend_terms(sessions, sid, expiries, divs, T, N):
@@ -180,6 +195,22 @@ def _dividend_terms(sessions, sid, expiries, divs, T, N):
             if known <= sessions[t] < exd <= ex[sid[t]]:
                 div[t, j] += amount
     return div, covered
+
+
+def _dividend_pv(sessions, sid, expiries, divs, rate, T, N):
+    """[T, N] present value at t of the dividends known by t with ex-date after t and on or before the near expiry,
+    each discounted at simple interest to its own ex-date: Div / (1 + r_f * days / 365)."""
+    ex = sorted(expiries)
+    pv = np.zeros((T, N))
+    if divs is None:
+        return pv
+    for j, known, exd, amount in divs.records:
+        for t in range(T):
+            if sid[t] < 0:
+                continue
+            if known <= sessions[t] < exd <= ex[sid[t]]:
+                pv[t, j] += amount / (1.0 + rate[t] * (exd - sessions[t]).days / 365.0)
+    return pv
 
 
 def _covers(spans, lo, hi):

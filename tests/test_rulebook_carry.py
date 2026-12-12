@@ -54,11 +54,18 @@ class Basis(unittest.TestCase):
         t = 12
         tau = (exp - s[t]).days
         expect = math.log(1.01) - 0.07 * tau / 365 + math.log(1.02)
-        self.assertAlmostEqual(m.basis[t, 0], expect, places=12)
+        self.assertAlmostEqual(m.basis_log_approx[t, 0], expect, places=12)
         self.assertAlmostEqual(m.basis_ex_dividend[t, 0], math.log(1.01) - 0.07 * tau / 365, places=12)
+        pv = 2.0 / (1 + 0.07 * (s[15] - s[t]).days / 365)          # fix 5: F* = (S - PV(Div)) x (1 + r tau)
+        self.assertAlmostEqual(m.basis[t, 0], math.log(101.0 / ((100.0 - pv) * (1 + 0.07 * tau / 365))), places=12)
+        # on a 2% dividend the old formula is about 4 basis points off: ln(1 + D/S) is not -ln(1 - D/S)
+        self.assertAlmostEqual(m.basis[t, 0] - expect, -math.log(0.98) - math.log(1.02), places=4)
         t = 14
         tau = (exp - s[t]).days
-        self.assertAlmostEqual(m.basis[t, 0], math.log(1.01) - 0.07 * tau / 365 + math.log(1.03), places=12)
+        self.assertAlmostEqual(m.basis_log_approx[t, 0], math.log(1.01) - 0.07 * tau / 365 + math.log(1.03),
+                               places=12)
+        pv = 2.0 / (1 + 0.07 * (s[15] - s[t]).days / 365) + 1.0 / (1 + 0.07 * (s[17] - s[t]).days / 365)
+        self.assertAlmostEqual(m.basis[t, 0], math.log(101.0 / ((100.0 - pv) * (1 + 0.07 * tau / 365))), places=12)
         self.assertTrue(m.dividend_inside[14, 0])
         self.assertFalse(m.dividend_inside[18, 0])            # after both ex-dates; the third is past the expiry
         self.assertEqual(m.sessions_left[t], 5)
