@@ -1,0 +1,10 @@
+{
+  "nightly": {
+    "enabled": true,
+    "research_db": "data/research/rulebook.duckdb",
+    "inbox": "data/nse/inbox/rulebook",
+    "capital": 1000000,
+    "refresh_research_db": true,
+    "challengers": true
+  }
+}

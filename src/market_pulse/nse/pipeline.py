@@ -159,6 +159,9 @@ class Nightly:
 
             S.progress("4/4 Rebuild the strategy and weekly stock cards")
             strategy.run(conn)
+        # Rulebook v3.0 paper log (step 29): its own research database; never raises, so it cannot stop this run.
+        from market_pulse.rulebook import nightly as rulebook_nightly
+        rulebook_nightly.from_pipeline(self.db, S.progress, hold=hold)
         S.progress("Finished with missing reports." if partial else "Finished. The dashboard will refresh.")
         return 2 if partial else 0
 

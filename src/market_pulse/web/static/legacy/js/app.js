@@ -13,6 +13,7 @@ import { alertBanner } from './strategy.js';
 import { renderEod } from './shortterm.js';
 import { renderSetup } from './setup.js';
 import { renderRotation } from './rotation.js';
+import { renderSignals } from './signals.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
 import { openStockPage } from './core.js';
@@ -21,7 +22,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation, signals: renderSignals };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -181,8 +182,8 @@ function renderSubbar() {
   const d = RD();
   const live = $('liveBtn'), asof = $('asof'), slider = $('scanSlider');
   // Rotation and EOD have their own analytical clocks; the common scan rail is a reference there.
-  const reference = ['rotation', 'eod'].includes(state.tab);
-  const refLabel = reference ? h('div', { class: 'ri-ref', title: state.tab === 'rotation' ? 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.' : 'End of day uses the saved NSE snapshot; scan selection does not change its results.', text: 'Scan reference only' }) : null;
+  const reference = ['rotation', 'eod', 'signals'].includes(state.tab);
+  const refLabel = reference ? h('div', { class: 'ri-ref', title: state.tab === 'rotation' ? 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.' : state.tab === 'signals' ? 'Signals show the frozen evening decision picked on the tab; scan selection does not change them.' : 'End of day uses the saved NSE snapshot; scan selection does not change its results.', text: 'Scan reference only' }) : null;
   slider.hidden = !d?.T;
   sessionPill(d);
   if (!d || !d.T) {
