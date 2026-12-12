@@ -97,6 +97,90 @@ class MidnightExpiry(Night):
         self.assertEqual(count(self.store, "rb.paper_ledger"), 1)
 
 
+class StepClock:
+    """A wall clock that stands at `first` until armed, then returns `after` in order (the last one repeats)."""
+
+    def __init__(self, first, *after):
+        self.first, self.after, self.armed = first, list(after), False
+
+    def __call__(self):
+        if not self.armed:
+            return self.first
+        return self.after.pop(0) if len(self.after) > 1 else self.after[0]
+
+
+@unittest.skipIf(duckdb is None, "duckdb is not installed")
+class DeadlineAtTheCommit(Night):
+    """G1: the decision must be durable before 23:59 IST, not merely started before it."""
+
+    def at(self, k, h, m, s, micro=0, days=0):
+        d = self.p.sessions[k] + dt.timedelta(days=days)
+        return dt.datetime.combine(d, dt.time(h, m, s, micro), tzinfo=hashing.IST)
+
+    def armed_by_the_ledger(self, clock):
+        real = NT.save_ledger
+
+        def save(*a, **kw):
+            out = real(*a, **kw)
+            clock.armed = True                     # the writes inside the transaction took time
+            return out
+        return mock.patch.object(NT, "save_ledger", side_effect=save)
+
+    def assert_nothing_kept(self, day):
+        for table in ("rb.freeze", "rb.run", "rb.paper_ledger", "rb.paper_challenger_ledger", "rb.freeze_commit"):
+            self.assertEqual(count(self.store, table, day), 0, table)
+
+    def test_writes_that_run_past_the_deadline_roll_the_decision_back(self):
+        W, d = self.W, self.p.sessions[self.W]
+        clock = StepClock(self.at(W, 23, 58, 59, 900_000), self.at(W, 23, 59, 0, 200_000))
+        with self.armed_by_the_ledger(clock):
+            st = self.night(W, now=None, wall=clock)
+        self.assertEqual(st["status"], "late", st.get("trace"))
+        self.assertIn("could not be made durable", st["freeze"]["status"])
+        self.assert_nothing_kept(d)
+        self.assertIs(api.Store(self.root).evening(d)["body"]["executable"], False)
+
+    def test_the_commit_margin_is_required_before_the_deadline(self):
+        W, d = self.W, self.p.sessions[self.W]
+        clock = StepClock(self.at(W, 23, 58, 59))           # 1 second left, the margin needs 2
+        st = self.night(W, now=None, wall=clock)
+        self.assertEqual(st["status"], "late", st.get("trace"))
+        self.assert_nothing_kept(d)
+
+    def test_a_commit_that_overruns_its_margin_is_withdrawn(self):
+        W, d = self.W, self.p.sessions[self.W]
+        clock = StepClock(self.at(W, 23, 58, 0), self.at(W, 23, 58, 30), self.at(W, 23, 59, 0, 500_000))
+        with self.armed_by_the_ledger(clock):
+            st = self.night(W, now=None, wall=clock)
+        self.assertEqual(st["status"], "late", st.get("trace"))
+        self.assertIn("withdrawn", st["freeze"]["status"])
+        for table in ("rb.freeze", "rb.paper_ledger", "rb.paper_challenger_ledger", "rb.freeze_commit"):
+            self.assertEqual(count(self.store, table, d), 0, table)
+        runs = self.store.execute("SELECT DISTINCT status FROM rb.run WHERE session_date = ?", [d]).fetchall()
+        self.assertEqual(runs, [("failed",)])
+        self.assertEqual(count(self.store, "rb.freeze_withdrawn", d), 1)
+        version = NT.order_sheet.engine_version()
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), set())
+
+    def test_an_on_time_decision_records_when_it_became_durable(self):
+        W, d = self.W, self.p.sessions[self.W]
+        st = self.night(W)
+        self.assertEqual(st["status"], "ok", st.get("trace"))
+        decided, durable = self.store.execute("SELECT decided_at, durable_by FROM rb.freeze_commit").fetchone()
+        self.assertLess(durable, hashing.deadline(d))
+        self.assertGreaterEqual(durable - decided, dt.timedelta(seconds=NT.COMMIT_MARGIN_SECONDS))
+        rec = api.Store(self.root).evening(d)["body"]["freeze"]
+        self.assertIsNotNone(rec["durable_by"])
+        self.assertIn("available_at", st)
+
+    def test_a_freeze_without_its_commit_record_is_not_executable(self):
+        d = self.p.sessions[self.W]
+        NT.apply(self.store)
+        NT.order_sheet.freeze(self.store, {"orders": []}, d, kind="nightly", at=evening_at(d))
+        version = NT.order_sheet.engine_version()
+        self.assertEqual(NT.frozen_sessions(self.store, version, d, d), set())
+
+
 @unittest.skipIf(duckdb is None, "duckdb is not installed")
 class CrashBetweenWrites(Night):
     def assert_nothing_kept(self, day):
@@ -227,23 +311,49 @@ class RevisedData(Night):
 
         then, ev = band(hashing.deadline(d))
         self.assertFalse(any("5% price band" in r for r in then.reasons), then)      # the 20% band it saw
-        self.assertEqual(ev.get(receipts.POINT_IN_TIME), 1)
+        self.assertEqual(list(ev["rb.price_band"].values()), [receipts.POINT_IN_TIME])
         now, _ = band(revised + dt.timedelta(hours=1))
         self.assertTrue(any("5% price band" in r for r in now.reasons), now)
         latest, ev = band(None)
         self.assertTrue(any("5% price band" in r for r in latest.reasons))
-        self.assertEqual(ev, {"latest": 1})
+        self.assertEqual(list(ev["rb.price_band"].values()), ["latest"])
         # before anything arrived: reconstructed from the earliest version we hold, or unknown when strict
         early = dt.datetime.combine(d, dt.time(10, 0), hashing.IST)
         got, ev = band(early)
-        self.assertEqual(ev.get(receipts.RECONSTRUCTED), 1)
+        self.assertEqual(list(ev["rb.price_band"].values()), [receipts.RECONSTRUCTED])
         self.assertFalse(any("5% price band" in r for r in got.reasons))
         got, _ = band(early, strict=True)
         self.assertTrue(any("price band unknown" in r for r in got.reasons), got)
         # restrict_from_db: each evening reads as received by its own deadline
         r = U.restrict_from_db(store, days, unknown="allow")
         self.assertFalse(any("5% price band" in x for x in r(d, ["AAA"])["AAA"].reasons))
-        self.assertGreater(r.evidence[receipts.POINT_IN_TIME], 0)
+        r(d, ["AAA", "BBB"])                       # a second call for the same evening records the same rows once
+        tally = receipts.summarise(r.evidence, [d])
+        self.assertEqual(tally["rows"]["rb.price_band"], {receipts.POINT_IN_TIME: 1})
+
+    def test_the_evidence_report_counts_the_version_the_evening_used(self):
+        """G2: the stored row is the revision that arrived after the evening; the evening used the earlier version,
+        which had arrived in time. The report must say point in time, as the selection did, not 'arrived later'."""
+        store = fresh_db()
+        days = [dt.date(2026, 3, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13)]
+        add_sessions(store, days)
+        add_bar(store, days[2], "AAA", 100.0, 99.0)
+        events.apply(store)
+        receipts.apply_revisions(store)
+        d = days[2]
+        events.import_sec_list(store, "Symbol,Series,Band\nAAA,EQ,20\n", "sec_a.csv", d)
+        store.execute("UPDATE rb.price_band SET received_at = ?", [dt.datetime.combine(d, dt.time(20), hashing.IST)])
+        events.import_sec_list(store, "Symbol,Series,Band\nAAA,EQ,5\n", "sec_b.csv", d)
+        later = dt.datetime.combine(days[4], dt.time(9), hashing.IST)
+        store.execute("UPDATE rb.price_band SET received_at = ?", [later])
+        store.execute("UPDATE rb.revision SET replaced_at = ?", [later])
+        stored = store.execute("SELECT received_at FROM rb.price_band").fetchone()[0]
+        self.assertGreater(stored, hashing.deadline(d))          # the stored table alone would say "arrived later"
+        r = U.restrict_from_db(store, days, unknown="allow")
+        r(d, ["AAA"])
+        used = r.evidence[d]["rb.price_band"]
+        self.assertEqual(used, {(str(d), "AAA", "EQ"): receipts.POINT_IN_TIME})
+        self.assertEqual(receipts.summarise(r.evidence)["rows"]["rb.price_band"], {receipts.POINT_IN_TIME: 1})
 
 
 @unittest.skipIf(duckdb is None, "duckdb is not installed")

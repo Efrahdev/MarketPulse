@@ -188,11 +188,13 @@ def _dividend_terms(sessions, sid, expiries, divs, T, N):
             continue
         lo, hi = sessions[t] + dt.timedelta(1), ex[sid[t]]
         covered[t] = hi < lo or _covers(spans, lo, hi)
-    for j, known, exd, amount in divs.records:
+    for rec in divs.records:
+        j, known, exd, amount = rec[:4]
+        until = rec[4] if len(rec) > 4 else None       # the version is replaced after this evening (Track B)
         for t in range(T):
             if sid[t] < 0:
                 continue
-            if known <= sessions[t] < exd <= ex[sid[t]]:
+            if known <= sessions[t] < exd <= ex[sid[t]] and (until is None or sessions[t] <= until):
                 div[t, j] += amount
     return div, covered
 
@@ -204,11 +206,13 @@ def _dividend_pv(sessions, sid, expiries, divs, rate, T, N):
     pv = np.zeros((T, N))
     if divs is None:
         return pv
-    for j, known, exd, amount in divs.records:
+    for rec in divs.records:
+        j, known, exd, amount = rec[:4]
+        until = rec[4] if len(rec) > 4 else None
         for t in range(T):
             if sid[t] < 0:
                 continue
-            if known <= sessions[t] < exd <= ex[sid[t]]:
+            if known <= sessions[t] < exd <= ex[sid[t]] and (until is None or sessions[t] <= until):
                 pv[t, j] += amount / (1.0 + rate[t] * (exd - sessions[t]).days / 365.0)
     return pv
 

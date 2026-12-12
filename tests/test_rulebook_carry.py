@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from test_rulebook_structure import flat, make  # noqa: E402
-from market_pulse.rulebook import carry_inputs as CI  # noqa: E402
+from market_pulse.rulebook import carry_inputs as CI, hashing, receipts  # noqa: E402
 from market_pulse.rulebook.lenses import carry as C  # noqa: E402
 
 try:
@@ -212,8 +212,12 @@ class Inputs(unittest.TestCase):
         row = self.con.execute("SELECT symbol, amount, known_from FROM rb.dividend").fetchone()
         self.assertEqual(row, ("ABC", 4.0, s[20 - CI.DIVIDEND_NOTICE_SESSIONS]))
         self.p.symbol[:] = "ABC"
-        d = CI.dividends(self.con, self.p)
-        self.assertEqual(d.records, ((0, s[15], s[20], 4.0),))
+        d = CI.dividends(self.con, self.p, as_of="latest")
+        self.assertEqual(d.records, ((0, s[15], s[20], 4.0, None, "latest"),))
+        d = CI.dividends(self.con, self.p)          # fetched today, long after these sessions: reconstructed
+        self.assertEqual(d.records[0][:4], (0, s[15], s[20], 4.0))
+        self.assertEqual(d.records[0][5], "reconstructed")
+        self.assertEqual(CI.dividends(self.con, self.p, strict=True).records[0][1] > s[-1], True)
         self.assertEqual(d.spans, ((s[0], s[-1]),))
 
     def test_financing_rate_and_staleness(self):
@@ -226,6 +230,65 @@ class Inputs(unittest.TestCase):
         self.assertAlmostEqual(r[8], 0.069)
         self.assertAlmostEqual(r[8 + CI.RATE_MAX_AGE], 0.069)
         self.assertTrue(np.isnan(r[9 + CI.RATE_MAX_AGE]))
+
+    def at(self, k, hour, days=0):
+        return dt.datetime.combine(self.p.sessions[k] + dt.timedelta(days=days), dt.time(hour), tzinfo=hashing.IST)
+
+    def test_a_revised_auction_is_seen_only_from_its_receipt(self):
+        """Track B: the rate an evening used is the version that had arrived by its deadline."""
+        s = self.p.sessions
+        CI.import_financing_rate(self.con, "Date,Yield\n" + f"{s[3]:%Y-%m-%d},6.80\n", "tbill91_a.csv", s[0], s[-1])
+        self.con.execute("UPDATE rb.financing_rate SET received_at = ?", [self.at(3, 20)])
+        CI.import_financing_rate(self.con, "Date,Yield\n" + f"{s[3]:%Y-%m-%d},7.50\n", "tbill91_b.csv", s[0], s[-1])
+        self.con.execute("UPDATE rb.financing_rate SET received_at = ?", [self.at(6, 9)])
+        self.con.execute("UPDATE rb.revision SET replaced_at = ?", [self.at(6, 9)])
+        ev = {}
+        r = CI.rate_series(self.con, s, evidence=ev)
+        self.assertTrue(np.allclose(r[3:6], 0.068))
+        self.assertTrue(np.allclose(r[6:9], 0.075))
+        self.assertEqual(ev[s[4]]["rb.financing_rate"], {("tbill91", str(s[3])): receipts.POINT_IN_TIME})
+        self.assertTrue(np.allclose(CI.rate_series(self.con, s, as_of="latest")[3:9], 0.075))
+        # the run started before the revision arrived: it never sees it
+        late = CI.rate_series(self.con, s, received_by=self.at(5, 21))
+        self.assertTrue(np.allclose(late[3:9], 0.068))
+
+    def test_a_revised_dividend_counts_from_its_receipt(self):
+        s = self.p.sessions
+        self.p.symbol[:] = "ABC"
+        row = lambda amt: ("SYMBOL,COMPANY NAME,SERIES,PURPOSE,FACE VALUE,EX-DATE,RECORD DATE\n"
+                           f"ABC,Abc Ltd,EQ,Interim Dividend - Rs {amt} Per Share,10,{s[20]:%d-%b-%Y},{s[20]:%d-%b-%Y}\n")
+        CI.import_corporate_actions(self.con, row(4), "corporate_actions_a.csv", s, s[0], s[-1])
+        self.con.execute("UPDATE rb.dividend SET received_at = ?", [self.at(14, 20)])
+        CI.import_corporate_actions(self.con, row(6), "corporate_actions_b.csv", s, s[0], s[-1])
+        self.con.execute("UPDATE rb.dividend SET received_at = ?", [self.at(17, 9)])
+        self.con.execute("UPDATE rb.revision SET replaced_at = ?", [self.at(17, 9)])
+        ev = {}
+        recs = [r for r in CI.dividends(self.con, self.p, evidence=ev).records if r[5] == receipts.POINT_IN_TIME]
+        self.assertEqual([(r[1], r[3], r[4]) for r in recs], [(s[15], 4.0, s[16]), (s[17], 6.0, None)])
+        self.assertEqual(ev[receipts.POINT_IN_TIME], 2)
+
+    def test_python_selection_matches_the_sql_selection(self):
+        """receipts.pick (read in Python) and receipts.as_of (SQL) choose the same version at every moment."""
+        s = self.p.sessions
+        for k, (amt, hour) in enumerate(((6.8, 20), (7.1, 21), (7.4, 22))):
+            CI.import_financing_rate(self.con, "Date,Yield\n" + f"{s[3]:%Y-%m-%d},{amt}\n", f"t{k}.csv", s[0], s[-1])
+            self.con.execute("UPDATE rb.financing_rate SET received_at = ?", [self.at(4 + 2 * k, hour)])
+            self.con.execute("UPDATE rb.revision SET replaced_at = ? WHERE replaced_at > ?",
+                             [self.at(4 + 2 * k, hour), self.at(4 + 2 * k, hour)])
+        vs = receipts.versions(self.con, "rb.financing_rate")
+        (key, v), = vs.items()
+        for k in range(0, 12):
+            for hour in (9, 20, 21, 23):
+                by = self.at(k, hour)
+                for strict in (False, True):
+                    sql, prm = receipts.as_of("rb.financing_rate", by, strict=strict)
+                    got = self.con.execute(f"SELECT rate_pct, evidence FROM {sql} x", prm).fetchall()
+                    mine = receipts.pick(v, by, strict)
+                    want = None if not got else got[0]
+                    self.assertEqual(None if mine is None else (mine[0]["rate_pct"], mine[1]), want, (k, hour))
+                    win = [(c["rate_pct"], e) for c, a, b, e in receipts.windows(v, strict)
+                           if (a is None or a <= by) and (b is None or by < b)]
+                    self.assertEqual(win[0] if win else None, want, (k, hour, "windows"))
 
     def test_inbox_skips_files_seen_before(self):
         s = self.p.sessions

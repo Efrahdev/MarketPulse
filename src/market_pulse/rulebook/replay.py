@@ -426,10 +426,8 @@ def _evidence_note(inp: Inputs) -> dict:
         return {"source": "none: every stock assumed clear"}
     if ev is None:
         return {"source": "supplied restrictions without receipt evidence"}
-    return {"rows": dict(ev),
-            "note": "point_in_time rows had arrived by the evening's 23:59 IST deadline; reconstructed rows are "
-                    "historical archives fetched later or rows without a receipt time, so they are not proof of "
-                    "what was known that evening"}
+    from . import receipts
+    return {**receipts.summarise(ev), "note": receipts.NOTE}
 
 
 # ---------------------------------------------------------------- point-in-time check helper

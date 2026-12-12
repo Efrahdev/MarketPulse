@@ -155,15 +155,70 @@ def import_inbox(con, folder: Path, sessions) -> dict:
 
 @dataclass
 class Dividends:
-    records: tuple          # (column j, known_from date, ex_date, rupees per share)
+    records: tuple          # (column j, known from, ex_date, rupees per share, last session it holds or None,
+                            #  evidence): one record per version of an announcement, valid for the evenings whose
+                            #  deadline saw that version (review 3, point 6; Track B)
     spans: tuple            # (covers_from, covers_to) ex-date spans captured complete
 
 
-def rate_series(con, sessions) -> np.ndarray:
-    """[T] annual financing rate as a decimal; unknown before the first auction or when stale."""
-    rows = con.execute("SELECT rate_date, rate_pct FROM rb.financing_rate WHERE series = ? ORDER BY rate_date",
-                       [RATE_SERIES]).fetchall()
-    return rate_on_sessions(sessions, rows)
+def _first_evening(at):
+    """The first session date whose 23:59 IST deadline is at or after `at`."""
+    from . import hashing
+    local = at.astimezone(hashing.IST)
+    d = local.date()
+    return d if local <= hashing.deadline(d) else d + dt.timedelta(days=1)
+
+
+def _last_evening(at):
+    """The last session date whose deadline is before `at`."""
+    from . import hashing
+    local = at.astimezone(hashing.IST)
+    d = local.date()
+    return d if hashing.deadline(d) < local else d - dt.timedelta(days=1)
+
+
+def rate_series(con, sessions, *, as_of="deadline", strict=False, received_by=None, evidence=None) -> np.ndarray:
+    """[T] annual financing rate as a decimal; unknown before the first auction or when stale.
+
+    Track B (review 3, point 6): with as_of="deadline" each evening uses the auctions, in the version, that had
+    arrived by its 23:59 IST deadline (and by `received_by`, the run's start); an auction fetched later is
+    reconstructed history (left out with `strict`). as_of="latest" reads the stored rows as they are. `evidence`,
+    when given, records for each evening the auction used and how it was known."""
+    from . import hashing
+    if as_of not in ("deadline", "latest"):
+        raise ValueError("as_of must be deadline or latest")
+    if as_of == "latest":
+        rows = con.execute("SELECT rate_date, rate_pct FROM rb.financing_rate WHERE series = ? ORDER BY rate_date",
+                           [RATE_SERIES]).fetchall()
+        return rate_on_sessions(sessions, rows)
+    receipts.apply_revisions(con)
+    vs = receipts.versions(con, "rb.financing_rate", where="series = ?", params=[RATE_SERIES], cutoff=received_by)
+    win = {k[1]: receipts.windows(v, strict) for k, v in vs.items()}       # rate_date -> windows
+    dates = sorted(win)
+    out = np.full(len(sessions), np.nan)
+    import bisect
+    for t, day in enumerate(sessions):
+        by = hashing.deadline(day) if received_by is None else min(hashing.deadline(day), received_by)
+        k = bisect.bisect_right(dates, day) - 1
+        while k >= 0:
+            hit = next(((c, e) for c, a, b, e in win[dates[k]]
+                        if (a is None or a <= by) and (b is None or by < b)), None)
+            if hit is not None:
+                break
+            k -= 1
+        if k < 0:
+            continue
+        chosen, (content, kind) = dates[k], hit
+        if evidence is not None:
+            evidence.setdefault(day, {}).setdefault("rb.financing_rate", {})[(RATE_SERIES, str(chosen))] = kind
+        if _fresh(sessions, t, chosen):
+            out[t] = content["rate_pct"] / 100.0
+    return out
+
+
+def _fresh(sessions, t, auction) -> bool:
+    age = sum(1 for s in sessions[max(0, t - RATE_MAX_AGE - 1):t + 1] if s > auction)
+    return age <= RATE_MAX_AGE
 
 
 def rate_on_sessions(sessions, rows) -> np.ndarray:
@@ -175,21 +230,45 @@ def rate_on_sessions(sessions, rows) -> np.ndarray:
             j += 1
         if j < 0:
             continue
-        age = sum(1 for s in sessions[max(0, t - RATE_MAX_AGE - 1):t + 1] if s > dates[j])
-        if age <= RATE_MAX_AGE:
+        if _fresh(sessions, t, dates[j]):
             out[t] = rows[j][1] / 100.0
     return out
 
 
-def dividends(con, panel) -> Dividends:
+def dividends(con, panel, *, as_of="deadline", strict=False, received_by=None, evidence=None) -> Dividends:
+    """The announced dividends of the panel's stocks.
+
+    Track B (review 3, point 6): with as_of="deadline" each version of an announcement counts only for the evenings
+    whose deadline saw it (from its receipt, never before its own known_from date, until it was replaced); a
+    version fetched after the fact is reconstructed history (left out with `strict`). as_of="latest" reads the
+    stored rows as they are. `evidence`, when given, counts the records by how they were known."""
+    if as_of not in ("deadline", "latest"):
+        raise ValueError("as_of must be deadline or latest")
     sym = np.array(panel.symbol, dtype=object)
     last = {}
     for t in range(panel.T):
         for j, s in enumerate(sym[t]):
             if s:
                 last[s] = j
-    recs = tuple((last[s], k, e, a) for s, e, a, k in con.execute(
-        "SELECT symbol, ex_date, amount, known_from FROM rb.dividend").fetchall() if s in last)
     spans = tuple(con.execute("SELECT covers_from, covers_to FROM rb.capture WHERE source = 'corporate_actions'"
                               ).fetchall())
-    return Dividends(recs, spans)
+    if as_of == "latest":
+        recs = tuple((last[s], k, e, a, None, "latest") for s, e, a, k in con.execute(
+            "SELECT symbol, ex_date, amount, known_from FROM rb.dividend").fetchall() if s in last)
+        return Dividends(recs, spans)
+    receipts.apply_revisions(con)
+    recs = []
+    for (s, ex), vs in receipts.versions(con, "rb.dividend", cutoff=received_by).items():
+        if s not in last:
+            continue
+        for content, start, end, kind in receipts.windows(vs, strict):
+            known = content["known_from"]
+            if start is not None:
+                known = max(known, _first_evening(start))
+            until = None if end is None else _last_evening(end)
+            if until is not None and until < known:
+                continue
+            recs.append((last[s], known, ex, content["amount"], until, kind))
+            if evidence is not None:
+                evidence[kind] = evidence.get(kind, 0) + 1
+    return Dividends(tuple(sorted(recs, key=lambda r: (r[0], r[2], r[1]))), spans)

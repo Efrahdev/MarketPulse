@@ -140,18 +140,26 @@ def restrict_from_db(con, sessions, unknown="block", *, received_by=None, as_of=
     version that had arrived by that evening's 23:59 IST deadline (and by `received_by`, when given: the nightly
     run's start), so a later revision never leaks into an earlier evening. Rows that arrived later or have no
     receipt time are reconstructed history (left out with `strict`). as_of="latest" reads the stored rows as they
-    are (the behaviour before review 3). `restrict.evidence` counts the rows used of each kind."""
+    are (the behaviour before review 3). `restrict.evidence` holds, for each evening, the exact rows the rule used
+    and how each was known (G2); receipts.summarise turns it into counts."""
     from . import events, hashing
     if as_of not in ("deadline", "latest"):
         raise ValueError("as_of must be deadline or latest")
 
+    ready = []
+
     def restrict(day, symbols):
+        if not ready:                          # the tables are prepared once, not on every evening (Track B)
+            events.apply(con)
+            from . import receipts
+            receipts.apply_revisions(con)
+            ready.append(True)
         by = None
         if as_of == "deadline":
             by = hashing.deadline(day)
             if received_by is not None:
                 by = min(by, received_by)
         return events.restrictions(con, day, symbols, sessions, unknown=unknown, received_by=by, strict=strict,
-                                   evidence=restrict.evidence)
+                                   evidence=restrict.evidence.setdefault(day, {}), ready=True)
     restrict.evidence = {}
     return restrict

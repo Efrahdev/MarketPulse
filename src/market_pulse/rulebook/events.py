@@ -285,18 +285,21 @@ class Check:
 
 
 def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block", *, received_by=None,
-                 strict: bool = False, evidence: dict | None = None) -> dict:
+                 strict: bool = False, evidence: dict | None = None, ready: bool = False) -> dict:
     """symbol -> Check for the evening of session t. `sessions` are the analysis sessions (for the
     5-session results window and snapshot age). Nothing dated after t is read, except meeting dates
     already announced by t (that is the point of the results check).
 
     Review 3, point 6: with `received_by`, each band, list and event row is read in the version that had arrived by
     then (receipts.as_of): point-in-time evidence where the receipt says so, reconstructed history otherwise (or, with
-    `strict`, left out). `evidence`, when given, counts the rows used of each kind."""
+    `strict`, left out). `evidence`, when given, records every row the rule actually used, keyed by table and row
+    key, with how it was known (G2): the evidence report is built from this exact snapshot, never from the stored
+    tables, so revisions selected by receipts.as_of are counted as selected. Calling twice for one evening records
+    the same rows once."""
     if unknown not in ("block", "allow"):
         raise ValueError("unknown must be block or allow")
-    apply(con)
-    if received_by is not None:
+    if not ready:                              # a caller checking many evenings prepares the tables once
+        apply(con)
         receipts.apply_revisions(con)
     sessions = sorted(sessions)
     k = sessions.index(t)
@@ -306,19 +309,28 @@ def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block", *, 
     def src(table, where, params):
         return receipts.as_of(table, received_by, strict=strict, where=where, params=params)
 
-    def count(kinds):
+    def record(table, rows):
+        """rows: (key tuple, evidence) of the rows used."""
         if evidence is not None:
-            for e in kinds:
-                key = e or "latest"
-                evidence[key] = evidence.get(key, 0) + 1
+            used = evidence.setdefault(table, {})
+            for key, e in rows:
+                used[tuple(str(k) for k in key)] = e or "latest"
+
+    def captured(source, day):
+        """How the capture record that stands in for a list or calendar was known."""
+        if received_by is None:
+            return "latest"
+        ok = con.execute("SELECT count(*) FROM rb.capture WHERE source = ? AND covers_to = ? AND imported_at <= ?",
+                         [source, day, received_by]).fetchone()[0]
+        return receipts.POINT_IN_TIME if ok else receipts.RECONSTRUCTED
 
     series = dict(con.execute("SELECT symbol, series FROM clean.stock_eod_1d WHERE trade_date = ?",
                               [t]).fetchall()) if has_table(con, "clean", "stock_eod_1d") else {}
     sql, prm = src("rb.price_band", "snapshot_date <= ? AND snapshot_date >= ?", [t, oldest_ok])
     rows = con.execute(f"SELECT snapshot_date, symbol, series, band_pct, evidence FROM {sql} b "
-                       f"WHERE snapshot_date = (SELECT max(snapshot_date) FROM {sql} c)", prm + prm).fetchall()
+                       f"QUALIFY snapshot_date = max(snapshot_date) OVER ()", prm).fetchall()
     bands = {(s, sr): b for _, s, sr, b, _ in rows}
-    count(e for *_, e in rows)
+    record("rb.price_band", [((d, s, sr), e) for d, s, sr, _, e in rows])
     lists = {}
     for name in ("asm", "gsm"):
         sql, prm = src("rb.surveillance", "list_name = ? AND snapshot_date <= ? AND snapshot_date >= ?",
@@ -329,10 +341,12 @@ def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block", *, 
             day = con.execute("SELECT max(covers_to) FROM rb.capture WHERE source = ? AND covers_to <= ?" + cap,
                               [name, t] + ([] if not cap else [received_by])).fetchone()[0]
             lists[name] = None if day is None or day < oldest_ok else set()   # an imported list that was empty
+            if lists[name] is not None:
+                record("rb.capture", [((name, day), captured(name, day))])
         else:
             got = con.execute(f"SELECT symbol, evidence FROM {sql} s WHERE snapshot_date = ?", prm + [day]).fetchall()
             lists[name] = {s for s, _ in got}
-            count(e for _, e in got)
+            record("rb.surveillance", [((day, name, sym), e) for sym, e in got])
     cap = "" if received_by is None or not strict else " AND imported_at <= ?"
     covered = con.execute("SELECT count(*) FROM rb.capture WHERE source = 'board_meetings' "
                           "AND covers_from <= ? AND covers_to >= ?" + cap,
@@ -344,7 +358,7 @@ def restrictions(con, t: dt.date, symbols, sessions, unknown: str = "block", *, 
                           prm + [t]).fetchall()
         for s, d, e in got:
             results[s] = min(d, results.get(s, d))
-        count(e for *_, e in got)
+        record("rb.event", [((s, "results", d), e) for s, d, e in got])
 
     out = {}
     for sym in symbols:

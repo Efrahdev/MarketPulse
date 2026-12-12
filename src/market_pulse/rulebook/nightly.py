@@ -54,6 +54,7 @@ from .live import order_sheet, tide as TD
 
 WARMUP = TD.VOL_HISTORY + TD.VOL_WINDOW + 20     # 540 analysis sessions before the first paper evening
 BUDGET_SECONDS = 60.0
+COMMIT_MARGIN_SECONDS = 2.0     # time allowed for COMMIT itself after the last clock read inside the transaction (G1)
 CAPITAL = 1_000_000.0                            # Rs 10 lakh (rulebook)
 STATUS_FILE = "nightly.json"
 PROJECT = Path(__file__).resolve().parents[3]           # the project root (the same as the collector's ROOT)
@@ -98,6 +99,22 @@ CREATE TABLE IF NOT EXISTS rb.paper_challenger_ledger (  -- review 3, point 4: t
     decision_run_id VARCHAR NOT NULL,
     saved_at        TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (era, session_date)
+);
+CREATE TABLE IF NOT EXISTS rb.freeze_commit (           -- G1: when a nightly decision became durable
+    run_id          VARCHAR PRIMARY KEY,                 -- the order sheet's rb.run / rb.freeze decision
+    session_date    DATE NOT NULL,
+    decided_at      TIMESTAMPTZ NOT NULL,                -- the decision body was complete (= rb.freeze.frozen_at)
+    checked_at      TIMESTAMPTZ NOT NULL,                -- last clock read inside the transaction, after every write
+    durable_by      TIMESTAMPTZ NOT NULL,                -- checked_at + the commit margin: must be before 23:59 IST
+    margin_seconds  DOUBLE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rb.freeze_withdrawn (        -- G1: a decision whose COMMIT overran the deadline
+    run_id          VARCHAR PRIMARY KEY,
+    session_date    DATE NOT NULL,
+    decided_at      TIMESTAMPTZ NOT NULL,
+    durable_by      TIMESTAMPTZ NOT NULL,
+    confirmed_at    TIMESTAMPTZ NOT NULL,                -- clock read after COMMIT returned: at or after 23:59 IST
+    withdrawn_at    TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rb.nightly_log (             -- every nightly attempt, success or not
     session_date    DATE,
@@ -323,6 +340,9 @@ def book_risk(inp, res, sheet, snap, t: int) -> dict:
     }
     out["stressed_loss_note"] = ("R5's stressed loss is an estimate from past overnight gaps, not the most a "
                                  "position can lose: locked limits, suspensions and corporate events can lose more")
+    from .live import sizing as SZ
+    out["gap_threshold"] = {"min_observations": SZ.MIN_GAP_OBSERVATIONS, "window": SZ.GAP_WINDOW,
+                            "status": SZ.GAP_THRESHOLD_STATUS}
     return out
 
 
@@ -451,9 +471,18 @@ def load_challengers(con, era: Era, before: dt.date):
 def frozen_sessions(con, version: str, first: dt.date, last: dt.date) -> set:
     """Sessions whose order sheet was frozen in time under this engine version: the only evenings whose orders may
     ever be executed (review 3, points 1 and 3)."""
-    return {d for (d,) in con.execute(
-        "SELECT session_date FROM rb.freeze WHERE artifact = 'order_sheet' AND model_version = ? "
-        "AND session_date BETWEEN ? AND ?", [version, first, last]).fetchall()}
+    rows = con.execute(
+        "SELECT f.session_date, c.durable_by FROM rb.freeze f JOIN rb.freeze_commit c ON c.run_id = f.run_id "
+        "WHERE f.artifact = 'order_sheet' AND f.model_version = ? AND f.session_date BETWEEN ? AND ?",
+        [version, first, last]).fetchall()
+    # G1: only a decision that was durable before its deadline counts; a freeze without its commit record (written
+    # outside the nightly transaction) is not an executable evening
+    return {d for d, by in rows if hashing.may_freeze(d, _aware(by))}
+
+
+def _aware(at):
+    """DuckDB returns TIMESTAMPTZ in the session time zone; make sure the value carries one."""
+    return at if at.tzinfo is not None else at.replace(tzinfo=dt.timezone.utc)
 
 
 def ledger_sessions(con, era: Era) -> set:
@@ -462,13 +491,14 @@ def ledger_sessions(con, era: Era) -> set:
 
 def freeze_record(con, session: dt.date, artifact: str, version: str) -> dict | None:
     """The committed freeze of one artifact, as the published file carries it; rebuilt from the database alone."""
-    row = con.execute("SELECT sha256, run_id, frozen_at FROM rb.freeze WHERE session_date = ? AND artifact = ? "
-                      "AND model_version = ?", [session, artifact, version]).fetchone()
+    row = con.execute("SELECT f.sha256, f.run_id, f.frozen_at, c.durable_by FROM rb.freeze f "
+                      "LEFT JOIN rb.freeze_commit c ON c.run_id = f.run_id WHERE f.session_date = ? "
+                      "AND f.artifact = ? AND f.model_version = ?", [session, artifact, version]).fetchone()
     if row is None:
         return None
-    at = row[2]
-    return {"status": "frozen", "sha256": row[0], "run_id": row[1],
-            "at": at.isoformat() if hasattr(at, "isoformat") else str(at)}
+    iso = lambda at: None if at is None else (at.isoformat() if hasattr(at, "isoformat") else str(at))
+    return {"status": "frozen", "sha256": row[0], "run_id": row[1], "at": iso(row[2]),
+            "decided_at": iso(row[2]), "durable_by": iso(row[3])}
 
 
 def republish(con, root: Path, session: dt.date, version: str | None = None) -> str:
@@ -588,7 +618,7 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
                      "restated": restated, "book_source": source, "replay_differs_tonight": replay_differs,
                      "evenings_not_frozen": skipped,
                      "deferred": intraday_oi.status(store, session)}
-    body["inputs"] = inputs_evidence(store, panel, now)
+    body["inputs"] = inputs_evidence(inp, panel)
     body["notes"] = list(body["notes"]) + notes + list(x.notes if x is not None else [])
     body = json.loads(hashing.canonical_json(_finite(body)))   # plain JSON types (NaN -> null), as frozen
 
@@ -609,12 +639,13 @@ def evening(store, sources: Sources, session: dt.date, root: Path, *, now=None, 
     else:                                       # late: shown, marked not frozen and not executable, never kept
         published = _publish(root, session, {**body, "freeze": frozen, "executable": False}, wall())
     clock.lap("publish")
+    available_at = wall()                       # G1: when the evening became available to act on
     status = "ok" if executable else "late"
     return {"session": session.isoformat(), "status": status, "era": era.era,
             "first_session": era.first_session.isoformat(), "evenings": t - start + 1, "book_source": source,
             "replay_differs_tonight": replay_differs, "evenings_not_frozen": skipped,
             "orders": len(sheet.orders) if executable else 0, "restated": restated, "freeze": frozen,
-            "published": published,
+            "published": published, "available_at": available_at.isoformat(),
             "challengers": "written" if report is not None and executable else
             ("kept earlier" if already else None),
             "notes": notes + ([] if executable else ["tonight's order sheet missed the 23:59 IST deadline: it is "
@@ -639,18 +670,34 @@ def _bands(sources, panel):
 def _commit(store, era, session, body, res, source, report, cstate, wall, version):
     """One transaction: the order sheet's freeze, the paper book bound to it, the challenger report's freeze and the
     forward challenger books (review 3, point 2). Nothing is kept unless all of it is. Returns (freeze record,
-    executable). A late evening keeps nothing and is not executable."""
-    at = wall()
+    executable). A late evening keeps nothing and is not executable.
+
+    The deadline contract (G1). Three moments are kept apart:
+      * decided_at: the decision body is complete (read before the transaction; rb.freeze.frozen_at);
+      * durable_by: the clock read inside the transaction after every write, immediately before COMMIT, plus
+        COMMIT_MARGIN_SECONDS for COMMIT itself (rb.freeze_commit);
+      * confirmed_at: the clock read after COMMIT returned.
+    The event that must precede 23:59 IST is the decision becoming durable. If durable_by is not before the
+    deadline the transaction is rolled back. If COMMIT overran its margin and confirmed_at is at or after the
+    deadline, the decision is withdrawn in a second transaction and recorded in rb.freeze_withdrawn. Publication
+    (executable availability, reported as available_at by `evening`) may follow the deadline: it only ever shows
+    a decision that was durable in time, and it must happen before the next session's open."""
+    decided_at = wall()
     held = freeze_record(store, session, "order_sheet", version)
     digest = hashing.sha256_hex(body)
-    if held is None and not hashing.may_freeze(session, at):
-        return {"status": "not frozen: run after 23:59 IST on the session's day", "sha256": digest}, False
+    late = {"status": "not frozen: run after 23:59 IST on the session's day", "sha256": digest,
+            "decided_at": decided_at.isoformat()}
+    if held is None and not hashing.may_freeze(session, decided_at):
+        return late, False
+    margin = dt.timedelta(seconds=COMMIT_MARGIN_SECONDS)
+    new_runs = []
     store.execute("BEGIN TRANSACTION")
     try:
         if held is None:
-            out = order_sheet.freeze(store, body, session, kind="nightly", at=at, artifact="order_sheet")
+            out = order_sheet.freeze(store, body, session, kind="nightly", at=decided_at, artifact="order_sheet")
             run_id, sha = out["run_id"], out["sha256"]
-            save_ledger(store, era, session, res.state, source, at, run_id, sha)
+            new_runs.append(run_id)
+            save_ledger(store, era, session, res.state, source, decided_at, run_id, sha)
         else:
             run_id, sha = held["run_id"], held["sha256"]
             if store.execute("SELECT 1 FROM rb.paper_ledger WHERE era = ? AND session_date = ?",
@@ -658,32 +705,72 @@ def _commit(store, era, session, body, res, source, report, cstate, wall, versio
                 if sha != digest:
                     raise RuntimeError(f"the order sheet for {session} was frozen earlier without its paper book, "
                                        f"and tonight's rerun differs from it: the book cannot be rebuilt honestly")
-                save_ledger(store, era, session, res.state, source, at, run_id, sha)
+                save_ledger(store, era, session, res.state, source, decided_at, run_id, sha)
         if report is not None:
             if freeze_record(store, session, "challengers", version) is None:
-                order_sheet.freeze(store, json.loads(hashing.canonical_json(report)), session, kind="nightly",
-                                   at=at, artifact="challengers")
+                out = order_sheet.freeze(store, json.loads(hashing.canonical_json(report)), session,
+                                         kind="nightly", at=decided_at, artifact="challengers")
+                new_runs.append(out["run_id"])
             h = report["history"]
             save_challengers(store, era, session, cstate, h["kind"], dt.date.fromisoformat(h["forward_from"]),
-                             run_id, at)
+                             run_id, decided_at)
+        if held is None:
+            checked_at = wall()                       # after every write, immediately before COMMIT
+            durable_by = checked_at + margin
+            if not hashing.may_freeze(session, durable_by):
+                store.execute("ROLLBACK")
+                return {**late, "status": "not frozen: the decision could not be made durable before 23:59 IST",
+                        "durable_by": durable_by.isoformat()}, False
+            store.execute("INSERT INTO rb.freeze_commit VALUES (?,?,?,?,?,?)",
+                          [run_id, session, decided_at, checked_at, durable_by, COMMIT_MARGIN_SECONDS])
         store.execute("COMMIT")
     except BaseException:
         store.execute("ROLLBACK")
         raise
+    if held is None:
+        confirmed_at = wall()
+        if not hashing.may_freeze(session, confirmed_at):
+            _withdraw(store, era, session, run_id, new_runs, decided_at, durable_by, confirmed_at, wall)
+            return {**late, "status": "not frozen: COMMIT finished after 23:59 IST; the decision was withdrawn",
+                    "durable_by": durable_by.isoformat(), "confirmed_at": confirmed_at.isoformat()}, False
     rec = freeze_record(store, session, "order_sheet", version)
     if rec["sha256"] != digest:
         rec = {**rec, "status": "frozen earlier; tonight's rerun differs and was not kept"}
     return rec, True
 
 
-def inputs_evidence(store, panel, received_by) -> dict:
-    """How tonight's event and restriction inputs were known (review 3, point 6): rows with a receipt time at or
-    before the run are point-in-time evidence; rows without one are reconstructed history."""
-    from . import receipts
+def _withdraw(store, era, session, run_id, runs, decided_at, durable_by, confirmed_at, wall):
+    """Remove a decision whose COMMIT overran the deadline (G1), in one transaction, keeping a record that it
+    happened (rb.freeze_withdrawn) and its runs marked failed."""
+    store.execute("BEGIN TRANSACTION")
     try:
-        return receipts.evidence(store, panel.sessions[0], panel.sessions[-1], received_by)
-    except Exception as exc:  # noqa: BLE001 - descriptive only: say so rather than guess
-        return {"unknown": f"{type(exc).__name__}: {str(exc)[:120]}"}
+        for r in runs:
+            store.execute("DELETE FROM rb.freeze WHERE run_id = ?", [r])
+        store.execute("DELETE FROM rb.paper_ledger WHERE era = ? AND session_date = ? AND decision_run_id = ?",
+                      [era.era, session, run_id])
+        store.execute("DELETE FROM rb.paper_challenger_ledger WHERE era = ? AND session_date = ? "
+                      "AND decision_run_id = ?", [era.era, session, run_id])
+        store.execute("DELETE FROM rb.freeze_commit WHERE run_id = ?", [run_id])
+        for r in runs:                       # the run stays as the audit trail, marked failed (and DuckDB cannot
+            store.execute("UPDATE rb.run SET status = 'failed', note = ? WHERE run_id = ?",   # delete a referenced
+                          ["withdrawn: COMMIT finished after 23:59 IST", r])                  # row in one go)
+        store.execute("INSERT INTO rb.freeze_withdrawn VALUES (?,?,?,?,?,?)",
+                      [run_id, session, decided_at, durable_by, confirmed_at, wall()])
+        store.execute("COMMIT")
+    except BaseException:
+        store.execute("ROLLBACK")
+        raise
+
+
+def inputs_evidence(inp, panel) -> dict:
+    """How tonight's restriction inputs were known (review 3, point 6; G2), counted from the exact rows the rule used
+    tonight and over the panel, as selected by receipt time. Never from the stored tables."""
+    from . import receipts
+    used = getattr(inp.restrict, "evidence", None)
+    if not isinstance(used, dict):
+        return {"unknown": "the restriction source keeps no record of the rows it used"}
+    return {"tonight": receipts.summarise(used, [panel.sessions[-1]]), "panel": receipts.summarise(used),
+            "note": receipts.NOTE}
 
 
 def paper_books(store, inp, x, era: Era, start: int, t: int, authorised=None):

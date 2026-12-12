@@ -52,7 +52,13 @@ MIN_AMOUNT, MIN_SHARE_OF_START = 25_000.0, 0.025
 # is a policy choice made explicit here, not a rulebook number: the rulebook names only the 500-session window. It
 # keeps a stock that missed a few sessions (a halt, a suspension) and refuses a window that is mostly empty, where
 # the 99th percentile would rest on a handful of points. Arhaan may set it; changing it changes the engine version.
+# Track B: Arhaan accepted 450 on 12 December 2026 as a provisional research default only, not an empirically
+# validated threshold. With 450 to 500 observations the empirical Q99 rests on about the five largest adverse gaps,
+# and missing gaps may cluster in stress (suspensions, halts). rulebook/gap_study.py measures 450, 475, 490 and 500
+# against estimate stability and stress-concentrated missingness; the choice should follow risk-estimation quality,
+# not how many stocks qualify.
 MIN_GAP_OBSERVATIONS = 450
+GAP_THRESHOLD_STATUS = "provisional research default (not empirically validated)"
 
 
 def overnight_gaps(open_, prev_close):
@@ -68,29 +74,30 @@ def gap_history(gaps_window) -> int:
     return int(g.size - np.argmax(known)) if known.any() else 0
 
 
-def gap_qualification(gaps_window) -> tuple[bool, int, int, str]:
+def gap_qualification(gaps_window, min_observations: int | None = None) -> tuple[bool, int, int, str]:
     """(qualified, span, observed gaps in the last 500 sessions, why). Both must hold: a span of 500 sessions and
     at least MIN_GAP_OBSERVATIONS known gaps among the last 500 (review 3, point 5). One known gap at the start of an
     otherwise empty window gives a span of 500 and still fails."""
+    need = MIN_GAP_OBSERVATIONS if min_observations is None else int(min_observations)
     g = np.asarray(gaps_window, float)
     span = gap_history(g)
     count = int(np.isfinite(g[-GAP_WINDOW:]).sum()) if g.size else 0
     if span < GAP_WINDOW:
         return False, span, count, f"unknown gap risk: {span} of {GAP_WINDOW} sessions of history"
-    if count < MIN_GAP_OBSERVATIONS:
+    if count < need:
         return False, span, count, (f"unknown gap risk: {count} observed gaps in the last {GAP_WINDOW} sessions, "
-                                    f"fewer than {MIN_GAP_OBSERVATIONS}")
+                                    f"fewer than {need}")
     return True, span, count, ""
 
 
-def stressed_loss(gaps_window) -> tuple[float, str]:
+def stressed_loss(gaps_window, min_observations: int | None = None) -> tuple[float, str]:
     """(stressed loss fraction, how it was found) from the gaps of the last 500 sessions of one stock.
 
     A stock without a qualified gap history (gap_qualification) has unknown gap risk (NaN): it is skipped, never
     sized on a short or sparse window or a floor (build plan 6.3; reviews 2 and 3). Before 12 December 2026 the
     largest gap seen, or the 8% floor with no history, stood in."""
     g = np.asarray(gaps_window, float)
-    ok, _, count, why = gap_qualification(g)
+    ok, _, count, why = gap_qualification(g, min_observations)
     if not ok:
         return float("nan"), why
     w = g[-GAP_WINDOW:]

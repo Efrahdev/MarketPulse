@@ -160,22 +160,78 @@ def as_of(table: str, by, *, strict: bool = False, where: str = "TRUE", params=(
     return sql, [by, by] + list(params)
 
 
-def evidence(con, first: dt.date, last: dt.date, received_by) -> dict:
-    """For the published evening: how many event and restriction rows in [first, last] arrived with a receipt time
-    by `received_by` (point-in-time evidence), how many have none (reconstructed history), and how many revisions
-    the log holds."""
-    apply_revisions(con)
-    out = {"note": "point_in_time: arrived before the run; reconstructed: no receipt time (historical archive or "
-                   "written before receipts were kept)"}      # the run's own time stays out: the record is frozen
-    dates = {"rb.price_band": "snapshot_date", "rb.surveillance": "snapshot_date", "rb.event": "event_date"}
-    for table, col in dates.items():
-        if not _exists(con, table):
-            continue
-        pit, unknown, later = con.execute(
-            f"SELECT count(*) FILTER (WHERE received_at <= ?), count(*) FILTER (WHERE received_at IS NULL), "
-            f"count(*) FILTER (WHERE received_at > ?) FROM {table} WHERE {col} BETWEEN ? AND ?",
-            [received_by, received_by, first, last]).fetchone()
-        out[table] = {POINT_IN_TIME: pit, RECONSTRUCTED: unknown, "arrived_after_the_run": later,
-                      "revisions": con.execute("SELECT count(*) FROM rb.revision WHERE table_name = ?",
-                                               [table]).fetchone()[0]}
+def versions(con, table: str, *, where: str = "TRUE", params=(), cutoff=None) -> dict:
+    """{key tuple: [(content dict, r_from, r_to)]}: every version of every row of `table` that we hold, the stored
+    row (r_to None) and the old contents in rb.revision. With `cutoff` (the run's start), versions that arrived
+    after it are left out and replacements after it are ignored: at the run they had not happened."""
+    keys, content = SPECS[table]
+    kc, cc = [c for c, _ in keys], [c for c, _ in content]
+    out = {}
+    base = con.execute(f"SELECT {', '.join(kc + cc)}, received_at FROM {table} WHERE {where}", list(params)).fetchall()
+    rows = [(r[:len(kc)], r[len(kc):len(kc) + len(cc)], r[-1], None) for r in base]
+    if _exists(con, "rb.revision"):
+        named = ", ".join([f"CAST(json_extract_string(row_key, '$.{c}') AS {ty}) AS {c}" for c, ty in keys] +
+                          [f"CAST(json_extract_string(old_row, '$.{c}') AS {ty}) AS {c}" for c, ty in content])
+        got = con.execute(f"SELECT * FROM (SELECT {named}, old_received_at, replaced_at FROM rb.revision "
+                          f"WHERE table_name = ?) v WHERE {where}", [table] + list(params)).fetchall()
+        rows += [(r[:len(kc)], r[len(kc):len(kc) + len(cc)], r[-2], r[-1]) for r in got]
+    for k, c, a, b in rows:
+        if cutoff is not None:
+            if a is not None and a > cutoff:
+                continue
+            if b is not None and b > cutoff:
+                b = None
+        out.setdefault(tuple(k), []).append((dict(zip(cc, c)), a, b))
     return out
+
+
+def pick(vs: list, by, strict: bool = False):
+    """(content, evidence) of the version an evening at moment `by` saw, or None: the same rule as `as_of` (a test
+    checks the two agree), for inputs read in Python rather than SQL."""
+    def late(v):
+        return 0 if (v[1] is None or v[1] <= by) and (v[2] is None or v[2] > by) else 1
+    best = min(vs, key=lambda v: (late(v), v[2] is None, v[2] or by, v[1] is not None, v[1] or by))
+    ev = POINT_IN_TIME if late(best) == 0 and best[1] is not None else RECONSTRUCTED
+    if strict and ev == RECONSTRUCTED:
+        return None
+    return best[0], ev
+
+
+def windows(vs: list, strict: bool = False) -> list:
+    """[(content, start, end, evidence)]: the version `pick` returns for every moment, as half-open time windows
+    [start, end) (None: unbounded). Exact, because `pick` can change only at a receipt or replacement time."""
+    points = sorted({t for _, a, b in vs for t in (a, b) if t is not None})
+    if not points:
+        got = pick(vs, dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc), strict)
+        return [] if got is None else [(got[0], None, None, got[1])]
+    probes = [(None, points[0], points[0] - dt.timedelta(microseconds=1))]
+    probes += [(points[i], points[i + 1] if i + 1 < len(points) else None, points[i]) for i in range(len(points))]
+    out = []
+    for start, end, at in probes:
+        got = pick(vs, at, strict)
+        if got is None:
+            continue
+        if out and out[-1][0] == got[0] and out[-1][3] == got[1] and out[-1][2] == start:
+            out[-1] = (out[-1][0], out[-1][1], end, got[1])
+        else:
+            out.append((got[0], start, end, got[1]))
+    return out
+
+
+def summarise(used: dict, days=None) -> dict:
+    """Counts from the exact rows the restriction rule used (G2). `used` is {day: {table: {row key: evidence}}} as
+    universe.restrict_from_db records it; `days` limits the count to those evenings. A row used on two evenings
+    counts on each, because each evening's decision rests on it. The report and the calculation share one source."""
+    days = sorted(used) if days is None else [d for d in days if d in used]
+    out = {}
+    for d in days:
+        for table, rows in used[d].items():
+            t = out.setdefault(table, {})
+            for kind in rows.values():
+                t[kind] = t.get(kind, 0) + 1
+    return {"evenings": len(days), "rows": out}
+
+
+NOTE = ("point_in_time: the row had arrived by the evening's deadline (or the run, if earlier); reconstructed: a "
+        "historical archive fetched later, or a row with no receipt time; latest: read without receipt selection. "
+        "Counted from the rows each evening's rule actually used.")
