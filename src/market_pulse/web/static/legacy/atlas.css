@@ -451,3 +451,16 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .ctl button{height:30px}
 .atlas .sub{gap:2px 12px}}
 .atlas .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* Containment (PC review of 9818582): nothing in a sector tile or the inspector may reach past its own box.
+   The scroller and each tile are the containing blocks for absolutely placed text; tile children take the tile's
+   width; long unavailable text and check labels wrap. Nothing is hidden. */
+.atlas .secs{position:relative}
+.atlas .secs .sec{position:relative;min-width:0}
+.atlas .secs .sec>*{min-width:0;max-width:100%}
+.atlas .secs .sec .hd .nm{min-width:0;overflow-wrap:anywhere}
+.atlas .secs .mix,.atlas .secs .ibar{width:100%;max-width:100%}
+.atlas .insp .pane,.atlas .insp .box,.atlas .insp .checks{min-width:0;max-width:100%}
+.atlas .insp .ck{grid-template-columns:42px minmax(0,1fr)}
+.atlas .insp .ck>div{min-width:0;overflow-wrap:anywhere}
+.atlas .insp .g.na,.atlas .insp .cn,.atlas .insp .btnl,.atlas .insp .na-why{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.atlas .insp .box [style*="margin-left:60px"]{max-width:calc(100% - 60px)}

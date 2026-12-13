@@ -417,3 +417,12 @@ test('both Atlas stock-card buttons are pinned to the freeze in view and disable
   assert.match(click, /frozenCardHref\(location\.pathname \+ location\.search, key, d\.card\)/);
   assert.match(click, /w\.opener = null/);
 });
+test('containment: tiles and inspector content stay inside their own box (scoped CSS, nothing hidden)', () => {
+  const css = read('../src/market_pulse/web/static/legacy/atlas.css');
+  const tail = css.slice(css.indexOf('/* Containment (PC review of 9818582)'));
+  for (const r of ['.atlas .secs{position:relative}', '.atlas .secs .sec{position:relative;min-width:0}', '.atlas .secs .sec>*{min-width:0;max-width:100%}',
+    '.atlas .secs .mix,.atlas .secs .ibar{width:100%;max-width:100%}', '.atlas .insp .ck{grid-template-columns:42px minmax(0,1fr)}',
+    '.atlas .insp .g.na,.atlas .insp .cn,.atlas .insp .btnl,.atlas .insp .na-why{white-space:normal'])
+    assert.ok(tail.includes(r), r);
+  assert.doesNotMatch(tail, /overflow(-x)?:hidden|display:none|visibility:hidden|clip/);
+});

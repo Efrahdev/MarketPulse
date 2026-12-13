@@ -87,3 +87,7 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - A freeze whose date is not stored gets a disabled "Stock card · <date> unavailable" button; it never opens a later day. Stock card code and other tabs are unchanged.
 - Not verified here: a real browser. PC checks: 1 Dec and 11 Dec freezes from the map and from Evidence, and a freeze date that is not stored.
 
+
+### Claude candidate 11: Evidence containment (CSS only)
+- PC review of 9818582: page scrollWidth 5019 vs 1901 (877 vs 371 on phone) from the sector tiles' screen-reader names escaping the scroller, a fixed 220 px mix bar in 156 px tiles, and nowrap unavailable labels in the Intraday checks (789 px in a 383 px pane).
+- Fix: the tile scroller and each tile are positioned containing blocks; tile children take the tile width; inspector checks use `minmax(0,1fr)` and their long text wraps. Nothing is hidden or clipped. Not verified in a browser here.
