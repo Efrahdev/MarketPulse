@@ -82,3 +82,8 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Map labels treat the quadrant names and subtitles as fixed obstacles, measured with getBBox once per layout. Points and scales unchanged.
 - Not verified here: a real browser. PC checks to repeat: label overlaps with quadrant text at 390×844 over ten freezes, Evidence heights at 1901 px and 390 px.
 
+### Claude candidate 10: Atlas stock card pinned to the freeze in view
+- PC review of 98b38c7: from the 1 Dec freeze, Stock card opened the 11 Dec live day (lookahead). Both Atlas buttons now open the dashboard's existing stock card on that freeze's own stored day (`freezeDayKey`, first non-demo dataset for that date, as the default-day rule), with no follow, scan or window carried over (`frozenCardHref`).
+- A freeze whose date is not stored gets a disabled "Stock card · <date> unavailable" button; it never opens a later day. Stock card code and other tabs are unchanged.
+- Not verified here: a real browser. PC checks: 1 Dec and 11 Dec freezes from the map and from Evidence, and a freeze date that is not stored.
+

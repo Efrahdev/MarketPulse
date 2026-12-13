@@ -16,8 +16,8 @@
 // Data: one GET when the tab is opened (no polling). Until a map is published the tab says so.
 // Rollback: core.js ATLAS_ENABLED = false hides the tab ('#atlas' then lands on Rotation); config/atlas.json
 // producer_enabled = false stops the producer. Nothing else in the dashboard depends on this file.
-import { state, api, openStockPage } from './core.js';
-import { Q, QSUB, QORD, WK, model, ticks, trailSegments, placeLabels } from './atlas-model.js';
+import { state, api } from './core.js';
+import { Q, QSUB, QORD, WK, model, ticks, trailSegments, placeLabels, freezeDayKey, frozenCardHref } from './atlas-model.js';
 import { createFollower, mapKey } from './atlas-poll.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -266,7 +266,7 @@ function renderPick() {
    ${ribbon(k => M.stk(sym, k)?.q ?? null, i)}
    <div class="ps">${unk ? `<div><span>Not plotted</span><span>${esc(M.whyNot(sym, i) || '')}</span></div>` : `<div><span>Since</span><span>${M.dl(M.stkSince(sym, i))}</span></div>`}<div><span>Discovery</span><span>${cat ? esc(cat) : '<span class="muted">unknown</span>'}</span></div>
    <div><span>Swing</span><span class="muted">No verified producer on main</span></div><div><span>Intraday</span><span class="muted">No verified producer on main</span></div></div>
-   <button class="btn" data-open="${esc(sym)}">Open evidence <kbd style="background:none;border-color:currentColor;color:inherit;opacity:.7">O</kbd></button> <button class="btnl" data-card="${esc(sym)}">Stock card ↗</button></div>`;
+   <button class="btn" data-open="${esc(sym)}">Open evidence <kbd style="background:none;border-color:currentColor;color:inherit;opacity:.7">O</kbd></button> ${cardButton(sym, i)}</div>`;
 }
 function freezeLine(i) {
   const eff = M.effectiveLabel(i), f = M.F[i];
@@ -342,6 +342,13 @@ const vv = s => ({ pass: '<span class="v pass">PASS</span>', fail: '<span class=
 const ck = (s, a, b) => `<div class="ck">${vv(s)}<div>${a}${b ? `<small>${b}</small>` : ''}</div></div>`;
 const cn = id => { const c = CONTRACT.find(x => x[0] === id); return `<span class="cn" title="${esc(c[2])}">⚑ contract item ${id}</span>`; };
 const yn = (b, unknown) => unknown ? 'unknown' : b ? 'pass' : 'fail';
+/** Stock card for the freeze in view: opens the dashboard's card pinned to that freeze's own stored day (no follow,
+ *  no later day). When that day is not stored the button says so and stays disabled; it never opens the latest day. */
+function cardButton(sym, i) {
+  const iso = M.dateOf(i), key = freezeDayKey(state.meta?.days, iso);
+  return key ? `<button class="btnl" data-card="${esc(sym)}" data-fi="${i}" title="Stock card as of ${esc(M.dl(i))} (${esc(key)})">Stock card · ${esc(M.dl(i))} ↗</button>`
+    : `<button class="btnl" disabled title="The dashboard has no stored day for ${esc(M.dl(i))}, so the stock card for this freeze is unavailable. It does not open a later day.">Stock card · ${esc(M.dl(i))} unavailable</button>`;
+}
 const nextSession = i => (i < M.N - 1 ? M.dl(i + 1) : 'the next session');
 const sessionTitle = i => (i < M.N - 1 ? `Session ${M.dl(i + 1)}` : 'Next session');
 
@@ -464,7 +471,7 @@ function renderInsp() {
   const i = rot.i, c = M.cell(sym, i);
   const pane = { discovery: paneDiscovery, swing: paneSwing, intraday: paneIntraday, record: paneRecord }[ev.tab](sym, i);
   const keep = el.scrollTop;
-  el.innerHTML = `<div class="ih"><div class="row"><h2>${esc(sym)}</h2><span class="px" title="Unavailable: ${esc(NA.price)}">—</span></div><div class="meta"><span>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')} · ${c && c[5] ? 'eligible' : 'not eligible'}</span><span>Price unavailable: ${esc(NA.price)}</span></div><div class="row" style="margin-top:6px"><span class="meta">As known at the ${M.dl(i, true)} freeze</span><button class="btnl" data-card="${esc(sym)}">Stock card ↗</button><button class="close" id="shut" aria-label="Close inspector">Close</button></div></div>
+  el.innerHTML = `<div class="ih"><div class="row"><h2>${esc(sym)}</h2><span class="px" title="Unavailable: ${esc(NA.price)}">—</span></div><div class="meta"><span>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')} · ${c && c[5] ? 'eligible' : 'not eligible'}</span><span>Price unavailable: ${esc(NA.price)}</span></div><div class="row" style="margin-top:6px"><span class="meta">As known at the ${M.dl(i, true)} freeze</span>${cardButton(sym, i)}<button class="close" id="shut" aria-label="Close inspector">Close</button></div></div>
    <div class="cw"><svg class="chart" viewBox="0 0 400 150" role="img" aria-label="Minute chart unavailable"><text x="12" y="70">Minute chart unavailable:</text><text x="12" y="88">${esc(NA.minute)}.</text></svg><div class="ckey"><span title="Unavailable"><i style="border-color:var(--faint)"></i>observed closes</span><span title="Unavailable"><i style="border-color:var(--faint);border-top-style:dashed"></i>opening range</span><span title="Unavailable"><i style="border-color:var(--faint);border-top-style:dashed"></i>swing U</span><label style="display:flex;gap:5px;align-items:center" title="Unavailable: ${esc(NA.minute)}"><input type="checkbox" id="hind" disabled> Show data that arrived later (H)</label></div></div>
    <div class="tabs" role="tablist">${TABS.map(([k, l], n) => `<button role="tab" data-itab="${k}" class="${ev.tab === k ? 'on' : ''}" aria-selected="${ev.tab === k}">${l}<kbd>${n + 1}</kbd></button>`).join('')}</div>
    <div class="pane" role="tabpanel">${pane}</div>`;
@@ -522,7 +529,10 @@ function bind() {
     const it = e.target.closest('[data-itab]'); if (it) { ev.tab = it.dataset.itab; renderInsp(); return; }
     if (e.target.closest('#shut')) { ev.sheet = false; renderInsp(); return; }
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
-    if (d.card) { openStockPage(d.card); return; }
+    if (d.card) { const key = freezeDayKey(state.meta?.days, M.dateOf(+d.fi));
+      if (!key) { b.disabled = true; return; }
+      const w = window.open(frozenCardHref(location.pathname + location.search, key, d.card), '_blank'); if (w) { try { w.opener = null; } catch (x) { /* cross-origin */ } }
+      return; }
     if (d.mode) { stopPlay(); rot.mode = d.mode; rot.sec = null; if (d.mode === 'sectors') rot.sym = null; paint(); return; }
     if (d.back) { back(); return; }
     if (d.fz) { stopPlay(); setI(+d.fz); return; }

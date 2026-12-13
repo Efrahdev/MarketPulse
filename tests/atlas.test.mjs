@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, SHORT, shortName } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
+import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, SHORT, shortName, freezeDayKey, frozenCardHref } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
 import { createFollower, statusKey, MAX_TRIES } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
@@ -388,4 +388,32 @@ test('quadrant names and subtitles are fixed obstacles for labels, measured once
   const r = placeLabels([{ id: 'a', x: 160, y: 80, r: 17, w: 60, h: 15, must: true }], [0, 0, 400, 400], [quad, [143, 63, 177, 97]]);
   assert.equal(r.overlaps, 0);
   const b = r.placed[0].box; assert.ok(b[2] <= quad[0] || b[0] >= quad[2] || b[3] <= quad[1] || b[1] >= quad[3]);
+});
+
+// ---- 98b38c7 PC review: the Atlas stock card must open the selected freeze's own day, never the latest
+test('stock card day is the freeze\'s own stored day: 1 Dec stays 1 Dec, 11 Dec is 11 Dec, a missing day is null', () => {
+  const days = [{ dataset: 'live', date: '2026-12-11' }, { dataset: 'demo', date: '2026-12-01' }, { dataset: 'live_5m', date: '2026-12-01' }, { dataset: 'live', date: '2026-12-01' }];
+  assert.equal(freezeDayKey(days, '2026-12-11'), 'live|2026-12-11');
+  assert.equal(freezeDayKey(days, '2026-12-01'), 'live_5m|2026-12-01');   // first non-demo, as the dashboard's default day
+  assert.equal(freezeDayKey(days, '2026-12-04'), null);
+  assert.equal(freezeDayKey([{ dataset: 'demo', date: '2026-12-04' }], '2026-12-04'), null);
+  assert.equal(freezeDayKey(null, '2026-12-01'), null); assert.equal(freezeDayKey(days, undefined), null);
+  const href = frozenCardHref('/', 'live|2026-12-01', 'nse:infy');
+  assert.equal(href, '/#stock?day=live|2026-12-01&sym=INFY');
+  assert.doesNotMatch(href, /live=1|[?&]at=|[?&]w=|[?&]p=/);
+});
+test('both Atlas stock-card buttons are pinned to the freeze in view and disabled, not redirected, when its day is missing', () => {
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
+  assert.doesNotMatch(a, /openStockPage|openTab\(/);
+  assert.equal((a.match(/\$\{cardButton\(sym, i\)\}/g) || []).length, 2);
+  assert.doesNotMatch(a, /data-card="\$\{esc\(sym\)\}">Stock card/);
+  const fn = a.slice(a.indexOf('function cardButton'), a.indexOf('const nextSession'));
+  assert.match(fn, /freezeDayKey\(state\.meta\?\.days, iso\)/);
+  assert.match(fn, /data-fi="\$\{i\}"/);
+  assert.match(fn, /disabled title="The dashboard has no stored day for/);
+  const click = a.slice(a.indexOf('if (d.card)'), a.indexOf('if (d.mode)'));
+  assert.match(click, /freezeDayKey\(state\.meta\?\.days, M\.dateOf\(\+d\.fi\)\)/);
+  assert.match(click, /if \(!key\) \{ b\.disabled = true; return; \}/);
+  assert.match(click, /frozenCardHref\(location\.pathname \+ location\.search, key, d\.card\)/);
+  assert.match(click, /w\.opener = null/);
 });

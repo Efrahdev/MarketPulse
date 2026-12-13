@@ -44,6 +44,20 @@ export const shortName = name => SHORT[name] || name;
  * leader}], dropped: [ids], overlaps: n} where overlaps counts forced labels whose box still touches another label or
  * point. A leader may pass over a point in a dense cluster; it is drawn under the labels.
  */
+/** The stored dashboard day for a freeze's own session date ('live|2026-12-01'), chosen as the dashboard chooses its
+ *  default day (the first that is not the demo set); null when that date is not stored. Never another date. */
+export function freezeDayKey(days, iso) {
+  if (!iso || !Array.isArray(days)) return null;
+  const same = days.filter(d => d && d.date === iso);
+  const d = same.find(x => x.dataset !== 'demo');
+  return d ? `${d.dataset}|${d.date}` : null;
+}
+/** The stock card pinned to that day: no follow ('live'), no scan or window carried over from the current view. */
+export function frozenCardHref(base, key, sym) {
+  const q = new URLSearchParams({ day: key, sym: String(sym || '').replace(/^NSE:/i, '').trim().toUpperCase() });
+  return `${base}#stock?${q.toString().replace(/%7C/gi, '|')}`;
+}
+
 export function placeLabels(list, bounds, obstacles = []) {
   const taken = obstacles.map(b => b.slice()), lines = [], placed = [], dropped = [];
   let overlaps = 0;
