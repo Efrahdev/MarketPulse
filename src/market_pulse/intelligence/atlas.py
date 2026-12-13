@@ -1,0 +1,339 @@
+"""Forward Atlas map producer: canonical resilience (x) and strength (y), built at publication, never on a request.
+
+Axes (MPZ canonical display binding, 13 Dec 2026):
+  x = R  supported H40 expected-loss episode resilience (thesis F10): the equal-weight average, over completed
+         stress episodes in the last 40 sessions, of the mean residual Z on expected-loss days. Residuals come from
+         the prior-90 fit r = a + b_m m + b_p p on target-excluded market and economic-peer factors, scaled by
+         1.4826 x the MAD of the prior 60 residuals. Supported with at least 5 completed episodes.
+  y = L  continuous H20 robust peer-relative strength: the 20-session peer-relative log sum divided by
+         1.4826 x prior-60 MAD x sqrt(20).
+  Neither axis is a percentage.
+
+Stage (ring, crossings, ladder) is the gated canonical state, never the sign of a score: L+ needs an H20 peer rank
+of at least 80, positive absolute and peer-relative logs and a daily scale of at least 20 bp; R+ needs a supported
+score above zero. A coordinate is only drawn when its gate state is known (positive or not_positive).
+
+Code. The audited Phase 1-4 kernels are the ones already on main (`stock_leadership`, `stock_ranking`,
+`conditional_return`, `conditional_resilience`). The gates are byte-identical copies of the pinned rulebook files
+(GitHub fea461a, `atlas_pinned/`; a test checks the git blob hashes). Nothing else from the research branch is used.
+
+Sector point (approved artifact semantics): the median of L over the freeze's eligible members whose L is known,
+and separately the median of R over those whose R is known; a sector's stage word is the quadrant of those two
+medians. The ring is the members' gated stages, unknown counted apart. Coverage is reported per axis and paired.
+Eligibility and sector membership are those of each freeze (causal), not today's.
+
+Freezes are the latest completed daily sessions, oldest first, after a few earlier baseline sessions. Each carries
+its reference provenance (verified | assumed | unknown) and evidence "reconstructed": computed after the fact from
+stored inputs, never presented as a decision observed at the time.
+
+The output is immutable JSON bytes keyed by code version and source fingerprint, swapped in whole.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+import hashlib
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import numpy as np
+
+CONTRACT = "MarketPulse.atlas/1"
+GATES = {"commit": "fea461acfd1d776d70574822e8b0dba68b55a1bb",
+         "blobs": {"lanes.py": "3db2ad19dc4765248683326a9f4761acc9ff9312",
+                   "leadership.py": "f941b52e26600cb7083c7b32ed86494702a07773",
+                   "resilience.py": "99073bb5dba434107f3cbab7f8f5ed66fe4a217c"}}
+FREEZES = 10                       # stepper: the last ten completed sessions
+BASELINE = 5                       # earlier sessions for "since", the 5-freeze drift and crossings
+KNOWN = ("positive", "not_positive")
+STATES = ("positive", "not_positive", "unknown", "ineligible")
+STAGE_OF = {("positive", "positive"): "lead", ("not_positive", "positive"): "emer",
+            ("positive", "not_positive"): "frag", ("not_positive", "not_positive"): "none"}
+COLUMNS = ("L", "R", "l_state", "r_state", "sector", "eligible", "l_reason", "r_reason", "category",
+           "r_diagnostic", "r_episodes")
+HERE = Path(__file__).resolve().parent
+
+
+@dataclass(frozen=True)
+class MathInputs:
+    """Dated inputs on one panel axis (oldest row first): everything the canonical kernels read, nothing more.
+
+    returns:          [T, N] accepted analytical one-session simple returns (NaN when not accepted)
+    eligible:         [T, N] Phase eligibility
+    sector, industry: [T, N] group id per cell ('' when unknown)
+    provenance:       [T] reference provenance per row: verified | assumed | unknown
+    """
+    sessions: tuple
+    symbols: tuple
+    returns: np.ndarray
+    eligible: np.ndarray
+    sector: np.ndarray
+    industry: np.ndarray
+    provenance: tuple
+    sector_names: dict
+    source: str
+    fingerprint: str
+
+
+def fingerprint(sessions, symbols, returns, eligible, sector, industry, provenance) -> str:
+    h = hashlib.sha256()
+    h.update(json.dumps([[str(s) for s in sessions], [str(s) for s in symbols],
+                         [str(p) for p in provenance]]).encode())
+    r = np.array(returns, dtype="<f8")
+    r[~np.isfinite(r)] = np.nan
+    h.update(np.ascontiguousarray(r).tobytes())
+    h.update(np.ascontiguousarray(eligible, dtype=np.uint8).tobytes())
+    for m in (sector, industry):
+        h.update("\x1f".join(str(v) for v in np.asarray(m, dtype=object).ravel()).encode())
+    return h.hexdigest()
+
+
+def code_version() -> str:
+    """sha256 over this module, the pinned gates and the kernels they read (any edit changes the version)."""
+    from . import (benchmarks, conditional_resilience, conditional_return, rolling_statistics, stock_leadership,
+                   stock_ranking, temporal_groups)
+    mods = [stock_leadership, stock_ranking, conditional_return, conditional_resilience, rolling_statistics,
+            temporal_groups, benchmarks]
+    h = hashlib.sha256(CONTRACT.encode())
+    for p in [Path(__file__), *(HERE / "atlas_pinned" / n for n in sorted(GATES["blobs"])),
+              *(Path(m.__file__) for m in mods)]:
+        h.update(p.name.encode() + b"\0" + p.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def _groups(level, ids, sessions):
+    from .temporal_groups import TemporalGroups
+    ids = np.asarray(ids, dtype=object)
+    gid = tuple(sorted({str(v) for v in ids.ravel() if v}))
+    mask = (np.stack([ids == g for g in gid], axis=1) if gid
+            else np.zeros((ids.shape[0], 0, ids.shape[1]), bool))
+    return TemporalGroups(level, gid, gid, mask, tuple({} for _ in sessions))
+
+
+def compute(m: MathInputs, pause=None):
+    """The canonical cells for every row: (Leadership, Resilience, Lanes). Pure numpy over the given inputs.
+
+    pause: called between kernels (the engine passes ADMISSION.pause so a user's request runs first)."""
+    pause = pause or (lambda: None)
+    from . import conditional_resilience, conditional_return, stock_leadership, stock_ranking
+    from .atlas_pinned import lanes, leadership, resilience
+    r = np.array(m.returns, dtype=float)
+    r[~np.isfinite(r) | (r <= -1)] = np.nan
+    eligible = np.asarray(m.eligible, dtype=bool)
+    rel = stock_leadership.compute(r, eligible, _groups("industry", m.industry, m.sessions),
+                                   _groups("sector", m.sector, m.sessions), provenance=np.asarray(m.provenance))
+    pause()
+    ranking = stock_ranking.compute(rel)
+    pause()
+    cond = conditional_return.compute(r, rel)
+    pause()
+    res = conditional_resilience.daily(cond["residual"], rel["market"].benchmark, rel["peer"].benchmark,
+                                       cond["expected"], rel["peer"].identity, eligible)
+    pause()
+    run = NS(eligible=eligible, relative=rel, ranking=ranking, conditional=cond, resilience=res)
+    L = leadership.measure(run)
+    pause()
+    R = resilience.measure(run)
+    return L, R, lanes.classify(L, R)
+
+
+DIGITS = 6     # published precision; medians are taken at full precision first, then rounded
+
+
+def _num(v, digits=DIGITS):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(x):
+        return None
+    return round(x, digits) if digits is not None else x
+
+
+def median(values):
+    b = sorted(v for v in values if v is not None)
+    n = len(b)
+    if not n:
+        return None
+    return b[(n - 1) // 2] if n % 2 else (b[n // 2 - 1] + b[n // 2]) / 2
+
+
+def quad(L, R):
+    if L is None or R is None:
+        return None
+    return ("lead" if L > 0 else "emer") if R > 0 else ("frag" if L > 0 else "none")
+
+
+def domain(values, q=0.99, pad=1.1, floor=0.1):
+    """Half-width of one map axis: the q-quantile of |value| over every row sent, padded, rounded up to a tidy
+    number. Values beyond it sit on the edge (the approved map clamps). Each axis has its own unit, so its own range."""
+    a = np.abs(np.array([v for v in values if v is not None], dtype=float))
+    raw = max(float(np.quantile(a, q)) * pad if a.size else floor, floor)
+    for step in (0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 5.0):
+        if raw <= step * 8:
+            return round(math.ceil(raw / step - 1e-9) * step, 6)
+    return round(math.ceil(raw), 6)
+
+
+def stage(l_state, r_state):
+    return STAGE_OF.get((l_state, r_state))
+
+
+def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, effective=None,
+          freezes: int = FREEZES, baseline: int = BASELINE, digits: int | None = DIGITS) -> dict:
+    """The map payload for the last `freezes` sessions plus `baseline` earlier ones. JSON-safe, no NaN.
+
+    effective: session -> decision time (when a freeze may first be used), or None.
+    digits: published rounding of scores and medians (None = full precision, for verification). Sector medians are
+    always computed from unrounded scores, so rounding never moves a median beyond its own last digit."""
+    L, R, LN = cells if cells is not None else compute(m)
+    T = len(m.sessions)
+    rows = list(range(max(0, T - freezes - baseline), T))
+    eligible = np.asarray(m.eligible, dtype=bool)
+    reasons, reason_code, cats, cat_code = [], {}, [], {}
+
+    def intern(text, table, index):
+        if text is None:
+            return None
+        text = str(text)
+        if text not in index:
+            index[text] = len(table)
+            table.append(text)
+        return index[text]
+
+    stocks, cells_out = [], {}
+    last = rows[-1]
+    for j, sym in enumerate(m.symbols):
+        seq = []
+        for t in rows:
+            ls, rs = str(L.state[t, j]), str(R.state[t, j])
+            ep = R.episodes[t, j]
+            seq.append([_num(L.score[t, j], None) if ls in KNOWN else None,
+                        _num(R.score[t, j], None) if rs in KNOWN else None,
+                        STATES.index(ls), STATES.index(rs), str(m.sector[t, j] or "") or None,
+                        bool(eligible[t, j]), intern(L.reason[t, j], reasons, reason_code),
+                        intern(R.reason[t, j], reasons, reason_code),
+                        intern(LN.category[t, j], cats, cat_code),
+                        _num(R.diagnostic[t, j], digits) if rs not in KNOWN else None,
+                        int(ep) if np.isfinite(ep) else None])
+        if not any(c[4] for c in seq):
+            continue
+        cells_out[str(sym)] = seq
+        stocks.append({"sym": str(sym), "sector": str(m.sector[last, j] or "") or None,
+                       "eligible": bool(eligible[last, j])})
+
+    ids = sorted({c[4] for seq in cells_out.values() for c in seq if c[4]})
+    sector_points = {}
+    for g in ids:
+        pts = []
+        for k in range(len(rows)):
+            mem = [seq[k] for seq in cells_out.values() if seq[k][4] == g]
+            el = [c for c in mem if c[5]]
+            Lm, Rm = median([c[0] for c in el]), median([c[1] for c in el])
+            mix = {"lead": 0, "emer": 0, "frag": 0, "none": 0, "unk": 0}
+            for c in el:
+                mix[stage(STATES[c[2]], STATES[c[3]]) or "unk"] += 1
+            pts.append({"L": _num(Lm, digits), "R": _num(Rm, digits), "q": quad(Lm, Rm), "mix": mix, "elig": len(el), "inel": len(mem) - len(el),
+                        "lk": sum(c[0] is not None for c in el), "rk": sum(c[1] is not None for c in el),
+                        "pk": sum(c[0] is not None and c[1] is not None for c in el)})
+        sector_points[g] = pts
+
+    for seq in cells_out.values():                       # round the published scores only after the medians
+        for c in seq:
+            c[0], c[1] = _num(c[0], digits), _num(c[1], digits)
+
+    eff = [effective(m.sessions[t]) if effective else None for t in rows]
+    sec_pts = [p for pts in sector_points.values() for p in pts]
+    ranges = {"sectors": {"x": domain(p["R"] for p in sec_pts), "y": domain(p["L"] for p in sec_pts)},
+              "stocks": {"x": domain(c[1] for seq in cells_out.values() for c in seq),
+                         "y": domain(c[0] for seq in cells_out.values() for c in seq)}}
+    return {
+        "contract": CONTRACT,
+        "model": {"version": code_version(), "gates": GATES},
+        "source": {"procedure": m.source, "fingerprint": m.fingerprint, "sessions": T,
+                   "first": str(m.sessions[0]), "last": str(m.sessions[-1])},
+        "published_at": published_at.isoformat() if published_at else None,
+        "baseline": len(rows) - min(freezes, len(rows)),
+        "freezes": [{"session": str(m.sessions[t]), "effective": e.isoformat() if hasattr(e, "isoformat") else e,
+                     "reference": str(m.provenance[t]), "evidence": "reconstructed"} for t, e in zip(rows, eff)],
+        "sectors": [{"id": g, "name": m.sector_names.get(g, g)} for g in ids],
+        "stocks": stocks,
+        "columns": list(COLUMNS),
+        "cells": cells_out,
+        "states": list(STATES),
+        "reasons": reasons,
+        "categories": cats,
+        "sector_points": sector_points,
+        "ranges": ranges,
+    }
+
+
+def encode(payload: dict) -> bytes:
+    return json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
+
+
+# ---------------------------------------------------------------- switch and published map (one per process)
+SWITCH = HERE.parents[2] / "config" / "atlas.json"
+
+
+def producer_enabled(path: Path = SWITCH) -> bool:
+    """config/atlas.json {"producer_enabled": true|false}; a missing or unreadable file means off."""
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("producer_enabled", False))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class Store:
+    """The latest published map, swapped in whole. A request only takes the reference: no compute, no lock."""
+
+    def __init__(self):
+        self.current = None            # (key, body bytes, meta) or None
+        self.status = {"state": "waiting", "detail": "No Atlas map published yet."}
+
+    def put(self, key, body: bytes, meta: dict):
+        self.current = (key, body, dict(meta))     # single reference assignment
+        self.status = {"state": "ready", **meta}
+
+    def fail(self, detail: str):
+        self.status = {**self.status, "state": "stale" if self.current else "failed", "detail": detail}
+
+
+STORE = Store()
+
+
+def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Store = STORE, pause=None) -> dict:
+    """Compute and swap in the map for these inputs, unless the same inputs and code are already published."""
+    import time
+    key = (code_version(), m.fingerprint)
+    if store.current is not None and store.current[0] == key:
+        return {"skipped": True}
+    t0 = time.perf_counter()
+    cells = compute(m, pause)
+    t1 = time.perf_counter()
+    body = encode(build(m, cells, published_at=published_at, effective=effective))
+    t2 = time.perf_counter()
+    meta = {"model_version": key[0], "source_fingerprint": key[1], "published_at": published_at.isoformat(),
+            "last_session": str(m.sessions[-1]), "compute_ms": round((t1 - t0) * 1000, 1),
+            "encode_ms": round((t2 - t1) * 1000, 1), "bytes": len(body)}
+    store.put(key, body, meta)
+    return meta
+
+
+def from_arrays(sessions, symbols, returns, eligible, sector_codes, sector_ids, industry_codes, industry_ids,
+                provenance, sector_names=None, source="arrays") -> MathInputs:
+    """MathInputs from coded arrays (the C05 package layout: code -1 is unknown)."""
+    def lab(codes, names):
+        codes = np.asarray(codes)
+        out = np.full(codes.shape, "", dtype=object)
+        ok = codes >= 0
+        out[ok] = np.asarray([str(n) for n in names], dtype=object)[codes[ok]]
+        return out
+    sessions = tuple(s if isinstance(s, date) else date.fromisoformat(str(s)) for s in sessions)
+    symbols = tuple(str(s) for s in symbols)
+    sec, ind = lab(sector_codes, sector_ids), lab(industry_codes, industry_ids)
+    ret, el, prov = np.asarray(returns, float), np.asarray(eligible, bool), tuple(str(p) for p in provenance)
+    return MathInputs(sessions, symbols, ret, el, sec, ind, prov, dict(sector_names or {}), source,
+                      fingerprint(sessions, symbols, ret, el, sec, ind, prov))

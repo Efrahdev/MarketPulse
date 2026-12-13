@@ -1,0 +1,283 @@
+"""Forward Atlas producer: pinned gates, payload rules, causality, the published store and the read-only route.
+
+Runs on numpy alone except the route and engine checks, which need the app's DuckDB (skipped without it).
+C05 parity runs only when MP_C05_DIR names a private folder holding accepted_math_inputs.npz, accepted_c05.csv and
+identity.csv (never committed): python -m unittest tests.test_atlas
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+import csv
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from market_pulse.intelligence import atlas  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def blob(path: Path) -> str:
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def synthetic(T=230, N=48, seed=7):
+    """A deterministic panel: 4 sectors x 2 industries, a market factor, sector factors and idiosyncratic noise."""
+    rng = np.random.default_rng(seed)
+    days, d = [], date(2026, 1, 1)
+    while len(days) < T:
+        if d.weekday() < 5:
+            days.append(d)
+        d += timedelta(days=1)
+    sec_idx = np.arange(N) % 4
+    ind_idx = (np.arange(N) // 4) % 2 + 2 * sec_idx
+    market = rng.normal(0.0004, 0.011, T)
+    sector = rng.normal(0, 0.007, (T, 4))
+    drift = rng.normal(0, 0.0008, N)
+    ret = market[:, None] * rng.uniform(0.6, 1.4, N) + sector[:, sec_idx] + drift + rng.normal(0, 0.013, (T, N))
+    eligible = np.ones((T, N), bool)
+    eligible[:5] = False
+    eligible[-3:, 0] = False                     # one stock leaves the universe near the end
+    sectors = [f"sector:s{g}" for g in range(4)]
+    industries = [f"industry:i{g}" for g in range(8)]
+    return atlas.from_arrays(days, [f"S{j:02d}" for j in range(N)], ret, eligible,
+                             np.broadcast_to(sec_idx, (T, N)), sectors, np.broadcast_to(ind_idx, (T, N)), industries,
+                             ["assumed"] * T, {s: s.split(":")[1].upper() for s in sectors}, source="synthetic")
+
+
+class PinnedGates(unittest.TestCase):
+    def test_gate_files_are_byte_identical_to_the_pinned_commit(self):
+        for name, sha in atlas.GATES["blobs"].items():
+            self.assertEqual(blob(ROOT / "src/market_pulse/intelligence/atlas_pinned" / name), sha, name)
+
+
+class Payload(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = synthetic()
+        cls.cells = atlas.compute(cls.m)
+        cls.p = atlas.build(cls.m, cls.cells, published_at=datetime(2026, 12, 13, 22, 0, tzinfo=IST))
+
+    def test_json_is_strict_and_versioned(self):
+        body = atlas.encode(self.p)
+        json.loads(body)                                   # allow_nan=False in encode: no NaN or Infinity
+        self.assertEqual(self.p["contract"], atlas.CONTRACT)
+        self.assertEqual(len(self.p["model"]["version"]), 64)
+        self.assertEqual(self.p["source"]["fingerprint"], self.m.fingerprint)
+        self.assertEqual(len(self.p["freezes"]), atlas.FREEZES + atlas.BASELINE)
+        self.assertEqual(self.p["baseline"], atlas.BASELINE)
+        self.assertTrue(all(f["evidence"] == "reconstructed" for f in self.p["freezes"]))
+
+    def test_coordinates_only_where_the_gate_state_is_known(self):
+        st = self.p["states"]
+        n_known = 0
+        for seq in self.p["cells"].values():
+            for c in seq:
+                self.assertEqual(c[0] is not None, st[c[2]] in atlas.KNOWN)
+                self.assertEqual(c[1] is not None, st[c[3]] in atlas.KNOWN)
+                n_known += c[0] is not None and c[1] is not None
+        self.assertGreater(n_known, 0, "fixture should produce some paired cells")
+
+    def test_stage_is_the_gate_not_the_sign(self):
+        L, R, _ = self.cells
+        T = len(self.m.sessions)
+        rows = range(T - atlas.FREEZES - atlas.BASELINE, T)
+        sign_mismatch = 0
+        for t in rows:
+            for j in range(len(self.m.symbols)):
+                ls, rs = str(L.state[t, j]), str(R.state[t, j])
+                if ls in atlas.KNOWN and rs in atlas.KNOWN:
+                    q = atlas.stage(ls, rs)
+                    sign_mismatch += q != atlas.quad(float(L.score[t, j]), float(R.score[t, j]))
+        self.assertGreater(sign_mismatch, 0, "raw L>0 must not be read as L+ (fixture shows the difference)")
+
+    def test_sector_medians_filter_nulls_per_axis_and_report_coverage(self):
+        full = atlas.build(self.m, self.cells, digits=None)          # verification precision
+        k = len(self.p["freezes"]) - 1
+        for g, pts in full["sector_points"].items():
+            el = [s[k] for s in full["cells"].values() if s[k][4] == g and s[k][5]]
+            pt = pts[k]
+            self.assertEqual(pt["L"], atlas.median([c[0] for c in el]))
+            self.assertEqual(pt["R"], atlas.median([c[1] for c in el]))
+            pub = self.p["sector_points"][g][k]                       # published: rounded only after the median
+            for ax in ("L", "R"):
+                self.assertEqual(pub[ax] is None, pt[ax] is None)
+                if pt[ax] is not None:
+                    self.assertEqual(pub[ax], round(pt[ax], atlas.DIGITS))
+            self.assertEqual(pub["q"], pt["q"])
+            self.assertEqual(pt["q"], atlas.quad(pt["L"], pt["R"]))
+            self.assertEqual(pt["elig"], len(el))
+            self.assertEqual(pt["lk"], sum(c[0] is not None for c in el))
+            self.assertEqual(pt["rk"], sum(c[1] is not None for c in el))
+            self.assertEqual(pt["pk"], sum(c[0] is not None and c[1] is not None for c in el))
+            self.assertEqual(sum(pt["mix"].values()), pt["elig"])
+
+    def test_median_rule(self):
+        self.assertIsNone(atlas.median([None, None]))
+        self.assertEqual(atlas.median([3, None, 1]), 2)
+        self.assertEqual(atlas.median([5, 1, 3]), 3)
+
+    def test_later_inputs_do_not_change_earlier_freezes(self):
+        T = len(self.m.sessions)
+        rng = np.random.default_rng(1)
+        for cut in (T - 9, T - 3):
+            ret = self.m.returns.copy()
+            el = self.m.eligible.copy()
+            ret[cut + 1:] = rng.normal(0, 0.05, ret[cut + 1:].shape)
+            el[cut + 1:] = rng.random(el[cut + 1:].shape) > 0.4
+            m2 = atlas.MathInputs(self.m.sessions, self.m.symbols, ret, el, self.m.sector, self.m.industry,
+                                  self.m.provenance, self.m.sector_names, "perturbed", "x")
+            L2, R2, _ = atlas.compute(m2)
+            L, R, _ = self.cells
+            s = slice(0, cut + 1)
+            np.testing.assert_array_equal(L.state[s], L2.state[s])
+            np.testing.assert_array_equal(R.state[s], R2.state[s])
+            np.testing.assert_array_equal(L.score[s], L2.score[s])
+            np.testing.assert_array_equal(R.score[s], R2.score[s])
+
+
+class PublishedStore(unittest.TestCase):
+    def test_publish_swaps_in_whole_and_skips_unchanged_inputs(self):
+        m = synthetic(N=32, seed=3)
+        store = atlas.Store()
+        self.assertIsNone(store.current)
+        at = datetime(2026, 12, 13, 22, 0, tzinfo=IST)
+        meta = atlas.publish(m, published_at=at, store=store, effective=lambda d: datetime(
+            d.year, d.month, d.day, 9, 15, tzinfo=IST) + timedelta(days=1))
+        self.assertEqual(store.status["state"], "ready")
+        self.assertEqual(meta["source_fingerprint"], m.fingerprint)
+        body = store.current[1]
+        p = json.loads(body)
+        self.assertTrue(all(f["effective"].endswith("09:15:00+05:30") for f in p["freezes"]))
+        self.assertEqual(atlas.publish(m, published_at=at, store=store), {"skipped": True})
+        self.assertIs(store.current[1], body)
+        store.fail("boom")
+        self.assertEqual(store.status["state"], "stale")
+        self.assertIs(store.current[1], body)          # a failed rebuild keeps the last good map
+
+    def test_switch_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "atlas.json"
+            self.assertFalse(atlas.producer_enabled(f))
+            f.write_text('{"producer_enabled": false}')
+            self.assertFalse(atlas.producer_enabled(f))
+            f.write_text('{"producer_enabled": true}')
+            self.assertTrue(atlas.producer_enabled(f))
+
+
+try:
+    import duckdb  # noqa: F401
+    HAVE_DB = True
+except ImportError:
+    HAVE_DB = False
+
+
+@unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
+class Route(unittest.TestCase):
+    def test_route_reads_only_the_published_bytes(self):
+        from market_pulse.intelligence import api
+        store = atlas.Store()
+        code, body = api.atlas_reply(["atlas"], store)
+        self.assertEqual(code, 503)
+        store.put(("v", "f"), b'{"contract":"x"}', {"model_version": "v"})
+        self.assertEqual(api.atlas_reply(["atlas"], store), (200, b'{"contract":"x"}'))
+        code, body = api.atlas_reply(["atlas", "status"], store)
+        self.assertEqual((code, json.loads(body)["atlas"]["state"]), (200, "ready"))
+        self.assertEqual(api.atlas_reply(["atlas", "nope"], store)[0], 404)
+
+
+C05 = os.environ.get("MP_C05_DIR")
+
+
+class OracleCompare(unittest.TestCase):
+    """scripts/atlas_oracle_compare.py on an oracle-shaped file made from a synthetic payload (no real data)."""
+
+    def run_compare(self, oracle, payload):
+        import contextlib, hashlib, importlib.util, io, tempfile
+        spec = importlib.util.spec_from_file_location("atlas_oracle_compare", ROOT / "scripts/atlas_oracle_compare.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "e.json").write_text(json.dumps(oracle))
+            (d / "p.json").write_text(json.dumps(payload))
+            sha = hashlib.sha256((d / "e.json").read_bytes()).hexdigest()
+            (d / "r.json").write_text(json.dumps({"evidence_sha256": sha}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                return mod.main(["--evidence", str(d / "e.json"), "--receipt", str(d / "r.json"),
+                                 "--payload", str(d / "p.json"), "--tol", "1e-12"])
+
+    def test_match_then_mismatch(self):
+        m = synthetic()
+        p = atlas.build(m, digits=None)
+        names = {"lead": "leadership_both_positive", "emer": "emerging", "frag": "leader_only",
+                 "none": "neither", "unk": "unknown"}
+        days = []
+        for k, f in enumerate(p["freezes"][-3:], start=len(p["freezes"]) - 3):
+            pts = {g: v[k] for g, v in p["sector_points"].items()}
+            secs = [{"sector_id": g, "eligible": q["elig"], "l_known": q["lk"], "r_known": q["rk"],
+                     "paired": q["pk"], "stage_counts": {names[x]: q["mix"][x] for x in names},
+                     "x_h40_supported_median": q["R"], "y_h20_known_median": q["L"],
+                     "plottable": q["L"] is not None and q["R"] is not None,
+                     "missing_reasons": ([] if q["R"] is not None else ["no_supported_R"])
+                     + ([] if q["L"] is not None else ["no_qualified_L"])} for g, q in pts.items()]
+            days.append({"session": f["session"], "eligible": sum(q["elig"] for q in pts.values()),
+                         "l_known": sum(q["lk"] for q in pts.values()), "r_known": sum(q["rk"] for q in pts.values()),
+                         "paired": sum(q["pk"] for q in pts.values()),
+                         "plotted": sum(x["plottable"] for x in secs),
+                         "stage_counts": {names[x]: sum(q["mix"][x] for q in pts.values()) for x in names},
+                         "sectors": secs})
+        days.append(dict(days[-1], session="2099-01-01"))       # a date the candidate lacks: listed, not compared
+        oracle = {"ten_daily_observations": days}
+        self.assertEqual(self.run_compare(oracle, p), 0)
+        sec = next(x for x in days[0]["sectors"] if x["x_h40_supported_median"] is not None)
+        sec["x_h40_supported_median"] += 1e-9
+        self.assertEqual(self.run_compare(oracle, p), 1)
+        sec["x_h40_supported_median"] -= 1e-9
+        days[1]["stage_counts"]["unknown"] += 1
+        self.assertEqual(self.run_compare(oracle, p), 1)
+
+
+@unittest.skipUnless(C05, "set MP_C05_DIR to the private C05 package folder to run state/value parity")
+class C05Parity(unittest.TestCase):
+    def test_every_cell_matches_the_accepted_reference(self):
+        d = Path(C05)
+        z = np.load(d / "accepted_math_inputs.npz", allow_pickle=False)
+        m = atlas.from_arrays(z["sessions"], z["symbols"], z["returns"], z["eligible"], z["sector_codes"],
+                              z["sector_ids"], z["industry_codes"], z["industry_ids"], z["provenance"])
+        L, R, LN = atlas.compute(m)
+        with open(d / "identity.csv", newline="") as f:
+            col = {r["security_id"]: int(r["column"]) for r in csv.DictReader(f)}
+        row = {s.isoformat(): t for t, s in enumerate(m.sessions)}
+        txt = lambda v: "" if v is None else str(v)
+        num = lambda v: (lambda x: x if math.isfinite(x) else None)(float(v)) if v not in ("", None) else None
+        n = 0
+        with open(d / "accepted_c05.csv", newline="") as f:
+            for c in csv.DictReader(f):
+                t, j = row[c["session"]], col[c["security_id"]]
+                n += 1
+                self.assertEqual((c["eligible"] == "true"), bool(m.eligible[t, j]))
+                for k, arr in (("l_state", L.state), ("r_state", R.state), ("l_reason", L.reason),
+                               ("r_reason", R.reason), ("category", LN.category)):
+                    self.assertEqual(c[k], txt(arr[t, j]), (k, c["session"], c["security_id"]))
+                for k, arr in (("l_score", L.score), ("r_score", R.score), ("r_diagnostic", R.diagnostic)):
+                    a, b = num(c[k]), num(arr[t, j])
+                    self.assertEqual(a is None, b is None or not math.isfinite(b), k)
+                    if a is not None:
+                        self.assertAlmostEqual(a, float(b), delta=1e-12)
+        self.assertEqual(n, 50380)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -454,6 +454,22 @@ def _board(parts, args, today, clock, published):
     return 200, head + hit[1:]
 
 
+def atlas_reply(parts, store=None):
+    """GET /api/rotation/atlas: the published Forward Atlas map bytes, as built at publication (atlas.py).
+    /api/rotation/atlas/status: whether one is published, with its version, fingerprint and build cost.
+    Never computes: a request only reads the current reference."""
+    from . import atlas
+    store = store or atlas.STORE
+    if parts == ["atlas", "status"]:
+        return 200, dumps({"atlas": store.status})
+    if parts != ["atlas"]:
+        return 404, dumps({"error": "Unknown rotation endpoint."})
+    current = store.current
+    if current is None:
+        return 503, dumps({"error": "No Atlas map is published yet.", "atlas": store.status})
+    return 200, current[1]
+
+
 def handle(path, args, today, published=PUBLISHED):
     """(status, bytes) for GET /api/rotation/...; never touches the database."""
     from urllib.parse import unquote
@@ -466,6 +482,8 @@ def handle(path, args, today, published=PUBLISHED):
             body = {"status": published.status, "generation": published.generation,
                     "clocks": {k: b.meta for k, b in published.bundles.items()}}
         return 200, dumps(body)
+    if parts and parts[0] == "atlas":
+        return atlas_reply(parts)
     if parts and parts[0] in BOARD_ROUTES and len(parts) == (1 if parts[0] == "workspace" else 2):
         return _board(parts, args, today, clock, published)
     bundle = published.pick(clock, today)
