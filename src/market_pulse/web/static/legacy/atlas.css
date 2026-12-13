@@ -415,3 +415,10 @@ dialog.atlas-dlg::backdrop{background:rgba(5,7,15,.45)}
 html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-light .atlas,html.mp-light dialog.atlas-dlg{color-scheme:light}
 .atlas .top{position:relative;top:auto;z-index:1}
 .atlas{display:block}
+/* Evidence: a control with no verified producer on main says so in place and cannot be used */
+.atlas .g.na::before{content:'∅';color:var(--faint)}
+.atlas .g.na{color:var(--muted)}
+.atlas .na-why{font-size:11.5px;color:var(--muted);margin:2px 0}
+.atlas .bar button:disabled,.atlas .pill:disabled,.atlas .btnl:disabled,.atlas textarea:disabled{opacity:.45;cursor:not-allowed}
+.atlas .rail[title]{opacity:.55}
+.atlas .hours span{white-space:nowrap}

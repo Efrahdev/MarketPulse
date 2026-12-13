@@ -64,32 +64,32 @@ const SHELL = `
  <div class="rfoot" id="rfoot"></div>
 </section>
 <section id="vEv" role="tabpanel" aria-labelledby="tEv" hidden>
- <section class="bar" aria-label="Freeze">
-  <div class="asof"><div class="lbl">Daily freeze</div><div class="clk"><strong id="clk"></strong><span id="clkd"></span></div></div>
-  <div class="track"><div class="days" id="days"></div><div class="sub" id="evNote"></div></div>
-  <div class="ctl"><button id="evPrev" aria-label="Previous freeze">⟨⟨</button><button id="evNext" aria-label="Next freeze">⟩⟩</button><button id="evLatest" class="latest">Latest</button></div>
-  <div class="sub" id="sub"></div>
- </section>
- <main class="shell">
-  <section class="changed" id="changed" aria-live="polite"></section>
-  <div class="secs" id="secs" aria-label="Sectors at this freeze"></div>
-  <div class="desk">
-   <section class="panel tapep" aria-label="Stocks">
-    <div class="filters" id="filters"><button class="pill on" data-f="all">All</button><button class="pill" data-f="crossed">Crossed this week</button><button class="pill" data-f="gaps">Evidence gaps</button><div class="search"><label class="sr" for="atlasQ">Search stocks</label><input id="atlasQ" type="search" placeholder="Search  /" autocomplete="off"></div></div>
-    <div class="scope" id="scope"></div>
-    <div class="tw"><table class="tape"><thead><tr><th style="width:15%">Stock</th><th style="width:21%">Discovery</th><th style="width:22%">Swing</th><th style="width:22%">Intraday long</th><th style="width:20%">Short (diagnostic)</th></tr></thead><tbody id="rows"></tbody></table></div>
-    <div class="legend"><span class="g pass">positive</span><span class="g none">not positive</span><span class="g unk">unknown</span><span class="g exp">not eligible</span><span class="g unres">no producer on main</span></div>
-   </section>
-   <aside class="panel insp" id="insp" aria-label="Stock inspector"></aside>
-  </div>
-  <section class="panel record" aria-label="Forward record"><div class="rtabs" role="tablist" id="rtabs"><button data-r="tape" class="on">Session</button><button data-r="ledger">Ledger</button><button data-r="score">Scorecard</button><button data-r="about">Sources</button></div><div class="rbody" id="rbody"></div></section>
- </main>
+<section class="bar" aria-label="Replay clock">
+ <div class="asof"><div class="lbl">As received by</div><div class="clk"><strong id="clk"></strong><span id="clkd"></span></div></div>
+ <div class="track"><div class="days" id="days"></div><div class="rail" id="rail" title="Minute replay unavailable: no verified minute record contract on main"><div class="ln"></div><div class="past" id="past"></div><div id="ticks"></div><input type="range" id="slider" aria-label="Replay time (unavailable)" min="0" max="0" step="1" disabled aria-disabled="true"><div class="knob" id="knob"></div></div><div class="hours" id="hours" aria-hidden="true"></div></div>
+ <div class="ctl"><button id="evPrev" aria-label="Previous freeze" title="Previous freeze ([)">⟨⟨</button><button id="b5" aria-label="Back 5 minutes (unavailable)" title="Minute replay unavailable: no verified minute record contract on main" disabled>−5m</button><button id="f5" aria-label="Forward 5 minutes (unavailable)" title="Minute replay unavailable: no verified minute record contract on main" disabled>+5m</button><button id="evNext" aria-label="Next freeze" title="Next freeze (])">⟩⟩</button><button id="evLatest" class="latest" title="Latest (L)">Latest</button></div>
+ <div class="sub" id="sub"></div>
+</section>
+<main class="shell">
+ <section class="changed" id="changed" aria-live="polite"></section>
+ <div class="secs" id="secs" aria-label="Sectors at this freeze"></div>
+ <div class="desk">
+  <section class="panel tapep" aria-label="Stocks">
+   <div class="filters" id="filters"><button class="pill on" data-f="all">All</button><button class="pill" data-f="changed" disabled aria-disabled="true" title="Unavailable: no session record store on main">Changed · 30 min</button><button class="pill" data-f="union">Union</button><button class="pill" data-f="cohort">Intraday cohort</button><button class="pill" data-f="evidence">Evidence gaps</button><div class="search"><label class="sr" for="atlasQ">Search stocks</label><input id="atlasQ" type="search" placeholder="Search  /" autocomplete="off"></div></div>
+   <div class="scope" id="scope"></div>
+   <div class="tw"><table class="tape"><thead><tr><th style="width:15%">Stock</th><th style="width:21%">Discovery</th><th style="width:22%">Swing</th><th style="width:22%">Intraday long</th><th style="width:20%">Short (diagnostic)</th></tr></thead><tbody id="rows"></tbody></table></div>
+   <div class="legend"><span class="g pass">qualified</span><span class="g wait">waiting</span><span class="g open">open</span><span class="g done">closed</span><span class="g fail">rejected</span><span class="g exp">expired</span><span class="g miss">missed</span><span class="g unk">unknown</span><span class="g unres">unresolved</span><span class="g na">unavailable</span></div>
+  </section>
+  <aside class="panel insp" id="insp" aria-label="Stock inspector"></aside>
+ </div>
+ <section class="panel record" aria-label="Forward record"><div class="rtabs" role="tablist" id="rtabs"><button data-r="tape" class="on">Session</button><button data-r="ledger">Ledger</button><button data-r="score">Scorecard</button><button data-r="contract">Open contract items</button><button data-r="about">Sources</button></div><div class="rbody" id="rbody"></div></section>
+</main>
 </section>
 <footer id="afoot"></footer>
 <dialog id="keys" class="atlas-dlg" aria-labelledby="keysT"><div class="dh"><strong id="keysT">Keys</strong><button id="keysX">Close</button></div><div class="db">
 <h4>Anywhere on Atlas</h4><table><tr><td><kbd>R</kbd> <kbd>E</kbd></td><td>Rotation or Evidence</td></tr><tr><td><kbd>?</kbd></td><td>This list</td></tr></table>
 <h4>Rotation</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous or next freeze</td></tr><tr><td><kbd>Tab</kbd> then <kbd>Enter</kbd></td><td>Open a sector or pick a stock</td></tr><tr><td><kbd>S</kbd></td><td>Sectors or all stocks</td></tr><tr><td><kbd>Esc</kbd></td><td>Back to sectors</td></tr><tr><td><kbd>O</kbd></td><td>Open the picked stock in Evidence</td></tr><tr><td><kbd>P</kbd></td><td>Replay the last ten freezes</td></tr></table>
-<h4>Evidence</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous or next freeze</td></tr><tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>Next or previous stock</td></tr><tr><td><kbd>/</kbd></td><td>Search</td></tr></table>
+<h4>Evidence</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd> or <kbd>[</kbd> <kbd>]</kbd></td><td>Previous or next freeze (minute steps are unavailable)</td></tr><tr><td><kbd>L</kbd></td><td>Latest freeze</td></tr><tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>Next or previous stock</td></tr><tr><td><kbd>1</kbd> to <kbd>4</kbd></td><td>Discovery, Swing, Intraday, Record</td></tr><tr><td><kbd>/</kbd></td><td>Search</td></tr></table>
 </div></dialog>`;
 
 // ---------------------------------------------------------------- field geometry
@@ -276,64 +276,188 @@ function showTip(n) {
 }
 function hideTip() { ROOT && $('#tip').classList.remove('on'); }
 
-// ---------------------------------------------------------------- Evidence view (gate evidence; the rest unavailable)
-const ev = { sym: null, f: 'all', q: '', r: 'tape' };
-const gstate = s => s === 'positive' ? ['pass', 'positive'] : s === 'not_positive' ? ['none', 'not positive'] : s === 'ineligible' ? ['exp', 'not eligible'] : ['unk', 'unknown'];
+// ---------------------------------------------------------------- Evidence view
+// The approved structure, filled only from the published map. Discovery comes from the gate states. Swing, intraday,
+// short, session records, the ledger, the scorecard's path rows, notes and the minute chart have no verified producer
+// or store on main, so each control shows why in place and stays disabled. Nothing is estimated.
+const NA = {
+  minute: 'no verified minute record contract on main',
+  swing: 'no verified swing producer on main (P02 watch, trigger and entry are not produced)',
+  intraday: 'no verified intraday producer on main (P04 opening range, clocks and baskets are not produced)',
+  records: 'no append-only record store on main',
+  notes: 'no note store on main',
+  price: 'prices are not part of the Atlas map contract',
+};
+const CONTRACT = [
+  ['C1', 'Swing', 'Whether U and L (prior-5 high and low) include the discovery session.'],
+  ['C2', 'Swing', 'The immediate next-open comparator’s exit is not restated in the register.'],
+  ['C3', 'Swing', 'Whether a close below L before any trigger ends the breakout watch.'],
+  ['C4', 'Intraday', 'Exact recross convention for the exit.'],
+  ['C5', 'Intraday', 'Handling of a basket member with no bar at a decision clock.'],
+  ['C6', 'Intraday', 'The register assigns no policy ID to the frozen intraday comparator.'],
+  ['C7', 'Intraday', 'What happens if the +1 minute bar trades no volume.'],
+  ['C8', 'Resilience', 'Resilience-only Breakout, Pullback and Reclaim thresholds (P03) are not frozen. The resilience-only reading admits nothing.'],
+];
+const ev = { sym: null, f: 'all', q: '', r: 'tape', tab: 'discovery', sheet: false, mine: false };
+const na = (why, txt = 'unavailable') => `<span class="g na" title="Unavailable: ${esc(why)}">${esc(txt)}</span>`;
+const naBox = why => `<p class="na-why">Unavailable: ${esc(why)}. Nothing is shown in its place.</p>`;
+const vv = s => ({ pass: '<span class="v pass">PASS</span>', fail: '<span class="v fail">FAIL</span>', unknown: '<span class="v unk">?</span>', na: '<span class="v na">—</span>', info: '<span class="v info">INFO</span>' })[s];
+const ck = (s, a, b) => `<div class="ck">${vv(s)}<div>${a}${b ? `<small>${b}</small>` : ''}</div></div>`;
+const cn = id => { const c = CONTRACT.find(x => x[0] === id); return `<span class="cn" title="${esc(c[2])}">⚑ contract item ${id}</span>`; };
+const yn = (b, unknown) => unknown ? 'unknown' : b ? 'pass' : 'fail';
+const nextSession = i => (i < M.N - 1 ? M.dl(i + 1) : 'the next session');
+
+function discCell(sym, i) {
+  const x = M.disc(sym, i); if (!x) return na('no row at this freeze');
+  if (!x.eligible) return `<span class="g none">Ineligible</span><div class="xs muted">${esc(x.lReason || x.rReason || 'not eligible today')}</div>`;
+  const cls = x.union ? 'pass' : x.L === '?' || x.R === '?' ? 'unk' : 'none';
+  const tags = [x.union ? '<span class="chip green">Union</span>' : '', x.freshUnion ? '<span class="chip blue">Fresh watch</span>' : '',
+    x.freshRes ? '<span class="chip grey">Fresh R · reading</span>' : '', x.resUnproven ? '<span class="chip amber">R fresh unproven</span>' : ''].join(' ');
+  return `<span class="g ${cls}">${esc(x.joint)}</span><div class="xs muted n">L${x.L} R${x.R} · ${M.dl(i)} freeze</div><div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${tags}</div>`;
+}
+const pathCell = (k, why) => `<div class="a"><span class="k">${k}</span>${na(why)}</div>`;
+
 function evRows() {
   const i = rot.i, q = ev.q.toLowerCase();
   return M.SYMS.filter(s => M.cell(s, i)).filter(s => {
     if (rot.sec && M.secOf(s, i) !== rot.sec) return false;
     if (q && !(s + ' ' + (M.SECN[M.secOf(s, i)] || '')).toLowerCase().includes(q)) return false;
-    if (ev.f === 'crossed') return !!M.crossOf(s, i);
-    if (ev.f === 'gaps') return !!M.whyNot(s, i);
+    const x = M.disc(s, i);
+    if (ev.f === 'union') return x.union;
+    if (ev.f === 'cohort') return x.cohort;
+    if (ev.f === 'evidence') return !x.eligible || x.L === '?' || x.R === '?';
     return true;
   });
 }
-function renderEv() {
+function renderEvBar() {
   const i = rot.i, eff = M.effectiveLabel(i), f = M.F[i];
-  $('#clk').textContent = M.dl(i, true); $('#clkd').textContent = eff ? `usable from ${eff}` : '';
+  $('#clk').textContent = M.dl(i, true); $('#clkd').textContent = eff ? `freeze · usable from ${eff}` : 'freeze';
   let d = ''; for (let k = M.I0; k <= M.IN; k++) d += `<button data-fz="${k}" class="${k === i ? 'on' : ''}" aria-pressed="${k === i}">${M.dl(k, true)}</button>`;
-  $('#days').innerHTML = d + `<span class="mode"><b>${f.evidence === 'reconstructed' ? 'Reconstructed' : esc(f.evidence)}</b> · reference ${esc(f.reference)}</span>`;
-  $('#evNote').innerHTML = `<span>Minute replay: unavailable, no verified producer on main.</span>`;
+  $('#days').innerHTML = d + `<span class="mode">${i >= M.IN ? '<b>Latest</b>' : '<b>Review</b>'} · ${f.evidence === 'reconstructed' ? 'reconstructed' : esc(f.evidence)}, reference ${esc(f.reference)}</span>`;
+  $('#ticks').innerHTML = ''; $('#past').style.width = '0'; $('#knob').hidden = true;
+  $('#hours').innerHTML = `<span style="left:0">Minute replay unavailable: ${esc(NA.minute)}</span>`;
   $('#evPrev').disabled = i <= M.I0; $('#evNext').disabled = i >= M.IN; $('#evLatest').disabled = i >= M.IN;
-  $('#sub').innerHTML = `<span>Daily context: <b>${M.dl(i)} freeze</b></span><span>Intraday decisions: <b>unavailable</b></span><span>Each freeze is reconstructed from stored daily data, not recorded at the time</span>`;
+  $('#sub').innerHTML = `<span>Daily context in force: <b>${M.dl(i)} freeze</b></span><span>Intraday decisions: <b>unavailable</b> (${esc(NA.intraday)})</span><span>Each freeze is reconstructed from stored daily data, not recorded at the time</span>`;
+}
+function renderEv() {
+  const i = rot.i;
+  renderEvBar();
   $('#changed').className = 'changed';
-  $('#changed').innerHTML = `<div><div class="lbl">Last five freezes · as of ${M.dl(i, true)}</div><h1>${M.headline(i, q => Q[q])}</h1></div>`;
+  $('#changed').innerHTML = `<div><div class="lbl">Last five freezes · as of the ${M.dl(i, true)} freeze</div><h1>${M.headline(i, q => Q[q])}</h1></div>
+   <ul aria-label="Recent records"><li class="muted xs">Session records unavailable: ${esc(NA.records)}</li></ul>`;
   $('#secs').innerHTML = M.SECTORS.map(s => { const p = M.sp(s.id, i); if (!p || !p.elig) return '';
     return `<button class="sec ${rot.sec === s.id ? 'on' : ''}" data-esec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}"><div class="hd"><span class="nm">${esc(s.name)}</span><span class="q ${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</span></div>
-     <div class="xs muted n" title="${COVT}">R ${f2(p.R)} · L ${f2(p.L)} · ${cov(p)}</div><div class="mix" aria-hidden="true">${mixBar(p.mix, p.elig)}</div></button>`; }).join('');
-  $$('#filters .pill').forEach(b => b.classList.toggle('on', b.dataset.f === ev.f));
+     <div class="xs muted n" title="${COVT}">R ${f2(p.R)} · L ${f2(p.L)} · ${cov(p)}</div><div class="mix" aria-hidden="true">${mixBar(p.mix, p.elig)}</div>
+     <div class="xs muted">Intraday breadth unavailable: ${esc(NA.intraday)}</div></button>`; }).join('');
+  $$('#filters .pill').forEach(b => { b.classList.toggle('on', b.dataset.f === ev.f); b.setAttribute('aria-pressed', String(b.dataset.f === ev.f)); });
   const rows = evRows();
   if (!ev.sym || !rows.includes(ev.sym)) ev.sym = rot.sym && rows.includes(rot.sym) ? rot.sym : rows[0] || null;
-  $('#scope').innerHTML = `<span><b>${rows.length}</b> stocks${rot.sec ? ' in ' + esc(M.SECN[rot.sec]) + ` · <button data-esec="">all sectors</button>` : ''}</span><span>Discovery shows the lane category from the gates</span>`;
-  const na = `<span class="g unres">unavailable</span>`;
-  $('#rows').innerHTML = rows.map(s => { const c = M.cell(s, i), p = M.stk(s, i), [lc, lt] = gstate(M.P.states[c[2]]), [rc, rt] = gstate(M.P.states[c[3]]);
-    return `<tr class="${ev.sym === s ? 'sel' : ''}" data-esym="${esc(s)}"><td class="c0"><div class="tk">${esc(s)}<small>${esc(M.SECN[c[4]] || '')}</small></div></td>
-     <td data-l="Discovery"><div class="a"><span class="k">L</span><span class="g ${lc}">${lt}</span></div><div class="a"><span class="k">R</span><span class="g ${rc}">${rt}</span></div><div class="a"><span class="k">Stage</span><span>${p && p.q ? `<span class="c-${p.q}">${Q[p.q]}</span>` : c[5] ? 'not plotted' : 'not eligible'}</span></div></td>
-     <td data-l="Swing">${na}</td><td data-l="Intraday long">${na}</td><td data-l="Short (diagnostic)">${na}</td></tr>`; }).join('') || `<tr><td colspan="5" class="muted">No stocks match.</td></tr>`;
+  const fl = { union: 'Union', cohort: `R+ cohort for ${nextSession(i)}`, evidence: 'Evidence gaps' }[ev.f];
+  $('#scope').innerHTML = `<span><b>${rows.length}</b> of ${M.SYMS.filter(s => M.cell(s, i)).length} stocks</span>${rot.sec ? `<span>Sector: <b>${esc(M.SECN[rot.sec])}</b> <button data-esec="">clear</button></span>` : ''}${fl ? `<span>Filter: <b>${esc(fl)}</b></span>` : ''}${ev.q ? `<span>Search: <b>${esc(ev.q)}</b></span>` : ''}<span style="margin-left:auto">by symbol</span>`;
+  $('#rows').innerHTML = rows.map(s => `<tr class="${ev.sym === s ? 'sel' : ''}" aria-selected="${ev.sym === s}" data-esym="${esc(s)}"><td class="c0" data-l="Stock"><span class="tk">${esc(s)}<small>${esc(M.SECN[M.secOf(s, i)] || '')}</small></span></td>
+     <td class="c1" data-l="Discovery">${discCell(s, i)}</td>
+     <td class="c2" data-l="Swing · frozen union">${pathCell('Immediate', NA.swing)}${pathCell('Breakout', NA.swing)}</td>
+     <td class="c3" data-l="Intraday long">${pathCell('Plain', NA.intraday)}${pathCell('Aligned', NA.intraday)}</td>
+     <td class="c4" data-l="Short · diagnostic">${pathCell('Plain', NA.intraday)}${pathCell('Aligned', NA.intraday)}</td></tr>`).join('') || `<tr><td colspan="5" class="muted" style="padding:24px">No stocks match.</td></tr>`;
   renderInsp(); renderRecord();
 }
+
+function paneDiscovery(sym, i) {
+  const x = M.disc(sym, i), lo = Math.max(M.FW0, i - 9), hist = [];
+  for (let k = lo; k <= i; k++) hist.push(k);
+  const dot = s => `<span class="${s === '+' ? 'p' : s === '-' ? 'm' : 'u'}">${s === '+' ? '+' : s === '-' ? '−' : '?'}</span>`;
+  const at = k => M.disc(sym, k) || { L: '?', R: '?' };
+  const pub = M.P.published_at ? String(M.P.published_at).slice(11, 16) : '';
+  const lState = x.L === '+' ? 'positive' : x.L === '-' ? 'not positive' : 'unknown';
+  const rState = x.R === '+' ? 'positive' : x.R === '-' ? 'not positive' : 'unknown';
+  return `<div class="box hl"><h3>${esc(x.joint)} <span class="n muted">L${x.L} R${x.R}</span><span class="sp xs muted">${M.dl(i)} freeze${pub ? `, published ${esc(pub)}` : ''}</span></h3>
+   <div class="checks">${ck(x.eligible ? (x.union ? 'pass' : x.L === '?' || x.R === '?' ? 'unknown' : 'fail') : 'fail', 'Legacy union', 'Eligible, L or R known positive')}
+   ${ck(!x.union ? 'fail' : x.freshUnion ? 'pass' : x.prev && (x.prev.L === '+' || x.prev.R === '+') ? 'fail' : 'unknown', 'Fresh union watch', x.prev ? `Previous L${x.prev.L} R${x.prev.R}` : 'No earlier freeze in the map')}
+   ${ck(yn(x.cohort, x.eligible && x.R === '?'), `R+ pre-open cohort, ${nextSession(i)}`, x.R === '?' ? 'Unknown R does not qualify' : '')}</div></div>
+  <div class="box diag"><h3>Resilience-only reading <span class="sp xs muted" title="Proposed. Admits nothing: P03 thresholds are not frozen.">proposed · admits nothing</span> ${cn('C8')}</h3>
+   <div class="checks">${ck('na', 'Class', 'Unavailable: P03 thresholds are not frozen')}
+   ${ck(x.freshRes ? 'pass' : x.resUnproven ? 'unknown' : 'fail', 'Fresh resilience', x.resUnproven ? 'Previous R unknown' : '')}</div>
+   ${x.freshRes && !x.freshUnion && x.union ? '<p>Fresh on resilience, persistent on the union (L was already positive).</p>' : ''}</div>
+  <div class="box"><h3>Last ten freezes</h3><div class="dots" style="grid-template-columns:22px repeat(${hist.length},1fr)"><b></b>${hist.map(k => `<b style="text-align:center">${M.dl(k).split(' ')[0]}</b>`).join('')}<b>L</b>${hist.map(k => dot(at(k).L)).join('')}<b>R</b>${hist.map(k => dot(at(k).R)).join('')}</div></div>
+  <div class="box"><h3>Inputs at this freeze</h3><table class="mini"><tbody>
+   <tr><td>Eligibility (Phase L1)</td><td>${x.eligible ? '<span class="st fresh">eligible</span>' : '<span class="st missing">not eligible</span>'}</td></tr>
+   <tr><td>L · H20 robust peer-relative score</td><td>${x.Lv != null ? `<span class="n">${f2(x.Lv)}</span> · gate ${lState}` : `<span class="st missing">unknown</span>`}${x.lReason && x.L !== '+' ? ` <span class="xs muted">${esc(x.lReason)}</span>` : ''}</td></tr>
+   <tr><td>R · H40 supported episode resilience</td><td>${x.Rv != null ? `<span class="n">${f2(x.Rv)}</span> · gate ${rState}` : x.rDiag != null ? `<span class="st stale" title="unsupported diagnostic, never plotted">unsupported (${f2(x.rDiag)})</span>` : `<span class="st missing">unknown</span>`}${x.rReason && x.R !== '+' ? ` <span class="xs muted">${esc(x.rReason)}</span>` : ''}</td></tr>
+   <tr><td>Completed stress episodes</td><td class="n">${x.episodes ?? '<span class="st missing">unknown</span>'}</td></tr>
+   <tr><td>Source freshness per input</td><td>${na('the map records one source fingerprint, not per-input freshness')}</td></tr></tbody></table>
+   <p class="xs muted">Source ${esc(M.P.source.fingerprint.slice(0, 12))} · ${esc(M.P.source.first)} to ${esc(M.P.source.last)} · reconstructed with the current reference assumed.</p></div>`;
+}
+function paneSwing(sym, i) {
+  const x = M.disc(sym, i);
+  const kvs = ['U · prior-5 high', 'L · prior-5 low', 'D · median prior-20 range'].map(l => `<div><label>${l}</label><strong>${na(NA.swing, '—')}</strong></div>`).join('');
+  return `<div class="box hl"><h3>Frozen union watch from the ${M.dl(i)} freeze <span class="sp xs muted">P02</span></h3>
+   <p>${x.freshUnion ? 'This stock is a fresh union watch at this freeze, so P02 would open a watch.' : `No fresh union watch: ${esc(x.joint)}${x.union ? ' · in union, not fresh' : ''}${x.freshRes ? ' · fresh resilience (admits nothing)' : ''}.`}</p>
+   <div class="kv">${kvs}</div><p>${cn('C1')}</p>
+   <table class="mini"><thead><tr><th>#</th><th>Session</th><th class="r">Close</th><th>Close &gt; U</th><th>Close &lt; L</th></tr></thead><tbody><tr><td colspan="5">${naBox(NA.swing)}</td></tr></tbody></table></div>
+  <div class="box"><h3>Delayed breakout <span class="sp">${na(NA.swing)}</span></h3>
+   <div class="checks">${ck('na', 'Trigger: close > U (strict)', 'Unavailable')}${ck('na', 'Entry: next open if 0 ≤ (open − U)/D ≤ 1', 'Unavailable')}${ck('info', 'Exit: close < L → next open, else close of day 5', '')}</div>
+   <div class="rec" style="margin-top:8px">${naBox(NA.records)}</div><p>${cn('C3')}</p></div>
+  <div class="box"><h3>Immediate next-open comparator <span class="sp">${na(NA.swing)}</span></h3><p>${cn('C2')}</p><div class="rec" style="margin-top:6px">${naBox(NA.records)}</div></div>`;
+}
+function paneIntraday(sym, i) {
+  const x = M.disc(sym, i), d = nextSession(i);
+  if (!x.cohort) return `<div class="box"><h3>Not in the ${esc(d)} R+ cohort</h3><p>${M.dl(i)} freeze L${x.L} R${x.R}${x.R === '?' ? ' (unknown R does not qualify)' : ''}. No intraday path.</p></div>`;
+  const block = side => ['plain', 'aligned'].map(vn => `<div class="box ${side < 0 ? 'diag' : vn === 'aligned' ? 'hl' : ''}"><h3>${side > 0 ? 'Long' : 'Short'} ${vn === 'aligned' ? 'peer-confirmed (aligned)' : 'plain breakout'}${side < 0 ? ' · diagnostic' : vn === 'plain' ? ' · comparator' : ''}<span class="sp">${na(NA.intraday)}</span></h3>
+     <div class="strip" aria-label="Decision clocks (unavailable)" title="Unavailable: ${esc(NA.intraday)}"></div>
+     <div class="checks">${ck('na', `Completed 5-minute close ${side > 0 ? '>' : '<'} opening-range ${side > 0 ? 'high' : 'low'}`, 'Unavailable')}
+     ${vn === 'aligned' ? ck('na', `Stock ${side > 0 ? '>' : '<'} sector peer mean`, 'Unavailable') + ck('na', `Sector peer mean ${side > 0 ? '>' : '<'} other-sector mean`, 'Unavailable') : ''}
+     ${ck('info', 'Exit: recross checks through 14:50, else the 14:55 decision with a 14:56 proxy (14:58 sensitivity)', '')}<div style="margin-left:60px">${cn('C4')}</div></div>
+     ${vn === 'aligned' ? `<div style="margin-top:8px"><button class="btnl" disabled title="Unavailable: ${esc(NA.intraday)}">Show the 5 sector peers and 20 other-sector names</button> ${cn('C5')}</div>` : ''}</div>`).join('');
+  return `<div class="box"><h3>Session ${esc(d)} <span class="sp xs muted">P04 frozen intraday comparator</span></h3>
+   <p>In the R+ pre-open cohort from the ${M.dl(i)} freeze.</p>
+   <div class="kv"><div><label>Opening range high</label><strong>${na(NA.intraday, '—')}</strong></div><div><label>Opening range low</label><strong>${na(NA.intraday, '—')}</strong></div><div><label>Decision clocks</label><strong>09:35–14:45</strong></div></div>
+   <p class="xs muted">Range 09:15–09:29 · missing path = unresolved ${cn('C6')} ${cn('C7')}</p></div>
+   ${block(1)}${block(-1)}`;
+}
+function paneRecord() {
+  return `<div class="box"><h3>Append-only record <span class="sp xs muted">corrections are new records</span></h3></div>
+   <div class="rec">${naBox(NA.records)}</div>
+   <div class="box"><h3>Manual note <span class="sp xs muted">unavailable: ${esc(NA.notes)}</span></h3><label class="sr" for="nt">Note text</label><textarea id="nt" maxlength="400" disabled placeholder="Notes are unavailable: ${esc(NA.notes)}"></textarea><div style="margin-top:6px"><button class="btnl" id="addnote" disabled title="Unavailable: ${esc(NA.notes)}">Append note</button></div></div>`;
+}
+const TABS = [['discovery', 'Discovery'], ['swing', 'Swing'], ['intraday', 'Intraday'], ['record', 'Record']];
 function renderInsp() {
   const el = $('#insp'), sym = ev.sym;
-  if (!sym) { el.innerHTML = `<p class="empty">Pick a stock.</p>`; return; }
-  const i = rot.i, lo = Math.max(M.FW0, i - 9), c = M.cell(sym, i), cat = c ? M.category(c[8]) : null;
-  let tr = ''; for (let k = i; k >= lo; k--) { const x = M.cell(sym, k); if (!x) continue; const p = M.stk(sym, k), [lc, lt] = gstate(M.P.states[x[2]]), [rc, rt] = gstate(M.P.states[x[3]]);
-    tr += `<tr><td class="n">${M.dl(k)}</td><td class="n">${x[0] != null ? f2(x[0]) : '—'}</td><td><span class="g ${lc}">${lt}</span>${x[6] != null && lc !== 'pass' ? `<div class="xs muted">${esc(M.reason(x[6]))}</div>` : ''}</td><td class="n">${x[1] != null ? f2(x[1]) : x[9] != null ? `<span class="muted" title="unsupported diagnostic">(${f2(x[9])})</span>` : '—'}</td><td><span class="g ${rc}">${rt}</span>${x[7] != null && rc !== 'pass' ? `<div class="xs muted">${esc(M.reason(x[7]))}</div>` : ''}</td><td class="n">${x[10] ?? '—'}</td><td>${p && p.q ? `<span class="c-${p.q}">${Q[p.q]}</span>` : '—'}</td></tr>`; }
-  el.innerHTML = `<div class="ih"><div class="row"><h2>${esc(sym)}</h2><button class="btnl" data-card="${esc(sym)}">Stock card ↗</button></div><div class="meta"><span>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')}</span><span>${c && c[5] ? 'eligible' : 'not eligible'} at the ${M.dl(i)} freeze</span><span>Discovery: ${cat ? esc(cat) : 'unknown'}</span></div></div>
-   <div class="pane"><div class="box"><h3>Gate evidence, last ten freezes</h3><div class="scroll"><table class="led"><thead><tr><th>Freeze</th><th class="r">L</th><th>L gate</th><th class="r">R</th><th>R gate</th><th class="r">Episodes</th><th>Stage</th></tr></thead><tbody>${tr}</tbody></table></div>
-   <p>R in brackets is an unsupported diagnostic (fewer than five completed stress episodes); it is never plotted.</p></div>
-   <div class="box diag"><h3>Swing, intraday and short paths</h3><p>Unavailable: no verified producer on main. Nothing is estimated here.</p></div></div>`;
+  if (!sym) { el.innerHTML = `<p class="empty">Pick a stock.</p>`; el.classList.remove('open'); return; }
+  const i = rot.i, c = M.cell(sym, i);
+  const pane = { discovery: paneDiscovery, swing: paneSwing, intraday: paneIntraday, record: paneRecord }[ev.tab](sym, i);
+  const keep = el.scrollTop;
+  el.innerHTML = `<div class="ih"><div class="row"><h2>${esc(sym)}</h2><span class="px" title="Unavailable: ${esc(NA.price)}">—</span></div><div class="meta"><span>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')} · ${c && c[5] ? 'eligible' : 'not eligible'}</span><span>Price unavailable: ${esc(NA.price)}</span></div><div class="row" style="margin-top:6px"><span class="meta">As known at the ${M.dl(i, true)} freeze</span><button class="btnl" data-card="${esc(sym)}">Stock card ↗</button><button class="close" id="shut" aria-label="Close inspector">Close</button></div></div>
+   <div class="cw"><svg class="chart" viewBox="0 0 400 150" role="img" aria-label="Minute chart unavailable"><text x="12" y="70">Minute chart unavailable:</text><text x="12" y="88">${esc(NA.minute)}.</text></svg><div class="ckey"><span title="Unavailable"><i style="border-color:var(--faint)"></i>observed closes</span><span title="Unavailable"><i style="border-color:var(--faint);border-top-style:dashed"></i>opening range</span><span title="Unavailable"><i style="border-color:var(--faint);border-top-style:dashed"></i>swing U</span><label style="display:flex;gap:5px;align-items:center" title="Unavailable: ${esc(NA.minute)}"><input type="checkbox" id="hind" disabled> Show data that arrived later (H)</label></div></div>
+   <div class="tabs" role="tablist">${TABS.map(([k, l], n) => `<button role="tab" data-itab="${k}" class="${ev.tab === k ? 'on' : ''}" aria-selected="${ev.tab === k}">${l}<kbd>${n + 1}</kbd></button>`).join('')}</div>
+   <div class="pane" role="tabpanel">${pane}</div>`;
+  el.classList.toggle('open', ev.sheet); el.scrollTop = keep;
 }
 function renderRecord() {
-  $$('#rtabs button').forEach(b => { b.classList.toggle('on', b.dataset.r === ev.r); b.setAttribute('aria-selected', b.dataset.r === ev.r); });
-  const P = M.P, s = P.source, el = $('#rbody');
-  if (ev.r === 'about') {
+  $$('#rtabs button').forEach(b => { b.classList.toggle('on', b.dataset.r === ev.r); b.setAttribute('aria-selected', String(b.dataset.r === ev.r)); });
+  const P = M.P, s = P.source, el = $('#rbody'), i = rot.i, row = (n, why) => `<tr><td colspan="${n}">${naBox(why)}</td></tr>`;
+  if (ev.r === 'tape') {
+    el.innerHTML = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><span class="sm muted">Session records · ${M.dl(i)}</span><label class="sm" style="margin-left:auto;display:flex;gap:6px;align-items:center" title="Unavailable: ${esc(NA.records)}"><input type="checkbox" id="mine" disabled> Only ${esc(ev.sym || 'this stock')}</label></div>
+     <div class="scroll"><table class="led"><thead><tr><th>Received</th><th>Effective</th><th>Stock</th><th>Path</th><th>Record</th><th>Price kind</th></tr></thead><tbody>${row(6, NA.records)}</tbody></table></div>`;
+  } else if (ev.r === 'ledger') {
+    el.innerHTML = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><span class="chip grey" title="Unavailable: ${esc(NA.records)}">Hash chain unavailable</span><label class="sm" style="margin-left:auto;display:flex;gap:6px;align-items:center" title="Unavailable: ${esc(NA.records)}"><input type="checkbox" id="quiet" disabled> Include basket records</label></div>
+     <div class="scroll"><table class="led"><thead><tr><th class="r">#</th><th>Received</th><th>Effective</th><th>Stock</th><th>Policy</th><th>Record</th><th class="r">Price</th><th>Hash</th></tr></thead><tbody>${row(8, NA.records)}</tbody></table></div>`;
+  } else if (ev.r === 'score') {
+    const syms = M.SYMS.filter(x => M.cell(x, i)), shortlist = syms.filter(x => M.disc(x, i).union).length;
+    const fresh = syms.filter(x => M.disc(x, i).freshRes).length;
+    const paths = [['Swing · immediate next open (frozen union)', NA.swing], ['Swing · delayed breakout (frozen union)', NA.swing], ['Intraday · long plain breakout (comparator)', NA.intraday], ['Intraday · long peer-confirmed (aligned)', NA.intraday], ['Short plain · diagnostic', NA.intraday], ['Short aligned · diagnostic', NA.intraday]];
+    el.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><span class="sm">Scope:</span><button class="pill" disabled title="Unavailable: ${esc(NA.records)}">All replay days to this moment</button><button class="pill" disabled title="Unavailable: ${esc(NA.records)}">${M.dl(i)} only (swing keeps all)</button></div>
+     <div class="scroll"><table class="led sc"><thead><tr><th>Path</th><th class="r">Opportunities</th><th class="r">Closed</th><th class="r">Open or waiting</th><th class="r">Rejected</th><th class="r">Missed (no fill)</th><th class="r">Expired</th><th class="r">Unresolved</th><th class="r">Mean per closed trade (gross)</th><th class="r">Mean per opportunity</th></tr></thead><tbody>
+     <tr><td>Discovery shortlist (legacy union, ${M.dl(i)} freeze)</td><td class="r big">${shortlist}</td><td colspan="8" class="muted">Shortlist, no P&amp;L</td></tr>
+     <tr><td>Resilience-only reading (proposed)</td><td class="r big">0</td><td colspan="8" class="muted">${fresh} with fresh resilience, none admitted (P03 not frozen)</td></tr>
+     ${paths.map(([l, why]) => `<tr><td>${l}</td><td colspan="9">${na(why)} <span class="xs muted">${esc(why)}</span></td></tr>`).join('')}</tbody></table></div>
+     <p class="note">Path counts and returns need a forward record that does not exist on main. Nothing is counted or estimated in their place.</p>`;
+  } else if (ev.r === 'contract') {
+    el.innerHTML = `<div class="cgrid">${CONTRACT.map(([id, where, text]) => `<div class="box"><h3><span class="cn">⚑ ${id}</span> ${where}</h3><p>${esc(text)}</p></div>`).join('')}</div>`;
+  } else {
     el.innerHTML = `<div class="cgrid"><div class="box"><h3>Map source</h3><p>Model ${esc(P.model.version)}<br>Gates: rulebook ${esc(P.model.gates.commit)}<br>Source fingerprint ${esc(s.fingerprint)}<br>${esc(s.procedure)}, ${s.sessions} sessions, ${esc(s.first)} to ${esc(s.last)}<br>Published ${esc(P.published_at || 'unknown')}</p></div>
-     <div class="box"><h3>What a freeze is</h3><p>Each freeze is rebuilt from the stored daily data with today’s reference assumed for earlier dates. It is not a decision recorded at the time, and it may first be used at the next open shown beside it.</p></div></div>`;
-    return;
+     <div class="box"><h3>What a freeze is</h3><p>Each freeze is rebuilt from the stored daily data with today’s reference assumed for earlier dates. It is not a decision recorded at the time, and it may first be used at the next open shown beside it.</p></div>
+     <div class="box"><h3>Not produced on main</h3><p>Swing, intraday and short paths, session records, the ledger, notes, prices and minute bars. Each shows its reason in place.</p></div></div>`;
   }
-  const what = { tape: 'Session records', ledger: 'The forward ledger', score: 'The scorecard' }[ev.r];
-  el.innerHTML = `<p class="note">${what}: unavailable. No verified producer on main, so nothing is shown in its place.</p>`;
 }
 
 // ---------------------------------------------------------------- actions
@@ -356,7 +480,9 @@ function bind() {
     if (e.target.closest('#keysBtn')) { $('#keys').showModal(); return; }
     if (e.target.closest('#keysX')) { $('#keys').close(); return; }
     const n = e.target.closest('.pt'); if (n) { if (n.dataset.kind === 'sec') drill(n.dataset.id); else pickStock(n.dataset.id); return; }
-    const tr = e.target.closest('tr[data-esym]'); if (tr) { ev.sym = tr.dataset.esym; renderEv(); return; }
+    const tr = e.target.closest('tr[data-esym]'); if (tr) { ev.sym = tr.dataset.esym; ev.sheet = innerWidth <= 900; renderEv(); return; }
+    const it = e.target.closest('[data-itab]'); if (it) { ev.tab = it.dataset.itab; renderInsp(); return; }
+    if (e.target.closest('#shut')) { ev.sheet = false; renderInsp(); return; }
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     if (d.card) { openStockPage(d.card); return; }
     if (d.mode) { stopPlay(); rot.mode = d.mode; rot.sec = null; if (d.mode === 'sectors') rot.sym = null; paint(); return; }
@@ -392,6 +518,11 @@ function bind() {
     if (e.key === 'ArrowRight') return own(() => { stopPlay(); setI(rot.i + 1); });
     if (rot.view === 'ev') {
       if (e.key === '/') return own(() => $('#atlasQ').focus());
+      if (e.key === '[') return own(() => setI(rot.i - 1));
+      if (e.key === ']') return own(() => setI(rot.i + 1));
+      if (e.key === 'l' || e.key === 'L') return own(() => setI(M.IN));
+      if (e.key >= '1' && e.key <= '4') return own(() => { ev.tab = TABS[+e.key - 1][0]; renderInsp(); });
+      if (e.key === 'Escape' && ev.sheet) return own(() => { ev.sheet = false; renderInsp(); });
       if (e.key === 'j' || e.key === 'k' || e.key === 'J' || e.key === 'K') return own(() => { const rows = evRows(), j = rows.indexOf(ev.sym); ev.sym = rows[Math.max(0, Math.min(rows.length - 1, j + (e.key.toLowerCase() === 'j' ? 1 : -1)))] || null; renderEv(); });
       return;
     }

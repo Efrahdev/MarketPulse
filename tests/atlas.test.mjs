@@ -131,7 +131,7 @@ test('classes used by the view are styled by the approved stylesheet', () => {
   const used = new Set();
   for (const m of view.matchAll(/class="([^"$]+)"/g)) for (const c of m[1].split(/\s+/)) if (/^[a-z][\w-]*$/.test(c)) used.add(c);
   const missing = [...used].filter(c => !new RegExp(`\\.${c}(?![\\w-])`).test(css));
-  assert.deepEqual(missing.filter(c => !['atlas-dlg', 'r', 'n', 'c0', 'k', 'a', 'mode', 'latest', 'cur', 'on', 'hl', 'sel', 'dim', 'diag', 'stp'].includes(c)), []);
+  assert.deepEqual(missing.filter(c => !['atlas-dlg', 'r', 'n', 'c0', 'c1', 'c2', 'c3', 'c4', 'k', 'a', 'mode', 'latest', 'cur', 'on', 'hl', 'sel', 'dim', 'diag', 'stp'].includes(c)), []);
 });
 
 test('the dashboard wires the tab behind its rollback switch', () => {
@@ -260,4 +260,38 @@ test('a map refused between status and fetch is dropped, not shown', async () =>
 test('the tab follows only while visible and clears refused maps', () => {
   assert.match(view, /document\.visibilityState !== 'hidden'/);
   assert.match(view, /r\.kind === 'notReady'\) \{ stopPlay\(\); M = null;/);
+});
+
+test('Evidence keeps the approved structure: four inspector tabs, five record tabs, replay bar, chart area', () => {
+  for (const [k, l] of [['discovery', 'Discovery'], ['swing', 'Swing'], ['intraday', 'Intraday'], ['record', 'Record']]) assert.match(view, new RegExp(`\\['${k}', '${l}'\\]`));
+  assert.match(view, /<kbd>\$\{n \+ 1\}<\/kbd>/);
+  for (const [k, l] of [['tape', 'Session'], ['ledger', 'Ledger'], ['score', 'Scorecard'], ['contract', 'Open contract items'], ['about', 'Sources']]) assert.match(view, new RegExp(`data-r="${k}"[^>]*>${l}<`));
+  for (const id of ['slider', 'rail', 'knob', 'hours', 'b5', 'f5', 'evPrev', 'evNext', 'evLatest', 'insp', 'rtabs', 'rbody']) assert.ok(view.includes(`id="${id}"`), id);
+  for (const h of ['Inputs at this freeze', 'Last ten freezes', 'Frozen union watch', 'Delayed breakout', 'Immediate next-open comparator',
+                   'Opening range high', 'peer-confirmed (aligned)', 'Append-only record', 'Manual note', 'Discovery shortlist']) assert.ok(view.includes(h), h);
+  for (const id of ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8']) assert.ok(view.includes(`['${id}',`), id);
+});
+
+test('unsupported Evidence controls are disabled and say why; nothing is invented', () => {
+  assert.match(view, /id="b5"[^>]*disabled/); assert.match(view, /id="f5"[^>]*disabled/); assert.match(view, /id="slider"[^>]*disabled/);
+  assert.match(view, /data-f="changed" disabled/);
+  assert.match(view, /id="nt"[^>]*disabled/); assert.match(view, /id="addnote" disabled/); assert.match(view, /id="hind" disabled/);
+  assert.doesNotMatch(view, /<path d="\$\{path\(|<circle cx="\$\{X\(|localStorage\.setItem\([^)]*note/i);   // no drawn chart, no note store
+  assert.doesNotMatch(view, /The demo /);                                                                   // demo conventions dropped from contract items
+  assert.match(view, /Minute chart unavailable/);
+});
+
+test('Discovery reads the gate states, not the sign of a score', () => {
+  const P = fixture(), m = model(P), C = P.columns, ST = P.states;
+  let checked = 0;
+  for (const sym of m.SYMS) for (let i = m.FW0; i <= m.IN; i++) {
+    const c = m.cell(sym, i), x = m.disc(sym, i); if (!c) continue;
+    const sg = k => (ST[c[k]] === 'positive' ? '+' : ST[c[k]] === 'not_positive' ? '-' : '?');
+    assert.equal(x.L, sg(C.indexOf('l_state'))); assert.equal(x.R, sg(C.indexOf('r_state')));
+    assert.equal(x.union, !!c[C.indexOf('eligible')] && (x.L === '+' || x.R === '+'));
+    if (x.cohort) assert.equal(x.R, '+');
+    if (x.freshUnion) assert.deepEqual([x.prev.L, x.prev.R], ['-', '-']);
+    checked++;
+  }
+  assert.ok(checked > 100);
 });

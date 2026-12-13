@@ -10,6 +10,8 @@
 
 export const Q = { lead: 'Leadership', emer: 'Emerging', frag: 'Leader only', none: 'Neither' };
 export const QSUB = { lead: 'strong and holding up', emer: 'holding up, not yet strong', frag: 'strong, not holding up', none: 'weak on both' };
+export const JOINT = { '++': 'Both positive', '-+': 'Emerging', '?+': 'Resilient · L unknown', '+-': 'Leader only', '+?': 'Leader · R unknown',
+  '--': 'Neither · control', '?-': 'Incomplete', '-?': 'Incomplete', '??': 'Unassessable' };
 export const QORD = { lead: 0, emer: 1, frag: 2, none: 3 };
 export const quad = (L, R) => L == null || R == null ? null : R > 0 ? (L > 0 ? 'lead' : 'emer') : (L > 0 ? 'frag' : 'none');
 const STAGE = { 'positive|positive': 'lead', 'not_positive|positive': 'emer', 'positive|not_positive': 'frag', 'not_positive|not_positive': 'none' };
@@ -137,7 +139,24 @@ export function model(P) {
     return { all, tot: el, lk, rk, pk };
   }
 
-  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf,
+  /** Discovery reading of the gates at freeze i (P01 joint states). Signs come from the gate states, never from the
+   *  sign of a score: '+' positive, '-' not positive, '?' unknown or ineligible. */
+  const sign = c => (ST[c] === 'positive' ? '+' : ST[c] === 'not_positive' ? '-' : '?');
+  function disc(sym, i) {
+    const c = cell(sym, i); if (!c) return null;
+    const pc = i > FW0 ? cell(sym, i - 1) : null;
+    const L = sign(c[2]), R = sign(c[3]), eligible = !!c[5];
+    const pv = pc ? { L: pc[5] ? sign(pc[2]) : '?', R: pc[5] ? sign(pc[3]) : '?' } : null;
+    const union = eligible && (L === '+' || R === '+');
+    return { i, L, R, eligible, prev: pv, union, joint: eligible ? JOINT[L + R] : 'Ineligible',
+             freshUnion: union && !!pv && pv.L === '-' && pv.R === '-',
+             freshRes: eligible && !!pv && pv.R === '-' && R === '+',
+             resUnproven: eligible && (!pv || pv.R === '?') && R === '+',
+             cohort: eligible && R === '+',      // R+ at this freeze: the pre-open cohort for the next session
+             lReason: reason(c[6]), rReason: reason(c[7]), episodes: c[10], rDiag: c[9], Lv: c[0], Rv: c[1] };
+  }
+
+  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf, disc,
            dateOf, dl, effectiveLabel, range, drift, headline, comparable, whyNot, secWhy, reason, totals,
            category: c => (c == null ? null : P.categories[c]) };
 }
