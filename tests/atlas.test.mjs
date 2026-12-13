@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { model, ticks, quad, prettySector, Q, runs, trailSegments } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
-import { createPoller, statusKey, BACKOFF, READY_EVERY } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
+import { createFollower, statusKey, MAX_TRIES } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
 const read = p => readFileSync(here(p), 'utf8');
@@ -181,59 +181,83 @@ test('no comparable history is not reported as no change', () => {
   assert.match(view, /Not enough comparable history\$\{where\}: no stock has a known stage/);
 });
 
-function harness(statuses) {
-  const log = [], timers = [];
-  let maps = 0, visible = true;
-  const st = { i: 0 };
+function harness() {
+  const log = [];
+  let maps = 0, visible = true, served = null, netFail = false;
   const P = key => ({ model: { version: 'v' }, source: { fingerprint: key }, published_at: 't' });
-  const poll = createPoller({
-    getStatus: async () => statuses[Math.min(st.i, statuses.length - 1)],
-    getMap: async () => { maps++; const s = statuses[Math.min(st.i, statuses.length - 1)];
-                          if (s.state !== 'ready') throw Object.assign(new Error('503'), { status: 503, data: { atlas: s } });
-                          return P(s.source_fingerprint); },
-    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.source.fingerprint : r.kind === 'notReady' ? 'not:' + r.status.state : 'error'),
-    active: () => visible, setTimer: (f, ms) => { timers.push(ms); return timers.length; }, clearTimer: () => {},
+  const follow = createFollower({
+    getMap: async () => { maps++;
+                          if (netFail) throw new Error('network');
+                          if (!served || served.state !== 'ready') throw Object.assign(new Error('503'), { status: 503, data: { atlas: served || { state: 'waiting' } } });
+                          return P(served.source_fingerprint); },
+    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.source.fingerprint : r.kind === 'notReady' ? 'not:' + r.status.state : 'error' + (r.final ? ':final' : '')),
+    active: () => visible,
   });
-  return { poll, log, timers, st, get maps() { return maps; }, hide() { visible = false; } };
+  return { follow, log, get maps() { return maps; }, serve(s) { served = s; }, hide() { visible = false; }, show() { visible = true; },
+           fail(on) { netFail = on; } };
 }
 const ready = fp => ({ state: 'ready', model_version: 'v', source_fingerprint: fp, published_at: 't' });
 
-test('an open tab follows waiting, pending, ready and a replacement without navigating', async () => {
-  const seq = [{ state: 'waiting' }, { state: 'pending' }, ready('a'), ready('a'), { state: 'pending' }, ready('b'), ready('b')];
-  const h = harness(seq);
-  for (let i = 0; i < seq.length; i++) { h.st.i = i; await h.poll.start(); }
+test('an open tab follows waiting, pending, ready and a replacement on the existing tick, without navigating', async () => {
+  const h = harness();
+  const tick = async s => { h.serve(s); await h.follow.status(s); };
+  for (const s of [{ state: 'waiting' }, { state: 'pending' }, ready('a'), ready('a'), { state: 'pending' }, ready('b'), ready('b')]) await tick(s);
   assert.deepEqual(h.log, ['not:waiting', 'not:pending', 'map:a', 'not:pending', 'map:b']);
-  assert.equal(h.maps, 2);                                     // the map is fetched once per published map
-  assert.deepEqual(h.timers, [BACKOFF[0], BACKOFF[1], READY_EVERY, READY_EVERY, BACKOFF[0], READY_EVERY, READY_EVERY].map(s => s * 1000));
+  assert.equal(h.maps, 2);                                     // the map is fetched once per published map, at once
   assert.equal(statusKey({ state: 'stale', model_version: 'v' }), null);
 });
 
-test('refusals back off to a cap, a hidden tab stops checking', async () => {
-  const h = harness([{ state: 'failed' }]);
-  for (let i = 0; i < 8; i++) await h.poll.start();
-  assert.deepEqual(h.timers.map(ms => ms / 1000), [5, 10, 20, 40, 60, 60, 60, 60]);
-  assert.equal(h.maps, 0);
+test('the follower has no timer or status request of its own', () => {
+  const src = read('../src/market_pulse/web/static/legacy/js/atlas-poll.js');
+  assert.doesNotMatch(src, /setTimeout|setInterval|fetch\(|EventSource|WebSocket/);
+  assert.doesNotMatch(view, /atlas\/status|setTimeout\(\s*\(?\)?\s*=>\s*FOLLOW|setInterval\([^)]*FOLLOW/);
+  const app = read('../src/market_pulse/web/static/legacy/js/app.js');
+  // readiness is read from the existing /api/version tick, before its unchanged-version return
+  assert.match(app, /const r = await api\('\/api\/version'\);\n\s*atlasReadiness\(r\.atlas\);[^\n]*\n\s*if \(!force && r\.version === renderedVersion\)/);
+});
+
+test('a failed map fetch is retried on later ticks only, and at most MAX_TRIES times per published map', async () => {
+  const h = harness();
+  h.serve(ready('a')); h.fail(true);
+  for (let i = 0; i < MAX_TRIES + 3; i++) await h.follow.status(ready('a'));
+  assert.equal(h.maps, MAX_TRIES);
+  assert.equal(h.log.at(-1), 'error:final');
+  h.fail(false);
+  h.serve(ready('b')); await h.follow.status(ready('b'));      // a new published map gets fresh tries
+  assert.equal(h.log.at(-1), 'map:b');
+});
+
+test('a hidden tab ignores ticks; showing it again acts on the last status', async () => {
+  const h = harness();
   h.hide();
-  const n = h.timers.length;
-  await h.poll.start();
-  assert.equal(h.timers.length, n);                            // nothing scheduled while not visible
+  h.serve(ready('a')); await h.follow.status(ready('a'));
+  assert.equal(h.maps, 0);
+  h.show(); await h.follow.enter();
+  assert.deepEqual(h.log, ['map:a']);
+  await h.follow.enter();
+  assert.equal(h.maps, 1);                                     // nothing new: no request
+});
+
+test('entering before any tick fetches the map once; a refusal carries its status', async () => {
+  const h = harness();
+  h.serve({ state: 'disabled' });
+  await h.follow.enter();
+  assert.deepEqual(h.log, ['not:disabled']);
+  assert.equal(h.maps, 1);
+  await h.follow.status({ state: 'disabled' });
+  assert.equal(h.maps, 1);                                     // the same refusal is neither refetched nor redrawn
+  assert.deepEqual(h.log, ['not:disabled']);
 });
 
 test('a map refused between status and fetch is dropped, not shown', async () => {
-  const h = harness([ready('a')]);
-  const poll = createPoller({
-    getStatus: async () => ready('a'),
-    getMap: async () => { throw Object.assign(new Error('503'), { status: 503, data: { atlas: { state: 'disabled' } } }); },
-    show: r => h.log.push(r.kind + ':' + (r.status?.state || '')), active: () => true,
-    setTimer: (f, ms) => { h.timers.push(ms); return 1; }, clearTimer: () => {},
-  });
-  await poll.start();
-  assert.deepEqual(h.log, ['notReady:disabled']);
-  assert.equal(poll.loaded, null);
+  const h = harness();
+  h.serve({ state: 'disabled' });
+  await h.follow.status(ready('a'));
+  assert.deepEqual(h.log, ['not:disabled']);
+  assert.equal(h.follow.loaded, null);
 });
 
-test('the tab polls only the status while visible and clears refused maps', () => {
-  assert.match(view, /getStatus: async \(\) => \(await api\('\/api\/rotation\/atlas\/status'\)\)\.atlas/);
+test('the tab follows only while visible and clears refused maps', () => {
   assert.match(view, /document\.visibilityState !== 'hidden'/);
   assert.match(view, /r\.kind === 'notReady'\) \{ stopPlay\(\); M = null;/);
 });

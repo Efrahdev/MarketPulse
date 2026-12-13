@@ -361,6 +361,15 @@ class Store:
         code, body = self.serve()
         return self.status if code == 200 else body["atlas"]
 
+    def readiness(self):
+        """The small part of the effective status a page needs to follow the map; it rides on /api/version."""
+        st = self.effective_status() or {}
+        lg = st.get("last_good")
+        return {"state": st.get("state"), "model_version": st.get("model_version"),
+                "source_fingerprint": st.get("source_fingerprint"), "published_at": st.get("published_at"),
+                "detail": st.get("detail"), "retry": st.get("retry"),
+                "last_good": {k: lg.get(k) for k in ("last_session", "published_at")} if lg else None}
+
     # write side (engine thread only) -----------------------------------------------------------------
     def expect(self, target):
         """New daily data: the map must now match `target`. The last good map stays only as a dated record."""

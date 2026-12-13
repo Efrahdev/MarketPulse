@@ -281,6 +281,19 @@ class ServeOnlyCurrent(unittest.TestCase):
         self.assertEqual(self.store.status["state"], "ready")          # the engine has not stepped yet
         self.assertEqual(self.store.effective_status()["state"], "disabled")
 
+    def test_readiness_on_the_version_tick_is_small_and_follows_the_effective_state(self):
+        self.assertEqual(self.store.readiness()["state"], self.store.effective_status()["state"])
+        self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
+        r = self.store.readiness()
+        self.assertEqual(r["state"], "ready")
+        self.assertEqual(r["source_fingerprint"], self.store.status["source_fingerprint"])
+        self.assertNotIn("target", r)
+        self.assertLess(len(json.dumps(r)), 600)
+        self.switch.write('{"producer_enabled": false}')
+        r = self.store.readiness()
+        self.assertEqual(r["state"], "disabled")
+        self.assertEqual(set(r["last_good"]), {"last_session", "published_at"})
+
     def test_a_status_that_does_not_name_its_map_is_refused(self):
         self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
         self.store.note(source_fingerprint="something-else")

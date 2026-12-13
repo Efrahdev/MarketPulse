@@ -56,3 +56,7 @@ PC checks: `scripts/atlas_warmstart_check.py --db <copy> --through 2026-12-11` (
 ### Claude candidate 4: open tabs follow the published map; honest empty history; broken trails
 
 An open Atlas tab asks only for `/api/rotation/atlas/status` (memory read), only while visible: every 5, 10, 20, 40, then 60 s while not ready, every 60 s once ready. It drops a refused or replaced map at once and fetches a new map once per published map (`js/atlas-poll.js`). The status route now reports the effective state (a switched-off map reads disabled before the engine steps). With no sector or stock known on two consecutive freezes, the views say there is not enough comparable history instead of "no change". Trails are split at unknown freezes and their curve controls stay inside each run.
+
+### Claude candidate 5: syntax gate; Atlas readiness on the existing version tick
+
+Fixes the duplicate `const active` in `js/atlas.js` (da50bf87), which stopped the whole dashboard module graph before bootstrap. `tests/js_syntax.test.mjs` now parses every served JavaScript file through stdin with an explicit input type, because `node --check file.js` passes an ES module with a duplicate binding. The candidate-4 status polling is removed: `/api/version` (the dashboard's existing tick) carries a small in-memory `atlas` readiness, app.js passes it on before its unchanged-version return, and the visible Atlas tab fetches the map once per published map, retrying a failed fetch on later ticks only (at most 3 per map). No Atlas timer, interval or connection.

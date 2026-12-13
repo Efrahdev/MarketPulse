@@ -13,7 +13,7 @@ import { alertBanner } from './strategy.js';
 import { renderEod } from './shortterm.js';
 import { renderSetup } from './setup.js';
 import { renderRotation } from './rotation.js';
-import { renderAtlas } from './atlas.js';
+import { renderAtlas, atlasReadiness } from './atlas.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
 import { openStockPage } from './core.js';
@@ -542,6 +542,7 @@ async function refresh(force) {
   }
   try {
     const r = await api('/api/version');
+    atlasReadiness(r.atlas);   // the Atlas map's in-memory readiness rides on this tick; acted on only while its tab is visible
     if (!force && r.version === renderedVersion) {
       if (refreshFailedAt) { refreshFailedAt = null; renderNotices(); }
       return;

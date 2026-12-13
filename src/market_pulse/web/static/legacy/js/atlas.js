@@ -18,7 +18,7 @@
 // producer_enabled = false stops the producer. Nothing else in the dashboard depends on this file.
 import { state, api, openStockPage } from './core.js';
 import { Q, QSUB, QORD, WK, model, ticks, trailSegments } from './atlas-model.js';
-import { createPoller, mapKey } from './atlas-poll.js';
+import { createFollower, mapKey } from './atlas-poll.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -346,7 +346,7 @@ function togglePlay() { if (rot.play) return stopPlay(); rot.i = rot.i >= M.IN ?
 function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); } paint(); }
 function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }
-const active = () => ROOT && ROOT.isConnected && state.tab === 'atlas' && M;
+const live = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && !!M;   // keys and resize act only on a shown map
 
 function bind() {
   if (BOUND) return; BOUND = true;
@@ -381,7 +381,7 @@ function bind() {
   lad.addEventListener('pointerleave', () => { if (rot.hl) hov(rot.hl, false); });
   // capture phase, so the dashboard's own arrow keys (scan stepping) do not also run while Atlas is open
   document.addEventListener('keydown', e => {
-    if (!active()) return;
+    if (!live()) return;
     const tag = (e.target.tagName || '').toLowerCase(); if (tag === 'input' && e.target.type !== 'checkbox' && e.target.type !== 'range' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
     if ($('#keys').open || document.querySelector('.sheet.open')) return;
     const own = (fn) => { e.preventDefault(); e.stopImmediatePropagation(); fn(); };
@@ -405,7 +405,7 @@ function bind() {
     }
   }, true);
   let rz = null;
-  if (window.ResizeObserver) new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (active() && rot.view === 'rot') drawField(); }); }).observe($('#field'));
+  if (window.ResizeObserver) new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (live() && rot.view === 'rot') drawField(); }); }).observe($('#field'));
 }
 
 // ---------------------------------------------------------------- loading and the tab entry point
@@ -442,13 +442,11 @@ function onPoll(r) {
   else ERR = `The Atlas map could not be loaded (${esc(r.error?.message || r.error)}).`;
   render();
 }
-const active = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && document.visibilityState !== 'hidden';
-const POLL = createPoller({
-  getStatus: async () => (await api('/api/rotation/atlas/status')).atlas,
-  getMap: () => api('/api/rotation/atlas'),
-  show: onPoll, active, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: id => clearTimeout(id),
-});
-document.addEventListener('visibilitychange', () => { if (active()) POLL.start(); else POLL.stop(); });
+const visible = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && document.visibilityState !== 'hidden';
+const FOLLOW = createFollower({ getMap: () => api('/api/rotation/atlas'), show: onPoll, active: visible });
+/** Called by app.js on every existing /api/version tick (no timer or connection of the Atlas's own). */
+export function atlasReadiness(st) { FOLLOW.status(st); }
+document.addEventListener('visibilitychange', () => { if (visible()) FOLLOW.enter(); });
 
 /** Dashboard tab entry: keeps one root (state survives re-renders) and loads the map once per visit. */
 export function renderAtlas(el) {
@@ -458,9 +456,9 @@ export function renderAtlas(el) {
   bind();
   if (entering) {
     if (!M) showState(`<div class="rhead"><h1>Forward Atlas</h1></div><p class="empty">Loading the published map…</p>`);
-    POLL.start();
+    FOLLOW.enter();
   } else if (M) requestAnimationFrame(paint);
 }
 
 /** For tests: the current model and view state. */
-export const __atlas = { get model() { return M; }, rot, ev, poll: POLL };
+export const __atlas = { get model() { return M; }, rot, ev, follow: FOLLOW };
