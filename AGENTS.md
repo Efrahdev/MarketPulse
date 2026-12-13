@@ -114,3 +114,5 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Daily/Atlas publication ordering must mark the previous map stale before exposing the new Daily bundle; prove that a deliberately paused post-publication warm cannot serve an old map as current.
 - Use one immutable readiness view for the target, fingerprint, status and returned bytes; cover a publication swap during the read with a deterministic regression test. Measure body size from the actual emitted bytes.
 - If worker startup fails, clear the active-job marker and fail only Atlas with bounded retry; legacy Rotation must continue. Keep changes isolated to this integration branch. Native paired timings and browser checks are still required after a distinct runtime candidate is available. Not released.
+- A browser’s in-flight response must not replace a newer pending, disabled or ready state. Validate the returned generation against the latest readiness state; use a deferred-response regression test and reconcile without adding polling.
+- Confirm the runtime code digest in response and readiness after each source change; do not expect a previous digest to remain valid.
