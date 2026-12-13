@@ -8,9 +8,15 @@ Scope: integrate the approved Rotation and Evidence design into the existing app
 
 | Owner | Next deliverable | State |
 | --- | --- | --- |
-| MPZ ChatGPT | Verified route and read-only field mapping; label unavailable inputs explicitly | Requested |
-| Claude | Pin the design revision; produce an isolated implementation and parity checks | Requested |
+| MPZ ChatGPT | Verified route and read-only field mapping; label unavailable inputs explicitly | Initial contract delivered |
+| Claude | Pin the design revision; produce an isolated implementation and parity checks | In progress |
 | Astra reviewer | Independently verify no strategy changes, real-versus-demo states, existing UI smoke and rollback | In progress |
 | Coordinator | Relay contracts, run release gates and verify deployed behavior before announcing live | No deployment |
 
 Use this UI integration branch separately from research PRs. Record baseline commit, changed files, verification evidence and rollback result as they become available. Keep private artifact and chat links, user data, credentials and production filesystem details out of this public repository.
+
+### Workspace contract confirmed
+
+Verified baseline source commit: `16842f230c2000cbd9c68339d3d53568b0c86e13`. Use the existing Rotation workspace, group and stock-intel GET routes. Preserve actual served session, as-of, provisional, replayed and stale states, and legacy stock-card navigation. Existing Rotation RS20 and acceleration values are not resilience/map coordinates; hold exact map placement and trails until their definitions and producer are verified. Keep unavailable policy evidence, fills and scorecards explicitly unavailable. Draft research producers are out of scope. Browser parity must exercise the real app asset routes and unchanged content security policy, as well as coverage, lag and unavailable cases.
+
+Release remains on hold pending pinned design, verified candidate, independent smoke and rollback receipts. No production changes.
