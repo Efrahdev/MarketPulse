@@ -24,3 +24,7 @@ Release remains on hold pending pinned design, verified candidate, independent s
 ### Exact-map release gate
 
 Use the pinned approved visual source (SHA-256 `11b1c98dfc4a9216a4cc36cd099e45fb02d69a5dbda4b9b2cbe6e8b20afef53c`). Preserve its visuals and interactions. Compute the verified display metrics from qualified dated inputs outside the request/browser path, publish versioned precomputed daily snapshots and trails through the existing app, and test against the established baseline. The demo classifier cannot be treated as production. A missing or unverified core map, or a measured latency regression, prevents rollout; an unavailable-state view is staging/degraded only. No trading or strategy policy changes.
+
+### Canonical display binding selected
+
+Use supported H40 episode resilience for X and the continuous H20 robust economic-peer relative-strength score for Y. Positive chart Y is not leadership classification: use the existing supported canonical state for the ring. Keep the approved chart's eligibility and median behavior and report coverage for each axis, including paired coverage. Do not bridge missing dates or present reconstructed history as a prior observed freeze. Reuse verified kernels and freeze snapshots ahead of requests. Verify input coverage, causal prefix parity, state parity, performance and rollback before rollout.
