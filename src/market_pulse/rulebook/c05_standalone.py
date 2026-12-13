@@ -4,8 +4,10 @@
 database's own calendar and identity map). This command instead takes every input as a named file, so an
 independent reviewer can authenticate exactly what was consumed:
 
-  --calendar        session,kind: one `predecessor` (the declared raw session before the window), the analysis
-                    sessions, and any `muhurat` sessions between them
+  --profile         predecessor/1 (the calendar declares one predecessor session and the source has a row on it) or
+                    cold-start/1 (no predecessor, no prior-day file; the original C05 window starts cold)
+  --calendar        session,kind: the `predecessor` (predecessor/1 only), the analysis sessions, and any `muhurat`
+                    sessions between them
   --identities      the ordered security axis (identity.csv: column, security_id, optional accepted_symbol)
   --source          raw dated daily rows: session, security_id, symbol, close, prev_close; optionally open, high,
                     low, volume together (other columns ignored)
@@ -52,7 +54,10 @@ import numpy as np
 from . import calendar as cal_mod, pit, reconcile as rc
 
 VERSION = "MarketPulse.C05.standalone/1"
-SOURCE_PROCEDURE = "c05-standalone-source/1"
+SOURCE_PROCEDURE = "c05-standalone-source/2"      # /2 binds the start profile; /1 (9edd4d7) did not
+PROFILE_PREDECESSOR = "predecessor/1"   # the calendar declares one predecessor session; the source has a row on it
+PROFILE_COLD_START = "cold-start/1"     # no predecessor and no prior-day file: the first analysis session starts cold
+PROFILES = (PROFILE_PREDECESSOR, PROFILE_COLD_START)
 RECEIPT_KIND = "MarketPulse.C05.standalone-receipt/1"
 PROPOSAL_KIND = "MarketPulse.C05.retrospective-checkpoint-proposal/1"
 
@@ -132,7 +137,11 @@ def _line(*values) -> str:
     return "\x1f".join(rc.canonical_value(v) for v in values)
 
 
-def load_calendar(path, scope: Scope):
+def load_calendar(path, scope: Scope, profile: str = PROFILE_PREDECESSOR):
+    """predecessor/1: exactly one predecessor before the first analysis session. cold-start/1: no predecessor at all;
+    the first declared session is the first analysis session. Either way the analysis sessions must equal the scope."""
+    if profile not in PROFILES:
+        raise Refused(f"unknown start profile {profile!r}; one of {list(PROFILES)}")
     rows, rec = _rows(path, ("session", "kind"), "calendar")
     seen, out = set(), []
     for r in rows:
@@ -147,8 +156,12 @@ def load_calendar(path, scope: Scope):
     analysis = [d for d, k in out if k == "analysis"]
     pred = [d for d, k in out if k == "predecessor"]
     fail = []
-    if len(pred) != 1:
-        fail.append(f"exactly one declared predecessor needed, found {len(pred)}")
+    if profile == PROFILE_PREDECESSOR and len(pred) != 1:
+        fail.append(f"profile {profile}: exactly one declared predecessor needed, found {len(pred)}")
+    if profile == PROFILE_COLD_START and pred:
+        fail.append(f"profile {profile}: a predecessor is declared ({pred[0]}); a cold start has none")
+    if profile == PROFILE_COLD_START and out and analysis and out[0][0] != analysis[0]:
+        fail.append(f"profile {profile}: a session is declared before the first analysis session")
     if len(analysis) != scope.sessions:
         fail.append(f"{len(analysis)} analysis sessions, the scope has {scope.sessions}")
     if analysis and (analysis[0].isoformat() != scope.first or analysis[-1].isoformat() != scope.last):
@@ -163,7 +176,7 @@ def load_calendar(path, scope: Scope):
         raise Refused("calendar: " + "; ".join(fail))
     sessions = [cal_mod.Session(d, "muhurat" if k == "muhurat" else "regular", k != "muhurat") for d, k in out]
     rec["consumed"] = {"rows": len(out), "sha256": _digest(_line(d, k) for d, k in out)}
-    return cal_mod.Calendar.from_sessions(sessions), tuple(analysis), pred[0], rec
+    return cal_mod.Calendar.from_sessions(sessions), tuple(analysis), (pred[0] if pred else None), rec
 
 
 def load_identities(path, scope: Scope):
@@ -294,11 +307,19 @@ def load_source(path, calendar, days, predecessor, ids):
     shape = (len(exchange), len(ids))
     data = {f: np.full(shape, np.nan) for f in ("close", "prev_close") + OHLCV}
     symbol = np.full(shape, None, object)
-    seen, ignored, lines, pred_rows = set(), 0, [], 0
+    seen, ignored, lines, pred_lines = set(), 0, [], []
+    pred_seen = set()
     for r in rows:
         d, i = _day(r["session"], "source"), str(r["security_id"]).strip()
-        if i in col and d == predecessor:
-            pred_rows += 1
+        if predecessor is not None and i in col and d == predecessor:
+            # the declared predecessor is required evidence: hashed into the consumed rows, checked for duplicates;
+            # the original window's first analysis row stays unknown, so no return is computed from it
+            if i in pred_seen:
+                raise Refused(f"source: {i} has two rows on {d}")
+            pred_seen.add(i)
+            pv = [_price(r[f], f"source {f}") for f in ("close", "prev_close") + (OHLCV if has else ())]
+            pred_lines.append(_line(d, i, str(r["symbol"]).strip(), *pv))
+            continue
         if d not in row or i not in col:
             ignored += 1
             continue
@@ -311,11 +332,11 @@ def load_source(path, calendar, days, predecessor, ids):
             data[f][t, j] = v
         symbol[t, j] = str(r["symbol"]).strip()
         lines.append(_line(d, i, symbol[t, j], *vals))
-    lines.sort()
-    if not pred_rows:
+    if predecessor is not None and not pred_lines:
         raise Refused(f"source: no row on the declared predecessor {predecessor}")
+    lines = sorted(lines + pred_lines)
     rec["consumed"] = {"rows": len(lines), "sha256": _digest(lines), "ignored_rows": ignored,
-                       "predecessor_rows": pred_rows,
+                       "predecessor_rows": len(pred_lines),
                        "columns": ["session", "security_id", "symbol", "close", "prev_close"] + (list(OHLCV) if has else []),
                        "anchor": "open/high/low/close/volume (original)" if has else
                                  "close only: open, high, low and volume were not supplied"}
@@ -385,7 +406,8 @@ def build_panel(calendar, days, predecessor, ids, src, actions):
                     blocked_reason=blocked, verified_extreme=verified)
     ret = np.array(vr.analytical, dtype=float)
     reason = np.array(vr.analytical_reason, dtype=object)
-    reason[0] = "warm-up: the interval starts before the window (declared predecessor %s)" % predecessor
+    reason[0] = ("cold start: no prior session, the first interval is unavailable" if predecessor is None else
+                 "warm-up: the interval starts before the window (declared predecessor %s)" % predecessor)
     reason[np.isfinite(ret)] = None
     end = np.asarray(vr.endpoints)
     T, N = len(days), len(ids)
@@ -396,7 +418,8 @@ def build_panel(calendar, days, predecessor, ids, src, actions):
     fac = np.where(np.isnan(factor), 1.0, factor)[end]
     events = tuple((ids[j], days[t], float(fac[t, j])) for t, j in zip(*np.nonzero(fac != 1.0)))
     panel = pit.Panel(days[-1], tuple(days), tuple(ids), raw, np.full((T, N), None, object), src["symbol"][end],
-                      ret, reason, fac, events, {}, {}, True, (f"declared predecessor {predecessor}",),
+                      ret, reason, fac, events, {}, {}, True,
+                      ("cold start: no predecessor" if predecessor is None else f"declared predecessor {predecessor}",),
                       register=actions.fingerprint)
     exch_reason = np.asarray(vr.exchange_reason)
     applied = {**counts,
@@ -438,10 +461,10 @@ def compute_cells(panel, eligible, cls, labels):
 
 
 # ---------------------------------------------------------------- receipts
-def source_fingerprint(scope: Scope, inputs: dict) -> str:
+def source_fingerprint(scope: Scope, inputs: dict, profile: str = PROFILE_PREDECESSOR) -> str:
     """Candidate fingerprint (SOURCE_PROCEDURE): sha256 over the scope and, per input in a fixed order, the file's
     sha256 and the digest of the rows consumed from it. Not the original G3 fingerprint, which nobody has pinned."""
-    parts = {"procedure": SOURCE_PROCEDURE, "scope": scope.__dict__,
+    parts = {"procedure": SOURCE_PROCEDURE, "profile": profile, "scope": scope.__dict__,
              "inputs": {k: {"sha256": v["sha256"], "consumed": v.get("consumed", {}).get("sha256"),
                             "register": v.get("register")}
                         for k, v in sorted(inputs.items())}}
@@ -495,12 +518,12 @@ def pin_failures(pin, *, fingerprint, digests) -> list[str]:
     return fail
 
 
-def proposal(scope, inputs, fingerprint, accepted_sha256, keys) -> dict:
+def proposal(scope, inputs, fingerprint, accepted_sha256, keys, profile=PROFILE_PREDECESSOR) -> dict:
     return {"kind": PROPOSAL_KIND, "status": "proposed: needs independent approval; not approved by this tool",
             "approved": False, "approved_by": None,
             "nature": "retrospective checkpoint of the inputs this command consumed; not historical point in time "
                       "and not the original G3 pin, which stays missing",
-            "scope": scope.__dict__, "source_fingerprint_procedure": SOURCE_PROCEDURE,
+            "scope": scope.__dict__, "profile": profile, "source_fingerprint_procedure": SOURCE_PROCEDURE,
             "candidate_source_fingerprint": fingerprint,
             "inputs": {k: {"file": v["file"], "sha256": v["sha256"], "consumed": v.get("consumed")}
                        for k, v in inputs.items()},
@@ -510,7 +533,7 @@ def proposal(scope, inputs, fingerprint, accepted_sha256, keys) -> dict:
 
 # ---------------------------------------------------------------- the run
 def run(*, calendar, identities, source, actions, membership, classification, labels, accepted, columns=None,
-        pin=None, out, scope: Scope = SCOPE_C05_V2) -> tuple[int, dict]:
+        pin=None, out, scope: Scope = SCOPE_C05_V2, profile: str = PROFILE_PREDECESSOR) -> tuple[int, dict]:
     from .gap_study import load_actions
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -518,10 +541,11 @@ def run(*, calendar, identities, source, actions, membership, classification, la
         (out / n).unlink(missing_ok=True)
     receipt = {"kind": RECEIPT_KIND, "version": VERSION, "role": "candidate (provenance only)", "accepted": False,
                "acceptance": "only an independent reviewer can accept; this receipt never marks itself accepted",
-               "scope": scope.__dict__}
+               "scope": scope.__dict__, "profile": profile}
     inputs = {}
+    columns_rec = {"supplied": False, "note": "no column map: the accepted file's own header names were used"}
     try:
-        cal, days, pred, inputs["calendar"] = load_calendar(calendar, scope)
+        cal, days, pred, inputs["calendar"] = load_calendar(calendar, scope, profile)
         ids, names, inputs["identities"] = load_identities(identities, scope)
         src, inputs["source"] = load_source(source, cal, days, pred, ids)
         try:
@@ -534,11 +558,16 @@ def run(*, calendar, identities, source, actions, membership, classification, la
         cls, inputs["classification"] = load_classification(classification, days, ids)
         sym, inputs["labels"] = load_labels(labels, days, ids, names)
         acc_bytes = _read_bytes(accepted)
-        cols = json.loads(_read_bytes(columns)) if columns else None
+        cols = None
+        if columns:
+            col_bytes = _read_bytes(columns)
+            cols = json.loads(col_bytes)
+            columns_rec = {"supplied": True, "file": Path(columns).name, "bytes": len(col_bytes),
+                           "sha256": hashlib.sha256(col_bytes).hexdigest()}
         pin_obj = json.loads(_read_bytes(pin)) if pin else None
     except (Refused, json.JSONDecodeError) as e:
-        receipt.update(status=f"refused: {e}", inputs=inputs, exact_equivalence={"passed": False, "failures": [
-            f"required evidence missing or invalid: {e}"]})
+        receipt.update(status=f"refused: {e}", inputs=inputs, column_map=columns_rec,
+                       exact_equivalence={"passed": False, "failures": [f"required evidence missing or invalid: {e}"]})
         (out / "c05_standalone_receipt.json").write_text(json.dumps(receipt, indent=2, default=str), "utf-8")
         return 2, receipt
     accepted_sha = hashlib.sha256(acc_bytes).hexdigest()
@@ -557,7 +586,7 @@ def run(*, calendar, identities, source, actions, membership, classification, la
         receipt.update(status=f"refused: {e}", inputs=inputs, exact_equivalence={"passed": False, "failures": [why]})
         (out / "c05_standalone_receipt.json").write_text(json.dumps(receipt, indent=2, default=str), "utf-8")
         return 2, receipt
-    fp = source_fingerprint(scope, inputs)
+    fp = source_fingerprint(scope, inputs, profile)
     cells_manifest = rc.write_cells(compute_cells(panel, eligible, cls, sym), out / "cells_ours.csv",
                                     source_fingerprint=fp)
     # the accepted panel is read only now, after our cells exist
@@ -583,7 +612,7 @@ def run(*, calendar, identities, source, actions, membership, classification, la
         if exact["passed"] else "not passed",
         inputs=inputs, corporate_actions=applied,
         arithmetic=ARITHMETIC,
-        candidate_source_fingerprint={"procedure": SOURCE_PROCEDURE, "sha256": fp,
+        candidate_source_fingerprint={"procedure": SOURCE_PROCEDURE, "profile": profile, "sha256": fp,
                                       "note": "candidate only: not the original G3 input fingerprint"},
         comparison={"cells_ours": len(ours), "cells_accepted": len(acc), "keys_equal": set(ours) == set(acc),
                     "keys_sha256": keys, "fields_compared": list(rc.IDENTITY + rc.STATES + rc.NUMBERS),
@@ -592,6 +621,7 @@ def run(*, calendar, identities, source, actions, membership, classification, la
                     "category_totals_ours": cells_manifest["category_totals"],
                     "category_totals_accepted": rc._totals(acc)},
         accepted_file={"file": Path(accepted).name, "sha256": accepted_sha},
+        column_map=columns_rec,
         pin=None if pin_obj is None else {"file": Path(pin).name, "sha256": hashlib.sha256(_read_bytes(pin)).hexdigest(),
                                           **{k: pin_obj.get(k) for k in ("accepted_sha256", "cells", "keys_sha256",
                                                                          "first_session", "last_session",
@@ -601,7 +631,7 @@ def run(*, calendar, identities, source, actions, membership, classification, la
         outputs={"cells_ours.csv": cells_manifest["sha256"], "discrepancies.csv": reg_sha},
         code=code_manifest())
     (out / "retrospective_checkpoint_proposal.json").write_text(
-        json.dumps(proposal(scope, inputs, fp, accepted_sha, keys), indent=2, default=str), "utf-8")
+        json.dumps(proposal(scope, inputs, fp, accepted_sha, keys, profile), indent=2, default=str), "utf-8")
     (out / "c05_standalone_receipt.json").write_text(json.dumps(receipt, indent=2, default=str), "utf-8")
     return (0 if exact["passed"] else 1), receipt
 
@@ -613,13 +643,15 @@ def main(argv=None) -> int:
     for name in ("calendar", "identities", "source", "actions", "membership", "classification", "labels",
                  "accepted"):
         ap.add_argument(f"--{name}", required=True)
+    ap.add_argument("--profile", required=True, choices=PROFILES,
+                    help="start profile: predecessor/1 (one declared predecessor session) or cold-start/1 (none)")
     ap.add_argument("--columns")
     ap.add_argument("--pin")
     ap.add_argument("--out", default="runtime/rulebook/c05_standalone")
     a = ap.parse_args(argv)
     code, r = run(calendar=a.calendar, identities=a.identities, source=a.source, actions=a.actions,
                   membership=a.membership, classification=a.classification, labels=a.labels, accepted=a.accepted,
-                  columns=a.columns, pin=a.pin, out=a.out)
+                  columns=a.columns, pin=a.pin, out=a.out, profile=a.profile)
     print(json.dumps({"status": r.get("status"), "exact_equivalence": r.get("exact_equivalence"),
                       "comparison": {k: v for k, v in (r.get("comparison") or {}).items()
                                      if k in ("cells_ours", "cells_accepted", "keys_equal", "discrepancies")},

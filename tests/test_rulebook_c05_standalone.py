@@ -396,10 +396,115 @@ class PinAndMutations(unittest.TestCase):
 
     def test_the_command_line_exits_nonzero_outside_the_c05_scope(self):
         argv = sum(([f"--{k}", str(v)] for k, v in self.f.items()), []) + [
-            "--accepted", str(self.acc), "--out", str(self.d / "cli")]
+            "--accepted", str(self.acc), "--out", str(self.d / "cli"), "--profile", SA.PROFILE_PREDECESSOR]
         self.assertEqual(SA.main(argv), 2)          # 30 sessions are not the 229 of the C05 scope
         self.assertIn("analysis sessions",
                       json.loads((self.d / "cli" / "c05_standalone_receipt.json").read_text())["status"])
+
+
+class StartProfiles(unittest.TestCase):
+    """cold-start/1: no predecessor and no fabricated row; predecessor/1 is unchanged (regression)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.d = Path(cls.tmp.name)
+        cls.f = write(cls.d)
+        cold = cls.d / "calendar_cold.csv"
+        cold.write_text("\n".join(l for l in cls.f["calendar"].read_text().splitlines() if "predecessor" not in l) + "\n")
+        src = cls.d / "source_cold.csv"
+        src.write_text("\n".join(l for l in cls.f["source"].read_text().splitlines()
+                                 if not l.startswith(PRED.isoformat())) + "\n")
+        cls.cold = {**cls.f, "calendar": cold, "source": src}
+        cls.acc = cls.d / "accepted.csv"
+        cls.acc.write_text(",".join(rc.COLUMNS) + "\n")
+        cls.pc, cls.pr = go(cls.f, cls.d / "pred", accepted=cls.acc)
+        cls.cc, cls.cr = SA.run(**{k: v for k, v in cls.cold.items()}, accepted=cls.acc, out=cls.d / "cold",
+                                scope=SCOPE, profile=SA.PROFILE_COLD_START)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_a_cold_start_runs_without_a_predecessor_and_leaves_the_first_row_unavailable(self):
+        self.assertEqual(self.cc, 1, self.cr.get("status"))                 # compared, not passed (no pin)
+        self.assertEqual(self.cr["profile"], SA.PROFILE_COLD_START)
+        self.assertEqual(self.cr["inputs"]["source"]["consumed"]["predecessor_rows"], 0)
+        cal, days, pred, _ = SA.load_calendar(self.cold["calendar"], SCOPE, SA.PROFILE_COLD_START)
+        ids, names, _ = SA.load_identities(self.cold["identities"], SCOPE)
+        src, _ = SA.load_source(self.cold["source"], cal, days, pred, ids)
+        from market_pulse.rulebook.gap_study import load_actions
+        panel, _ = SA.build_panel(cal, days, pred, ids, src, load_actions(self.cold["actions"]))
+        self.assertIsNone(pred)
+        self.assertTrue(np.isnan(panel.ret[0]).all())
+        self.assertTrue(all(str(x).startswith("cold start") for x in panel.ret_reason[0]))
+
+    def test_both_profiles_give_the_same_cells_and_different_fingerprints(self):
+        a = (self.d / "pred" / "cells_ours.csv").read_bytes()
+        b = (self.d / "cold" / "cells_ours.csv").read_bytes()
+        strip = lambda x: [ln for ln in x.decode().splitlines()]
+        self.assertEqual(rc.read_cells(self.d / "pred" / "cells_ours.csv"), rc.read_cells(self.d / "cold" / "cells_ours.csv"))
+        self.assertEqual(len(strip(a)), len(strip(b)))
+        self.assertNotEqual(self.pr["candidate_source_fingerprint"]["sha256"],
+                            self.cr["candidate_source_fingerprint"]["sha256"])
+
+    def test_each_profile_refuses_the_other_calendar(self):
+        with tempfile.TemporaryDirectory() as t:
+            code, r = SA.run(**self.f, accepted=self.acc, out=Path(t), scope=SCOPE, profile=SA.PROFILE_COLD_START)
+            self.assertEqual(code, 2)
+            self.assertIn("a cold start has none", r["status"])
+            code, r = go(self.cold, Path(t), accepted=self.acc)                # predecessor/1, the default
+            self.assertEqual(code, 2)
+            self.assertIn("exactly one declared predecessor needed", r["status"])
+            code, r = go({**self.f, "source": self.cold["source"]}, Path(t), accepted=self.acc)
+            self.assertEqual(code, 2)
+            self.assertIn("no row on the declared predecessor", r["status"])
+            code, r = SA.run(**self.f, accepted=self.acc, out=Path(t), scope=SCOPE, profile="warm/9")
+            self.assertEqual(code, 2)
+            self.assertIn("unknown start profile", r["status"])
+
+    def test_the_predecessor_rows_are_hashed_but_change_no_cell(self):
+        lines = self.f["source"].read_text().splitlines()
+        k = next(i for i, l in enumerate(lines) if l.startswith(PRED.isoformat()))
+        parts = lines[k].split(",")
+        parts[4] = f"{float(parts[4]) + 1:.2f}"
+        lines[k] = ",".join(parts)
+        with tempfile.TemporaryDirectory() as t:
+            src = Path(t) / "source.csv"
+            src.write_text("\n".join(lines) + "\n")
+            code, r = go({**self.f, "source": src}, Path(t) / "o", accepted=self.acc)
+            self.assertEqual(rc.read_cells(Path(t) / "o" / "cells_ours.csv"),
+                             rc.read_cells(self.d / "pred" / "cells_ours.csv"))
+        self.assertNotEqual(r["inputs"]["source"]["consumed"]["sha256"], self.pr["inputs"]["source"]["consumed"]["sha256"])
+        self.assertNotEqual(r["candidate_source_fingerprint"]["sha256"], self.pr["candidate_source_fingerprint"]["sha256"])
+
+    def test_the_fingerprint_serialization_can_be_precomputed_independently(self):
+        """docs/c05_standalone.md: sha256 of the UTF-8 compact JSON, keys sorted, separators , and :."""
+        import hashlib
+        r = self.cr
+        lines = sorted(l.split(",")[0] + "\x1f" + l.split(",")[1]
+                       for l in self.cold["calendar"].read_text().splitlines()[1:])
+        self.assertEqual(r["inputs"]["calendar"]["consumed"]["sha256"],
+                         hashlib.sha256("".join(x + "\n" for x in lines).encode()).hexdigest())
+        for k, v in r["inputs"].items():
+            self.assertEqual(v["sha256"], hashlib.sha256(Path(self.cold[k]).read_bytes()).hexdigest(), k)
+        doc = {"procedure": "c05-standalone-source/2", "profile": "cold-start/1",
+               "scope": {"first": SCOPE.first, "last": SCOPE.last, "sessions": SCOPE.sessions,
+                         "identities": SCOPE.identities},
+               "inputs": {k: {"sha256": v["sha256"], "consumed": v["consumed"]["sha256"],
+                              "register": v.get("register")} for k, v in r["inputs"].items()}}
+        text = json.dumps(doc, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), r["candidate_source_fingerprint"]["sha256"])
+
+    def test_the_receipt_binds_the_column_map_bytes(self):
+        cm = self.d / "columns.json"
+        cm.write_bytes(json.dumps({c: c for c in rc.COLUMNS}).encode())
+        with tempfile.TemporaryDirectory() as t:
+            _, r = SA.run(**self.f, accepted=self.acc, columns=cm, out=Path(t), scope=SCOPE)
+        import hashlib
+        self.assertEqual(r["column_map"], {"supplied": True, "file": "columns.json", "bytes": cm.stat().st_size,
+                                           "sha256": hashlib.sha256(cm.read_bytes()).hexdigest()})
+        self.assertFalse(self.pr["column_map"]["supplied"])
 
 
 if __name__ == "__main__":
