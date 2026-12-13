@@ -1,3 +1,7 @@
 {
-  "producer_enabled": true
+  "producer_enabled": true,
+  "warmstart": {
+    "manifest": "data/atlas/warmstart_manifest.json",
+    "cash_zip_dir": "data/nse/daily/cash_bhavcopy"
+  }
 }

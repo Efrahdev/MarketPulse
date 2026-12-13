@@ -253,33 +253,48 @@ class Engine:
         self.published.set_status(state="current", detail=f"Daily snapshot of {session} ({published} written, {ms} ms)",
                                   at=now.isoformat())
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
-        self.atlas.due({"session": session.isoformat(), "daily_generation": self.published.generation})
+        self.atlas.due(self.atlas_target(session))
         return f"published {published}"
+
+    def atlas_target(self, session):
+        """What the map must match: the daily publication (session, generation) and the warm-start files' stamp."""
+        from . import atlas_warmstart
+        return {"session": session.isoformat(), "daily_generation": self.published.generation,
+                "warmstart": atlas_warmstart.signature()}
 
     def atlas_step(self, conn):
         """Publish the Forward Atlas map for the current daily data when it is due (atlas.Retry decides: once per
-        target, bounded backoff on failure, nothing on an unchanged published target). Never in a request."""
-        return self.atlas.step(lambda target: self.publish_atlas(conn, target), self.monotonic())
+        target, bounded backoff on failure, nothing on an unchanged published target). Never in a request.
+        A changed warm-start manifest or archive folder (two file stats per step) makes a new target."""
+        from . import atlas_warmstart
+        target = self.atlas.target
+        if target is not None:
+            stamp = atlas_warmstart.signature()
+            if stamp != target.get("warmstart"):
+                self.atlas.due({**target, "warmstart": stamp})
+        return self.atlas.step(lambda t: self.publish_atlas(conn, t), self.monotonic())
 
     def publish_atlas(self, conn, target):
         """Forward Atlas map (intelligence/atlas.py), after the daily snapshot is already live: read the dated
         inputs, compute the canonical cells once per new input fingerprint, and swap the map in whole. Requests only
         read the published bytes. Off with config/atlas.json "producer_enabled": false. Writes nothing.
+        The sessions before the database history come from the frozen archive warm-start (atlas_warmstart.py),
+        joined in a private in-memory database; when it is configured but unavailable, nothing is published.
         Returns the publication meta, or None on failure (the store then says stale or failed)."""
-        from . import atlas, atlas_inputs, membership_history
+        from . import atlas, atlas_inputs, atlas_warmstart, membership_history
         store = self.atlas.store
         session = datetime.fromisoformat(target["session"]).date()
         try:
             ADMISSION.pause()
             started = clock_time.perf_counter()
-            m = atlas_inputs.from_database(conn, session,
-                                           assumed=membership_history.runtime_observation(self.clock))
+            m, warm = atlas_warmstart.inputs(conn, session,
+                                             assumed=membership_history.runtime_observation(self.clock))
             read_ms = round((clock_time.perf_counter() - started) * 1000, 1)
             ADMISSION.pause()
             meta = atlas.publish(m, published_at=self.clock(), effective=atlas_inputs.effective_time,
                                  pause=ADMISSION.pause, store=store, target=target)
             meta["read_ms"] = read_ms
-            store.note(read_ms=read_ms)
+            store.note(read_ms=read_ms, warmstart=warm)
             print(f"Atlas map for {session}: {meta}", flush=True)
             return meta
         except Exception as exc:

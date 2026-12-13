@@ -422,17 +422,17 @@ class EngineRetry(unittest.TestCase):
         import tempfile
         sys.path.insert(0, str(ROOT / "tests"))
         import rotation_fixture as fixture
-        from market_pulse.intelligence import api, atlas_inputs, engine
+        from market_pulse.intelligence import api, atlas_warmstart, engine
         reads = []
 
         def fake_inputs(conn, session, **kw):
             reads.append(session)
             if len(reads) == 1:
                 raise RuntimeError("transient read failure")
-            return synthetic(N=24, seed=5)
+            return synthetic(N=24, seed=5), None
 
-        real = atlas_inputs.from_database
-        atlas_inputs.from_database = fake_inputs
+        real = atlas_warmstart.inputs
+        atlas_warmstart.inputs = fake_inputs
         try:
             with tempfile.TemporaryDirectory() as d:
                 store = atlas.Store(Switch(d).path)
@@ -462,7 +462,7 @@ class EngineRetry(unittest.TestCase):
                 self.assertEqual(len(reads), 2)                       # no read or compute on unchanged success
                 self.assertEqual(published.generation, generation)
         finally:
-            atlas_inputs.from_database = real
+            atlas_warmstart.inputs = real
 
 
 C05 = os.environ.get("MP_C05_DIR")

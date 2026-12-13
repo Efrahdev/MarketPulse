@@ -404,13 +404,28 @@ def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Sto
     t0 = time.perf_counter()
     cells = compute(m, pause)
     t1 = time.perf_counter()
-    body = encode(build(m, cells, published_at=published_at, effective=effective))
+    payload = build(m, cells, published_at=published_at, effective=effective)
+    check_not_empty(payload)
+    body = encode(payload)
     t2 = time.perf_counter()
     meta = {"model_version": key[0], "source_fingerprint": key[1], "published_at": published_at.isoformat(),
             "last_session": str(m.sessions[-1]), "compute_ms": round((t1 - t0) * 1000, 1),
             "encode_ms": round((t2 - t1) * 1000, 1), "bytes": len(body)}
     store.put(key, body, meta, target)
     return meta
+
+
+class EmptyMap(ValueError):
+    """The latest freeze has no stock with both a known L and a known R: never published (a too-short history)."""
+
+
+def check_not_empty(payload: dict):
+    paired = sum(pts[-1]["pk"] for pts in payload["sector_points"].values() if pts)
+    if paired == 0:
+        last = payload["freezes"][-1]["session"] if payload["freezes"] else None
+        raise EmptyMap(f"No stock has both a known L and a known R on {last} "
+                       f"({payload['source']['sessions']} sessions of history): the map is not published")
+    return paired
 
 
 class Retry:

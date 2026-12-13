@@ -14,8 +14,9 @@ known and neither positive, unknown = either gate unknown. Stages use the gates,
 
 Candidate inputs (choose one):
   --c05-dir DIR        the accepted C05 package folder (accepted_math_inputs.npz); full precision
-  --db FILE --through YYYY-MM-DD [--assume-current-reference]
-                       an immutable COPY of the app database, opened read-only; never the live file
+  --db FILE --through YYYY-MM-DD [--assume-current-reference] [--warmstart]
+                       an immutable COPY of the app database, opened read-only; never the live file.
+                       --warmstart joins the frozen archive prefix exactly as the producer does
   --payload FILE       a published /api/rotation/atlas body (rounded to 6 digits, so medians use --tol 5e-7)
 
 Exit code 0: every overlapping value matches. 1: a mismatch. 2: bad input (hash, file, no overlap).
@@ -23,7 +24,7 @@ Exit code 0: every overlapping value matches. 1: a mismatch. 2: bad input (hash,
 Example (PC, from the MarketPulse project root, files kept outside the repository):
   .\\.venv\\Scripts\\python.exe -B scripts\\atlas_oracle_compare.py ^
       --evidence <private>\\atlas_sector_evidence.json --receipt <private>\\verification_receipt.json ^
-      --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference
+      --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --warmstart
 """
 from __future__ import annotations
 
@@ -70,7 +71,12 @@ def candidate(args):
     assumed = (membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
                if args.assume_current_reference else None)
     with duckdb.connect(str(db), read_only=True) as conn:
-        m = atlas_inputs.from_database(conn, date.fromisoformat(args.through), assumed=assumed)
+        if args.warmstart:
+            from market_pulse.intelligence import atlas_warmstart
+            m, report = atlas_warmstart.inputs(conn, date.fromisoformat(args.through), assumed=assumed)
+            print("warm-start", json.dumps(report))
+        else:
+            m = atlas_inputs.from_database(conn, date.fromisoformat(args.through), assumed=assumed)
     return atlas.build(m, digits=None), f"database copy read-only through {args.through} ({m.source})"
 
 
@@ -90,6 +96,8 @@ def main(argv=None):
     src.add_argument("--payload")
     ap.add_argument("--through")
     ap.add_argument("--assume-current-reference", action="store_true")
+    ap.add_argument("--warmstart", action="store_true",
+                    help="with --db: join the frozen archive warm-start (config/atlas.json) as the producer does")
     ap.add_argument("--tol", type=float, default=None, help="median tolerance (default 1e-12; 5e-7 for --payload)")
     args = ap.parse_args(argv)
     if args.db and not args.through:
