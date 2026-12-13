@@ -39,7 +39,7 @@ def selection_versions(cfg=None):
 
 class Engine:
     def __init__(self, db, published=api.PUBLISHED, clock=now_ist, row_reader=None, poll=20.0, bucket_reader=None,
-                 atlas_store=None):
+                 atlas_store=None, atlas_spawn=None):
         self.db = db
         self.published = published
         self.clock = clock
@@ -61,9 +61,14 @@ class Engine:
         self.last_error = None
         self.live = None               # today's live shortlist (transitions.LiveList)
         self.live_journal = []         # today's candidate events (newest last)
-        from . import atlas
-        self.atlas = atlas.Retry(atlas_store or atlas.STORE)   # Forward Atlas map: own target, bounded retry
+        from . import atlas, atlas_publisher
         self.monotonic = clock_time.monotonic
+        # Forward Atlas map: own target and bounded retry (atlas.Retry), built off this step's lock on one
+        # low-priority background thread (atlas_publisher.Publisher); the step only hands over the database part.
+        extra = {"spawn": atlas_spawn} if atlas_spawn is not None else {}
+        self.atlas = atlas_publisher.Publisher(atlas_store or atlas.STORE, clock=lambda: self.clock(),
+                                               monotonic=lambda: self.monotonic(), admission=ADMISSION,
+                                               wake=self.wake.set, **extra)
 
     # ---- supervision (Control Centre) ---------------------------------------------------------------
     def status(self):
@@ -91,6 +96,7 @@ class Engine:
 
     def stop(self):
         self.stop_event.set()
+        self.atlas.shutdown()          # a running map build is cancelled; anything finishing later is refused
         self.wake.set()
 
     def _run(self):
@@ -263,45 +269,48 @@ class Engine:
                 "warmstart": atlas_warmstart.signature()}
 
     def atlas_step(self, conn):
-        """Publish the Forward Atlas map for the current daily data when it is due (atlas.Retry decides: once per
-        target, bounded backoff on failure, nothing on an unchanged published target). Never in a request.
-        A changed warm-start manifest or archive folder (two file stats per step) makes a new target."""
+        """Start the Forward Atlas map build for the current daily data when it is due (atlas.Retry decides: once
+        per target, bounded backoff on failure, nothing on an unchanged published target). Never in a request.
+        Only the database part is read here; the build runs on its own background thread and never holds this
+        step's lock. A changed warm-start manifest or archive folder (two file stats per step) makes a new target."""
         from . import atlas_warmstart
         target = self.atlas.target
         if target is not None:
             stamp = atlas_warmstart.signature()
             if stamp != target.get("warmstart"):
                 self.atlas.due({**target, "warmstart": stamp})
-        return self.atlas.step(lambda t: self.publish_atlas(conn, t), self.monotonic())
+        return self.atlas.step(lambda t: self.prepare_atlas(conn, t), self.monotonic())
 
-    def publish_atlas(self, conn, target):
-        """Forward Atlas map (intelligence/atlas.py), after the daily snapshot is already live: read the dated
-        inputs, compute the canonical cells once per new input fingerprint, and swap the map in whole. Requests only
-        read the published bytes. Off with config/atlas.json "producer_enabled": false. Writes nothing.
-        The sessions before the database history come from the frozen archive warm-start (atlas_warmstart.py),
-        joined in a private in-memory database; when it is configured but unavailable, nothing is published.
-        Returns the publication meta, or None on failure (the store then says stale or failed)."""
-        from . import atlas, atlas_inputs, atlas_warmstart, membership_history
+    def prepare_atlas(self, conn, target):
+        """The engine-thread part of a map build, on this step's own reader: the dated database inputs (bounded: the
+        tail after the warm-start boundary, or the whole database inputs when no warm-start is configured). Returns
+        the Work for the background thread, which holds no connection: archive prefix, private in-memory join,
+        canonical cells and encoded body (atlas.prepare). Off with config/atlas.json "producer_enabled": false.
+        Writes nothing. When the warm-start is configured but unavailable, nothing is published."""
+        from . import atlas, atlas_inputs, atlas_publisher, atlas_warmstart, membership_history
         store = self.atlas.store
         session = datetime.fromisoformat(target["session"]).date()
-        try:
-            ADMISSION.pause()
-            started = clock_time.perf_counter()
-            m, warm = atlas_warmstart.inputs(conn, session,
-                                             assumed=membership_history.runtime_observation(self.clock))
-            read_ms = round((clock_time.perf_counter() - started) * 1000, 1)
-            ADMISSION.pause()
-            meta = atlas.publish(m, published_at=self.clock(), effective=atlas_inputs.effective_time,
-                                 pause=ADMISSION.pause, store=store, target=target)
-            meta["read_ms"] = read_ms
-            store.note(read_ms=read_ms, warmstart=warm)
-            print(f"Atlas map for {session}: {meta}", flush=True)
-            return meta
-        except Exception as exc:
-            detail = f"{type(exc).__name__}: {exc}"
-            store.fail(detail)
-            print(f"Atlas map for {session} failed ({detail}).", flush=True)
-            return None
+        bundle = self.daily_bundle
+        started = clock_time.perf_counter()
+        evidence = atlas_warmstart.snapshot(conn, session, assumed=membership_history.runtime_observation(self.clock))
+        snapshot_ms = round((clock_time.perf_counter() - started) * 1000, 1)
+        extra = {"snapshot_ms": snapshot_ms}
+
+        def run(pause):
+            t0 = clock_time.perf_counter()
+            m, warm = atlas_warmstart.inputs_from(evidence, pause=pause)
+            extra["read_ms"] = round((clock_time.perf_counter() - t0) * 1000, 1)
+            extra["warmstart"] = warm
+            current = store.current
+            prepared = atlas.prepare(m, effective=atlas_inputs.effective_time, pause=pause,
+                                     current_key=current[0] if current is not None else None)
+            print(f"Atlas map for {session} ready to publish: {prepared.meta} {extra}", flush=True)
+            return prepared
+
+        def still_valid():
+            return self.daily_bundle is bundle and atlas_warmstart.signature() == target.get("warmstart")
+
+        return atlas_publisher.Work(run, still_valid, extra)
 
     def warm(self, bundle, rows):
         """Build the Rotation workspace replies of recent rows now (newest first), so the page opens from the

@@ -350,6 +350,31 @@ class Join(unittest.TestCase):
         self.assertIn("warm-start 164 archive sessions", m.source)
         self.assertTrue(m.fingerprint.endswith(":ws" + report["manifest_sha256"][:16]))
 
+    def test_split_hand_over_equals_inputs_without_touching_the_live_database_later(self):
+        """The publisher's two halves: snapshot on the engine's reader, then inputs_from with that reader closed."""
+        m, report = self.combined()
+        db = self.database(self.PREFIX)
+        ws._CACHE.clear()
+        ev = ws.snapshot(db, self.end, assumed=self.assumed, cfg=self.cfg, register=self.register)
+        db.close()                                           # the background half must not need it
+        pauses = []
+        m2, report2 = ws.inputs_from(ev, pause=lambda: pauses.append(1))
+        self.assertGreater(len(pauses), self.PREFIX)         # one per archive file, plus the joins
+        self.assertEqual((m2.sessions, m2.symbols, m2.provenance, m2.fingerprint, m2.source),
+                         (m.sessions, m.symbols, m.provenance, m.fingerprint, m.source))
+        np.testing.assert_array_equal(m2.returns, m.returns)
+        np.testing.assert_array_equal(m2.eligible, m.eligible)
+        np.testing.assert_array_equal(m2.sector, m.sector)
+        np.testing.assert_array_equal(m2.industry, m.industry)
+        self.assertEqual(report2, report)
+
+    def test_manifest_changed_between_the_halves_is_refused(self):
+        db = self.database(self.PREFIX)
+        ev = ws.snapshot(db, self.end, assumed=self.assumed, cfg=self.cfg, register=self.register)
+        from dataclasses import replace
+        with self.assertRaisesRegex(ws.Unavailable, "manifest changed during the build"):
+            ws.inputs_from(replace(ev, manifest_sha256="0" * 64))
+
     def test_database_alone_is_refused_and_combined_publishes(self):
         from market_pulse.intelligence import atlas_inputs
         at = datetime(2026, 12, 13, 22, tzinfo=IST)

@@ -182,12 +182,13 @@ def stage(l_state, r_state):
 
 
 def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, effective=None,
-          freezes: int = FREEZES, baseline: int = BASELINE, digits: int | None = DIGITS) -> dict:
+          freezes: int = FREEZES, baseline: int = BASELINE, digits: int | None = DIGITS, pause=None) -> dict:
     """The map payload for the last `freezes` sessions plus `baseline` earlier ones. JSON-safe, no NaN.
 
     effective: session -> decision time (when a freeze may first be used), or None.
     digits: published rounding of scores and medians (None = full precision, for verification). Sector medians are
-    always computed from unrounded scores, so rounding never moves a median beyond its own last digit."""
+    always computed from unrounded scores, so rounding never moves a median beyond its own last digit.
+    pause: called every 256 stocks and per sector (a yield-or-cancel point; it changes no value)."""
     L, R, LN = cells if cells is not None else compute(m)
     T = len(m.sessions)
     rows = list(range(max(0, T - freezes - baseline), T))
@@ -206,6 +207,8 @@ def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, ef
     stocks, cells_out = [], {}
     last = rows[-1]
     for j, sym in enumerate(m.symbols):
+        if pause is not None and j and j % 256 == 0:
+            pause()
         seq = []
         for t in rows:
             ls, rs = str(L.state[t, j]), str(R.state[t, j])
@@ -227,6 +230,8 @@ def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, ef
     ids = sorted({c[4] for seq in cells_out.values() for c in seq if c[4]})
     sector_points = {}
     for g in ids:
+        if pause is not None:
+            pause()
         pts = []
         for k in range(len(rows)):
             mem = [seq[k] for seq in cells_out.values() if seq[k][4] == g]
@@ -406,27 +411,66 @@ class Store:
 STORE = Store()
 
 
+# The map body is encoded once, with this placeholder where the publication time goes. The time is written in at
+# the atomic swap (Prepared.body_at), so the body and the status carry the same instant: the moment it went live.
+PUBLISHED_AT = "__atlas_published_at_placeholder__"
+_PLACEHOLDER = json.dumps(PUBLISHED_AT).encode()
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """A computed map waiting to be published: everything but the publication time. `skip`: the same code and
+    inputs as the map already published (it is re-labelled for the new target without recomputing)."""
+    key: tuple
+    template: bytes | None
+    meta: dict
+    skip: bool = False
+
+    def body_at(self, at: datetime) -> bytes:
+        return self.template.replace(_PLACEHOLDER, json.dumps(at.isoformat()).encode(), 1)
+
+
+def prepare(m: MathInputs, *, effective=None, pause=None, current_key=None) -> Prepared:
+    """Compute and encode the map for these inputs (no store, no clock). Pure: the same as `publish` up to the swap."""
+    import time
+    key = (code_version(), m.fingerprint)
+    if current_key == key:
+        return Prepared(key, None, {"skipped": True}, skip=True)
+    t0 = time.perf_counter()
+    cells = compute(m, pause)
+    if pause is not None:
+        pause()
+    t1 = time.perf_counter()
+    payload = build(m, cells, published_at=None, effective=effective, pause=pause)
+    check_not_empty(payload)
+    payload["published_at"] = PUBLISHED_AT
+    body = encode(payload)
+    if body.count(_PLACEHOLDER) != 1:
+        raise ValueError("The map body must hold the publication-time placeholder exactly once")
+    t2 = time.perf_counter()
+    meta = {"model_version": key[0], "source_fingerprint": key[1], "last_session": str(m.sessions[-1]),
+            "compute_ms": round((t1 - t0) * 1000, 1), "encode_ms": round((t2 - t1) * 1000, 1), "bytes": len(body)}
+    return Prepared(key, body, meta)
+
+
+def commit(prepared: Prepared, *, at: datetime, store: Store, target=None, extra=None) -> dict:
+    """The atomic swap: write the publication time into the body and put body and status in at once (one view)."""
+    if prepared.skip:
+        store.retarget(target if target is not None else store.target)
+        return {"skipped": True}
+    meta = {**prepared.meta, **(extra or {}), "published_at": at.isoformat()}
+    store.put(prepared.key, prepared.body_at(at), meta, target)
+    return meta
+
+
 def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Store = STORE, pause=None,
             target=None) -> dict:
     """Compute and swap in the map for these inputs, unless the same inputs and code are already published (then
-    the published map is re-labelled for `target` without recomputing)."""
-    import time
-    key = (code_version(), m.fingerprint)
-    if store.current is not None and store.current[0] == key:
-        store.retarget(target if target is not None else store.target)
-        return {"skipped": True}
-    t0 = time.perf_counter()
-    cells = compute(m, pause)
-    t1 = time.perf_counter()
-    payload = build(m, cells, published_at=published_at, effective=effective)
-    check_not_empty(payload)
-    body = encode(payload)
-    t2 = time.perf_counter()
-    meta = {"model_version": key[0], "source_fingerprint": key[1], "published_at": published_at.isoformat(),
-            "last_session": str(m.sessions[-1]), "compute_ms": round((t1 - t0) * 1000, 1),
-            "encode_ms": round((t2 - t1) * 1000, 1), "bytes": len(body)}
-    store.put(key, body, meta, target)
-    return meta
+    the published map is re-labelled for `target` without recomputing). Synchronous: tests, scripts and parity
+    checks; the engine publishes through atlas_publisher.Publisher, off its step lock."""
+    current = store.current
+    prepared = prepare(m, effective=effective, pause=pause, current_key=current[0] if current is not None else None)
+    return commit(prepared, at=published_at, store=store, target=target)
 
 
 class EmptyMap(ValueError):
@@ -470,8 +514,8 @@ class Retry:
         if self.store.enabled():
             self.store.expect(target)
 
-    def step(self, run, now: float) -> str:
-        """`run(target)` reads the inputs and publishes (returns meta, or None on failure). `now`: monotonic s."""
+    def decide(self, now: float) -> str:
+        """"run" when the map should be built now; otherwise what the step did instead (the policy, no work)."""
         store = self.store
         if not store.enabled():
             if store.status.get("state") != "disabled":
@@ -479,10 +523,8 @@ class Retry:
             self.off = True
             self.last = "disabled"
             return self.last
-        if self.off:                    # switched back on: a fresh start for the same target
-            self.off, self.attempts, self.next_at = False, 0, 0.0
-            if self.target is not None:
-                store.expect(self.target)
+        if self.off:
+            self.reenable()
         target = self.target
         if target is None:
             self.last = "no target"
@@ -493,21 +535,39 @@ class Retry:
         elif now < self.next_at:
             self.last = "waiting"
         else:
-            meta = run(target)
-            if meta is None:
-                self.attempts += 1
-                if self.attempts > len(self.delays):
-                    store.note(retry=f"Stopped after {self.attempts} attempts; tries again when new daily data "
-                                     "arrives or the switch is turned off and on.")
-                else:
-                    delay = self.delays[self.attempts - 1]
-                    self.next_at = now + delay
-                    store.note(retry=f"Attempt {self.attempts} failed; next try in {delay} s.")
-                self.last = "failed"
-            else:
-                self.done, self.attempts, self.next_at = target, 0, 0.0
-                self.last = "skipped" if meta.get("skipped") else "published"
+            return "run"
         return self.last
+
+    def reenable(self):
+        """Switched back on: a fresh start for the same target."""
+        self.off, self.attempts, self.next_at = False, 0, 0.0
+        if self.target is not None:
+            self.store.expect(self.target)
+
+    def record(self, meta, now: float, target=None) -> str:
+        """The outcome of one build for `target` (meta, or None on failure); `now`: monotonic s."""
+        store = self.store
+        if meta is None:
+            self.attempts += 1
+            if self.attempts > len(self.delays):
+                store.note(retry=f"Stopped after {self.attempts} attempts; tries again when new daily data "
+                                 "arrives or the switch is turned off and on.")
+            else:
+                delay = self.delays[self.attempts - 1]
+                self.next_at = now + delay
+                store.note(retry=f"Attempt {self.attempts} failed; next try in {delay} s.")
+            self.last = "failed"
+        else:
+            self.done, self.attempts, self.next_at = (target if target is not None else self.target), 0, 0.0
+            self.last = "skipped" if meta.get("skipped") else "published"
+        return self.last
+
+    def step(self, run, now: float) -> str:
+        """`run(target)` reads the inputs and publishes (returns meta, or None on failure). `now`: monotonic s."""
+        if self.decide(now) != "run":
+            return self.last
+        target = self.target
+        return self.record(run(target), now, target)
 
 
 def from_arrays(sessions, symbols, returns, eligible, sector_codes, sector_ids, industry_codes, industry_ids,

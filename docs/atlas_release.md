@@ -1,6 +1,6 @@
 # Forward Atlas: preflight, hold criteria and rollback
 
-The Atlas tab is read-only. It adds no database writer, no migration, no order path and no change to strategy, ranking or risk. The map is computed once per published daily generation by the engine's background thread, kept in memory as immutable bytes, and served only when it is current. A browser never computes it.
+The Atlas tab is read-only. It adds no database writer, no migration, no order path and no change to strategy, ranking or risk. The map is computed once per published daily generation, kept in memory as immutable bytes, and served only when it is current. The engine step reads only the database part (the tail after the warm-start boundary) on its own reader; the archive read, join and compute run on one low-priority background build that never holds the step lock (section 6). A browser never computes it.
 
 Nothing here deploys. Run every step on an isolated copy or the offline preview, never against the live process.
 
@@ -8,9 +8,9 @@ Nothing here deploys. Run every step on an isolated copy or the offline preview,
 
 1. Unit tests (Python):
 
-       .venv\Scripts\python.exe -m unittest tests.test_atlas tests.test_atlas_warmstart
+       .venv\Scripts\python.exe -m unittest tests.test_atlas tests.test_atlas_warmstart tests.test_atlas_publisher tests.test_phase4
 
-   Every duckdb-gated class (Route, EngineRetry, Join) must run here, not skip.
+   Every duckdb-gated class (Route, EngineRetry, Join, EngineOffTheLock) must run here, not skip.
 
 2. Frontend tests:
 
@@ -61,11 +61,12 @@ Hold the release if any of these is true:
 - any oracle date fails;
 - the browser check reports a layout, console, CSP or asset failure on any viewport;
 - warm map p95 is above 50 ms;
-- the status shows a model version, source fingerprint or publication time that does not match the run.
+- the status shows a model version, source fingerprint or publication time that does not match the run;
+- any check in section 6 fails, in particular a live tick that waits for the map build.
 
 ## 3. Rollback (reversible, smallest first)
 
-1. **Switch off the producer.** Set `"producer_enabled": false` in `config/atlas.json`. The route answers 503 "disabled" at once (the switch is read on every request, cached by file time), and the engine stops publishing on its next step. No restart. An open tab shows the disabled reason and clears the map.
+1. **Switch off the producer.** Set `"producer_enabled": false` in `config/atlas.json`. The route answers 503 "disabled" at once (the switch is read on every request, cached by file time), and on its next step the engine cancels a running build (it stops at its next pause point and its result is refused). No restart. An open tab shows the disabled reason and clears the map.
 2. **Hide the tab.** Set `ATLAS_ENABLED = false` in `src/market_pulse/web/static/legacy/js/core.js`. The tab disappears and `#atlas` falls back to Rotation. Needs an owner-run app restart and a browser reload.
 3. **Revert the code.** `git revert` the candidate commits on a branch. There are no database writes or migrations to undo, and the warm-start manifest lives under `data/` outside Git.
 
@@ -195,3 +196,23 @@ The candidate writes nothing to the database. The producer keeps immutable bytes
    The manifest under `data/atlas/` may stay: it is ignored and read only by the Atlas code.
 
 Record the rollback receipt from section 4, plus `head_before.txt`, the patch sha256 and both build ids.
+
+## 6. Publication scheduling: what the PC must validate (unreleased candidate)
+
+What changed: `intelligence/atlas_publisher.py`. The engine step decides with the unchanged `atlas.Retry` policy and, when a build is due, reads only `atlas_warmstart.snapshot` (database tail, reference observations) on its own reader. That evidence is handed over whole. One daemon thread (`atlas-publish-N`) does the archive prefix, the private in-memory join, `compute` and the encoded body, as admission kind `atlas` (below `warm`, no total wait cap, at most 10 s per pause point). At most one build runs; a newer target cancels it at its next pause point and is the only one pending. The swap is one locked check: same target, same enabled period, same daily bundle, same warm-start file stamp, not shut down. `published_at` is taken at that swap and written into the body and the status together; `build_started_at`, `snapshot_ms`, `read_ms`, `compute_ms` and `encode_ms` sit beside it in the status.
+
+What it does not change: kernels, gates, fingerprints, model version, warm-start checks, retry delays, the 503 states, Rotation daily or intraday code, legacy tabs, data, schema, collector, brokers and launchers. No new process, connection, writer, timer or polling.
+
+Checks (record numbers, not pass or fail only):
+
+1. **Tests:** the suites in section 1, with `EngineOffTheLock` and `Join.test_split_hand_over_*` running, not skipped.
+2. **Parity:** the oracle comparison (section 1, step 5) and the ten-date map check give the same `source_fingerprint`, `model_version` and cell values as the previous candidate for every date.
+3. **Cold start on an isolated copy:** from start, log the times of the first live tick, the next three ticks, the `Atlas build N ... published` line and the status `published_at`. The ticks must not wait for the build. Report each tick's duration during the build against the same ticks with `"producer_enabled": false`.
+4. **Engine-thread part:** `snapshot_ms` in `/api/rotation/atlas/status`. This read still runs inside the step, so it is the remaining step cost. Report it cold and warm.
+5. **Timestamp:** `published_at` in the body equals the status and the readiness on `/api/version`, and is not earlier than the log line for that build.
+6. **Supersede:** while a build runs, publish newer daily data (or touch the warm-start manifest on the copy). The old build logs `discarded`, nothing old is served, and one new build follows.
+7. **Switch:** turn `producer_enabled` off during a build, then on. The route answers 503 disabled at once, the old build logs `discarded`, and a fresh build publishes after it is turned on.
+8. **Shutdown:** stop with `04 - STOP MARKET PULSE.cmd` during a build. The log shows the build discarded or no publication after the stop, and the stop is not delayed beyond its usual time.
+9. **Contention:** a running build still takes CPU between pause points (the pinned kernels have no inner pause points), so measure chart-open and request latency during a cold build against the same with the producer off. This is the remaining cost; it is not zero.
+10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
+

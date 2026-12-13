@@ -9,6 +9,7 @@ points and lets more urgent work go first. Highest first:
     snapshot    a dashboard build started by the server itself (web/prebuild.py)
     history     Kite minute history writes (connectors/kite/history.py)
     warm        chart warm-up (web/bar_store.py)
+    atlas       the Forward Atlas map build (intelligence/atlas_publisher.py): below everything, never waited on
 
 Only work being computed counts. A request that is waiting (for a shared build, a lane slot, or a lock)
 is not counted, so a background build that a request is waiting for is never held up by that request.
@@ -23,10 +24,11 @@ from time import monotonic
 
 from market_pulse.perf import RECORDER
 
-ORDER = ("ingest", "foreground", "snapshot", "history", "warm")
+ORDER = ("ingest", "foreground", "snapshot", "history", "warm", "atlas")
 RANK = {kind: n for n, kind in enumerate(ORDER)}
-# Longest single wait, and longest total wait per background task, in seconds.
-BUDGET = {"snapshot": (0.5, 3.0), "history": (2.0, 30.0), "warm": (5.0, 60.0)}
+# Longest single wait, and longest total wait per background task, in seconds. The Atlas build is optional,
+# cancellable work: it keeps yielding for its whole life (no total cap), at most 10 s per pause point.
+BUDGET = {"snapshot": (0.5, 3.0), "history": (2.0, 30.0), "warm": (5.0, 60.0), "atlas": (10.0, float("inf"))}
 
 
 class Admission:

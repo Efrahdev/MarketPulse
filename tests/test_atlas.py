@@ -436,34 +436,43 @@ class Route(unittest.TestCase):
 @unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
 class EngineRetry(unittest.TestCase):
     """The real engine on the synthetic NSE fixture: a transient producer failure is retried on its own backoff,
-    without rebuilding the daily publication, and an unchanged published map is never read or computed again."""
+    without rebuilding the daily publication, and an unchanged published map is never read or computed again.
+    The build runs off the step (atlas_publisher); here it is run by hand right after each step that starts it."""
 
     def test_failure_once_then_success_on_the_same_daily_key(self):
         import tempfile
         sys.path.insert(0, str(ROOT / "tests"))
         import rotation_fixture as fixture
         from market_pulse.intelligence import api, atlas_warmstart, engine
-        reads = []
+        reads, builds = [], []
 
-        def fake_inputs(conn, session, **kw):
+        def fake_snapshot(conn, session, **kw):
             reads.append(session)
+            return session
+
+        def fake_inputs_from(ev, **kw):
             if len(reads) == 1:
                 raise RuntimeError("transient read failure")
             return synthetic(N=24, seed=5), None
 
-        real = atlas_warmstart.inputs
-        atlas_warmstart.inputs = fake_inputs
+        def spawn(job, body):
+            builds.append(body)
+
+        real = (atlas_warmstart.snapshot, atlas_warmstart.inputs_from)
+        atlas_warmstart.snapshot, atlas_warmstart.inputs_from = fake_snapshot, fake_inputs_from
         try:
             with tempfile.TemporaryDirectory() as d:
                 store = atlas.Store(Switch(d).path)
                 published = api.Published()
                 eng = engine.Engine(fixture.database(), published=published,
                                     clock=lambda: fixture.at(date(2026, 12, 7), 8, 0),
-                                    row_reader=fixture.intraday_reader(), atlas_store=store)
+                                    row_reader=fixture.intraday_reader(), atlas_store=store, atlas_spawn=spawn)
                 clock = {"t": 0.0}
                 eng.monotonic = lambda: clock["t"]
                 done = eng.step()
                 self.assertTrue(done["daily"].startswith("published"), done)
+                self.assertEqual(eng.atlas.last, "started")
+                builds.pop()()
                 self.assertEqual(eng.atlas.last, "failed")
                 self.assertEqual(store.serve()[0], 503)
                 generation = published.generation
@@ -472,6 +481,8 @@ class EngineRetry(unittest.TestCase):
                 self.assertEqual(eng.atlas.last, "waiting")
                 clock["t"] = 61
                 self.assertEqual(eng.step()["daily"], "unchanged")   # the daily publication is not rebuilt
+                self.assertEqual(eng.atlas.last, "started")
+                builds.pop()()
                 self.assertEqual(eng.atlas.last, "published")
                 self.assertEqual(store.serve()[0], 200)
                 self.assertEqual(store.status["target"]["session"], fixture.END.isoformat())
@@ -480,9 +491,10 @@ class EngineRetry(unittest.TestCase):
                     eng.step()
                     self.assertEqual(eng.atlas.last, "current")
                 self.assertEqual(len(reads), 2)                       # no read or compute on unchanged success
+                self.assertEqual(builds, [])
                 self.assertEqual(published.generation, generation)
         finally:
-            atlas_warmstart.inputs = real
+            atlas_warmstart.snapshot, atlas_warmstart.inputs_from = real
 
 
 C05 = os.environ.get("MP_C05_DIR")

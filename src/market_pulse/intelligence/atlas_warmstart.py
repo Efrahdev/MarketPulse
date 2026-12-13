@@ -209,9 +209,10 @@ class Prefix:
 _CACHE = {}
 
 
-def load_prefix(manifest: Path, zip_dir: Path, muhurat=None) -> Prefix:
+def load_prefix(manifest: Path, zip_dir: Path, muhurat=None, pause=None) -> Prefix:
     """The verified prefix. Re-verified each call from file listings and stats (cheap); the ZIPs are re-read and
-    re-hashed only when a file's size or modification time changes."""
+    re-hashed only when a file's size or modification time changes. `pause` is called before each ZIP is read
+    (the background publisher passes its yield-or-cancel point; it changes no value)."""
     import pandas as pd
     boundary, prefix, overlap, man_sha = read_manifest(manifest)
     muhurat = muhurat_days() if muhurat is None else set(muhurat)
@@ -238,6 +239,8 @@ def load_prefix(manifest: Path, zip_dir: Path, muhurat=None) -> Prefix:
         return hit
     rows, over = [], {}
     for d, name, digest in prefix + overlap:
+        if pause is not None:
+            pause()
         f = files[d][0]
         if sha256(f) != digest:
             raise Unavailable(f"Warm-start file for {d} has changed since it was frozen ({name})")
@@ -336,38 +339,63 @@ STOCK_EOD = """CREATE TABLE clean.stock_eod_1d (trade_date DATE NOT NULL, symbol
     adj_factor DOUBLE DEFAULT 1, PRIMARY KEY (trade_date, symbol))"""
 
 
-def compose(conn, session: date, pre: Prefix, register: Path):
-    """A private in-memory database holding the prefix and the database tail through `session`. `conn` is the
-    engine's own read connection: nothing is written to it and no other handle to the live file is opened."""
-    import duckdb
-    import pandas as pd
-    from . import membership_history, reference
-    from .corporate_actions import Registry
+@dataclass(frozen=True)
+class Tail:
+    """What the warm-start needs from the live database, read once on the engine's own reader and handed over whole:
+    the calendar through `session`, the clean daily rows from the boundary, and the dated reference observations.
+    Nothing else holds these objects after the hand-over, so the background job never touches the live database."""
+    session: date
+    boundary: date
+    calendar: tuple          # (trade_date, session_type, use_in_analysis, is_stock_expiry) rows, ordered
+    rows: object             # pandas DataFrame in clean.stock_eod_1d columns, boundary..session
+    observations: tuple | None   # intel.reference_observation rows (None: the table does not exist)
+    first: date              # first analysis session in the database
 
+
+def read_tail(conn, session: date, boundary: date) -> Tail:
+    """The database part of the warm-start (read-only, on the caller's connection; nothing is written)."""
+    import pandas as pd
+    from . import reference
     tail_cal = conn.execute("""SELECT trade_date, session_type, use_in_analysis, is_stock_expiry FROM ref.trading_day
                                WHERE trade_date <= ? ORDER BY trade_date""", [session]).fetchall()
     if not tail_cal:
         raise Unavailable("The database has no sessions to join")
-    if tail_cal[0][0] < pre.boundary:
-        raise Unavailable(f"The database already holds sessions before the warm-start boundary {pre.boundary} "
+    if tail_cal[0][0] < boundary:
+        raise Unavailable(f"The database already holds sessions before the warm-start boundary {boundary} "
                           f"(from {tail_cal[0][0]}); the manifest no longer fits this database")
     first = next((d for d, _, use, _ in tail_cal if use), None)
-    if first != pre.boundary:
-        raise Unavailable(f"The database history starts on {first}, the warm-start boundary is {pre.boundary}")
+    if first != boundary:
+        raise Unavailable(f"The database history starts on {first}, the warm-start boundary is {boundary}")
     cols = ", ".join(CLEAN)
     tail = conn.execute(f"SELECT {cols} FROM clean.stock_eod_1d WHERE trade_date BETWEEN ? AND ? "
-                        "ORDER BY trade_date, symbol", [pre.boundary, session]).df()
+                        "ORDER BY trade_date, symbol", [boundary, session]).df()
     tail["trade_date"] = pd.to_datetime(tail["trade_date"]).dt.date
+    observations = None
+    if reference.has_table(conn, "intel", "reference_observation"):
+        observations = tuple(tuple(r) for r in conn.execute("""SELECT observed_at, content_sha256, payload_json
+                                           FROM intel.reference_observation ORDER BY observed_at""").fetchall())
+    return Tail(session, boundary, tuple(tuple(r) for r in tail_cal), tail, observations, first)
 
+
+def compose_from(tail: Tail, pre: Prefix, register: Path, pause=None):
+    """A private in-memory database holding the prefix and the handed-over database tail. No live handle."""
+    import duckdb
+    from . import membership_history
+    from .corporate_actions import Registry
+    pause = pause or (lambda: None)
+    if tail.boundary != pre.boundary:
+        raise Unavailable(f"The warm-start boundary changed from {tail.boundary} to {pre.boundary} during the build")
+    session, rows, tail_cal, first = tail.session, tail.rows, tail.calendar, tail.first
+    cols = ", ".join(CLEAN)
     overlap = 0
-    for d, rows in sorted(pre.overlap.items()):
+    for d, arch in sorted(pre.overlap.items()):
         if d <= session:
-            overlap += check_overlap(d, rows, tail[tail["trade_date"] == d])
+            overlap += check_overlap(d, arch, rows[rows["trade_date"] == d])
     last = pre.sessions[-1]
     actions = [(e.symbol, e.ex_date) for e in Registry.load(register).events]
     checked, explained = check_continuity(pre.rows[pre.rows["trade_date"] == last],
-                                          tail[tail["trade_date"] == first], first, actions)
-
+                                          rows[rows["trade_date"] == first], first, actions)
+    pause()
     mem = duckdb.connect(":memory:")
     try:
         mem.execute("CREATE SCHEMA ref; CREATE SCHEMA clean")
@@ -375,17 +403,15 @@ def compose(conn, session: date, pre: Prefix, register: Path):
         mem.executemany("INSERT INTO ref.trading_day VALUES (?, ?, ?, NULL)", [list(c) for c in pre.calendar])
         mem.executemany("INSERT INTO ref.trading_day VALUES (?, ?, ?, ?)", [list(r) for r in tail_cal])
         mem.execute(STOCK_EOD)
-        for frame in (pre.rows, tail):
+        for frame in (pre.rows, rows):
+            pause()
             mem.register("_rows", nullable(frame[list(CLEAN)]))
             mem.execute(f"INSERT INTO clean.stock_eod_1d ({cols}) SELECT {cols} FROM _rows")
             mem.unregister("_rows")
         mem.execute(membership_history.DDL)
-        if reference.has_table(conn, "intel", "reference_observation"):
-            observations = conn.execute("""SELECT observed_at, content_sha256, payload_json
-                                           FROM intel.reference_observation ORDER BY observed_at""").fetchall()
-            if observations:
-                mem.executemany("INSERT INTO intel.reference_observation VALUES (?, ?, ?)",
-                                [list(r) for r in observations])
+        if tail.observations:
+            mem.executemany("INSERT INTO intel.reference_observation VALUES (?, ?, ?)",
+                            [list(r) for r in tail.observations])
     except Exception:
         mem.close()
         raise
@@ -396,20 +422,61 @@ def compose(conn, session: date, pre: Prefix, register: Path):
     return mem, report
 
 
-def inputs(conn, session: date, *, assumed=None, register: Path = None, settings=None, cfg="config"):
-    """MathInputs for the map: database alone when no warm-start is configured, otherwise prefix + tail."""
+def compose(conn, session: date, pre: Prefix, register: Path):
+    """A private in-memory database holding the prefix and the database tail through `session`. `conn` is the
+    engine's own read connection: nothing is written to it and no other handle to the live file is opened."""
+    return compose_from(read_tail(conn, session, pre.boundary), pre, register)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """Everything a background build needs from the live database, read on the engine's own reader.
+    Database-only (no warm-start configured): `inputs` holds the finished MathInputs. Warm-start: `tail` holds the
+    database part, and the archive part, the joins and the map are done later without the live database."""
+    session: date
+    assumed: object
+    register: Path
+    cfg: dict | None
+    manifest_sha256: str | None = None
+    tail: Tail | None = None
+    inputs: object = None
+
+
+def snapshot(conn, session: date, *, assumed=None, register: Path = None, settings=None, cfg="config") -> Evidence:
+    """The engine-thread part of `inputs`: only the live-database reads (bounded: the database tail)."""
     from . import atlas_inputs
     register = register or atlas_inputs.REGISTER
     cfg = config() if cfg == "config" else cfg
     if cfg is None:
-        return atlas_inputs.from_database(conn, session, assumed=assumed, register=register, settings=settings), None
-    pre = load_prefix(cfg["manifest"], cfg["zip_dir"])
-    mem, report = compose(conn, session, pre, register)
+        m = atlas_inputs.from_database(conn, session, assumed=assumed, register=register, settings=settings)
+        return Evidence(session, assumed, register, None, inputs=m)
+    boundary, _prefix, _overlap, man_sha = read_manifest(cfg["manifest"])
+    return Evidence(session, assumed, register, cfg, man_sha, read_tail(conn, session, boundary))
+
+
+def inputs_from(ev: Evidence, *, settings=None, pause=None):
+    """The rest of `inputs`, without the live database: archive prefix, checks, private join and MathInputs."""
+    from . import atlas_inputs
+    if ev.cfg is None:
+        return ev.inputs, None
+    pre = load_prefix(ev.cfg["manifest"], ev.cfg["zip_dir"], pause=pause)
+    if pre.manifest_sha256 != ev.manifest_sha256:
+        raise Unavailable("The warm-start manifest changed during the build; the map waits for the next build")
+    mem, report = compose_from(ev.tail, pre, ev.register, pause)
     try:
-        m = atlas_inputs.from_database(mem, session, assumed=assumed, register=register, settings=settings)
+        if pause is not None:
+            pause()
+        m = atlas_inputs.from_database(mem, ev.session, assumed=ev.assumed, register=ev.register, settings=settings)
     finally:
         mem.close()
     if tuple(m.sessions[:len(pre.sessions)]) != pre.sessions:
         raise Unavailable("The combined calendar does not start with the frozen archive sessions")
     m = replace(m, source=f"{m.source} + {pre.stamp}", fingerprint=f"{m.fingerprint}:ws{pre.manifest_sha256[:16]}")
     return m, report
+
+
+def inputs(conn, session: date, *, assumed=None, register: Path = None, settings=None, cfg="config"):
+    """MathInputs for the map: database alone when no warm-start is configured, otherwise prefix + tail.
+    The same two parts the background publisher runs on two threads: `snapshot` (live reader) then `inputs_from`."""
+    ev = snapshot(conn, session, assumed=assumed, register=register, settings=settings, cfg=cfg)
+    return inputs_from(ev, settings=settings)
