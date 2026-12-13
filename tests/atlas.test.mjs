@@ -131,7 +131,7 @@ test('classes used by the view are styled by the approved stylesheet', () => {
   const used = new Set();
   for (const m of view.matchAll(/class="([^"$]+)"/g)) for (const c of m[1].split(/\s+/)) if (/^[a-z][\w-]*$/.test(c)) used.add(c);
   const missing = [...used].filter(c => !new RegExp(`\\.${c}(?![\\w-])`).test(css));
-  assert.deepEqual(missing.filter(c => !['atlas-dlg', 'r', 'n', 'c0', 'c1', 'c2', 'c3', 'c4', 'k', 'a', 'mode', 'latest', 'cur', 'on', 'hl', 'sel', 'dim', 'diag', 'stp'].includes(c)), []);
+  assert.deepEqual(missing.filter(c => !['atlas-dlg', 'r', 'n', 'c0', 'c1', 'c2', 'c3', 'c4', 'k', 'a', 'mode', 'latest', 'cur', 'on', 'ax-key', 'sel', 'dim', 'diag', 'stp'].includes(c)), []);
 });
 
 test('the dashboard wires the tab behind its rollback switch', () => {
@@ -419,10 +419,32 @@ test('both Atlas stock-card buttons are pinned to the freeze in view and disable
 });
 test('containment: tiles and inspector content stay inside their own box (scoped CSS, nothing hidden)', () => {
   const css = read('../src/market_pulse/web/static/legacy/atlas.css');
-  const tail = css.slice(css.indexOf('/* Containment (PC review of 9818582)'));
+  const tail = css.slice(css.indexOf('/* Containment (PC review of 9818582)'), css.indexOf('/* Legacy app.css styles a global .hl'));
   for (const r of ['.atlas .secs{position:relative}', '.atlas .secs .sec{position:relative;min-width:0}', '.atlas .secs .sec>*{min-width:0;max-width:100%}',
     '.atlas .secs .mix,.atlas .secs .ibar{width:100%;max-width:100%}', '.atlas .insp .ck{grid-template-columns:42px minmax(0,1fr)}',
     '.atlas .insp .g.na,.atlas .insp .cn,.atlas .insp .btnl,.atlas .insp .na-why{white-space:normal'])
     assert.ok(tail.includes(r), r);
   assert.doesNotMatch(tail, /overflow(-x)?:hidden|display:none|visibility:hidden|clip/);
+});
+
+// ---- 225328f PC review: legacy global classes (.hl, .nm, .mix) must not leak label styles into Atlas
+test('Atlas uses no legacy .hl class and neutralises legacy wrapping styles it shares a name with', () => {
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
+  const css = read('../src/market_pulse/web/static/legacy/atlas.css');
+  const legacy = read('../src/market_pulse/web/static/legacy/app.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(a, /class="[^"]*(?<![.\w-])hl\b/); assert.doesNotMatch(a, /'hl'/);
+  assert.match(a, /class="box ax-key"/); assert.match(a, /classList\.toggle\('ax-hov'/);
+  assert.match(css, /\.atlas \.lr\.ax-hov\{background:var\(--bg2\)\}/);
+  const WRAP = ['white-space', 'text-transform', 'overflow', 'text-overflow', 'letter-spacing'];
+  for (const cls of ['hl', 'nm', 'mix']) {
+    const rule = new RegExp(`(?:^|\\})\\s*\\.${cls}\\s*\\{([^}]*)\\}`, 'm').exec(legacy);
+    assert.ok(rule, `legacy .${cls} rule found`);
+    const props = WRAP.filter(p => new RegExp(`(^|;)\\s*${p}\\s*:`).test(rule[1]));
+    const mine = [...css.matchAll(new RegExp(`\\.atlas \\.${cls}\\{([^}]*)\\}`, 'g'))].map(m => m[1]).join(';');
+    for (const p of props) assert.match(mine, new RegExp(`(^|;)${p}:`), `.atlas .${cls} resets ${p}`);
+  }
+  for (const sel of ['.atlas .insp .box,.atlas .insp .box h3,.atlas .insp .box p,.atlas .insp .ck>div,.atlas .insp .ck small{white-space:normal;text-transform:none;letter-spacing:normal}',
+    '.atlas .secs .sec .hd .nm{white-space:normal}']) assert.ok(css.includes(sel), sel);
+  const tail = css.slice(css.indexOf('/* Legacy app.css styles a global .hl'));
+  assert.doesNotMatch(tail, /display:none|visibility:hidden|overflow(-x)?:hidden/);
 });

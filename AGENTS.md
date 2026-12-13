@@ -95,3 +95,9 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 ### Release note correction (docs only)
 - `docs/atlas_release.md` §5 no longer names a code candidate. `CAND` and `CAND_BUILD` are placeholders that fail closed until the PC release gate records the tested runtime commit and its source build; the clean build at `CAND` must hash to `CAND_BUILD`. No rollout approval is recorded. Only the daily map, stock and sector R/L, trails and Discovery are backed by data.
 - PC status reported 13 Dec: 48 Python tests passed with no skips, 90 JS/Setup/syntax tests passed, six full-precision archive overlap dates clean. Ten-date UI and latency check still pending.
+
+### Claude candidate 12: legacy global class inheritance in Atlas (CSS and class names only)
+- PC review of 225328f: the legacy dashboard's global `.hl` (10 px, uppercase, nowrap) styled the Evidence key box `.box.hl`, so ABB's Intraday and Swing checks reached 789 and 428 px in a 383 px pane; the global `.nm` (nowrap, ellipsis) kept three sector tile names at 144 to 147 px in 141 px tiles at 360 px.
+- Fix: Atlas no longer uses the `hl` class (key box is `ax-key`, ladder hover is `ax-hov`). Scoped resets under `.atlas` undo every property the legacy `.hl`, `.nm` and `.mix` set; inspector text is 12.5 px, sentence case, wrapping. No global rule changed, nothing hidden or clipped. A test reads the legacy rules and checks each property is reset.
+- Residual risk: other generic legacy class names (`.panel`, `.pill`, `.chip`, `.btn`, `.tag`, `.empty`, `.legend` and others) are also used inside Atlas; only the three measured collisions are fixed. Not verified in a browser here.
+- Timing (advice only, no engine change): the PC cold run showed the Atlas build (61 s read, 41 s compute) holding the engine step, and `published_at` stamped at compute start, 41 s before the swap. See the thread for the proposed order of fixes.

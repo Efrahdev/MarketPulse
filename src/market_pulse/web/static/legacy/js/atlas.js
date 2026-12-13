@@ -235,7 +235,7 @@ function renderLadder() {
     .sort((a, b) => (a.p.q ? QORD[a.p.q] : 9) - (b.p.q ? QORD[b.p.q] : 9) || ((b.p.L ?? 0) / dom().y + (b.p.R ?? 0) / dom().x) - ((a.p.L ?? 0) / dom().y + (a.p.R ?? 0) / dom().x));
   $('#ladder').innerHTML = rows.map(({ s, p }) => { const d = M.drift(p, M.sp(s.id, i - 5), M.P.ranges.sectors); const tot = p.elig;
     const stage = p.q ? `<small class="c-${p.q}">${Q[p.q]}</small>` : `<small class="c-none" title="${esc(M.secWhy(p))}">Not plotted</small>`;
-    return `<button class="lr ${rot.sec === s.id ? 'on' : ''} ${rot.hl === s.id ? 'hl' : ''}" data-rsec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}" aria-label="${esc(s.name)}: ${p.q ? Q[p.q] + ' since ' + M.dl(M.secSince(s.id, i)) : 'not plotted, ' + esc(M.secWhy(p))}${d ? ', ' + d.txt : ''}. Show its stocks.">
+    return `<button class="lr ${rot.sec === s.id ? 'on' : ''} ${rot.hl === s.id ? 'ax-hov' : ''}" data-rsec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}" aria-label="${esc(s.name)}: ${p.q ? Q[p.q] + ' since ' + M.dl(M.secSince(s.id, i)) : 'not plotted, ' + esc(M.secWhy(p))}${d ? ', ' + d.txt : ''}. Show its stocks.">
      <span class="nm" title="${esc(s.name)}">${esc(s.short)}${stage}</span>${ribbon(k => M.sp(s.id, k)?.q ?? null, i)}<span class="dir">${d ? `<b>${d.g}</b>${d.txt}` : ''}</span>
      <span></span><span class="mb">${mixBar(p.mix, tot)}</span><span></span>
      <span class="rb"><span>${p.q ? 'since ' + M.dl(M.secSince(s.id, i)) : esc(M.secWhy(p))}</span><span>${p.mix.lead} of ${tot} names in Leadership</span><span style="margin-left:auto" title="${COVT}">${cov(p)}</span></span></button>`; }).join('');
@@ -415,7 +415,7 @@ function paneDiscovery(sym, i) {
   const pub = M.P.published_at ? String(M.P.published_at).slice(11, 16) : '';
   const lState = x.L === '+' ? 'positive' : x.L === '-' ? 'not positive' : 'unknown';
   const rState = x.R === '+' ? 'positive' : x.R === '-' ? 'not positive' : 'unknown';
-  return `<div class="box hl"><h3>${esc(x.joint)} <span class="n muted">L${x.L} R${x.R}</span><span class="sp xs muted">${M.dl(i)} freeze${pub ? `, published ${esc(pub)}` : ''}</span></h3>
+  return `<div class="box ax-key"><h3>${esc(x.joint)} <span class="n muted">L${x.L} R${x.R}</span><span class="sp xs muted">${M.dl(i)} freeze${pub ? `, published ${esc(pub)}` : ''}</span></h3>
    <div class="checks">${ck(x.eligible ? (x.union ? 'pass' : x.L === '?' || x.R === '?' ? 'unknown' : 'fail') : 'fail', 'Legacy union', 'Eligible, L or R known positive')}
    ${ck(!x.union ? 'fail' : x.freshUnion ? 'pass' : x.prev && (x.prev.L === '+' || x.prev.R === '+') ? 'fail' : 'unknown', 'Fresh union watch', x.prev ? `Previous L${x.prev.L} R${x.prev.R}` : 'No earlier freeze in the map')}
    ${ck(yn(x.cohort, x.eligible && x.R === '?'), `R+ pre-open cohort for ${nextSession(i)}`, x.R === '?' ? 'Unknown R does not qualify' : '')}</div></div>
@@ -435,7 +435,7 @@ function paneDiscovery(sym, i) {
 function paneSwing(sym, i) {
   const x = M.disc(sym, i);
   const kvs = ['U · prior-5 high', 'L · prior-5 low', 'D · median prior-20 range'].map(l => `<div><label>${l}</label><strong>${na(NA.swing, '—')}</strong></div>`).join('');
-  return `<div class="box hl"><h3>Frozen union watch from the ${M.dl(i)} freeze <span class="sp xs muted">P02</span></h3>
+  return `<div class="box ax-key"><h3>Frozen union watch from the ${M.dl(i)} freeze <span class="sp xs muted">P02</span></h3>
    <p>${x.freshUnion ? 'This stock is a fresh union watch at this freeze, so P02 would open a watch.' : `No fresh union watch: ${esc(x.joint)}${x.union ? ' · in union, not fresh' : ''}${x.freshRes ? ' · fresh resilience (admits nothing)' : ''}.`}</p>
    <div class="kv">${kvs}</div><p>${cn('C1')}</p>
    <table class="mini"><thead><tr><th>#</th><th>Session</th><th class="r">Close</th><th>Close &gt; U</th><th>Close &lt; L</th></tr></thead><tbody><tr><td colspan="5">${naBox(NA.swing)}</td></tr></tbody></table></div>
@@ -447,7 +447,7 @@ function paneSwing(sym, i) {
 function paneIntraday(sym, i) {
   const x = M.disc(sym, i), d = nextSession(i);
   if (!x.cohort) return `<div class="box"><h3>Not in the R+ cohort for ${esc(d)}</h3><p>${M.dl(i)} freeze L${x.L} R${x.R}${x.R === '?' ? ' (unknown R does not qualify)' : ''}. No intraday path.</p></div>`;
-  const block = side => ['plain', 'aligned'].map(vn => `<div class="box ${side < 0 ? 'diag' : vn === 'aligned' ? 'hl' : ''}"><h3>${side > 0 ? 'Long' : 'Short'} ${vn === 'aligned' ? 'peer-confirmed (aligned)' : 'plain breakout'}${side < 0 ? ' · diagnostic' : vn === 'plain' ? ' · comparator' : ''}<span class="sp">${na(NA.intraday)}</span></h3>
+  const block = side => ['plain', 'aligned'].map(vn => `<div class="box ${side < 0 ? 'diag' : vn === 'aligned' ? 'ax-key' : ''}"><h3>${side > 0 ? 'Long' : 'Short'} ${vn === 'aligned' ? 'peer-confirmed (aligned)' : 'plain breakout'}${side < 0 ? ' · diagnostic' : vn === 'plain' ? ' · comparator' : ''}<span class="sp">${na(NA.intraday)}</span></h3>
      <div class="strip" aria-label="Decision clocks (unavailable)" title="Unavailable: ${esc(NA.intraday)}"></div>
      <div class="checks">${ck('na', `Completed 5-minute close ${side > 0 ? '>' : '<'} opening-range ${side > 0 ? 'high' : 'low'}`, 'Unavailable')}
      ${vn === 'aligned' ? ck('na', `Stock ${side > 0 ? '>' : '<'} sector peer mean`, 'Unavailable') + ck('na', `Sector peer mean ${side > 0 ? '>' : '<'} other-sector mean`, 'Unavailable') : ''}
@@ -545,7 +545,7 @@ function bind() {
     if (b.id === 'fzPrev' || b.id === 'evPrev') { stopPlay(); setI(rot.i - 1); } else if (b.id === 'fzNext' || b.id === 'evNext') { stopPlay(); setI(rot.i + 1); } else if (b.id === 'evLatest') setI(M.IN); else if (b.id === 'fzPlay') togglePlay();
   });
   ROOT.addEventListener('input', e => { if (e.target.id === 'atlasQ') { ev.q = e.target.value; renderEv(); } });
-  const hov = (id, on) => { if (on ? rot.hl === id : rot.hl !== id) return; rot.hl = on ? id : null; drawField(); $$('.lr').forEach(r => r.classList.toggle('hl', r.dataset.rsec === rot.hl)); };
+  const hov = (id, on) => { if (on ? rot.hl === id : rot.hl !== id) return; rot.hl = on ? id : null; drawField(); $$('.lr').forEach(r => r.classList.toggle('ax-hov', r.dataset.rsec === rot.hl)); };
   const field = $('#field'), lad = $('#ladder');
   let over = null, mv = 0;
   field.addEventListener('pointermove', e => { cancelAnimationFrame(mv); mv = requestAnimationFrame(() => {

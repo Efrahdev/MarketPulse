@@ -101,7 +101,7 @@
 .atlas .sh .s{font-size:11.5px;color:var(--muted);margin-left:auto}
 .atlas .lad{display:grid}
 .atlas .lr{display:grid;grid-template-columns:96px 1fr 70px;gap:4px 10px;align-items:center;padding:7px 6px;margin:0 -6px;border-radius:4px;text-align:left;width:calc(100% + 12px)}
-.atlas .lr:hover,.atlas .lr.hl{background:var(--bg2)}
+.atlas .lr:hover,.atlas .lr.ax-hov{background:var(--bg2)}
 .atlas .lr.on{background:var(--bg3)}
 .atlas .lr .nm{font:600 13.5px var(--head);display:flex;flex-direction:column;line-height:1.15}
 .atlas .lr .nm small{font:600 11px var(--sans);margin-top:2px}
@@ -464,3 +464,12 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .insp .ck>div{min-width:0;overflow-wrap:anywhere}
 .atlas .insp .g.na,.atlas .insp .cn,.atlas .insp .btnl,.atlas .insp .na-why{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .atlas .insp .box [style*="margin-left:60px"]{max-width:calc(100% - 60px)}
+/* Legacy app.css styles a global .hl (10px uppercase nowrap labels). Atlas uses its own ax- classes, and inside Atlas
+   any .hl is neutralised so nothing inherits that label style (PC review of 225328f). Scoped to .atlas only. */
+.atlas .hl{font:inherit;letter-spacing:normal;text-transform:none;white-space:normal;color:inherit}
+.atlas .insp .box,.atlas .insp .box h3,.atlas .insp .box p,.atlas .insp .ck>div,.atlas .insp .ck small{white-space:normal;text-transform:none;letter-spacing:normal}
+.atlas .insp .box p,.atlas .insp .ck>div{font-size:12.5px}
+.atlas .secs .sec .hd .nm{white-space:normal}
+/* Same for the legacy global .nm (nowrap, hidden overflow, ellipsis) and .mix (nowrap): Atlas names wrap, never clip. */
+.atlas .nm{white-space:normal;overflow:visible;text-overflow:clip}
+.atlas .mix{white-space:normal;letter-spacing:normal;text-transform:none}
