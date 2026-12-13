@@ -149,8 +149,7 @@ class Gap1Corpus(unittest.TestCase):
         chk = GS.check_gap1(self.ours, self.panel, g1)
         self.assertTrue(chk["passed"], chk)
         self.assertEqual(chk["agreeing_by_comparison"], {"equivalent": 3, "canonical_unavailable": 2, "share_reset": 1})
-        q = GS.apply_gap1(self.ours, self.panel, g1)
-        self.assertTrue(np.isnan(q[1, 1]) and np.isnan(q[0]).all())
+        self.assertFalse(hasattr(GS, "apply_gap1"))          # the corpus is a comparator only, never substituted
 
     def test_a_raw_reset_gap_or_a_zero_fill_fails_the_check(self):
         g1 = self.load()

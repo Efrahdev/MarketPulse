@@ -255,7 +255,7 @@ def load_gap1(csv_path, acceptance_path) -> dict:
     if missing:
         raise ValueError(f"the corpus lacks columns {missing}")
     tol = float((acc.get("verified") or {}).get("max_abs_expm1_vs_simple", 0.0))
-    records, counts, worst = {}, {}, 0.0
+    records, status, counts, worst = {}, {}, {}, 0.0
     for row in rd:
         key = (row["session"], row["security_id"])
         if key in records:
@@ -275,12 +275,13 @@ def load_gap1(csv_path, acceptance_path) -> dict:
                 raise ValueError(f"{key}: a {kind} row must carry no value (no zero, no raw gap)")
             g = math.nan
         records[key] = (kind, row["symbol"], g)
+        status[key] = row["status"]
     if len(records) != src.get("rows"):
         raise ValueError(f"the corpus has {len(records)} rows, the record says {src.get('rows')}")
     for name, want in (("source", src.get("counts")), ("verified", (acc.get("verified") or {}).get("counts"))):
         if want is not None and counts != want:
             raise ValueError(f"comparison counts {counts} differ from the record's {name} counts {want}")
-    return {"records": records, "counts": counts,
+    return {"records": records, "status": status, "counts": counts,
             "source": {k: src.get(k) for k in ("file", "sha256", "sha256_uncompressed", "rows", "membership")},
             "verified": {"rows": len(records), "counts": counts, "max_abs_expm1_vs_simple": worst,
                          "acceptance_supersedes": acc.get("supersedes")}}
@@ -338,16 +339,6 @@ def check_gap1(ours, panel, g1, tol: float = GAP1_VALUE_TOL) -> dict:
     return res
 
 
-def apply_gap1(ours, panel, g1) -> np.ndarray:
-    """The qualified input: on the corpus keys the corpus decides (its equivalent gap, or unknown; never zero, never
-    the raw gap); elsewhere our gap. Use only after `check_gap1` passed."""
-    out = np.array(ours, float, copy=True)
-    for t, j, key, kind, g in _gap1_cells(panel, g1):
-        if t is not None and j is not None:
-            out[t, j] = g if kind == "equivalent" else np.nan
-    return out
-
-
 def index_returns(panel, name: str | None = None) -> np.ndarray:
     """[T] daily log returns of the panel's index (the first one when no name is given)."""
     closes = panel.index_close
@@ -361,55 +352,96 @@ def index_returns(panel, name: str | None = None) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- command line (runs on Arhaan's PC)
+def add_f20_arguments(ap):
+    """The qualified F20 input's arguments (f20.py), shared by this CLI and research_run."""
+    ap.add_argument("--history-start", type=_date, help="declared start of the research history (F20 context): "
+                                                         "its first session has no admitted predecessor")
+    ap.add_argument("--eligibility", help="dated eligibility CSV (session, security_id, eligible[, received_at])")
+    ap.add_argument("--eligibility-c05", help="C05 package accepted_math_inputs.npz (with --identity)")
+    ap.add_argument("--identity", help="C05 package identity.csv")
+
+
+def f20_eligibility(ap, a):
+    """The eligibility evidence the arguments name, or None; argparse errors on an inconsistent set."""
+    from . import f20
+    if a.eligibility and a.eligibility_c05:
+        ap.error("give one of --eligibility or --eligibility-c05")
+    if a.eligibility_c05 and not a.identity:
+        ap.error("--eligibility-c05 needs --identity")
+    have = a.eligibility or a.eligibility_c05
+    if bool(have) != bool(a.history_start):
+        ap.error("the qualified F20 input needs both dated eligibility and --history-start")
+    if a.gap1 and not have:
+        ap.error("--gap1 compares the qualified F20 input: give dated eligibility and --history-start")
+    if not have:
+        return None
+    return f20.load_eligibility_csv(a.eligibility) if a.eligibility else f20.load_eligibility_c05(
+        a.eligibility_c05, a.identity)
+
+
+def _date(text):
+    import datetime as dt
+    return dt.date.fromisoformat(text)
+
+
 def main(argv=None):
     import argparse
-    import datetime as dt
     import json
     from pathlib import Path
 
     import duckdb
 
-    from . import pit
+    from . import calendar, f20, pit
     from .live import tide
     ap = argparse.ArgumentParser(description="R5 gap-count threshold study (research only)")
     ap.add_argument("--db", default="data/research/rulebook.duckdb")
-    ap.add_argument("--as-of", type=dt.date.fromisoformat, required=True)
+    ap.add_argument("--as-of", type=_date, required=True)
     ap.add_argument("--sessions", type=int, default=1500)
     ap.add_argument("--step", type=int, default=1, help="study every n-th evening (1, every eligible evening, "
                                                          "for an acceptance run; larger only to explore)")
     ap.add_argument("--out", default="runtime/rulebook/gap_study.json")
     ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions, "
                                       "or the archived C05 action_evidence.json)")
-    ap.add_argument("--gap1", help="MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz)")
+    ap.add_argument("--gap1", help="MarketPulse.gap/1 corpus (gap_comparison.csv or .csv.gz), compared only")
     ap.add_argument("--gap1-acceptance", help="its acceptance record (gap_corpus_acceptance.json)")
+    add_f20_arguments(ap)
     a = ap.parse_args(argv)
     if bool(a.gap1) != bool(a.gap1_acceptance):
         ap.error("--gap1 and --gap1-acceptance go together")
+    elig = f20_eligibility(ap, a)
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
-    actions = None
-    if a.actions:
-        actions = load_actions(a.actions)
-    gaps = SZ.panel_gaps(panel, actions)
-    g1 = None
-    if a.gap1:
-        g1 = load_gap1(a.gap1, a.gap1_acceptance)
-        chk = check_gap1(gaps, panel, g1)
-        if not chk["passed"]:
-            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-            Path(a.out).write_text(json.dumps({"status": "not run: the gap input does not match the gap/1 corpus",
-                                               "gap1": {**{k: g1[k] for k in ("source", "verified")}, "check": chk},
-                                               "gap_input": SZ.gap_input_audit(panel, actions)}, indent=2),
-                                   encoding="utf-8")
-            raise SystemExit(f"gap input does not match the gap/1 corpus; see {a.out}")
-        gaps = apply_gap1(gaps, panel, g1)
+    actions = load_actions(a.actions) if a.actions else None
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if elig is None:
+        gaps = SZ.panel_gaps(panel, actions)
+        label, qual, g1 = "unqualified: legacy gap kernel, no qualified F20 input", None, None
+    else:
+        q = f20.build(panel, calendar.load(con, a.as_of).sessions, elig, f20.Context(a.history_start), actions)
+        missing = f20.missing_inputs(q, elig, actions)
+        qual = {**q.report(), "missing_inputs": missing}
+        gaps = q.matrix()                                  # the study's own qualified gaps; never the corpus
+        g1 = load_gap1(a.gap1, a.gap1_acceptance) if a.gap1 else None
+        if g1 is not None:
+            qual["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, **f20.compare(q, panel, g1)}
+        ok = not missing and (g1 is None or qual["gap1"]["check"]["passed"])
+        if g1 is not None and ok:
+            label = "qualified: independent F20 gaps match the gap/1 corpus before any overlay"
+        elif ok:
+            label = "unqualified: F20 gaps without a corpus comparison"
+        else:
+            label = "not run: the F20 input is missing evidence or does not match the gap/1 corpus"
+            out.write_text(json.dumps({"status": label, "f20": qual}, indent=2, default=str), encoding="utf-8")
+            raise SystemExit(f"{label}; see {a.out}")
     rep = study(gaps, index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None),
                 step=a.step)
+    rep["status"] = label
     rep["gap_input"] = SZ.gap_input_audit(panel, actions)
-    if g1 is not None:
-        rep["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, "check": chk}
-    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.out).write_text(json.dumps(rep, indent=2), encoding="utf-8")
+    if qual is not None:
+        rep["f20"] = qual
+    out.write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
+    print(label)
     print(json.dumps(rep["thresholds"], indent=2))
 
 

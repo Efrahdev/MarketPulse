@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from rulebook_fixtures import factor_market, fresh_db, weekdays, add_sessions, write_gap1  # noqa: E402
-from market_pulse.rulebook import research_run  # noqa: E402
+from market_pulse.intelligence.corporate_actions import Registry  # noqa: E402
+from market_pulse.rulebook import f20, research_run  # noqa: E402
 from market_pulse.rulebook.live import order_sheet  # noqa: E402
 
 T = 560
@@ -67,6 +68,14 @@ def corpus(con, days, folder, last=65, tamper=None):
     return write_gap1(folder, rows)
 
 
+def all_eligible(con):
+    """Dated eligibility: every stored (session, symbol) eligible (ids are symbols in this fixture)."""
+    rows = con.execute("SELECT DISTINCT trade_date, symbol FROM clean.stock_eod_1d").fetchall()
+    days = sorted({d for d, _ in rows})
+    syms = sorted({s for _, s in rows})
+    return f20.Eligibility({(d, s): (True, None) for d in days for s in syms}, {"format": "test: all eligible"})
+
+
 class OneRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -74,8 +83,11 @@ class OneRun(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.gap1 = corpus(cls.con, cls.days, Path(cls.tmp.name))
         cls.out = Path(cls.tmp.name) / "run"
+        cls.elig = all_eligible(cls.con)
+        cls.start = cls.days[0]                      # declared: the study needs the whole history qualified
         cls.r = research_run.run(cls.con, cls.days[-1], T, out=cls.out, acceptance=cls.gap1[1], gap1=cls.gap1[0],
-                                 members=cls.tax, classification=cls.tax, step=5)
+                                 members=cls.tax, classification=cls.tax, step=5, actions=Registry(()),
+                                 eligibility=cls.elig, history_start=cls.start)
         cls.m = cls.r["manifest"]
 
     @classmethod
@@ -84,8 +96,10 @@ class OneRun(unittest.TestCase):
 
     def test_manifest_names_every_identity(self):
         m = self.m
-        self.assertEqual(m["status"], "qualified: gap input matches the gap/1 corpus")
+        self.assertEqual(m["status"], "qualified: independent F20 gaps match the gap/1 corpus before any overlay")
         self.assertTrue(m["gap1"]["check"]["passed"])
+        self.assertEqual(m["f20"]["by_status"]["no_trade"], 2)                       # the halt
+        self.assertEqual(m["f20"]["by_status"]["no_trade_predecessor"], 1)
         self.assertEqual(m["gap1"]["check"]["agreeing_by_comparison"]["canonical_unavailable"], 3)
         self.assertEqual(m["engine_version"], order_sheet.engine_version())
         self.assertEqual(len(m["source_digest"]["sha256"]), 64)
@@ -119,15 +133,27 @@ class OneRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             csv_path, acc = corpus(self.con, self.days, Path(d), tamper=shift)
             r = research_run.run(self.con, self.days[-1], T, out=Path(d) / "run", acceptance=acc, gap1=csv_path,
-                                 members=self.tax, classification=self.tax, step=50)
-        self.assertTrue(r["manifest"]["status"].startswith("unqualified: gap input does not match"))
+                                 members=self.tax, classification=self.tax, step=50, actions=Registry(()),
+                                 eligibility=self.elig, history_start=self.start)
+        self.assertTrue(r["manifest"]["status"].startswith("unqualified: F20 gaps do not match"))
         self.assertEqual(r["manifest"]["gap1"]["check"]["value_mismatch"]["count"], 1)
+        self.assertTrue(r["gap_study"]["status"].startswith("not run"))
+
+    def test_a_corpus_comparison_needs_the_qualified_input_and_its_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                research_run.run(self.con, self.days[-1], T, out=Path(d), acceptance=self.gap1[1],
+                                 gap1=self.gap1[0], members=self.tax, classification=self.tax, step=50)
+            r = research_run.run(self.con, self.days[-1], T, out=Path(d) / "r", acceptance=self.gap1[1],
+                                 gap1=self.gap1[0], members=self.tax, classification=self.tax, step=50,
+                                 eligibility=self.elig, history_start=self.start)          # no register given
+        self.assertEqual(r["manifest"]["status"], "unqualified: the F20 input is missing evidence")
         self.assertTrue(r["gap_study"]["status"].startswith("not run"))
 
     def test_a_run_without_acceptance_is_labelled_unqualified(self):
         with tempfile.TemporaryDirectory() as d:
             r = research_run.run(self.con, self.days[-1], T, out=Path(d), members=self.tax,
-                                 classification=self.tax, step=50)
+                                 classification=self.tax, step=50, actions=Registry(()))
         self.assertTrue(r["manifest"]["status"].startswith("unqualified"))
         self.assertIsNone(r["manifest"]["acceptance"])
         self.assertEqual(r["manifest"]["source_digest"]["sha256"], self.m["source_digest"]["sha256"])

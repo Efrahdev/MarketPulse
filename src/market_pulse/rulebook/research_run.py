@@ -8,11 +8,12 @@ evaluation all describe exactly the same inputs, and the run manifest names them
   input_fingerprint   reconcile.input_fingerprint: the panel this engine built from them
   gap_input           live.sizing.gap_input_audit: qualified one-session gaps and why the rest are unknown
   acceptance          the corpus-acceptance record supplied with --acceptance (path and sha256), or none
+  f20                 f20.F20Input.report(): the qualified F20 gaps the study consumes, with their sources, reason
+                      counters, missing evidence and the pre-overlay gap/1 comparison (the corpus is never substituted)
 
-A run without an acceptance record is labelled "unqualified" in its manifest and on screen: it can be used to
-check that the pipeline works, never as evidence. A run with one is "acceptance supplied": the record is hashed
-and stored beside the outputs; checking its contents against the source digest is the next step once the record's
-format is agreed (docs/c05_fingerprint_procedure.md). Nothing here signs off C05, freezes UP-1 or promotes a
+A run is "qualified" only when the independent F20 gaps (dated eligibility and a declared history start) have all
+their evidence and match the gap/1 corpus before any overlay; every other run is labelled "unqualified" and can be
+used to check that the pipeline works, never as evidence. Nothing here signs off C05, freezes UP-1 or promotes a
 feature: those stay gated.
 
 Outputs (in --out): manifest.json, cells_ours.csv (+ manifest), gap_study.json, replay.json (stats, evaluation,
@@ -25,14 +26,15 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import gap_study, kernels, pit, reconcile, replay, universe as U
+from . import calendar, f20, gap_study, kernels, pit, reconcile, replay, universe as U
 from .evaluation import evaluate
 from .live import order_sheet, sizing as SZ, tide
 
 
 def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date | None = None,
         capital: float = 1_000_000.0, acceptance: Path | None = None, members=None, classification=None,
-        step: int = 1, actions=None, gap1: Path | None = None) -> dict:
+        step: int = 1, actions=None, gap1: Path | None = None, eligibility=None,
+        history_start: dt.date | None = None) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     panel = pit.load(con, as_of, sessions)
@@ -43,6 +45,16 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
     inp = replay.prepare(panel, ref, restrict, actions=actions)
 
+    if (eligibility is None) != (history_start is None):
+        raise ValueError("the qualified F20 input needs both dated eligibility and a declared history start")
+    if acceptance is not None and eligibility is None:
+        raise ValueError("a corpus comparison needs the qualified F20 input (dated eligibility and history start)")
+    qual, gap_input, missing = None, inp.gaps, []
+    if eligibility is not None:
+        q = f20.build(panel, calendar.load(con, as_of).sessions, eligibility, f20.Context(history_start), actions)
+        missing = f20.missing_inputs(q, eligibility, actions)
+        gap_input = q.matrix()                             # the study's own qualified gaps; never the corpus
+        qual = {**q.report(), "missing_inputs": missing}
     acc, g1, chk = None, None, None
     if acceptance is not None:
         if gap1 is None:
@@ -51,13 +63,19 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         acc = {"file": Path(acceptance).name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
         (out / "acceptance_record.json").write_bytes(data)
         g1 = gap_study.load_gap1(gap1, acceptance)          # fails closed on a corpus that does not match its record
-        chk = gap_study.check_gap1(inp.gaps, panel, g1)
-    if acc is None:
-        status = "unqualified: no corpus acceptance record"
+        cmp_ = f20.compare(q, panel, g1)                    # before any overlay; nothing substituted
+        chk = cmp_["check"]
+        qual["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, **cmp_}
+    if eligibility is None:
+        status = "unqualified: legacy gap kernel, no qualified F20 input"
+    elif missing:
+        status = "unqualified: the F20 input is missing evidence"
+    elif acc is None:
+        status = "unqualified: F20 gaps without a corpus acceptance record"
     elif chk["passed"]:
-        status = "qualified: gap input matches the gap/1 corpus"
+        status = "qualified: independent F20 gaps match the gap/1 corpus before any overlay"
     else:
-        status = "unqualified: gap input does not match the gap/1 corpus"
+        status = "unqualified: F20 gaps do not match the gap/1 corpus"
     manifest = {
         "status": status,
         "as_of": as_of.isoformat(), "first_session": panel.sessions[0].isoformat(),
@@ -69,6 +87,7 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         "corporate_actions": applied if applied is not None else
         "none: share resets the source left unrebased read as raw returns",
         "acceptance": acc,
+        "f20": qual,
         "gap1": None if g1 is None else {**{k: g1[k] for k in ("source", "verified")}, "check": chk},
         "gated": "C05 sign-off, UP-1 freeze, UP-2 and feature promotion are not decided by this run",
     }
@@ -80,10 +99,12 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
     manifest["c05_cells"] = {"rows": cells["rows"], "sha256": cells["sha256"]}
 
     idx = gap_study.index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None)
-    if chk is not None and not chk["passed"]:
-        gaps = {"status": "not run: the gap input does not match the gap/1 corpus", "check": chk}
+    if missing or (chk is not None and not chk["passed"]):
+        gaps = {"status": "not run: the F20 input is missing evidence or does not match the gap/1 corpus",
+                "check": chk, "missing_inputs": missing}
     else:
-        gaps = gap_study.study(inp.gaps if g1 is None else gap_study.apply_gap1(inp.gaps, panel, g1), idx, step=step)
+        gaps = gap_study.study(gap_input, idx, step=step)
+        gaps["status"] = status
     gaps["gap_input"] = manifest["gap_input"]
     (out / "gap_study.json").write_text(json.dumps(gaps, indent=2), encoding="utf-8")
 
@@ -116,7 +137,9 @@ def main(argv=None):
     ap.add_argument("--out", default="runtime/rulebook/research_run")
     ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions, "
                                       "or the archived C05 action_evidence.json)")
+    gap_study.add_f20_arguments(ap)
     a = ap.parse_args(argv)
+    elig = gap_study.f20_eligibility(ap, a)
     con = duckdb.connect(a.db, read_only=True)
     actions = None
     if a.actions:
@@ -124,7 +147,7 @@ def main(argv=None):
         actions = load_actions(a.actions)
     r = run(con, a.as_of, a.sessions, out=Path(a.out), first=a.first, capital=a.capital,
             acceptance=Path(a.acceptance) if a.acceptance else None, step=a.step, actions=actions,
-            gap1=Path(a.gap1) if a.gap1 else None)
+            gap1=Path(a.gap1) if a.gap1 else None, eligibility=elig, history_start=a.history_start)
     m = r["manifest"]
     print(json.dumps({k: m[k] for k in ("status", "engine_version", "input_fingerprint", "c05_cells")}, indent=2))
     print("source digest:", m["source_digest"]["sha256"])
