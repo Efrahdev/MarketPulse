@@ -356,6 +356,11 @@ class Store:
             status = {**status, "state": "pending", "detail": "The published map does not match the current daily data."}
         return 503, {"error": "The Atlas map is not current.", "atlas": {**status, "last_good": self.last_good()}}
 
+    def effective_status(self):
+        """The status a request should act on: the stored one when the map would be served, else the refusal's."""
+        code, body = self.serve()
+        return self.status if code == 200 else body["atlas"]
+
     # write side (engine thread only) -----------------------------------------------------------------
     def expect(self, target):
         """New daily data: the map must now match `target`. The last good map stays only as a dated record."""

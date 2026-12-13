@@ -17,7 +17,8 @@
 // Rollback: core.js ATLAS_ENABLED = false hides the tab ('#atlas' then lands on Rotation); config/atlas.json
 // producer_enabled = false stops the producer. Nothing else in the dashboard depends on this file.
 import { state, api, openStockPage } from './core.js';
-import { Q, QSUB, QORD, WK, model, ticks } from './atlas-model.js';
+import { Q, QSUB, QORD, WK, model, ticks, trailSegments } from './atlas-model.js';
+import { createPoller, mapKey } from './atlas-poll.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -26,7 +27,7 @@ const COL = { lead: 'var(--lead)', emer: 'var(--emer)', frag: 'var(--frag)', non
 const BG = { lead: 'var(--lead-bg)', emer: 'var(--emer-bg)', frag: 'var(--frag-bg)', none: 'var(--none-bg)' };
 const em = q => `<em class="e-${q}">${Q[q]}</em>`;
 
-let ROOT = null, M = null, KEY = '', ERR = null, LOADING = false, BOUND = false;
+let ROOT = null, M = null, KEY = '', ERR = null, BOUND = false;
 const rot = { i: 0, mode: 'sectors', sec: null, sym: null, hl: null, play: null, view: 'rot' };
 const $ = s => ROOT.querySelector(s);
 const $$ = s => ROOT.querySelectorAll(s);
@@ -141,13 +142,10 @@ function donut(mix, r) {
   return s;
 }
 function trailPath(tr, q, strong) {
-  if (tr.length < 2) return ''; const n = tr.length; let s = '';
-  const P = j => tr[Math.max(0, Math.min(n - 1, j))];
-  for (let j = 1; j < n; j++) { const p0 = P(j - 2), p1 = P(j - 1), p2 = P(j), p3 = P(j + 1), k = 1 / 6;
-    const c1 = [p1[0] + (p2[0] - p0[0]) * k, p1[1] + (p2[1] - p0[1]) * k], c2 = [p2[0] - (p3[0] - p1[0]) * k, p2[1] - (p3[1] - p1[1]) * k];
-    const o = (0.12 + 0.78 * j / (n - 1)) * (strong ? 1 : 0.7);
-    s += `<path d="M${p1[0].toFixed(1)},${p1[1].toFixed(1)} C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}" class="trail" style="stroke:${COL[q] || 'var(--faint)'};opacity:${o.toFixed(2)};stroke-width:${(1.2 + 1.6 * j / (n - 1)).toFixed(1)}"/>`; }
-  s += tr.slice(0, -1).map((p, j) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${j === 0 ? 2.4 : 1.9}" style="fill:${COL[q] || 'var(--faint)'};opacity:${(0.25 + 0.6 * j / (n - 1)).toFixed(2)}"><title>${M.dl(p[2])}</title></circle>`).join('');
+  if (tr.length < 2) return ''; const n = tr.length, k0 = tr[0][2], span = Math.max(1, tr[n - 1][2] - k0); let s = '';
+  for (const [p1, c1, c2, p2] of trailSegments(tr)) { const f = (p2[2] - k0) / span, o = (0.12 + 0.78 * f) * (strong ? 1 : 0.7);
+    s += `<path d="M${p1[0].toFixed(1)},${p1[1].toFixed(1)} C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}" class="trail" style="stroke:${COL[q] || 'var(--faint)'};opacity:${o.toFixed(2)};stroke-width:${(1.2 + 1.6 * f).toFixed(1)}"/>`; }
+  s += tr.slice(0, -1).map((p, j) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${j === 0 ? 2.4 : 1.9}" style="fill:${COL[q] || 'var(--faint)'};opacity:${(0.25 + 0.6 * (p[2] - k0) / span).toFixed(2)}"><title>${M.dl(p[2])}</title></circle>`).join('');
   return s;
 }
 
@@ -219,7 +217,13 @@ function renderCross() {
   list.sort((u, v) => v.k - u.k || QORD[u.b] - QORD[v.b] || (u.sym < v.sym ? -1 : 1));
   $('#crossT').textContent = 'Crossed this week';
   $('#crossS').textContent = `${M.dl(Math.max(M.FW0 + 1, i - WK + 1))} to ${M.dl(i)} · ${rot.sec ? M.SECN[rot.sec] : 'all sectors'}`;
-  $('#cross').innerHTML = list.length ? list.map(c => `<button class="cr ${rot.sym === c.sym ? 'on' : ''}" data-rsym="${esc(c.sym)}"><b>${esc(c.sym)}</b><span class="ar"><span class="stg c-${c.a}">${Q[c.a]}</span><span class="muted">→</span><span class="stg c-${c.b}">${Q[c.b]}</span></span><span class="tag">${M.dl(c.k)}${rot.sec ? '' : ' · ' + esc(M.SECN[c.sec] || '')}</span></button>`).join('') : `<p class="empty">No stock changed stage in the last ${WK} freezes${rot.sec ? ' in ' + esc(M.SECN[rot.sec]) : ''}.</p>`;
+  $('#cross').innerHTML = list.length ? list.map(c => `<button class="cr ${rot.sym === c.sym ? 'on' : ''}" data-rsym="${esc(c.sym)}"><b>${esc(c.sym)}</b><span class="ar"><span class="stg c-${c.a}">${Q[c.a]}</span><span class="muted">→</span><span class="stg c-${c.b}">${Q[c.b]}</span></span><span class="tag">${M.dl(c.k)}${rot.sec ? '' : ' · ' + esc(M.SECN[c.sec] || '')}</span></button>`).join('') : `<p class="empty">${noCross(i)}</p>`;
+}
+/** An empty crossings list: no change seen, or too little comparable history to see one. */
+function noCross(i) {
+  const pool = poolAt(i), n = M.comparable(pool.map(sym => k => M.stk(sym, k)?.q), i), where = rot.sec ? ' in ' + esc(M.SECN[rot.sec]) : '';
+  if (!n) return `Not enough comparable history${where}: no stock has a known stage on two consecutive freezes in the last ${WK}.`;
+  return `No stock changed stage in the last ${WK} freezes${where}${n < pool.length ? ` among the ${n} of ${pool.length} with a known stage on consecutive freezes` : ''}.`;
 }
 function renderPick() {
   const el = $('#pick'), i = rot.i;
@@ -419,26 +423,32 @@ export function notCurrent(st) {
     default: return 'No Atlas map is published yet. It is built after the daily data for the latest session is in; until then nothing is shown in its place.';
   }
 }
-async function load() {
-  if (LOADING) return; LOADING = true;
-  try {
-    const P = await api('/api/rotation/atlas');
-    const key = [P.model?.version, P.source?.fingerprint, P.published_at].join('|');
+function render() {
+  if (!ROOT) return;
+  if (M) { showState(''); renderFoot(); paint(); $('#prov').textContent = ERR ? `Map for ${M.dateOf(M.IN)} loaded earlier · could not refresh · may not be current` : 'Daily map · reconstructed · no orders'; }
+  else showState(`<div class="rhead"><h1>Forward Atlas</h1></div><p class="empty">${ERR}</p>`);
+}
+function onPoll(r) {
+  if (r.kind === 'map') {
+    const P = r.map, key = mapKey(P);
     if (key !== KEY) {
-      const fresh = !M; M = model(P); KEY = key; ERR = null;
+      const fresh = !M; M = model(P); KEY = key;
       if (fresh || rot.i > M.IN || rot.i < M.I0) rot.i = M.IN;
       if (rot.sec && !M.SECN[rot.sec]) { rot.sec = null; rot.sym = null; }
       LAYER = null;
     }
     ERR = null;
-  } catch (e) {
-    if (e.status === 503) { M = null; KEY = null; LAYER = null; ERR = notCurrent(e.data?.atlas); }   // fail closed
-    else ERR = `The Atlas map could not be loaded (${esc(e.message || e)}).`;
-  } finally { LOADING = false; }
-  if (!ROOT) return;
-  if (M) { showState(''); renderFoot(); paint(); $('#prov').textContent = ERR ? `Map for ${M.dateOf(M.IN)} loaded earlier · could not refresh · may not be current` : 'Daily map · reconstructed · no orders'; }
-  else showState(`<div class="rhead"><h1>Forward Atlas</h1></div><p class="empty">${ERR}</p>`);
+  } else if (r.kind === 'notReady') { stopPlay(); M = null; KEY = ''; LAYER = null; ERR = notCurrent(r.status); }   // fail closed
+  else ERR = `The Atlas map could not be loaded (${esc(r.error?.message || r.error)}).`;
+  render();
 }
+const active = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && document.visibilityState !== 'hidden';
+const POLL = createPoller({
+  getStatus: async () => (await api('/api/rotation/atlas/status')).atlas,
+  getMap: () => api('/api/rotation/atlas'),
+  show: onPoll, active, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: id => clearTimeout(id),
+});
+document.addEventListener('visibilitychange', () => { if (active()) POLL.start(); else POLL.stop(); });
 
 /** Dashboard tab entry: keeps one root (state survives re-renders) and loads the map once per visit. */
 export function renderAtlas(el) {
@@ -448,9 +458,9 @@ export function renderAtlas(el) {
   bind();
   if (entering) {
     if (!M) showState(`<div class="rhead"><h1>Forward Atlas</h1></div><p class="empty">Loading the published map…</p>`);
-    load();
+    POLL.start();
   } else if (M) requestAnimationFrame(paint);
 }
 
 /** For tests: the current model and view state. */
-export const __atlas = { get model() { return M; }, rot, ev };
+export const __atlas = { get model() { return M; }, rot, ev, poll: POLL };

@@ -274,6 +274,13 @@ class ServeOnlyCurrent(unittest.TestCase):
         self.switch.write('{"producer_enabled": true}')
         self.assertEqual(self.store.serve()[0], 200)          # same map, same target, switch back on
 
+    def test_status_route_reports_the_effective_state(self):
+        self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
+        self.assertEqual(self.store.effective_status()["state"], "ready")
+        self.switch.write('{"producer_enabled": false}')
+        self.assertEqual(self.store.status["state"], "ready")          # the engine has not stepped yet
+        self.assertEqual(self.store.effective_status()["state"], "disabled")
+
     def test_a_status_that_does_not_name_its_map_is_refused(self):
         self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
         self.store.note(source_fingerprint="something-else")

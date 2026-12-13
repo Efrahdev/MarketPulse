@@ -4,7 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { model, ticks, quad, prettySector, Q } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
+import { model, ticks, quad, prettySector, Q, runs, trailSegments } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
+import { createPoller, statusKey, BACKOFF, READY_EVERY } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
 const read = p => readFileSync(here(p), 'utf8');
@@ -147,8 +148,92 @@ test('the dashboard wires the tab behind its rollback switch', () => {
 });
 
 test('a refused map (503) is dropped, never kept on screen as current', () => {
-  assert.match(view, /e\.status === 503\) \{ M = null; KEY = null; LAYER = null; ERR = notCurrent\(e\.data\?\.atlas\); \}/);
   for (const s of ['disabled', 'pending', 'stale', 'failed']) assert.match(view, new RegExp(`case '${s}'`));
   assert.match(view, /It is not shown because it is not current\./);
   assert.match(view, /loaded earlier · could not refresh · may not be current/);
+});
+
+test('trails break at an unknown freeze: known-known-unknown-known-known', () => {
+  const tr = [[0, 0, 0], [10, 10, 1], [30, 30, 3], [40, 40, 4]];       // freeze 2 unknown, so no point
+  assert.deepEqual(runs(tr).map(r => r.map(p => p[2])), [[0, 1], [3, 4]]);
+  const segs = trailSegments(tr);
+  assert.equal(segs.length, 2);
+  assert.deepEqual(segs.map(s => [s[0][2], s[3][2]]), [[0, 1], [3, 4]]);   // nothing drawn from freeze 1 to 3
+  for (const [p1, c1, c2, p2] of segs) for (const c of [c1, c2]) {        // controls stay inside their own run
+    assert.ok(c[0] >= Math.min(p1[0], p2[0]) && c[0] <= Math.max(p1[0], p2[0]), JSON.stringify(c));
+  }
+  assert.equal(trailSegments([[0, 0, 0], [5, 5, 2]]).length, 0);
+  assert.equal(trailSegments([[0, 0, 0], [5, 5, 1], [9, 9, 2]]).length, 2);
+  assert.match(view, /for \(const \[p1, c1, c2, p2\] of trailSegments\(tr\)\)/);
+});
+
+test('no comparable history is not reported as no change', () => {
+  const P = fixture(), unknown = P.states.findIndex(x => x !== 'positive' && x !== 'not_positive');
+  for (const pts of Object.values(P.sector_points)) for (const p of pts) { p.L = null; p.R = null; p.q = null; }
+  for (const seq of Object.values(P.cells)) for (const c of seq) { c[0] = null; c[1] = null; c[2] = unknown; c[3] = unknown; }
+  const M = model(P);
+  assert.equal(M.comparable(M.SECTORS.map(s => k => M.sp(s.id, k)?.q), M.IN), 0);
+  assert.equal(M.comparable(M.SYMS.map(sym => k => M.stk(sym, k)?.q), M.IN), 0);
+  assert.match(M.headline(M.IN), /^Not enough comparable history/);
+  assert.doesNotMatch(M.headline(M.IN), /No sector changed/);
+  const real = model(fixture());
+  assert.doesNotMatch(real.headline(real.IN), /^Not enough comparable history/);
+  assert.match(view, /Not enough comparable history\$\{where\}: no stock has a known stage/);
+});
+
+function harness(statuses) {
+  const log = [], timers = [];
+  let maps = 0, visible = true;
+  const st = { i: 0 };
+  const P = key => ({ model: { version: 'v' }, source: { fingerprint: key }, published_at: 't' });
+  const poll = createPoller({
+    getStatus: async () => statuses[Math.min(st.i, statuses.length - 1)],
+    getMap: async () => { maps++; const s = statuses[Math.min(st.i, statuses.length - 1)];
+                          if (s.state !== 'ready') throw Object.assign(new Error('503'), { status: 503, data: { atlas: s } });
+                          return P(s.source_fingerprint); },
+    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.source.fingerprint : r.kind === 'notReady' ? 'not:' + r.status.state : 'error'),
+    active: () => visible, setTimer: (f, ms) => { timers.push(ms); return timers.length; }, clearTimer: () => {},
+  });
+  return { poll, log, timers, st, get maps() { return maps; }, hide() { visible = false; } };
+}
+const ready = fp => ({ state: 'ready', model_version: 'v', source_fingerprint: fp, published_at: 't' });
+
+test('an open tab follows waiting, pending, ready and a replacement without navigating', async () => {
+  const seq = [{ state: 'waiting' }, { state: 'pending' }, ready('a'), ready('a'), { state: 'pending' }, ready('b'), ready('b')];
+  const h = harness(seq);
+  for (let i = 0; i < seq.length; i++) { h.st.i = i; await h.poll.start(); }
+  assert.deepEqual(h.log, ['not:waiting', 'not:pending', 'map:a', 'not:pending', 'map:b']);
+  assert.equal(h.maps, 2);                                     // the map is fetched once per published map
+  assert.deepEqual(h.timers, [BACKOFF[0], BACKOFF[1], READY_EVERY, READY_EVERY, BACKOFF[0], READY_EVERY, READY_EVERY].map(s => s * 1000));
+  assert.equal(statusKey({ state: 'stale', model_version: 'v' }), null);
+});
+
+test('refusals back off to a cap, a hidden tab stops checking', async () => {
+  const h = harness([{ state: 'failed' }]);
+  for (let i = 0; i < 8; i++) await h.poll.start();
+  assert.deepEqual(h.timers.map(ms => ms / 1000), [5, 10, 20, 40, 60, 60, 60, 60]);
+  assert.equal(h.maps, 0);
+  h.hide();
+  const n = h.timers.length;
+  await h.poll.start();
+  assert.equal(h.timers.length, n);                            // nothing scheduled while not visible
+});
+
+test('a map refused between status and fetch is dropped, not shown', async () => {
+  const h = harness([ready('a')]);
+  const poll = createPoller({
+    getStatus: async () => ready('a'),
+    getMap: async () => { throw Object.assign(new Error('503'), { status: 503, data: { atlas: { state: 'disabled' } } }); },
+    show: r => h.log.push(r.kind + ':' + (r.status?.state || '')), active: () => true,
+    setTimer: (f, ms) => { h.timers.push(ms); return 1; }, clearTimer: () => {},
+  });
+  await poll.start();
+  assert.deepEqual(h.log, ['notReady:disabled']);
+  assert.equal(poll.loaded, null);
+});
+
+test('the tab polls only the status while visible and clears refused maps', () => {
+  assert.match(view, /getStatus: async \(\) => \(await api\('\/api\/rotation\/atlas\/status'\)\)\.atlas/);
+  assert.match(view, /document\.visibilityState !== 'hidden'/);
+  assert.match(view, /r\.kind === 'notReady'\) \{ stopPlay\(\); M = null;/);
 });

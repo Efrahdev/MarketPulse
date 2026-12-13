@@ -105,8 +105,16 @@ export function model(P) {
     }
     parts.sort((a, b) => a.o - b.o || b.k - a.k);
     if (parts.length) return parts.slice(0, 3).map(p => p.html).join('; ') + '.';
+    const n = comparable(SECTORS.map(s => k => sp(s.id, k)?.q), i);
+    if (!n) return 'Not enough comparable history to tell whether any sector changed stage this week: no sector is plotted on two consecutive freezes.';
     const ld = SECTORS.filter(s => sp(s.id, i)?.q === 'lead').map(s => s.name);
-    return `No sector changed stage this week${ld.length ? `; ${ld.join(' and ')} ${ld.length > 1 ? 'hold' : 'holds'} ${em('lead')}` : ''}.`;
+    const among = n < SECTORS.length ? ` among the ${n} of ${SECTORS.length} sectors plotted on consecutive freezes` : '';
+    return `No sector changed stage this week${among}${ld.length ? `; ${ld.join(' and ')} ${ld.length > 1 ? 'hold' : 'holds'} ${em('lead')}` : ''}.`;
+  }
+  /** How many series have a known stage on two consecutive freezes in the last five (a change could be seen). */
+  function comparable(series, i) {
+    const lo = Math.max(FW0 + 1, i - WK + 1);
+    return series.filter(q => { for (let k = lo; k <= i; k++) if (q(k - 1) && q(k)) return true; return false; }).length;
   }
 
   const reason = c => (c == null ? null : P.reasons[c]);
@@ -130,7 +138,7 @@ export function model(P) {
   }
 
   return { P, F, N, IN, FW0, I0, SECTORS, SECN, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf,
-           dateOf, dl, effectiveLabel, range, drift, headline, whyNot, secWhy, reason, totals,
+           dateOf, dl, effectiveLabel, range, drift, headline, comparable, whyNot, secWhy, reason, totals,
            category: c => (c == null ? null : P.categories[c]) };
 }
 
@@ -141,4 +149,25 @@ export function ticks(d) {
   const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0, out = [];
   for (let k = 1; k * step <= d + 1e-9; k++) out.push(+(k * step).toFixed(6), -(+(k * step).toFixed(6)));
   return { step, dec, values: out.sort((a, b) => a - b) };
+}
+
+/** Consecutive runs of a trail [[x, y, k], ...]: a freeze with no point (unknown) breaks the line. */
+export function runs(trail) {
+  const out = [];
+  for (const p of trail) { const r = out.at(-1); if (r && p[2] === r.at(-1)[2] + 1) r.push(p); else out.push([p]); }
+  return out;
+}
+
+/** Catmull-Rom segments [p1, c1, c2, p2] inside each run only, so no curve or control reaches across a gap. */
+export function trailSegments(trail) {
+  const segs = [];
+  for (const run of runs(trail)) {
+    const n = run.length, P = j => run[Math.max(0, Math.min(n - 1, j))], t = 1 / 6;
+    for (let j = 1; j < n; j++) {
+      const p0 = P(j - 2), p1 = P(j - 1), p2 = P(j), p3 = P(j + 1);
+      segs.push([p1, [p1[0] + (p2[0] - p0[0]) * t, p1[1] + (p2[1] - p0[1]) * t],
+                 [p2[0] - (p3[0] - p1[0]) * t, p2[1] - (p3[1] - p1[1]) * t], p2]);
+    }
+  }
+  return segs;
 }

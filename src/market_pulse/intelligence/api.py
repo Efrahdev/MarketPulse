@@ -462,7 +462,7 @@ def atlas_reply(parts, store=None):
     from . import atlas
     store = store or atlas.STORE
     if parts == ["atlas", "status"]:
-        return 200, dumps({"atlas": store.status})
+        return 200, dumps({"atlas": store.effective_status()})
     if parts != ["atlas"]:
         return 404, dumps({"error": "Unknown rotation endpoint."})
     code, body = store.serve()   # 200 only for a ready map of the current daily data, with the switch on
