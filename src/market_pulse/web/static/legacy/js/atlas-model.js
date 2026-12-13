@@ -27,13 +27,70 @@ export function prettySector(id, name) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Display aliases for long NSE sector names. IDs and the payload are unchanged; the full name stays in tooltips and
+ *  accessible text. Each alias is unique, so a short label never stands for two sectors. */
+export const SHORT = {
+  'Automobile and Auto Components': 'Auto', 'Fast Moving Consumer Goods': 'FMCG', 'Information Technology': 'IT',
+  'Financial Services': 'Financials', 'Oil, Gas & Consumable Fuels': 'Oil & Gas', 'Metals & Mining': 'Metals',
+  'Media, Entertainment & Publication': 'Media', 'Consumer Durables': 'Durables', 'Consumer Services': 'Consumer Svcs',
+  'Construction Materials': 'Constr. Materials', 'Telecommunication': 'Telecom',
+};
+export const shortName = name => SHORT[name] || name;
+
+/**
+ * Collision-aware label placement. Points never move: each label is placed beside its own point, or further out
+ * with a leader line back to it. `list` items: {id, x, y, r (point radius), w, h (measured label size), must}.
+ * `obstacles`: boxes [x0, y0, x1, y1] that labels avoid (the points). Returns {placed: [{id, x, y, anchor, box,
+ * leader}], dropped: [ids], overlaps: n} where overlaps counts forced labels whose box still touches another label or
+ * point. A leader may pass over a point in a dense cluster; it is drawn under the labels.
+ */
+export function placeLabels(list, bounds, obstacles = []) {
+  const taken = obstacles.map(b => b.slice()), lines = [], placed = [], dropped = [];
+  let overlaps = 0;
+  const hit = (a, b) => !(a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3]);
+  const inside = b => b[0] >= bounds[0] && b[1] >= bounds[1] && b[2] <= bounds[2] && b[3] <= bounds[3];
+  const segHits = (l, b) => {      // does segment l cross box b (sampled; boxes are larger than the step)
+    for (let t = 0.08; t <= 0.92; t += 0.04) { const x = l[0] + (l[2] - l[0]) * t, y = l[1] + (l[3] - l[1]) * t; if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return true; }
+    return false;
+  };
+  for (const it of list) {
+    const cands = [];
+    const near = it.r + 5;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, -1], [-1, 1]]) cands.push([dx, dy, near, false]);
+    if (it.must) for (const k of [1.9, 2.8, 3.8, 5, 6.5, 8.5, 11]) for (let a = 0; a < 16; a++) { const t = a / 16 * 2 * Math.PI; cands.push([Math.cos(t), Math.sin(t), near * k + 6, true]); }
+    let best = null, bestCost = Infinity;
+    for (const [dx, dy, dist, far] of cands) {
+      const ax = it.x + dx * dist, ay = it.y + dy * dist;
+      const x0 = Math.abs(dx) < 0.3 ? ax - it.w / 2 : dx > 0 ? ax : ax - it.w;
+      const y0 = Math.abs(dy) < 0.3 ? ay - it.h / 2 : dy > 0 ? ay : ay - it.h;
+      const box = [x0, y0, x0 + it.w, y0 + it.h];
+      if (!inside(box)) continue;
+      const cx = Math.max(box[0], Math.min(it.x, box[2])), cy = Math.max(box[1], Math.min(it.y, box[3]));
+      const len = Math.hypot(cx - it.x, cy - it.y) || 1;
+      const leader = far ? [it.x + (cx - it.x) / len * it.r, it.y + (cy - it.y) / len * it.r, cx, cy] : null;
+      let cost = 0;
+      for (const b of taken) if (hit(box, b)) cost += 1e6 + (Math.min(box[2], b[2]) - Math.max(box[0], b[0])) * (Math.min(box[3], b[3]) - Math.max(box[1], b[1]));
+      if (leader) { for (const b of taken) if (segHits(leader, b)) cost += 100; for (const l of lines) if (segHits(l, box)) cost += 100; cost += dist * 0.5; }
+      if (cost === 0) { best = { box, leader, ax, ay, dx }; bestCost = 0; break; }
+      if (cost < bestCost) { best = { box, leader, ax, ay, dx }; bestCost = cost; }
+    }
+    if (!best || (bestCost >= 1e6 && !it.must) || (!it.must && best.leader)) { dropped.push(it.id); continue; }
+    if (bestCost >= 1e6) overlaps++;
+    const b = best.box;
+    taken.push(b); if (best.leader) lines.push(best.leader);
+    placed.push({ id: it.id, x: b[0], y: b[3] - 3, anchor: 'start', box: b, leader: best.leader });
+  }
+  return { placed, dropped, overlaps };
+}
+
 /** The model over one payload. Throws if the payload is not the expected contract. */
 export function model(P) {
   if (!P || P.contract !== 'MarketPulse.atlas/1') throw new Error('Unexpected Atlas payload contract');
   const F = P.freezes, N = F.length, IN = N - 1, FW0 = 0, I0 = Math.max(FW0 + 1, IN - SHOWN + 1);
   const ST = P.states, C = P.cells;
-  const SECTORS = P.sectors.map(s => ({ id: s.id, name: prettySector(s.id, s.name) }));
+  const SECTORS = P.sectors.map(s => { const name = prettySector(s.id, s.name); return { id: s.id, name, short: shortName(name) }; });
   const SECN = Object.fromEntries(SECTORS.map(s => [s.id, s.name]));
+  const SECS = Object.fromEntries(SECTORS.map(s => [s.id, s.short]));
   const SYMS = Object.keys(C).sort();
 
   const cell = (sym, i) => C[sym]?.[i] || null;
@@ -156,7 +213,7 @@ export function model(P) {
              lReason: reason(c[6]), rReason: reason(c[7]), episodes: c[10], rDiag: c[9], Lv: c[0], Rv: c[1] };
   }
 
-  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf, disc,
+  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SECS, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf, disc,
            dateOf, dl, effectiveLabel, range, drift, headline, comparable, whyNot, secWhy, reason, totals,
            category: c => (c == null ? null : P.categories[c]) };
 }

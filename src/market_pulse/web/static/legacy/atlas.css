@@ -422,3 +422,10 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .bar button:disabled,.atlas .pill:disabled,.atlas .btnl:disabled,.atlas textarea:disabled{opacity:.45;cursor:not-allowed}
 .atlas .rail[title]{opacity:.55}
 .atlas .hours span{white-space:nowrap}
+/* field labels: clickable, with a leader when placed away from their point */
+.atlas .field .lbl{cursor:pointer}
+.atlas .field .ldr{stroke:var(--faint);stroke-width:1;fill:none}
+.atlas .field .ldr.dim{opacity:.35}
+/* desktop: only the ladder scrolls, sized so the side column matches the map (set from the field's height) */
+@media(min-width:901px){.atlas #ladder{max-height:var(--lad-max,none);overflow-y:auto;overscroll-behavior:contain}}
+.atlas .lr .nm{white-space:normal;overflow-wrap:break-word;min-width:0}

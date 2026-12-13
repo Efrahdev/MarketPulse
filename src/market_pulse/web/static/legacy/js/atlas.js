@@ -17,7 +17,7 @@
 // Rollback: core.js ATLAS_ENABLED = false hides the tab ('#atlas' then lands on Rotation); config/atlas.json
 // producer_enabled = false stops the producer. Nothing else in the dashboard depends on this file.
 import { state, api, openStockPage } from './core.js';
-import { Q, QSUB, QORD, WK, model, ticks, trailSegments } from './atlas-model.js';
+import { Q, QSUB, QORD, WK, model, ticks, trailSegments, placeLabels } from './atlas-model.js';
 import { createFollower, mapKey } from './atlas-poll.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -119,7 +119,7 @@ function items() {
   const i = rot.i, out = [];
   if (rot.mode === 'sectors' && !rot.sec) {
     for (const s of M.SECTORS) { const p = M.sp(s.id, i); if (!p || p.L == null || p.R == null) continue;
-      out.push({ k: 's:' + s.id, kind: 'sec', id: s.id, name: s.name, p, trail: trailOf(k => M.sp(s.id, k), i) }); }
+      out.push({ k: 's:' + s.id, kind: 'sec', id: s.id, name: s.name, label: s.short, p, trail: trailOf(k => M.sp(s.id, k), i) }); }
     return out;
   }
   for (const sym of poolAt(i)) { const p = M.stk(sym, i); if (!p || p.q === null) continue; const cx = M.crossOf(sym, i);
@@ -158,6 +158,27 @@ function ensureLayers() {
 }
 function measure() { const f = svg(); const w = f.clientWidth || f.getBoundingClientRect?.().width || 0, h = f.clientHeight || 0; W = w > 50 ? w : 900; H = h > 50 ? h : Math.round(W / 1.18); f.setAttribute('viewBox', `0 0 ${W} ${H}`); }
 
+let LAST_LABELS = null; const TW = new Map();
+/** Rendered width of a label in the field's own font (cached); an estimate only until the field is laid out. */
+function textWidth(str, big) {
+  const key = (big ? 'b|' : 's|') + str; if (TW.has(key)) return TW.get(key);
+  let w = 0;
+  try { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', big ? 'lbl' : 'lbl s'); t.setAttribute('visibility', 'hidden'); t.textContent = str; LAYER.lb.appendChild(t); w = t.getComputedTextLength(); t.remove(); } catch (x) { w = 0; }
+  if (!(w > 0)) return str.length * (big ? 7.6 : 6.6);
+  TW.set(key, w); return w;
+}
+/** The point a pointer event means: its label, else the nearest point centre within that point's reach, so a point
+ *  drawn on top never takes a click aimed at the centre of another. */
+function fieldTarget(e) {
+  const lb = e.target.closest && e.target.closest('[data-lk]'); if (lb) return LAYER.nodes.get(lb.dataset.lk) || null;
+  if (!e.target.closest || !e.target.closest('#field')) return null;
+  const r = svg().getBoundingClientRect(); if (!r.width) return e.target.closest('.pt');
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  let best = null, bd = Infinity;
+  for (const n of LAYER.nodes.values()) { const reach = n.dataset.kind === 'sec' ? 22 : rot.sec ? 13 : 11.5;
+    const dd = Math.hypot(+n.dataset.x - x, +n.dataset.y - y); if (dd <= reach && dd < bd) { bd = dd; best = n; } }
+  return best;
+}
 function drawField() {
   ensureLayers(); measure();
   const d = dom(), key = W + 'x' + H + ':' + d.x + ':' + d.y; if (LAYER.key !== key) { LAYER.st.innerHTML = staticLayer(); LAYER.key = key; }
@@ -180,17 +201,19 @@ function drawField() {
       n.setAttribute('aria-label', `${it.name}, ${M.SECN[it.sec] || 'no sector'}: ${Q[it.p.q]}${it.crossed ? `, crossed from ${Q[it.crossed]} on ${M.dl(it.ck)}` : ''}. Resilience ${f2(it.p.R)}, relative strength ${f2(it.p.L)}.`); }
     n.setAttribute('aria-pressed', String(sel === it.id || rot.sec === it.id)); }
   for (const [k, n] of LAYER.nodes) if (!seen.has(k)) { n.remove(); LAYER.nodes.delete(k); }
-  const boxes = [], out = [], want = [...its];
+  // labels: measured, placed beside their own point or further out with a leader; points and scales never move
   const pri = it => it.kind === 'sec' ? 0 : it.id === sel ? 1 : it.id === focusId ? 2 : it.crossed ? 3 : 4 + 1 / (1 + Math.abs(it.p.L / d.y) + Math.abs(it.p.R / d.x));
-  want.sort((a, b) => pri(a) - pri(b));
-  for (const it of its) if (it.kind === 'stk') { const x = sx(it.p.R), y = sy(it.p.L), r = it.id === sel ? 12 : rot.sec ? 8 : 6; boxes.push([x - r, y - r, x + r, y + r]); }
-  for (const it of want) { const x = sx(it.p.R), y = sy(it.p.L), big = it.kind === 'sec', w = it.name.length * (big ? 7.6 : 6.6) + 4, h = big ? 15 : 13, off = big ? 22 : (it.id === sel ? 16 : rot.sec ? 11 : 9);
-    const cands = [[x + off, y + 4, 'start'], [x - off, y + 4, 'end'], [x, y - off - 2, 'middle'], [x, y + off + 10, 'middle'], [x + off, y - 9, 'start'], [x + off, y + 16, 'start'], [x - off, y - 9, 'end'], [x - off, y + 16, 'end']];
-    let pick = null; for (const [lx, ly, anc] of cands) { const bx = anc === 'start' ? lx : anc === 'end' ? lx - w : lx - w / 2, b = [bx, ly - h + 3, bx + w, ly + 3];
-      if (b[0] < MG.l || b[2] > W - MG.r || b[1] < MG.t || b[3] > H - MG.b) continue; if (boxes.some(o => !(b[2] < o[0] || b[0] > o[2] || b[3] < o[1] || b[1] > o[3]))) continue; pick = [lx, ly, anc, b]; break; }
-    if (!pick) { if (!big && it.id !== sel && !rot.sec) continue; pick = [x + off, y + 4, 'start', [0, 0, 0, 0]]; }
-    boxes.push(pick[3]); const dim = focusId && focusId !== it.id && focusId !== it.sec && it.id !== sel;
-    out.push(`<text class="lbl ${big ? '' : 's'}${dim ? ' dim' : ''}" x="${pick[0]}" y="${pick[1]}" text-anchor="${pick[2]}">${esc(it.name)}</text>`); }
+  const want = [...its].sort((a, b) => pri(a) - pri(b));
+  const rad = it => it.kind === 'sec' ? 17 : it.id === sel ? 12 : rot.sec ? 8 : 6;
+  const obstacles = its.map(it => { const x = sx(it.p.R), y = sy(it.p.L), r = rad(it); return [x - r, y - r, x + r, y + r]; });
+  const lab = it => it.label || it.name;
+  const res = placeLabels(want.map(it => { const big = it.kind === 'sec'; return { id: it.k, x: sx(it.p.R), y: sy(it.p.L), r: rad(it),
+    w: textWidth(lab(it), big) + 4, h: big ? 15 : 13, must: big || it.id === sel || !!rot.sec }; }), [MG.l, MG.t, W - MG.r, H - MG.b], obstacles);
+  LAST_LABELS = res;
+  const byK = new Map(its.map(it => [it.k, it]));
+  const out = res.placed.map(pl => { const it = byK.get(pl.id), big = it.kind === 'sec';
+    const dim = focusId && focusId !== it.id && focusId !== it.sec && it.id !== sel;
+    return `${pl.leader ? `<line class="ldr${dim ? ' dim' : ''}" x1="${pl.leader[0].toFixed(1)}" y1="${pl.leader[1].toFixed(1)}" x2="${pl.leader[2].toFixed(1)}" y2="${pl.leader[3].toFixed(1)}"/>` : ''}<text class="lbl ${big ? '' : 's'}${dim ? ' dim' : ''}" data-lk="${esc(it.k)}" x="${pl.x.toFixed(1)}" y="${pl.y.toFixed(1)}" text-anchor="start"><title>${esc(it.name)}</title>${esc(lab(it))}</text>`; });
   LAYER.lb.innerHTML = out.join('');
   svg().setAttribute('aria-label', rot.mode === 'sectors' && !rot.sec ? `${its.length} sectors on resilience against relative strength at the ${M.dl(rot.i)} freeze` : `${its.length} stocks${rot.sec ? ' in ' + M.SECN[rot.sec] : ''} on resilience against relative strength at the ${M.dl(rot.i)} freeze`);
 }
@@ -207,7 +230,7 @@ function renderLadder() {
   $('#ladder').innerHTML = rows.map(({ s, p }) => { const d = M.drift(p, M.sp(s.id, i - 5), M.P.ranges.sectors); const tot = p.elig;
     const stage = p.q ? `<small class="c-${p.q}">${Q[p.q]}</small>` : `<small class="c-none" title="${esc(M.secWhy(p))}">Not plotted</small>`;
     return `<button class="lr ${rot.sec === s.id ? 'on' : ''} ${rot.hl === s.id ? 'hl' : ''}" data-rsec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}" aria-label="${esc(s.name)}: ${p.q ? Q[p.q] + ' since ' + M.dl(M.secSince(s.id, i)) : 'not plotted, ' + esc(M.secWhy(p))}${d ? ', ' + d.txt : ''}. Show its stocks.">
-     <span class="nm">${esc(s.name)}${stage}</span>${ribbon(k => M.sp(s.id, k)?.q ?? null, i)}<span class="dir">${d ? `<b>${d.g}</b>${d.txt}` : ''}</span>
+     <span class="nm" title="${esc(s.name)}">${esc(s.short)}${stage}</span>${ribbon(k => M.sp(s.id, k)?.q ?? null, i)}<span class="dir">${d ? `<b>${d.g}</b>${d.txt}` : ''}</span>
      <span></span><span class="mb">${mixBar(p.mix, tot)}</span><span></span>
      <span class="rb"><span>${p.q ? 'since ' + M.dl(M.secSince(s.id, i)) : esc(M.secWhy(p))}</span><span>${p.mix.lead} of ${tot} names in Leadership</span><span style="margin-left:auto" title="${COVT}">${cov(p)}</span></span></button>`; }).join('');
 }
@@ -264,7 +287,15 @@ function renderFoot() {
   $('#rfoot').innerHTML = `<span>Resilience (x) is the supported H40 expected-loss episode score; relative strength (y) is the continuous H20 robust peer-relative score. Neither is a percentage. A stock’s colour is its gate stage (L+ and R+), not the sign of its score, so a stock can sit above zero without being L+.</span><span>Sector point: median of its eligible names, each axis over its own known stocks. Points beyond the axis range sit on its edge.</span>`;
   $('#afoot').innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span><span>Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.</span>`;
 }
-function renderRot() { renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); }
+function renderRot() { renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); fitLadder(); }
+/** Desktop: cap only the ladder so the whole side column (ladder, pick, crossings) fits beside the map. */
+function fitLadder() {
+  const lad = $('#ladder'), side = lad && lad.closest('.side'), f = svg(); if (!side || !f) return;
+  lad.style.removeProperty('--lad-max');
+  if (innerWidth <= 900) return;
+  const other = side.getBoundingClientRect().height - lad.getBoundingClientRect().height, fh = f.getBoundingClientRect().height;
+  if (fh > 0) lad.style.setProperty('--lad-max', Math.max(220, Math.round(fh - other)) + 'px');
+}
 
 // ---------------------------------------------------------------- tooltip
 function showTip(n) {
@@ -479,7 +510,7 @@ function bind() {
     const tb = e.target.closest('[data-view]'); if (tb) { setView(tb.dataset.view); return; }
     if (e.target.closest('#keysBtn')) { $('#keys').showModal(); return; }
     if (e.target.closest('#keysX')) { $('#keys').close(); return; }
-    const n = e.target.closest('.pt'); if (n) { if (n.dataset.kind === 'sec') drill(n.dataset.id); else pickStock(n.dataset.id); return; }
+    const n = LAYER && fieldTarget(e); if (n) { if (n.dataset.kind === 'sec') drill(n.dataset.id); else pickStock(n.dataset.id); return; }
     const tr = e.target.closest('tr[data-esym]'); if (tr) { ev.sym = tr.dataset.esym; ev.sheet = innerWidth <= 900; renderEv(); return; }
     const it = e.target.closest('[data-itab]'); if (it) { ev.tab = it.dataset.itab; renderInsp(); return; }
     if (e.target.closest('#shut')) { ev.sheet = false; renderInsp(); return; }
@@ -499,8 +530,11 @@ function bind() {
   ROOT.addEventListener('input', e => { if (e.target.id === 'atlasQ') { ev.q = e.target.value; renderEv(); } });
   const hov = (id, on) => { if (on ? rot.hl === id : rot.hl !== id) return; rot.hl = on ? id : null; drawField(); $$('.lr').forEach(r => r.classList.toggle('hl', r.dataset.rsec === rot.hl)); };
   const field = $('#field'), lad = $('#ladder');
-  field.addEventListener('pointerover', e => { const n = e.target.closest('.pt'); if (!n) return; showTip(n); hov(n.dataset.id, true); });
-  field.addEventListener('pointerout', e => { const n = e.target.closest('.pt'); if (!n || n.contains(e.relatedTarget)) return; hideTip(); hov(n.dataset.id, false); });
+  let over = null, mv = 0;
+  field.addEventListener('pointermove', e => { cancelAnimationFrame(mv); mv = requestAnimationFrame(() => {
+    const n = LAYER && fieldTarget(e), id = n ? n.dataset.id : null; if (id === over) return;
+    if (over) hov(over, false); over = id; if (n) { showTip(n); hov(id, true); } else hideTip(); }); });
+  field.addEventListener('pointerleave', () => { cancelAnimationFrame(mv); if (over) hov(over, false); over = null; hideTip(); });
   field.addEventListener('focusin', e => { const n = e.target.closest('.pt'); if (n) showTip(n); });
   field.addEventListener('focusout', hideTip);
   lad.addEventListener('pointerover', e => { const r = e.target.closest('.lr'); if (r && !rot.sec) hov(r.dataset.rsec, true); });
@@ -536,7 +570,7 @@ function bind() {
     }
   }, true);
   let rz = null;
-  if (window.ResizeObserver) new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (live() && rot.view === 'rot') drawField(); }); }).observe($('#field'));
+  if (window.ResizeObserver) new ResizeObserver(() => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (live() && rot.view === 'rot') { drawField(); fitLadder(); } }); }).observe($('#field'));
 }
 
 // ---------------------------------------------------------------- loading and the tab entry point
@@ -592,4 +626,4 @@ export function renderAtlas(el) {
 }
 
 /** For tests: the current model and view state. */
-export const __atlas = { get model() { return M; }, rot, ev, follow: FOLLOW };
+export const __atlas = { get model() { return M; }, get labels() { return LAST_LABELS; }, rot, ev, follow: FOLLOW };

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { model, ticks, quad, prettySector, Q, runs, trailSegments } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
+import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, SHORT, shortName } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
 import { createFollower, statusKey, MAX_TRIES } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
@@ -294,4 +294,60 @@ test('Discovery reads the gate states, not the sign of a score', () => {
     checked++;
   }
   assert.ok(checked > 100);
+});
+
+const NSE_SECTORS = ['Automobile and Auto Components', 'Capital Goods', 'Chemicals', 'Construction', 'Construction Materials', 'Consumer Durables',
+  'Consumer Services', 'Diversified', 'Fast Moving Consumer Goods', 'Financial Services', 'Forest Materials', 'Healthcare', 'Information Technology',
+  'Media, Entertainment & Publication', 'Metals & Mining', 'Oil, Gas & Consumable Fuels', 'Power', 'Realty', 'Services', 'Telecommunication', 'Textiles', 'Utilities'];
+
+test('sector display aliases are unique and short; ids and full names are kept', () => {
+  const shorts = NSE_SECTORS.map(shortName);
+  assert.equal(new Set(shorts).size, shorts.length);
+  for (const x of shorts) assert.ok(x.length <= 17, x);
+  assert.equal(shortName('Fast Moving Consumer Goods'), 'FMCG'); assert.equal(shortName('Information Technology'), 'IT');
+  assert.equal(shortName('Automobile and Auto Components'), 'Auto'); assert.equal(shortName('Power'), 'Power');
+  const P = fixture(); P.sectors[0].name = 'Fast Moving Consumer Goods';
+  const m = model(P);
+  assert.equal(m.SECTORS[0].id, P.sectors[0].id); assert.equal(m.SECN[P.sectors[0].id], 'Fast Moving Consumer Goods'); assert.equal(m.SECS[P.sectors[0].id], 'FMCG');
+  assert.match(view, /title="\$\{esc\(s\.name\)\}">\$\{esc\(s\.short\)\}/);           // ladder: alias shown, full name in the title
+  assert.match(view, /<title>\$\{esc\(it\.name\)\}<\/title>/);                        // field label: full name in its title
+});
+
+function crowd(seed, n, spread) {   // a dense cluster of sector points, some on top of each other
+  let x = seed; const rnd = () => (x = (x * 16807) % 2147483647) / 2147483647;
+  return Array.from({ length: n }, (_, k) => { const name = shortName(NSE_SECTORS[k % NSE_SECTORS.length]);
+    return { id: 's' + k, x: 450 + (rnd() - 0.5) * spread, y: 380 + (rnd() - 0.5) * spread, r: 17, w: name.length * 7.6 + 4, h: 15, must: true }; });
+}
+const overlap = (a, b) => !(a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3]);
+
+test('labels never overlap each other or any point, even for coincident points; points do not move', () => {
+  for (const [seed, n, spread] of [[7, 13, 160], [11, 18, 220], [3, 13, 60], [5, 6, 300]]) {
+    const pts = crowd(seed, n, spread);
+    pts[1].x = pts[0].x; pts[1].y = pts[0].y;                                   // two sectors at the same position
+    const before = JSON.stringify(pts.map(p => [p.x, p.y]));
+    const obstacles = pts.map(p => [p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r]);
+    const res = placeLabels(pts, [46, 14, 886, 722], obstacles);
+    assert.equal(JSON.stringify(pts.map(p => [p.x, p.y])), before);
+    assert.equal(res.placed.length, n, `seed ${seed}: every sector keeps a label`);
+    assert.equal(res.overlaps, 0, `seed ${seed}`);
+    for (let a = 0; a < res.placed.length; a++) {
+      for (let b = a + 1; b < res.placed.length; b++) assert.ok(!overlap(res.placed[a].box, res.placed[b].box), `seed ${seed} labels ${a} ${b}`);
+      for (const o of obstacles) assert.ok(!overlap(res.placed[a].box, o), `seed ${seed} label ${a} on a point`);
+    }
+    for (const pl of res.placed) if (pl.leader) {                                // a leader starts on its own point's edge
+      const p = pts.find(q => q.id === pl.id); assert.ok(Math.abs(Math.hypot(pl.leader[0] - p.x, pl.leader[1] - p.y) - p.r) < 1e-6);
+    }
+  }
+});
+
+test('a click or label always resolves to the point it names', () => {
+  assert.match(view, /data-lk="\$\{esc\(it\.k\)\}"/);
+  assert.match(view, /function fieldTarget\(e\)/);
+  assert.match(view, /const n = LAYER && fieldTarget\(e\); if \(n\)/);
+  assert.doesNotMatch(view, /field\.addEventListener\('pointerover'/);
+});
+
+test('desktop caps only the ladder so the crossings stay beside the map', () => {
+  assert.match(css, /#ladder\{max-height:var\(--lad-max,none\);overflow-y:auto/);
+  assert.match(view, /function fitLadder\(\)/);
 });
