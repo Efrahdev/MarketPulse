@@ -351,3 +351,41 @@ test('desktop caps only the ladder so the crossings stay beside the map', () => 
   assert.match(css, /#ladder\{max-height:var\(--lad-max,none\);overflow-y:auto/);
   assert.match(view, /function fitLadder\(\)/);
 });
+
+// ---- 35b1a6dd / 078073d9 PC review (13 Dec): phone replay bar, copy, sector tiles, quadrant labels as obstacles
+test('next-session copy never reads "the the next session" or "Session the next session"', () => {
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
+  assert.doesNotMatch(a, /the \$\{(esc\()?(d|nextSession\(i\))\)?\}/);
+  assert.doesNotMatch(a, /Session \$\{esc\(d\)\}/);
+  assert.match(a, /const sessionTitle = i => \(i < M\.N - 1 \? `Session \$\{M\.dl\(i \+ 1\)\}` : 'Next session'\)/);
+  assert.match(a, /Not in the R\+ cohort for \$\{esc\(d\)\}/);
+});
+test('sector tiles keep the approved rows and scroll sideways; intraday breadth is one note, not one per tile', () => {
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js'), css = readFileSync(here('../src/market_pulse/web/static/legacy/atlas.css'), 'utf8');
+  const tile = a.slice(a.indexOf("$('#secs').innerHTML"), a.indexOf("$$('#filters .pill')"));
+  assert.doesNotMatch(tile, /NA\.intraday/);
+  assert.match(tile, /\$\{esc\(s\.short\)\}/); assert.match(tile, /class="vh">\$\{esc\(s\.name\)\}/);
+  assert.match(a, /Intraday sector breadth unavailable: \$\{esc\(NA\.intraday\)\}/);
+  assert.match(css, /\.atlas \.secs\{grid-template-columns:none;grid-auto-flow:column;grid-template-rows:auto;grid-auto-columns:calc\(100% \/ 6\);overflow-x:auto/);
+  assert.match(css, /max-width:1200px\)\{\.atlas \.secs\{grid-template-rows:repeat\(2,auto\);grid-auto-columns:calc\(100% \/ 3\)\}/);
+  assert.match(css, /max-width:600px\)\{\.atlas \.secs\{grid-template-rows:repeat\(3,auto\);grid-auto-columns:calc\(100% \/ 2\)\}/);
+});
+test('phone replay bar is compact: one column, full-width track, dates scroll on one line, not sticky', () => {
+  const css = readFileSync(here('../src/market_pulse/web/static/legacy/atlas.css'), 'utf8');
+  const ph = css.slice(css.lastIndexOf('@media(max-width:600px){.atlas .secs'));
+  for (const r of ['.atlas .bar{grid-template-columns:minmax(0,1fr);position:static', '.atlas .track{min-width:0;width:100%}', '.atlas .days{flex-wrap:nowrap;overflow-x:auto', '.atlas .days button{flex:none}'])
+    assert.ok(ph.includes(r), r);
+  assert.match(read('../src/market_pulse/web/static/legacy/js/atlas.js'), /<span class="na">Minute replay unavailable/);
+  assert.match(css, /\.atlas \.hours span\.na\{position:static;transform:none;white-space:normal\}/);
+});
+test('quadrant names and subtitles are fixed obstacles for labels, measured once per layout', () => {
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
+  assert.match(a, /LAYER\.fixed = staticBoxes\(\)/);
+  assert.match(a, /querySelectorAll\('text\.ql, text\.qs'\)/);
+  assert.match(a, /const obstacles = \[\.\.\.\(LAYER\.fixed \|\| \[\]\), \.\.\.its\.map/);
+  // a label next to a quadrant name goes elsewhere rather than over it
+  const quad = [100, 40, 220, 70];
+  const r = placeLabels([{ id: 'a', x: 160, y: 80, r: 17, w: 60, h: 15, must: true }], [0, 0, 400, 400], [quad, [143, 63, 177, 97]]);
+  assert.equal(r.overlaps, 0);
+  const b = r.placed[0].box; assert.ok(b[2] <= quad[0] || b[0] >= quad[2] || b[3] <= quad[1] || b[1] >= quad[3]);
+});

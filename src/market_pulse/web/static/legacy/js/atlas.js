@@ -159,6 +159,12 @@ function ensureLayers() {
 function measure() { const f = svg(); const w = f.clientWidth || f.getBoundingClientRect?.().width || 0, h = f.clientHeight || 0; W = w > 50 ? w : 900; H = h > 50 ? h : Math.round(W / 1.18); f.setAttribute('viewBox', `0 0 ${W} ${H}`); }
 
 let LAST_LABELS = null; const TW = new Map();
+/** Measured boxes of the quadrant names and subtitles: labels are placed around them as fixed obstacles. */
+function staticBoxes() {
+  const out = [];
+  for (const t of LAYER.st.querySelectorAll('text.ql, text.qs')) { try { const b = t.getBBox(); if (b.width > 0) out.push([b.x - 2, b.y - 1, b.x + b.width + 2, b.y + b.height + 1]); } catch (x) { /* not laid out */ } }
+  return out;
+}
 /** Rendered width of a label in the field's own font (cached); an estimate only until the field is laid out. */
 function textWidth(str, big) {
   const key = (big ? 'b|' : 's|') + str; if (TW.has(key)) return TW.get(key);
@@ -181,7 +187,7 @@ function fieldTarget(e) {
 }
 function drawField() {
   ensureLayers(); measure();
-  const d = dom(), key = W + 'x' + H + ':' + d.x + ':' + d.y; if (LAYER.key !== key) { LAYER.st.innerHTML = staticLayer(); LAYER.key = key; }
+  const d = dom(), key = W + 'x' + H + ':' + d.x + ':' + d.y; if (LAYER.key !== key) { LAYER.st.innerHTML = staticLayer(); LAYER.key = key; LAYER.fixed = staticBoxes(); }
   const its = items(), seen = new Set(), sel = rot.mode === 'sectors' && !rot.sec ? null : rot.sym;
   const focusId = rot.hl;
   LAYER.gh.innerHTML = rot.sec ? (() => { const p = M.sp(rot.sec, rot.i); if (!p || p.L == null || p.R == null) return ''; const tr = trailOf(k => M.sp(rot.sec, k), rot.i);
@@ -205,7 +211,7 @@ function drawField() {
   const pri = it => it.kind === 'sec' ? 0 : it.id === sel ? 1 : it.id === focusId ? 2 : it.crossed ? 3 : 4 + 1 / (1 + Math.abs(it.p.L / d.y) + Math.abs(it.p.R / d.x));
   const want = [...its].sort((a, b) => pri(a) - pri(b));
   const rad = it => it.kind === 'sec' ? 17 : it.id === sel ? 12 : rot.sec ? 8 : 6;
-  const obstacles = its.map(it => { const x = sx(it.p.R), y = sy(it.p.L), r = rad(it); return [x - r, y - r, x + r, y + r]; });
+  const obstacles = [...(LAYER.fixed || []), ...its.map(it => { const x = sx(it.p.R), y = sy(it.p.L), r = rad(it); return [x - r, y - r, x + r, y + r]; })];
   const lab = it => it.label || it.name;
   const res = placeLabels(want.map(it => { const big = it.kind === 'sec'; return { id: it.k, x: sx(it.p.R), y: sy(it.p.L), r: rad(it),
     w: textWidth(lab(it), big) + 4, h: big ? 15 : 13, must: big || it.id === sel || !!rot.sec }; }), [MG.l, MG.t, W - MG.r, H - MG.b], obstacles);
@@ -337,6 +343,7 @@ const ck = (s, a, b) => `<div class="ck">${vv(s)}<div>${a}${b ? `<small>${b}</sm
 const cn = id => { const c = CONTRACT.find(x => x[0] === id); return `<span class="cn" title="${esc(c[2])}">⚑ contract item ${id}</span>`; };
 const yn = (b, unknown) => unknown ? 'unknown' : b ? 'pass' : 'fail';
 const nextSession = i => (i < M.N - 1 ? M.dl(i + 1) : 'the next session');
+const sessionTitle = i => (i < M.N - 1 ? `Session ${M.dl(i + 1)}` : 'Next session');
 
 function discCell(sym, i) {
   const x = M.disc(sym, i); if (!x) return na('no row at this freeze');
@@ -366,7 +373,7 @@ function renderEvBar() {
   let d = ''; for (let k = M.I0; k <= M.IN; k++) d += `<button data-fz="${k}" class="${k === i ? 'on' : ''}" aria-pressed="${k === i}">${M.dl(k, true)}</button>`;
   $('#days').innerHTML = d + `<span class="mode">${i >= M.IN ? '<b>Latest</b>' : '<b>Review</b>'} · ${f.evidence === 'reconstructed' ? 'reconstructed' : esc(f.evidence)}, reference ${esc(f.reference)}</span>`;
   $('#ticks').innerHTML = ''; $('#past').style.width = '0'; $('#knob').hidden = true;
-  $('#hours').innerHTML = `<span style="left:0">Minute replay unavailable: ${esc(NA.minute)}</span>`;
+  $('#hours').innerHTML = `<span class="na">Minute replay unavailable: ${esc(NA.minute)}</span>`;
   $('#evPrev').disabled = i <= M.I0; $('#evNext').disabled = i >= M.IN; $('#evLatest').disabled = i >= M.IN;
   $('#sub').innerHTML = `<span>Daily context in force: <b>${M.dl(i)} freeze</b></span><span>Intraday decisions: <b>unavailable</b> (${esc(NA.intraday)})</span><span>Each freeze is reconstructed from stored daily data, not recorded at the time</span>`;
 }
@@ -375,11 +382,11 @@ function renderEv() {
   renderEvBar();
   $('#changed').className = 'changed';
   $('#changed').innerHTML = `<div><div class="lbl">Last five freezes · as of the ${M.dl(i, true)} freeze</div><h1>${M.headline(i, q => Q[q])}</h1></div>
-   <ul aria-label="Recent records"><li class="muted xs">Session records unavailable: ${esc(NA.records)}</li></ul>`;
+   <ul aria-label="Recent records"><li class="muted xs">Session records unavailable: ${esc(NA.records)}</li><li class="muted xs">Intraday sector breadth unavailable: ${esc(NA.intraday)}</li></ul>`;
   $('#secs').innerHTML = M.SECTORS.map(s => { const p = M.sp(s.id, i); if (!p || !p.elig) return '';
-    return `<button class="sec ${rot.sec === s.id ? 'on' : ''}" data-esec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}"><div class="hd"><span class="nm">${esc(s.name)}</span><span class="q ${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</span></div>
+    return `<button class="sec ${rot.sec === s.id ? 'on' : ''}" data-esec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}"><div class="hd"><span class="nm" title="${esc(s.name)}"><span aria-hidden="true">${esc(s.short)}</span><span class="vh">${esc(s.name)}</span></span><span class="q ${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</span></div>
      <div class="xs muted n" title="${COVT}">R ${f2(p.R)} · L ${f2(p.L)} · ${cov(p)}</div><div class="mix" aria-hidden="true">${mixBar(p.mix, p.elig)}</div>
-     <div class="xs muted">Intraday breadth unavailable: ${esc(NA.intraday)}</div></button>`; }).join('');
+     <div class="ibar na" aria-hidden="true" title="Intraday breadth unavailable"></div></button>`; }).join('');
   $$('#filters .pill').forEach(b => { b.classList.toggle('on', b.dataset.f === ev.f); b.setAttribute('aria-pressed', String(b.dataset.f === ev.f)); });
   const rows = evRows();
   if (!ev.sym || !rows.includes(ev.sym)) ev.sym = rot.sym && rows.includes(rot.sym) ? rot.sym : rows[0] || null;
@@ -404,7 +411,7 @@ function paneDiscovery(sym, i) {
   return `<div class="box hl"><h3>${esc(x.joint)} <span class="n muted">L${x.L} R${x.R}</span><span class="sp xs muted">${M.dl(i)} freeze${pub ? `, published ${esc(pub)}` : ''}</span></h3>
    <div class="checks">${ck(x.eligible ? (x.union ? 'pass' : x.L === '?' || x.R === '?' ? 'unknown' : 'fail') : 'fail', 'Legacy union', 'Eligible, L or R known positive')}
    ${ck(!x.union ? 'fail' : x.freshUnion ? 'pass' : x.prev && (x.prev.L === '+' || x.prev.R === '+') ? 'fail' : 'unknown', 'Fresh union watch', x.prev ? `Previous L${x.prev.L} R${x.prev.R}` : 'No earlier freeze in the map')}
-   ${ck(yn(x.cohort, x.eligible && x.R === '?'), `R+ pre-open cohort, ${nextSession(i)}`, x.R === '?' ? 'Unknown R does not qualify' : '')}</div></div>
+   ${ck(yn(x.cohort, x.eligible && x.R === '?'), `R+ pre-open cohort for ${nextSession(i)}`, x.R === '?' ? 'Unknown R does not qualify' : '')}</div></div>
   <div class="box diag"><h3>Resilience-only reading <span class="sp xs muted" title="Proposed. Admits nothing: P03 thresholds are not frozen.">proposed · admits nothing</span> ${cn('C8')}</h3>
    <div class="checks">${ck('na', 'Class', 'Unavailable: P03 thresholds are not frozen')}
    ${ck(x.freshRes ? 'pass' : x.resUnproven ? 'unknown' : 'fail', 'Fresh resilience', x.resUnproven ? 'Previous R unknown' : '')}</div>
@@ -432,14 +439,14 @@ function paneSwing(sym, i) {
 }
 function paneIntraday(sym, i) {
   const x = M.disc(sym, i), d = nextSession(i);
-  if (!x.cohort) return `<div class="box"><h3>Not in the ${esc(d)} R+ cohort</h3><p>${M.dl(i)} freeze L${x.L} R${x.R}${x.R === '?' ? ' (unknown R does not qualify)' : ''}. No intraday path.</p></div>`;
+  if (!x.cohort) return `<div class="box"><h3>Not in the R+ cohort for ${esc(d)}</h3><p>${M.dl(i)} freeze L${x.L} R${x.R}${x.R === '?' ? ' (unknown R does not qualify)' : ''}. No intraday path.</p></div>`;
   const block = side => ['plain', 'aligned'].map(vn => `<div class="box ${side < 0 ? 'diag' : vn === 'aligned' ? 'hl' : ''}"><h3>${side > 0 ? 'Long' : 'Short'} ${vn === 'aligned' ? 'peer-confirmed (aligned)' : 'plain breakout'}${side < 0 ? ' · diagnostic' : vn === 'plain' ? ' · comparator' : ''}<span class="sp">${na(NA.intraday)}</span></h3>
      <div class="strip" aria-label="Decision clocks (unavailable)" title="Unavailable: ${esc(NA.intraday)}"></div>
      <div class="checks">${ck('na', `Completed 5-minute close ${side > 0 ? '>' : '<'} opening-range ${side > 0 ? 'high' : 'low'}`, 'Unavailable')}
      ${vn === 'aligned' ? ck('na', `Stock ${side > 0 ? '>' : '<'} sector peer mean`, 'Unavailable') + ck('na', `Sector peer mean ${side > 0 ? '>' : '<'} other-sector mean`, 'Unavailable') : ''}
      ${ck('info', 'Exit: recross checks through 14:50, else the 14:55 decision with a 14:56 proxy (14:58 sensitivity)', '')}<div style="margin-left:60px">${cn('C4')}</div></div>
      ${vn === 'aligned' ? `<div style="margin-top:8px"><button class="btnl" disabled title="Unavailable: ${esc(NA.intraday)}">Show the 5 sector peers and 20 other-sector names</button> ${cn('C5')}</div>` : ''}</div>`).join('');
-  return `<div class="box"><h3>Session ${esc(d)} <span class="sp xs muted">P04 frozen intraday comparator</span></h3>
+  return `<div class="box"><h3>${esc(sessionTitle(i))} <span class="sp xs muted">P04 frozen intraday comparator</span></h3>
    <p>In the R+ pre-open cohort from the ${M.dl(i)} freeze.</p>
    <div class="kv"><div><label>Opening range high</label><strong>${na(NA.intraday, '—')}</strong></div><div><label>Opening range low</label><strong>${na(NA.intraday, '—')}</strong></div><div><label>Decision clocks</label><strong>09:35–14:45</strong></div></div>
    <p class="xs muted">Range 09:15–09:29 · missing path = unresolved ${cn('C6')} ${cn('C7')}</p></div>

@@ -429,3 +429,25 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 /* desktop: only the ladder scrolls, sized so the side column matches the map (set from the field's height) */
 @media(min-width:901px){.atlas #ladder{max-height:var(--lad-max,none);overflow-y:auto;overscroll-behavior:contain}}
 .atlas .lr .nm{white-space:normal;overflow-wrap:break-word;min-width:0}
+/* Real sector count (13 to 22): the approved rows of tiles stay, and the rest scroll sideways inside them, so the
+   stock tape and inspector keep their approved height. Intraday breadth is one note above, not one per tile. */
+.atlas .secs{grid-template-columns:none;grid-auto-flow:column;grid-template-rows:auto;grid-auto-columns:calc(100% / 6);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.atlas .secs .sec{border-right:1px solid var(--line);border-bottom:0}
+.atlas .ibar.na{background:repeating-linear-gradient(135deg,var(--bg3) 0 4px,transparent 4px 8px)}
+.atlas .hours:has(.na){height:auto}
+.atlas .hours span.na{position:static;transform:none;white-space:normal}
+@media(max-width:1200px){.atlas .secs{grid-template-rows:repeat(2,auto);grid-auto-columns:calc(100% / 3)}
+.atlas .secs .sec{border-bottom:1px solid var(--line)}}
+@media(max-width:600px){.atlas .secs{grid-template-rows:repeat(3,auto);grid-auto-columns:calc(100% / 2)}
+/* phone replay bar: compact, one column, the dates scroll sideways, not sticky (too tall to pin on a phone) */
+.atlas .bar{grid-template-columns:minmax(0,1fr);position:static;gap:6px}
+.atlas .asof strong{font-size:18px}
+.atlas .asof .clk{flex-wrap:wrap;gap:2px 8px}
+.atlas .track{min-width:0;width:100%}
+.atlas .days{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding-bottom:2px}
+.atlas .days button{flex:none}
+.atlas .days .mode{flex:none;white-space:nowrap;margin-left:8px}
+.atlas .ctl{grid-column:auto;justify-content:flex-start}
+.atlas .ctl button{height:30px}
+.atlas .sub{gap:2px 12px}}
+.atlas .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

@@ -75,3 +75,10 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Gap: the tide, act, watchlist and rejected panels that only End of day drew no longer have a page. Code and API kept; the owner decides whether they belong anywhere.
 - Tests: `tests/eod_setup.test.mjs`. Not verified here: a real browser (no Chromium in this environment).
 
+### Claude candidate 9: phone replay bar, next-session copy, sector tiles, quadrant labels as obstacles
+- PC review of 35b1a6dd and 078073d9 (390×844 and 1901 px). Phone: the replay bar is one column, not sticky, with a full-width track and the ten dates on one scrolling line; the minute-replay note wraps instead of overflowing.
+- Copy: "Not in the R+ cohort for …" and "Next session" (or "Session <date>") replace the doubled "the".
+- Evidence sector tiles keep the approved rows and scroll sideways, use the short alias (full name for screen readers and on hover), and carry no repeated unavailable sentence; one note above says intraday breadth is unavailable.
+- Map labels treat the quadrant names and subtitles as fixed obstacles, measured with getBBox once per layout. Points and scales unchanged.
+- Not verified here: a real browser. PC checks to repeat: label overlaps with quadrant text at 390×844 over ten freezes, Evidence heights at 1901 px and 390 px.
+
