@@ -20,3 +20,7 @@ Use this UI integration branch separately from research PRs. Record baseline com
 Verified baseline source commit: `16842f230c2000cbd9c68339d3d53568b0c86e13`. Use the existing Rotation workspace, group and stock-intel GET routes. Preserve actual served session, as-of, provisional, replayed and stale states, and legacy stock-card navigation. Existing Rotation RS20 and acceleration values are not resilience/map coordinates; hold exact map placement and trails until their definitions and producer are verified. Keep unavailable policy evidence, fills and scorecards explicitly unavailable. Draft research producers are out of scope. Browser parity must exercise the real app asset routes and unchanged content security policy, as well as coverage, lag and unavailable cases.
 
 Release remains on hold pending pinned design, verified candidate, independent smoke and rollback receipts. No production changes.
+
+### Exact-map release gate
+
+Use the pinned approved visual source (SHA-256 `11b1c98dfc4a9216a4cc36cd099e45fb02d69a5dbda4b9b2cbe6e8b20afef53c`). Preserve its visuals and interactions. Compute the verified display metrics from qualified dated inputs outside the request/browser path, publish versioned precomputed daily snapshots and trails through the existing app, and test against the established baseline. The demo classifier cannot be treated as production. A missing or unverified core map, or a measured latency regression, prevents rollout; an unavailable-state view is staging/degraded only. No trading or strategy policy changes.
