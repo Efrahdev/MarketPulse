@@ -109,3 +109,8 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Remaining cost: the database part still runs inside the step (`snapshot_ms`), and the build competes for CPU between pause points (the pinned kernels have no inner pause points). Not measured here; `docs/atlas_release.md` §6 lists the PC checks.
 - Tests: `tests/test_atlas_publisher.py` (24 pass here; 2 engine tests need DuckDB), `EngineRetry` rewritten for the asynchronous build, two `Join` split tests. Not run here: anything that needs DuckDB.
 
+
+### Independent release gate — candidate 13 remains held
+- Daily/Atlas publication ordering must mark the previous map stale before exposing the new Daily bundle; prove that a deliberately paused post-publication warm cannot serve an old map as current.
+- Use one immutable readiness view for the target, fingerprint, status and returned bytes; cover a publication swap during the read with a deterministic regression test. Measure body size from the actual emitted bytes.
+- If worker startup fails, clear the active-job marker and fail only Atlas with bounded retry; legacy Rotation must continue. Keep changes isolated to this integration branch. Native paired timings and browser checks are still required after a distinct runtime candidate is available. Not released.
