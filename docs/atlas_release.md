@@ -72,3 +72,111 @@ Hold the release if any of these is true:
 ## 4. Rollback receipt
 
 Record: the time (IST), which level was used, the commit checked out, the value of `producer_enabled`, the `/api/rotation/atlas/status` reply after the change, and confirmation that the Rotation tab still loads.
+
+## 5. Local rollout and rollback plan (guidance only; owner-run, nothing here is automated)
+
+Code candidate: `5034505abcd2a1f3264de549ebad6f4e044125e1` on `integration/forward-atlas-ui`, built on `main` at `16842f230c2000cbd9c68339d3d53568b0c86e13`. One Atlas tab with two internal views (Rotation map, Evidence); End of day folded into Setup. No merge, no database change, no credential change, no order or strategy path.
+
+### 5.1 What the code supports, and the missing mechanism
+
+- Every path resolves from the checkout the code runs from (`ROOT = Path(__file__).parents[...]`): the database `data/database/market_pulse.duckdb`, `runtime/` (logs, locks, history status), `data/backups/`, and the defaults in `config/atlas.json`. There is no environment variable, flag or setting for another data root.
+- **Missing mechanism:** a supported data-root override. Without it, a side-by-side release folder cannot read the live database or runtime. A link or junction from a second folder to the live `data/` is not supported: it would put a second owner beside the Control Centre. So this plan does not use a second live-data folder.
+- Supported routes are:
+  - (a) isolated preflight in a separate clone against its own **copy** of the last verified nightly backup (sections 1–2);
+  - (b) applying the candidate's code as a reversible patch to the live checkout's working tree, only when it touches none of the files that are already dirty there.
+- The warm-start paths in `config/atlas.json` may be absolute (`atlas_warmstart.config()` resolves both forms). In the live checkout the defaults already point at the original archive, `data/nse/daily/cash_bhavcopy`, and at the manifest `data/atlas/warmstart_manifest.json`. Both are under the ignored `data/`.
+- Static files are served from the source tree; there is no build step. Build identity is `perf.source_build()`, a hash of `.py .js .css .html .sql .json` under `src/market_pulse`, reported by `/api/build` and compared by `scripts\build_check.py`. Static assets are scanned when the server starts, so new files need a restart.
+
+### 5.2 Prerequisites that this repository cannot satisfy by itself
+
+- The live checkout's `HEAD` equals the base above. Otherwise the patch may not apply: hold and report.
+- No dirty or untracked file in the live checkout collides with the patch's 25 files (8 modified, 17 new) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
+- DuckDB-gated tests pass on the PC (they cannot run in the build environment).
+- Git for Windows, `curl` and PowerShell are present (all three are standard on Windows 10+). No package install.
+
+### 5.3 Variables (cmd)
+
+    set L=<live checkout folder>
+    set C=%TEMP%\mp-candidate
+    set R=%USERPROFILE%\mp-rollout-YYYYMMDD
+    set BASE=16842f230c2000cbd9c68339d3d53568b0c86e13
+    set CAND=5034505abcd2a1f3264de549ebad6f4e044125e1
+    mkdir "%R%"
+
+`R` is outside both trees. Never run `reset`, `stash`, `clean` or `checkout` in `%L%`.
+
+### 5.4 Build the patch outside the live tree (public repo, no credentials)
+
+    git clone --no-checkout https://github.com/Efrahdev/MarketPulse "%C%"
+    git -C "%C%" diff --binary %BASE% %CAND% -- src config scripts > "%R%\atlas-candidate.patch"
+    certutil -hashfile "%R%\atlas-candidate.patch" SHA256 > "%R%\patch.sha256"
+
+### 5.5 Read-only checks on the live checkout (any time; the app may keep running)
+
+    git -C "%L%" rev-parse HEAD > "%R%\head_before.txt"
+    git -C "%L%" status --porcelain=v1 -uall > "%R%\dirty_before.txt"
+    git -C "%L%" apply --numstat "%R%\atlas-candidate.patch" > "%R%\patch_files.txt"
+    git -C "%L%" apply --check "%R%\atlas-candidate.patch"
+    powershell -NoProfile -Command "Set-Location $env:L; Get-Content $env:R\dirty_before.txt | ForEach-Object { $_.Substring(3) -replace '^.* -> ','' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash + '  ' + $_ } | Set-Content $env:R\dirty_before.sha256"
+    powershell -NoProfile -Command "$p = Get-Content $env:R\patch_files.txt | ForEach-Object { ($_ -split \"`t\")[2] }; $d = Get-Content $env:R\dirty_before.txt | ForEach-Object { $_.Substring(3) -replace '^.* -> ','' }; $x = $p | Where-Object { $d -contains $_ }; if ($x) { 'OVERLAP:'; $x; exit 1 } else { 'no overlap' }"
+
+Hold the rollout if `head_before.txt` is not `%BASE%`, `apply --check` fails, or the overlap check prints any file.
+
+### 5.6 Rollout window and owner
+
+Roll out after the session has stopped for the day and after the nightly run has finished, or before 09:00 IST. Never between 09:15 and 15:30. The Control Centre stays the only owner of the database, Kite and the managed dashboard.
+
+1. Record the running build: `"%L%\.venv\Scripts\python.exe" "%L%\scripts\build_check.py" > "%R%\build_before.txt"`.
+2. Stop gracefully with `04 - STOP MARKET PULSE.cmd`. Confirm that `"%L%\.venv\Scripts\python.exe" "%L%\scripts\control.py" status` reports no session and that nothing answers on 8766. Do not start the preview, a history-only run or a second console session.
+
+### 5.7 Apply (working tree only; nothing is committed in the live checkout)
+
+    git -C "%L%" apply "%R%\atlas-candidate.patch"
+    git -C "%L%" apply -R --check "%R%\atlas-candidate.patch"
+    powershell -NoProfile -Command "Set-Location $env:L; Get-Content $env:R\dirty_before.sha256 | ForEach-Object { $h,$f = $_ -split '  ',2; if ((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne $h) { 'CHANGED: ' + $f; $bad = 1 } }; if ($bad) { exit 1 } else { 'dirty files unchanged' }"
+
+The second line proves that the change can be reversed exactly. The third proves that every file dirty before is byte-identical. Then freeze the warm-start manifest. It reads the ZIPs only and writes one file under the ignored `data/atlas/`:
+
+    "%L%\.venv\Scripts\python.exe" -B "%L%\scripts\atlas_warmstart_manifest.py"
+
+Record the printed sha256 in `%R%\manifest.txt`. It must match the sha256 recorded in preflight step 3. Compute the build expected on disk:
+
+    "%L%\.venv\Scripts\python.exe" -B -c "import sys; sys.path.insert(0, r'%L%\src'); from market_pulse.perf import source_build; print(source_build())" > "%R%\build_expected.txt"
+
+This includes any dirty files under `src/market_pulse`, so it is compared with the running server, not with the clean candidate.
+
+### 5.8 Start, morning sign-in and smoke checks
+
+1. Start with `01 - START MARKET PULSE.cmd` (or **Start** in the Control Centre). Sign in to Kite on the Control Centre page as every morning. The key and secret stay in memory, never in a file.
+2. Build identity: `"%L%\.venv\Scripts\python.exe" "%L%\scripts\build_check.py"` must exit 0, with the build equal to `build_expected.txt`.
+3. Static identity, one line per file (the two hashes must match):
+
+        for %f in (js/atlas.js js/atlas-model.js js/atlas-poll.js js/app.js js/core.js js/links.js js/setup.js atlas.css) do @(curl -s http://127.0.0.1:8766/static/%f | git hash-object --stdin & git -C "%C%" rev-parse %CAND%:src/market_pulse/web/static/legacy/%f)
+
+4. Readiness without any extra request loop: `curl -s http://127.0.0.1:8766/api/version` shows an `atlas` object. Within about a minute of start (the engine's first step is 8 s after start, then every 20 s), `curl -s http://127.0.0.1:8766/api/rotation/atlas/status` shows the current state with `model_version`, `source_fingerprint` and `published_at`, and `/api/rotation/atlas` answers 200.
+5. Browser, by looking only and pressing no run button:
+   - Rotation, Sectors, Stocks and Setup load.
+   - Setup's Daily run shows "NSE close · <date>" and one set of three buttons.
+   - `#eod` lands there.
+   - Atlas opens both views, and a historical freeze's Stock card opens that freeze's day.
+   - The console shows no errors.
+6. Control Centre: the session is running, the collector is running after sign-in, and Data Integrity has no new warning.
+
+Any failure: go to 5.9 level 1, then decide.
+
+### 5.9 Rollback (no database or warehouse rewrite at any level)
+
+The candidate writes nothing to the database. The producer keeps immutable bytes in memory, and the engine change only calls it. So rollback is code only.
+
+1. **Producer off, no restart:** set `"producer_enabled": false` in `%L%\config\atlas.json`. Set it back to `true` before level 3, or the reverse patch will refuse that file.
+2. **Tab hidden:** `ATLAS_ENABLED = false` in `core.js`, then a restart. Undo this edit before level 3 for the same reason.
+3. **Original code:**
+   1. Stop with `04 - STOP MARKET PULSE.cmd`.
+   2. Run `git -C "%L%" apply -R --check "%R%\atlas-candidate.patch"`, then `git -C "%L%" apply -R "%R%\atlas-candidate.patch"`.
+   3. Re-run the dirty-file hash check from 5.7.
+   4. Start with `01`.
+   5. `build_check.py` must exit 0, with the build equal to the one in `build_before.txt`.
+
+   The manifest under `data/atlas/` may stay: it is ignored and read only by the Atlas code.
+
+Record the rollback receipt from section 4, plus `head_before.txt`, the patch sha256 and both build ids.
