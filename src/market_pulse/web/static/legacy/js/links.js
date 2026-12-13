@@ -53,10 +53,12 @@ export function openTab(tab, extra = {}) {
 /** Splits '#stocks?day=…' into the tab and its parameters. Old addresses ('#carry', '#data') still map. */
 export function parseHash(hash = location.hash) {
   const raw = String(hash || '').replace(/^#/, ''), i = raw.indexOf('?');
-  const tab = tabOf(i < 0 ? raw : raw.slice(0, i));
+  const name = i < 0 ? raw : raw.slice(0, i), tab = tabOf(name);
+  // an old End of day link lands on Setup's Daily run; its query stays in the address but changes nothing (no day, no scan)
+  if (name === 'eod') return { tab: 'setup', q: new URLSearchParams(), focus: 'su-run' };
   const q = new URLSearchParams(i < 0 ? '' : raw.slice(i + 1));
   const destination = tab === 'stocks' && q.get('sym') ? 'stock' : tab;
-  return { tab: TABS.includes(destination) ? destination : null, q };
+  return { tab: TABS.includes(destination) ? destination : null, q, focus: null };
 }
 /** The day a link asks for, when it is still stored; otherwise null (the caller loads the default day). */
 export function routeDay(q) {

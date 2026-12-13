@@ -68,3 +68,10 @@ The Evidence view now has the approved export's structure: replay bar (freeze da
 ### Claude candidate 7: sector labels, click targets, ladder height
 
 Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & Gas, Metals, Media, Durables, Consumer Svcs, Constr. Materials, Telecom); ids and the payload are unchanged and the full name stays in tooltips and accessible text. Field labels are measured in the rendered font and placed by `placeLabels` (atlas-model.js) beside their point or further out with a leader line; points and scales never move. A click resolves to the label clicked, else the nearest point centre within reach, so a bubble drawn on top no longer takes a click aimed at another. On desktop only the ladder scrolls, capped so the ladder, pick and crossings fit beside the map.
+
+### Claude candidate 8: End of day folded into Setup (owner, 13 Dec 2026)
+- End of day is no longer a tab. Setup's Daily run already held the same run controls and the single 1.5 s status observer; it now also shows the saved close from `/api/setup` `snapshot_as_of` ("No saved close" when absent). `/api/eod` is not fetched for it and `renderEod` is not mounted (it stays on disk).
+- `#eod`, `/eod` (query kept in the address) and a saved `eod` tab land on Setup at `su-run`, with no new history entry, on boot, hashchange (also while already on Setup) and Back/Forward. Arrival only scrolls: no day load, no scan change, no run.
+- Gap: the tide, act, watchlist and rejected panels that only End of day drew no longer have a page. Code and API kept; the owner decides whether they belong anywhere.
+- Tests: `tests/eod_setup.test.mjs`. Not verified here: a real browser (no Chromium in this environment).
+

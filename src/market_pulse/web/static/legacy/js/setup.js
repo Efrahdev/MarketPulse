@@ -12,6 +12,9 @@ const GROUPS = [['su-feed', 'Futures coverage'], ['su-run', 'Daily run'], ['su-d
 
 let pollT = null;
 let activeGroup = 'su-feed';
+let pendingFocus = null;
+/** Scroll to a section once it is drawn (an old End of day link names 'su-run'). Scrolling only: nothing runs. */
+export function focusSetupGroup(id) { if (GROUPS.some(([g]) => g === id)) { pendingFocus = id; activeGroup = id; } }
 export function renderSetup(el) {
   const c = cache.setup || {};
   load('setup', '/api/setup', 8000);
@@ -33,6 +36,12 @@ export function renderSetup(el) {
 
   // ---------------------------------------------------------------- 1. daily run
   el.append(groupHead('su-run', 'Daily run', 'Fetch NSE’s end-of-day files, rebuild the strategy, and check which files arrived.'));
+  if (pendingFocus) {
+    const id = pendingFocus;
+    // keep aiming until the daily run has loaded, because the parts above it change height when it does
+    if (d || c.error) pendingFocus = null;
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  }
   if (!d) {
     el.append(h('div', { class: 'card pad muted', text: c.error ? `Could not load the daily run: ${c.error}` : 'Loading the daily run…' }));
   } else {
@@ -41,6 +50,8 @@ export function renderSetup(el) {
       try { await api('/api/pipeline/run', { mode, allow_missing: allow }); toast(mode === 'strategy' ? 'Strategy run started' : 'Fetch and run started'); refresh('setup'); hooks.render(); poll(); } catch (e) { toast(e.message); }
     };
     el.append(h('div', { class: 'card mq-run' },
+      // the saved close the strategy last read (strategy_latest.json as_of); never the day picked on the scan rail
+      h('b', { class: 'su-close', text: d.snapshot_as_of ? 'NSE close · ' + d.snapshot_as_of : 'No saved close' }),
       h('div', { class: 'mq-run-b' },
         h('button', { type: 'button', class: 'btn primary', disabled: p.running, onclick: run('full', false) }, 'Fetch EOD data and run strategy'),
         h('button', { type: 'button', class: 'btn', disabled: p.running, onclick: run('strategy', false) }, 'Run strategy only'),

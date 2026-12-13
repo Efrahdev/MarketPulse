@@ -10,8 +10,7 @@ import { renderSectors } from './sectors.js';
 import { renderStocks, renderStockPage } from './stocks.js';
 import { display, fmtDay } from './data.js';
 import { alertBanner } from './strategy.js';
-import { renderEod } from './shortterm.js';
-import { renderSetup } from './setup.js';
+import { renderSetup, focusSetupGroup } from './setup.js';
 import { renderRotation } from './rotation.js';
 import { renderAtlas, atlasReadiness } from './atlas.js';
 import { mountSearch } from './search.js';
@@ -22,7 +21,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation, atlas: renderAtlas };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, setup: renderSetup, rotation: renderRotation, atlas: renderAtlas };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -182,8 +181,8 @@ function renderSubbar() {
   const d = RD();
   const live = $('liveBtn'), asof = $('asof'), slider = $('scanSlider');
   // Rotation and EOD have their own analytical clocks; the common scan rail is a reference there.
-  const reference = ['rotation', 'eod'].includes(state.tab);
-  const refLabel = reference ? h('div', { class: 'ri-ref', title: state.tab === 'rotation' ? 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.' : 'End of day uses the saved NSE snapshot; scan selection does not change its results.', text: 'Scan reference only' }) : null;
+  const reference = state.tab === 'rotation';
+  const refLabel = reference ? h('div', { class: 'ri-ref', title: 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.', text: 'Scan reference only' }) : null;
   slider.hidden = !d?.T;
   sessionPill(d);
   if (!d || !d.T) {
@@ -809,6 +808,7 @@ function wire() {
   window.addEventListener('hashchange', async () => {
     const hash = location.hash, route = parseHash(hash);
     if (!route.tab || !state.meta) return;
+    if (route.focus) { landOnSetup(route.focus); return; }
     if (!route.q.size) {
       if (route.tab !== state.tab) go(route.tab);
       return;
@@ -829,14 +829,24 @@ function wire() {
   });
 }
 
+/** An old End of day address ('#eod', '/eod', saved tab): show Setup at its Daily run without a new history entry, so
+ * Back and Forward still step through the addresses as they were. It only scrolls; nothing runs and no day changes. */
+function landOnSetup(group) {
+  focusSetupGroup(group);
+  if (state.tab !== 'setup') { state.sc.open = new Set(); state.tab = 'setup'; store.set('tab', 'setup'); }
+  render();
+}
+
 (async function main() {
   refreshFeedStatus();
   // a link opened in a new tab (links.js) names its tab, day, scan, window and selection: '#stocks?day=…&at=…&sym=…'
   if (!location.hash && ['/scan', '/sectors', '/stocks', '/setup', '/eod'].includes(location.pathname)) {
-    history.replaceState(null, '', location.pathname + '#' + location.pathname.slice(1));
+    // '/eod?…' keeps its query (End of day now lands on Setup's Daily run)
+    history.replaceState(null, '', location.pathname + (location.pathname === '/eod' ? location.search : '') + '#' + location.pathname.slice(1));
   }
   const route = parseHash();
   if (route.tab) state.tab = route.tab;
+  if (route.focus) focusSetupGroup(route.focus);
   try {
     display.apply();
     wire();

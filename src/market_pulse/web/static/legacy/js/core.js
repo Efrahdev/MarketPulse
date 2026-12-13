@@ -18,12 +18,14 @@ export const store = {
 // code and APIs stay on disk) and an old '#scan' address or saved tab lands on Rotation; /rotation redirects here.
 // Forward Atlas tab (13 Dec 2026): set to false to hide it; '#atlas' then lands on Rotation. Nothing else changes.
 export const ATLAS_ENABLED = true;
-export const TABS = ['pulse', 'rotation', ...(ATLAS_ENABLED ? ['atlas'] : []), 'sectors', 'stocks', 'stock', 'eod', 'setup'];
+// End of day left the navigation on 13 Dec 2026 (owner): its run controls live in Setup's Daily run, and an old '#eod',
+// '/eod' or saved tab lands there (links.js parseHash names the su-run section; nothing runs on arrival).
+export const TABS = ['pulse', 'rotation', ...(ATLAS_ENABLED ? ['atlas'] : []), 'sectors', 'stocks', 'stock', 'setup'];
 export const NAV_TABS = TABS.filter((t) => t !== 'pulse' && t !== 'momentum' && t !== 'stock');
-export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', atlas: 'Atlas', eod: 'End of day', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
-export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' ? 'setup' : t === 'scan' ? 'rotation' : t === 'atlas' && !ATLAS_ENABLED ? 'rotation' : t);
+export const TAB_LABEL = { pulse: 'Home', rotation: 'Rotation', atlas: 'Atlas', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', last90: 'Last 90', strategy: 'Short-term', setup: 'Setup' };
+export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' || t === 'eod' ? 'setup' : t === 'scan' ? 'rotation' : t === 'atlas' && !ATLAS_ENABLED ? 'rotation' : t);
 /** Tabs that draw without a scan in view (they read the nightly snapshots or the server). */
-export const OWN_DATA_TABS = ['setup', 'rotation', 'atlas', 'eod'];
+export const OWN_DATA_TABS = ['setup', 'rotation', 'atlas'];
 export const hooks = { render: () => {} };
 
 const stockSide = store.get('side', 'all');
