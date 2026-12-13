@@ -1,0 +1,144 @@
+// Forward Atlas: the map's arithmetic on a published payload (contract MarketPulse.atlas/1). No DOM, no network.
+//
+// The payload is built once per new daily input on the server (intelligence/atlas.py); this file only reads it.
+// It follows the approved prototype's rules (rot.js, pinned revision 11b1c98d…f53c) with the canonical binding:
+//   x = R, supported H40 expected-loss episode resilience; y = L, continuous H20 robust peer-relative score.
+//   A stock's stage comes from its gate states (positive / not positive), never from the sign of a score.
+//   A stock is plotted only when it is eligible and both gate states are known; otherwise it is listed as not
+//   plotted with its reason. Sector points are the server's medians (each axis over its own known stocks).
+// Units differ by axis, so each axis has its own range (payload.ranges), unlike the prototype's shared range.
+
+export const Q = { lead: 'Leadership', emer: 'Emerging', frag: 'Leader only', none: 'Neither' };
+export const QSUB = { lead: 'strong and holding up', emer: 'holding up, not yet strong', frag: 'strong, not holding up', none: 'weak on both' };
+export const QORD = { lead: 0, emer: 1, frag: 2, none: 3 };
+export const quad = (L, R) => L == null || R == null ? null : R > 0 ? (L > 0 ? 'lead' : 'emer') : (L > 0 ? 'frag' : 'none');
+const STAGE = { 'positive|positive': 'lead', 'not_positive|positive': 'emer', 'positive|not_positive': 'frag', 'not_positive|not_positive': 'none' };
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const WK = 5;          // crossings window: the last five freezes
+export const SHOWN = 10;      // freezes on the stepper (the latest ten)
+const ARROW = ['→', '↗', '↑', '↖', '←', '↙', '↓', '↘'];
+const REF = 1.6;              // the prototype's half-width; drift thresholds are kept in that frame
+
+export function prettySector(id, name) {
+  if (name && name !== id) return name;
+  const s = String(id || '').replace(/^sector:/, '').replace(/-/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** The model over one payload. Throws if the payload is not the expected contract. */
+export function model(P) {
+  if (!P || P.contract !== 'MarketPulse.atlas/1') throw new Error('Unexpected Atlas payload contract');
+  const F = P.freezes, N = F.length, IN = N - 1, FW0 = 0, I0 = Math.max(FW0 + 1, IN - SHOWN + 1);
+  const ST = P.states, C = P.cells;
+  const SECTORS = P.sectors.map(s => ({ id: s.id, name: prettySector(s.id, s.name) }));
+  const SECN = Object.fromEntries(SECTORS.map(s => [s.id, s.name]));
+  const SYMS = Object.keys(C).sort();
+
+  const cell = (sym, i) => C[sym]?.[i] || null;
+  const elig = (sym, i) => !!cell(sym, i)?.[5];
+  const secOf = (sym, i) => cell(sym, i)?.[4] || null;
+  /** A stock at a freeze: null when not eligible there. q is the gated stage, or null when a gate is unknown. */
+  const stk = (sym, i) => {
+    const c = cell(sym, i); if (!c || !c[5]) return null;
+    const ls = ST[c[2]], rs = ST[c[3]], q = STAGE[ls + '|' + rs] || null;
+    return { L: c[0], R: c[1], q: q && c[0] != null && c[1] != null ? q : null, ls, rs };
+  };
+  const SECP = Object.fromEntries(SECTORS.map(s => [s.id, P.sector_points[s.id]]));
+  const sp = (id, i) => SECP[id]?.[i] || null;
+
+  const sinceOf = (get, i) => { const q = get(i); let j = i; while (j - 1 >= FW0 && get(j - 1) === q) j--; return j; };
+  const secSince = (id, i) => sinceOf(k => sp(id, k)?.q ?? null, i);
+  const stkSince = (sym, i) => sinceOf(k => stk(sym, k)?.q ?? null, i);
+  const crossOf = (sym, i) => {
+    const b = stk(sym, i)?.q; if (!b) return null;
+    for (let k = i; k > Math.max(FW0, i - WK); k--) {
+      const p = stk(sym, k)?.q, a = stk(sym, k - 1)?.q; if (!p || !a) return null;
+      if (p !== a) return p === b ? { k, a, b } : null;
+    }
+    return null;
+  };
+
+  const dateOf = i => F[i]?.session;
+  const dl = (i, long) => {
+    const s = dateOf(i); if (!s) return '';
+    const [y, m, d] = s.split('-').map(Number);
+    return long ? `${DOW[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MON[m - 1]}` : `${d} ${MON[m - 1]}`;
+  };
+  /** "Tue 8 Dec 09:15" from the freeze's effective time (IST wall clock as published), or null. */
+  const effectiveLabel = i => {
+    const e = F[i]?.effective; if (!e) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(e); if (!m) return null;
+    const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return `${DOW[dt.getUTCDay()]} ${+m[3]} ${MON[+m[2] - 1]} ${m[4]}:${m[5]}`;
+  };
+
+  const range = (mode, drilled) => (mode === 'sectors' && !drilled ? P.ranges.sectors : P.ranges.stocks);
+  /** Drift over the last five freezes, judged in the prototype's frame so its thresholds keep their meaning. */
+  function drift(p, p5, dom) {
+    if (!p || !p5 || p.L == null || p.R == null || p5.L == null || p5.R == null) return null;
+    const dx = p.R - p5.R, dy = p.L - p5.L, nx = dx / dom.x * REF, ny = dy / dom.y * REF, s = Math.hypot(nx, ny);
+    const g = ARROW[((Math.round(Math.atan2(ny, nx) / (Math.PI / 4)) % 8) + 8) % 8];
+    const nq = quad(p.L + dy, p.R + dx), q = p.q;
+    let txt;
+    if (s < 0.08) txt = 'steady';
+    else if (nq !== q) txt = 'heading for ' + Q[nq];
+    else {
+      const rx = p.R / dom.x * REF, ry = p.L / dom.y * REF;
+      const tx = Math.sign(nx) === -Math.sign(rx) && Math.abs(nx) >= 0.05 ? Math.abs(nx) : 0;
+      const ty = Math.sign(ny) === -Math.sign(ry) && Math.abs(ny) >= 0.05 ? Math.abs(ny) : 0;
+      if (tx || ty) txt = 'edging toward ' + Q[tx >= ty ? quad(p.L, -p.R) : quad(-p.L, p.R)];
+      else txt = q === 'none' ? 'weakening' : 'strengthening';
+    }
+    return { g, sp: s, nq, txt };
+  }
+
+  /** The sentence above the map: stage changes of plotted sectors over the last five freezes. */
+  function headline(i, em = q => Q[q]) {
+    const lo = Math.max(FW0 + 1, i - 4), parts = [];
+    for (const s of SECTORS) {
+      const ch = [];
+      for (let k = lo; k <= i; k++) { const a = sp(s.id, k - 1)?.q, b = sp(s.id, k)?.q; if (a && b && a !== b) ch.push(k); }
+      if (!ch.length) continue;
+      const cur = sp(s.id, i)?.q, prev = sp(s.id, ch[0] - 1)?.q; if (!cur || !prev) continue;
+      if (ch.length >= 2) parts.push({ o: 2, k: ch.at(-1), html: `${s.name} is flipping between ${em(prev === cur ? sp(s.id, ch[0]).q : prev)} and ${em(cur)}` });
+      else parts.push({ o: QORD[cur] < QORD[prev] ? 0 : 1, k: ch[0], html: `${s.name} ${cur === 'lead' ? 'moved into' : cur === 'none' ? 'slipped to' : 'turned'} ${em(cur)} on ${dl(ch[0])}` });
+    }
+    parts.sort((a, b) => a.o - b.o || b.k - a.k);
+    if (parts.length) return parts.slice(0, 3).map(p => p.html).join('; ') + '.';
+    const ld = SECTORS.filter(s => sp(s.id, i)?.q === 'lead').map(s => s.name);
+    return `No sector changed stage this week${ld.length ? `; ${ld.join(' and ')} ${ld.length > 1 ? 'hold' : 'holds'} ${em('lead')}` : ''}.`;
+  }
+
+  const reason = c => (c == null ? null : P.reasons[c]);
+  /** Why a stock is not on the map at freeze i (or null when it is plotted). */
+  function whyNot(sym, i) {
+    const c = cell(sym, i); if (!c) return 'no row';
+    if (!c[5]) return 'not eligible';
+    const ls = ST[c[2]], rs = ST[c[3]], out = [];
+    if (!(ls === 'positive' || ls === 'not_positive')) out.push('strength unknown' + (reason(c[6]) ? ': ' + reason(c[6]) : ''));
+    if (!(rs === 'positive' || rs === 'not_positive')) out.push('resilience unknown' + (reason(c[7]) ? ': ' + reason(c[7]) : ''));
+    return out.length ? out.join('; ') : null;
+  }
+  /** Why a sector has no point: the side whose median is missing. */
+  const secWhy = p => !p ? 'no data' : [p.L == null ? 'no stock with known strength' : null, p.R == null ? 'no stock with supported resilience' : null].filter(Boolean).join(' and ');
+
+  /** Stage totals over every eligible stock at freeze i (unknown = a gate unknown). Sums the sector rings. */
+  function totals(i) {
+    const all = { lead: 0, emer: 0, frag: 0, none: 0, unk: 0 }; let lk = 0, rk = 0, pk = 0, el = 0;
+    for (const s of SECTORS) { const p = sp(s.id, i); if (!p) continue; for (const q in all) all[q] += p.mix[q]; lk += p.lk; rk += p.rk; pk += p.pk; el += p.elig; }
+    return { all, tot: el, lk, rk, pk };
+  }
+
+  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf,
+           dateOf, dl, effectiveLabel, range, drift, headline, whyNot, secWhy, reason, totals,
+           category: c => (c == null ? null : P.categories[c]) };
+}
+
+/** Axis ticks for a half-width d: about four a side, tidy steps; labels keep enough decimals for the step. */
+export function ticks(d) {
+  const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10];
+  const step = steps.find(s => s >= d / 5) || Math.ceil(d / 5);
+  const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0, out = [];
+  for (let k = 1; k * step <= d + 1e-9; k++) out.push(+(k * step).toFixed(6), -(+(k * step).toFixed(6)));
+  return { step, dec, values: out.sort((a, b) => a - b) };
+}

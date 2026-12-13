@@ -36,3 +36,13 @@ Changed: `intelligence/atlas.py` (payload contract `MarketPulse.atlas/1`, immuta
 Evidence in the isolated environment (no database driver there): pinned gate blobs match; strict JSON; coordinates only where the gate state is known; stage from gates, not score sign; separate per-axis sector medians with eligible, L-known, R-known and paired counts; future perturbation leaves earlier freezes unchanged. Against the private accepted reference (not in this repository): all 50,380 cells match on eligibility, states, reasons, category and scores within 1e-12. Against the independent aggregate oracle: 6 overlapping dates (30 Nov to 7 Dec), every daily and per-sector count, stage, null and median match (largest median difference 4.4e-16); 8 to 11 Dec not compared because those inputs are not available here.
 
 Not verified yet: `atlas_inputs.from_database` against an immutable database copy (needs the PC), the dashboard tab, browser parity, latency, rollback receipt. Release remains on hold.
+
+### Claude candidate 2: serve only the current map, retry on its own, dashboard tab
+
+Stale or disabled serving fixed: `GET /api/rotation/atlas` returns the bytes only when the switch is the JSON literal `true`, the state is ready, and the map's own target (session and daily generation) and source fingerprint are the ones the status names. Otherwise it fails closed with 503 and a status that dates the last good map as not current (`pending`, `stale`, `failed`, `disabled`). A missing, malformed or non-boolean switch is off. The dashboard drops a refused map and shows the dated reason; the legacy Rotation tab is unchanged.
+
+Retry fixed: the map has its own target and `atlas.Retry` (60, 120, 300, 600, 900, 1800, 1800 s; eight attempts per target, then it waits for new daily data or a switch change). It runs after the intraday step, not in requests and not tied to the daily key, so a transient failure recovers without rebuilding the daily publication. An unchanged published target does no read or compute. Same inputs under new daily data are relabelled without recomputing.
+
+Dashboard: `Atlas` tab (behind `ATLAS_ENABLED` in `core.js`), approved stylesheet scoped under `.atlas`, pure model `atlas-model.js`, synthetic producer fixture for UI tests only (`tests/fixtures/atlas_synthetic_payload.json`).
+
+Known blocker (reported by the PC reviewer): the live database holds 69 sessions (from 1 Sep), which leaves every gate unknown. A verified pre-September warm-start is required before release; an empty map must not ship.

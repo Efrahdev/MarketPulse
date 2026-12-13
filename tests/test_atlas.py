@@ -183,18 +183,286 @@ except ImportError:
     HAVE_DB = False
 
 
+class Switch:
+    """A private config/atlas.json in a temporary folder; each write moves its mtime so the store re-reads it."""
+
+    def __init__(self, d, text='{"producer_enabled": true}'):
+        self.path, self.tick = Path(d) / "atlas.json", 1_700_000_000_000_000_000
+        self.write(text)
+
+    def write(self, text):
+        if text is None:
+            self.path.unlink(missing_ok=True)
+            return
+        self.path.write_text(text, encoding="utf-8")
+        self.tick += 1_000_000_000
+        os.utime(self.path, ns=(self.tick, self.tick))
+
+
+def target(session, generation):
+    return {"session": session, "daily_generation": generation}
+
+
+class ServeOnlyCurrent(unittest.TestCase):
+    """A request sees the map only when it is ready for the current daily data with the switch on (atlas.Store)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.switch = Switch(self.tmp.name)
+        self.store = atlas.Store(self.switch.path)
+        self.at = datetime(2026, 12, 13, 22, 0, tzinfo=IST)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publish(self, m, tgt):
+        self.store.expect(tgt)
+        return atlas.publish(m, published_at=self.at, store=self.store, target=tgt)
+
+    def refused(self, state):
+        code, body = self.store.serve()
+        self.assertEqual(code, 503)
+        self.assertIsInstance(body, dict)
+        self.assertEqual(body["atlas"]["state"], state, body)
+        return body["atlas"]
+
+    def test_nothing_published(self):
+        self.assertEqual(self.store.serve()[0], 503)
+        self.store.expect(target("2026-12-10", 1))
+        self.refused("pending")
+
+    def test_failure_after_a_good_map_is_refused_and_dated(self):
+        m = synthetic(N=24, seed=1)
+        self.publish(m, target("2026-12-10", 1))
+        code, good = self.store.serve()
+        self.assertEqual(code, 200)
+        self.store.expect(target("2026-12-11", 2))            # next session's daily data is live
+        st = self.refused("pending")
+        self.assertEqual(st["last_good"]["target"], target("2026-12-10", 1))
+        self.store.fail("RuntimeError: boom")
+        st = self.refused("stale")
+        self.assertEqual(st["last_good"]["last_session"], str(m.sessions[-1]))
+        self.assertIn("boom", st["detail"])
+        self.assertIs(self.store.current[1], good)            # kept as a dated record, never served as current
+
+    def test_first_publication_failure(self):
+        self.store.expect(target("2026-12-11", 1))
+        self.store.fail("OSError: locked")
+        st = self.refused("failed")
+        self.assertIsNone(st["last_good"])
+
+    def test_recovery_serves_the_new_bytes(self):
+        self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
+        old = self.store.serve()[1]
+        self.store.expect(target("2026-12-11", 2))
+        self.store.fail("boom")
+        self.publish(synthetic(N=24, seed=2), target("2026-12-11", 2))
+        code, new = self.store.serve()
+        self.assertEqual(code, 200)
+        self.assertNotEqual(new, old)
+        self.assertEqual(self.store.status["target"], target("2026-12-11", 2))
+
+    def test_disabled_or_malformed_switch_fails_closed_after_a_good_map(self):
+        self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
+        self.assertEqual(self.store.serve()[0], 200)
+        for text in ('{"producer_enabled": false}', '{"producer_enabled": "true"}', '{"producer_enabled": 1}',
+                     "[true]", "{not json", "", None):
+            self.switch.write(text)
+            st = self.refused("disabled")
+            self.assertIsNotNone(st["last_good"])
+        self.switch.write('{"producer_enabled": true}')
+        self.assertEqual(self.store.serve()[0], 200)          # same map, same target, switch back on
+
+    def test_a_status_that_does_not_name_its_map_is_refused(self):
+        self.publish(synthetic(N=24, seed=1), target("2026-12-10", 1))
+        self.store.note(source_fingerprint="something-else")
+        self.refused("pending")
+
+    def test_same_inputs_for_new_daily_data_are_relabelled_without_compute(self):
+        m = synthetic(N=24, seed=1)
+        self.publish(m, target("2026-12-10", 1))
+        body = self.store.serve()[1]
+        self.store.expect(target("2026-12-10", 2))            # e.g. a delivery revision that leaves the map inputs alone
+        self.refused("pending")
+        self.assertEqual(atlas.publish(m, published_at=self.at, store=self.store, target=target("2026-12-10", 2)),
+                         {"skipped": True})
+        self.assertEqual(self.store.serve(), (200, body))
+
+
+class RetryPolicy(unittest.TestCase):
+    """atlas.Retry: the map has its own target and a bounded backoff, independent of the daily key."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.switch = Switch(self.tmp.name)
+        self.store = atlas.Store(self.switch.path)
+        self.retry = atlas.Retry(self.store)
+        self.calls = []
+        self.fail_next = 0
+        self.inputs = {"2026-12-10": synthetic(N=24, seed=1), "2026-12-11": synthetic(N=24, seed=2)}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_(self, tgt):
+        self.calls.append(tgt)
+        if self.fail_next:
+            self.fail_next -= 1
+            self.store.fail("RuntimeError: transient")
+            return None
+        return atlas.publish(self.inputs[tgt["session"]], published_at=datetime(2026, 12, 13, 22, tzinfo=IST),
+                             store=self.store, target=tgt)
+
+    def step(self, now):
+        return self.retry.step(self.run_, now)
+
+    def test_first_failure_then_success_on_the_same_target(self):
+        t = target("2026-12-10", 1)
+        self.retry.due(t)
+        self.fail_next = 1
+        self.assertEqual(self.step(0), "failed")
+        self.assertEqual(self.store.serve()[0], 503)
+        self.assertEqual(self.step(30), "waiting")             # inside the first delay: no read, no compute
+        self.assertEqual(self.step(59), "waiting")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.step(60), "published")
+        self.assertEqual(self.store.serve()[0], 200)
+        for now in (61, 600, 10_000):                          # unchanged and published: nothing runs again
+            self.assertEqual(self.step(now), "current")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_failed_correction_keeps_refusing_until_it_recovers(self):
+        self.retry.due(target("2026-12-10", 1))
+        self.assertEqual(self.step(0), "published")
+        good = self.store.serve()[1]
+        self.retry.due(target("2026-12-11", 2))                # corrected or newer daily data
+        self.fail_next = 2
+        self.assertEqual(self.step(1), "failed")
+        st = self.store.serve()[1]["atlas"]
+        self.assertEqual((st["state"], st["last_good"]["target"]), ("stale", target("2026-12-10", 1)))
+        self.assertEqual(self.step(61), "failed")
+        self.assertEqual(self.step(100), "waiting")            # second delay is 120 s
+        self.assertEqual(self.step(181), "published")
+        code, body = self.store.serve()
+        self.assertEqual(code, 200)
+        self.assertNotEqual(body, good)
+        self.assertEqual(len(self.calls), 4)
+
+    def test_backoff_is_bounded(self):
+        self.retry.due(target("2026-12-10", 1))
+        self.fail_next = 100
+        now, outcomes = 0.0, []
+        for _ in range(20_000):                                # ~2.3 days of 10-second steps
+            outcomes.append(self.step(now))
+            now += 10
+        self.assertEqual(len(self.calls), len(atlas.Retry.DELAYS) + 1)
+        self.assertEqual(outcomes[-1], "gave up")
+        self.assertIn("Stopped after", self.store.status["retry"])
+        self.retry.due(target("2026-12-11", 2))                # new daily data starts again at once
+        self.fail_next = 0
+        self.assertEqual(self.step(now), "published")
+
+    def test_switch_off_then_on(self):
+        self.retry.due(target("2026-12-10", 1))
+        self.assertEqual(self.step(0), "published")
+        self.switch.write('{"producer_enabled": false}')
+        self.assertEqual(self.step(1), "disabled")
+        self.assertEqual(self.store.serve()[1]["atlas"]["state"], "disabled")
+        self.switch.write('{"producer_enabled": true}')
+        self.assertEqual(self.step(2), "current")              # same map for the same target: no recompute
+        self.assertEqual(self.store.serve()[0], 200)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_due_is_idempotent_for_the_same_target(self):
+        t = target("2026-12-10", 1)
+        self.retry.due(t)
+        self.fail_next = 1
+        self.step(0)
+        self.retry.due(dict(t))                                # the same daily data again does not reset the backoff
+        self.assertEqual(self.step(5), "waiting")
+
+
+try:
+    import duckdb  # noqa: F401
+    HAVE_DB = True
+except ImportError:
+    HAVE_DB = False
+
+
 @unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
 class Route(unittest.TestCase):
     def test_route_reads_only_the_published_bytes(self):
+        import tempfile
         from market_pulse.intelligence import api
-        store = atlas.Store()
-        code, body = api.atlas_reply(["atlas"], store)
-        self.assertEqual(code, 503)
-        store.put(("v", "f"), b'{"contract":"x"}', {"model_version": "v"})
-        self.assertEqual(api.atlas_reply(["atlas"], store), (200, b'{"contract":"x"}'))
-        code, body = api.atlas_reply(["atlas", "status"], store)
-        self.assertEqual((code, json.loads(body)["atlas"]["state"]), (200, "ready"))
-        self.assertEqual(api.atlas_reply(["atlas", "nope"], store)[0], 404)
+        with tempfile.TemporaryDirectory() as d:
+            store = atlas.Store(Switch(d).path)
+            code, body = api.atlas_reply(["atlas"], store)
+            self.assertEqual(code, 503)
+            t = target("2026-12-10", 1)
+            store.expect(t)
+            store.put(("v", "f"), b'{"contract":"x"}', {"model_version": "v", "source_fingerprint": "f"}, t)
+            self.assertEqual(api.atlas_reply(["atlas"], store), (200, b'{"contract":"x"}'))
+            code, body = api.atlas_reply(["atlas", "status"], store)
+            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (200, "ready"))
+            self.assertEqual(api.atlas_reply(["atlas", "nope"], store)[0], 404)
+            store.expect(target("2026-12-11", 2))
+            store.fail("boom")
+            code, body = api.atlas_reply(["atlas"], store)
+            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (503, "stale"))
+
+
+@unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
+class EngineRetry(unittest.TestCase):
+    """The real engine on the synthetic NSE fixture: a transient producer failure is retried on its own backoff,
+    without rebuilding the daily publication, and an unchanged published map is never read or computed again."""
+
+    def test_failure_once_then_success_on_the_same_daily_key(self):
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tests"))
+        import rotation_fixture as fixture
+        from market_pulse.intelligence import api, atlas_inputs, engine
+        reads = []
+
+        def fake_inputs(conn, session, **kw):
+            reads.append(session)
+            if len(reads) == 1:
+                raise RuntimeError("transient read failure")
+            return synthetic(N=24, seed=5)
+
+        real = atlas_inputs.from_database
+        atlas_inputs.from_database = fake_inputs
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                store = atlas.Store(Switch(d).path)
+                published = api.Published()
+                eng = engine.Engine(fixture.database(), published=published,
+                                    clock=lambda: fixture.at(date(2026, 12, 7), 8, 0),
+                                    row_reader=fixture.intraday_reader(), atlas_store=store)
+                clock = {"t": 0.0}
+                eng.monotonic = lambda: clock["t"]
+                done = eng.step()
+                self.assertTrue(done["daily"].startswith("published"), done)
+                self.assertEqual(eng.atlas.last, "failed")
+                self.assertEqual(store.serve()[0], 503)
+                generation = published.generation
+                clock["t"] = 30
+                self.assertEqual(eng.step()["daily"], "unchanged")
+                self.assertEqual(eng.atlas.last, "waiting")
+                clock["t"] = 61
+                self.assertEqual(eng.step()["daily"], "unchanged")   # the daily publication is not rebuilt
+                self.assertEqual(eng.atlas.last, "published")
+                self.assertEqual(store.serve()[0], 200)
+                self.assertEqual(store.status["target"]["session"], fixture.END.isoformat())
+                for t in (62, 600, 5000):
+                    clock["t"] = t
+                    eng.step()
+                    self.assertEqual(eng.atlas.last, "current")
+                self.assertEqual(len(reads), 2)                       # no read or compute on unchanged success
+                self.assertEqual(published.generation, generation)
+        finally:
+            atlas_inputs.from_database = real
 
 
 C05 = os.environ.get("MP_C05_DIR")
@@ -279,5 +547,28 @@ class C05Parity(unittest.TestCase):
         self.assertEqual(n, 50380)
 
 
+class UiFixture(unittest.TestCase):
+    """tests/fixtures/atlas_synthetic_payload.json (used by tests/atlas.test.mjs) is this producer's own output for the
+    synthetic panel, so the browser tests read exactly what the server publishes. Regenerate with:
+    python -B tests/test_atlas.py --write-fixture"""
+
+    def test_fixture_is_the_producer_output(self):
+        want = ui_fixture()
+        got = json.loads((ROOT / "tests/fixtures/atlas_synthetic_payload.json").read_text(encoding="utf-8"))
+        self.assertEqual(got, want)
+
+
+def ui_fixture():
+    from market_pulse.intelligence import atlas_inputs
+    p = atlas.build(synthetic(), published_at=datetime(2026, 12, 13, 22, 0, tzinfo=IST),
+                    effective=atlas_inputs.effective_time)
+    p["model"]["version"] = "synthetic-fixture"      # the code hash changes with every edit; not part of the UI contract
+    return json.loads(atlas.encode(p))
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--write-fixture"]:
+        (ROOT / "tests/fixtures/atlas_synthetic_payload.json").write_text(
+            json.dumps(ui_fixture(), separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    else:
+        unittest.main()

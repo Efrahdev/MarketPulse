@@ -38,7 +38,8 @@ def selection_versions(cfg=None):
 
 
 class Engine:
-    def __init__(self, db, published=api.PUBLISHED, clock=now_ist, row_reader=None, poll=20.0, bucket_reader=None):
+    def __init__(self, db, published=api.PUBLISHED, clock=now_ist, row_reader=None, poll=20.0, bucket_reader=None,
+                 atlas_store=None):
         self.db = db
         self.published = published
         self.clock = clock
@@ -60,6 +61,9 @@ class Engine:
         self.last_error = None
         self.live = None               # today's live shortlist (transitions.LiveList)
         self.live_journal = []         # today's candidate events (newest last)
+        from . import atlas
+        self.atlas = atlas.Retry(atlas_store or atlas.STORE)   # Forward Atlas map: own target, bounded retry
+        self.monotonic = clock_time.monotonic
 
     # ---- supervision (Control Centre) ---------------------------------------------------------------
     def status(self):
@@ -112,6 +116,8 @@ class Engine:
                     done["daily"] = self.daily(conn)
                     ADMISSION.pause()
                     done["intraday"] = self.intraday(conn)
+                    ADMISSION.pause()
+                    self.atlas_step(conn)   # outcome in self.atlas.last; retried on its own, not with the daily key
             self.last_success = self.clock()
         except Exception as exc:
             self.failures += 1
@@ -247,17 +253,22 @@ class Engine:
         self.published.set_status(state="current", detail=f"Daily snapshot of {session} ({published} written, {ms} ms)",
                                   at=now.isoformat())
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
-        self.publish_atlas(conn, session)
+        self.atlas.due({"session": session.isoformat(), "daily_generation": self.published.generation})
         return f"published {published}"
 
-    def publish_atlas(self, conn, session):
+    def atlas_step(self, conn):
+        """Publish the Forward Atlas map for the current daily data when it is due (atlas.Retry decides: once per
+        target, bounded backoff on failure, nothing on an unchanged published target). Never in a request."""
+        return self.atlas.step(lambda target: self.publish_atlas(conn, target), self.monotonic())
+
+    def publish_atlas(self, conn, target):
         """Forward Atlas map (intelligence/atlas.py), after the daily snapshot is already live: read the dated
         inputs, compute the canonical cells once per new input fingerprint, and swap the map in whole. Requests only
-        read the published bytes. Off with config/atlas.json "producer_enabled": false. Writes nothing."""
+        read the published bytes. Off with config/atlas.json "producer_enabled": false. Writes nothing.
+        Returns the publication meta, or None on failure (the store then says stale or failed)."""
         from . import atlas, atlas_inputs, membership_history
-        if not atlas.producer_enabled():
-            atlas.STORE.status = {"state": "disabled", "detail": "Atlas producer is switched off."}
-            return None
+        store = self.atlas.store
+        session = datetime.fromisoformat(target["session"]).date()
         try:
             ADMISSION.pause()
             started = clock_time.perf_counter()
@@ -266,14 +277,14 @@ class Engine:
             read_ms = round((clock_time.perf_counter() - started) * 1000, 1)
             ADMISSION.pause()
             meta = atlas.publish(m, published_at=self.clock(), effective=atlas_inputs.effective_time,
-                                 pause=ADMISSION.pause)
+                                 pause=ADMISSION.pause, store=store, target=target)
             meta["read_ms"] = read_ms
-            atlas.STORE.status["read_ms"] = read_ms
+            store.note(read_ms=read_ms)
             print(f"Atlas map for {session}: {meta}", flush=True)
             return meta
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}"
-            atlas.STORE.fail(detail)
+            store.fail(detail)
             print(f"Atlas map for {session} failed ({detail}).", flush=True)
             return None
 

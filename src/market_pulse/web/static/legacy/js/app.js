@@ -13,6 +13,7 @@ import { alertBanner } from './strategy.js';
 import { renderEod } from './shortterm.js';
 import { renderSetup } from './setup.js';
 import { renderRotation } from './rotation.js';
+import { renderAtlas } from './atlas.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
 import { openStockPage } from './core.js';
@@ -21,7 +22,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, eod: renderEod, setup: renderSetup, rotation: renderRotation, atlas: renderAtlas };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -501,7 +502,7 @@ function render() {
   const d = D(), holdY = window.scrollY, later = [];
   const existingLedger = state.tab === 'stocks' && d?.T ? $('main').querySelector('.view-stocks') : null;
   // All retained dashboard tabs show the shared scan chronometer. Retired whole-session views remain unchanged.
-  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90');
+  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || state.tab === 'atlas');  // Atlas has its own freeze stepper
   const el = existingLedger || h('div', { class: 'view view-' + state.tab });
   try {
     if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);

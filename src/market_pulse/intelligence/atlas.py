@@ -279,36 +279,127 @@ SWITCH = HERE.parents[2] / "config" / "atlas.json"
 
 
 def producer_enabled(path: Path = SWITCH) -> bool:
-    """config/atlas.json {"producer_enabled": true|false}; a missing or unreadable file means off."""
+    """config/atlas.json {"producer_enabled": true}. Anything else (missing, unreadable, malformed, false, or a
+    value that is not the JSON literal true) means off: the switch fails closed."""
     try:
-        return bool(json.loads(path.read_text(encoding="utf-8")).get("producer_enabled", False))
-    except (OSError, ValueError, AttributeError):
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
+    return isinstance(cfg, dict) and cfg.get("producer_enabled") is True
 
 
 class Store:
-    """The latest published map, swapped in whole. A request only takes the reference: no compute, no lock."""
+    """The published map and what it must match before a request may see it.
 
-    def __init__(self):
-        self.current = None            # (key, body bytes, meta) or None
-        self.status = {"state": "waiting", "detail": "No Atlas map published yet."}
+    `current` is the last good map: (key, body bytes, meta). `target` is what the engine says the map must be for
+    now: {"session", "daily_generation"} of the daily publication it belongs to. A request is served the bytes only
+    when the switch is on, the state is ready, and the map's own target and source fingerprint are the ones the
+    status names. Otherwise it is refused (503) with the status, which dates the last good map as not current.
+    Every change is one assignment of an immutable view, so a reader never mixes two states. No lock, no compute."""
 
-    def put(self, key, body: bytes, meta: dict):
-        self.current = (key, body, dict(meta))     # single reference assignment
-        self.status = {"state": "ready", **meta}
+    def __init__(self, switch: Path = SWITCH):
+        self.switch = Path(switch)
+        self._seen = None              # (stat signature, enabled): the switch is re-read only when the file changes
+        self._view = (None, None, {"state": "waiting", "detail": "No Atlas map published yet."})
+
+    # read side -------------------------------------------------------------------------------------
+    @property
+    def current(self):
+        return self._view[0]
+
+    @property
+    def target(self):
+        return self._view[1]
+
+    @property
+    def status(self):
+        return self._view[2]
+
+    def enabled(self) -> bool:
+        try:
+            st = self.switch.stat()
+            sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            return False
+        seen = self._seen
+        if seen is None or seen[0] != sig:
+            seen = (sig, producer_enabled(self.switch))
+            self._seen = seen
+        return seen[1]
+
+    def last_good(self):
+        cur = self.current
+        if cur is None:
+            return None
+        meta = cur[2]
+        return {k: meta.get(k) for k in ("last_session", "published_at", "model_version", "source_fingerprint",
+                                         "target")}
+
+    def matches(self, target) -> bool:
+        cur, tgt, status = self._view
+        return (target is not None and tgt == target and cur is not None and status.get("state") == "ready"
+                and cur[2].get("target") == target
+                and status.get("source_fingerprint") == cur[2].get("source_fingerprint"))
+
+    def serve(self):
+        """(http status, body) for GET /api/rotation/atlas. 200 only for a ready map of the current target."""
+        cur, tgt, status = self._view
+        if not self.enabled():
+            status = {"state": "disabled", "detail": "Atlas producer is switched off.", "last_good": self.last_good()}
+            return 503, {"error": "The Atlas map is switched off.", "atlas": status}
+        if cur is not None and self.matches(tgt):
+            return 200, cur[1]
+        if cur is None:
+            return 503, {"error": "No Atlas map is published yet.", "atlas": {**status, "last_good": None}}
+        state = status.get("state")
+        if state == "ready":           # a ready status that does not match its own map: never serve it
+            status = {**status, "state": "pending", "detail": "The published map does not match the current daily data."}
+        return 503, {"error": "The Atlas map is not current.", "atlas": {**status, "last_good": self.last_good()}}
+
+    # write side (engine thread only) -----------------------------------------------------------------
+    def expect(self, target):
+        """New daily data: the map must now match `target`. The last good map stays only as a dated record."""
+        cur = self.current
+        if cur is not None and cur[2].get("target") == target:
+            self._view = (cur, target, {"state": "ready", **cur[2]})
+        else:
+            self._view = (cur, target, {"state": "pending", "detail": f"Building the map for {target.get('session')}.",
+                                        "target": target})
+
+    def put(self, key, body: bytes, meta: dict, target=None):
+        meta = {**meta, "target": target if target is not None else self.target}
+        self._view = ((key, body, meta), meta["target"], {"state": "ready", **meta})
+
+    def retarget(self, target):
+        """Same code and inputs as the last good map: it is the map for `target` too, without recomputing."""
+        key, body, meta = self.current
+        self.put(key, body, meta, target)
 
     def fail(self, detail: str):
-        self.status = {**self.status, "state": "stale" if self.current else "failed", "detail": detail}
+        cur, tgt, status = self._view
+        base = {k: v for k, v in status.items() if k not in ("state", "detail")}
+        self._view = (cur, tgt, {**base, "state": "stale" if cur else "failed", "detail": detail, "target": tgt})
+
+    def disable(self, detail: str = "Atlas producer is switched off."):
+        cur, tgt, _ = self._view
+        self._view = (cur, tgt, {"state": "disabled", "detail": detail, "target": tgt})
+
+    def note(self, **fields):
+        cur, tgt, status = self._view
+        self._view = (cur, tgt, {**status, **fields})
 
 
 STORE = Store()
 
 
-def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Store = STORE, pause=None) -> dict:
-    """Compute and swap in the map for these inputs, unless the same inputs and code are already published."""
+def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Store = STORE, pause=None,
+            target=None) -> dict:
+    """Compute and swap in the map for these inputs, unless the same inputs and code are already published (then
+    the published map is re-labelled for `target` without recomputing)."""
     import time
     key = (code_version(), m.fingerprint)
     if store.current is not None and store.current[0] == key:
+        store.retarget(target if target is not None else store.target)
         return {"skipped": True}
     t0 = time.perf_counter()
     cells = compute(m, pause)
@@ -318,8 +409,76 @@ def publish(m: MathInputs, *, published_at: datetime, effective=None, store: Sto
     meta = {"model_version": key[0], "source_fingerprint": key[1], "published_at": published_at.isoformat(),
             "last_session": str(m.sessions[-1]), "compute_ms": round((t1 - t0) * 1000, 1),
             "encode_ms": round((t2 - t1) * 1000, 1), "bytes": len(body)}
-    store.put(key, body, meta)
+    store.put(key, body, meta, target)
     return meta
+
+
+class Retry:
+    """When the engine tries to publish the map, independent of the daily publication.
+
+    The daily snapshot is published once per daily key; the map has its own target and is retried on a bounded
+    backoff until it is published for that target. A step on an unchanged, published target does nothing (no read,
+    no compute). A new target, or the switch going from off to on, starts again at once. After the last delay the
+    map waits for new daily data or a switch change: no storm of retries on a broken input."""
+
+    DELAYS = (60, 120, 300, 600, 900, 1800, 1800)    # seconds after attempts 1..7; attempt 8 is the last
+
+    def __init__(self, store: Store = STORE, delays=DELAYS):
+        self.store = store
+        self.delays = tuple(delays)
+        self.target = None
+        self.done = None
+        self.attempts = 0
+        self.next_at = 0.0
+        self.off = False
+        self.last = None
+
+    def due(self, target):
+        """The daily publication changed: the map must now match `target`."""
+        if target == self.target:
+            return
+        self.target, self.attempts, self.next_at = target, 0, 0.0
+        if self.store.enabled():
+            self.store.expect(target)
+
+    def step(self, run, now: float) -> str:
+        """`run(target)` reads the inputs and publishes (returns meta, or None on failure). `now`: monotonic s."""
+        store = self.store
+        if not store.enabled():
+            if store.status.get("state") != "disabled":
+                store.disable()
+            self.off = True
+            self.last = "disabled"
+            return self.last
+        if self.off:                    # switched back on: a fresh start for the same target
+            self.off, self.attempts, self.next_at = False, 0, 0.0
+            if self.target is not None:
+                store.expect(self.target)
+        target = self.target
+        if target is None:
+            self.last = "no target"
+        elif self.done == target and store.matches(target):
+            self.last = "current"
+        elif self.attempts > len(self.delays):
+            self.last = "gave up"
+        elif now < self.next_at:
+            self.last = "waiting"
+        else:
+            meta = run(target)
+            if meta is None:
+                self.attempts += 1
+                if self.attempts > len(self.delays):
+                    store.note(retry=f"Stopped after {self.attempts} attempts; tries again when new daily data "
+                                     "arrives or the switch is turned off and on.")
+                else:
+                    delay = self.delays[self.attempts - 1]
+                    self.next_at = now + delay
+                    store.note(retry=f"Attempt {self.attempts} failed; next try in {delay} s.")
+                self.last = "failed"
+            else:
+                self.done, self.attempts, self.next_at = target, 0, 0.0
+                self.last = "skipped" if meta.get("skipped") else "published"
+        return self.last
 
 
 def from_arrays(sessions, symbols, returns, eligible, sector_codes, sector_ids, industry_codes, industry_ids,
