@@ -206,6 +206,7 @@ class F20Input:
     context: Context
     sources: dict
     counts: dict = field(default_factory=dict)
+    built: str = ""                 # fingerprint recorded when built; `bind` refuses an input changed since
 
     def keys(self):
         return [(self.sessions[t], self.ids[j]) for t in np.flatnonzero(self.in_scope) for j in range(len(self.ids))]
@@ -385,6 +386,7 @@ def build(panel, calendar_sessions, eligibility: Eligibility, context: Context, 
                                             if s.day <= sessions[-1]).encode()).hexdigest(),
         "panel_sessions": [sessions[0].isoformat(), sessions[-1].isoformat()],
     })
+    out.built = out.fingerprint
     sc = status[in_scope]
     fl = flags[in_scope]
     out.counts = {
@@ -474,6 +476,119 @@ def compare(f20: F20Input, panel, g1, tol=None) -> dict:
 
 def _corpus_status(g1, key):
     return g1.get("status", {}).get(key, "unknown")
+
+
+# ------------------------------------------------------------------------------------------------ binding
+def gap_digest(gaps, sessions, ids) -> str:
+    """SHA-256 of a gap matrix exactly as a consumer reads it: its axes, then float64 values with one canonical
+    NaN, so the receipt names the input actually consumed."""
+    g = np.asarray(gaps, dtype="<f8")
+    g = np.where(np.isnan(g), np.float64("nan"), g)
+    h = hashlib.sha256(json.dumps({"sessions": [d.isoformat() for d in sessions], "ids": [str(i) for i in ids],
+                                   "shape": list(g.shape)}, sort_keys=True).encode())
+    h.update(np.ascontiguousarray(g).tobytes())
+    return h.hexdigest()
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One validated qualified F20 input bound to one panel, for the gap study and every research replay
+    consumer (held sizing, entry limits, challenger sizing). `gaps` is read-only; `receipt` names what was
+    consumed, with its digest."""
+    gaps: np.ndarray
+    sessions: tuple
+    ids: tuple
+    receipt: dict
+
+
+def bind(f: F20Input, panel, eligibility: Eligibility, actions, *, comparison=None,
+         min_history: int | None = None) -> Binding:
+    """Validate and bind. Fails closed (ValueError naming every reason) when the session or security axes are not
+    the panel's in order, the as-of or history scope does not match, the input changed since it was built, a gap
+    and its status disagree, the eligibility or corporate-action evidence is not the evidence it was built from
+    or is missing, the gap/1 comparison (when given) failed, or fewer than `min_history` (default
+    sizing.GAP_WINDOW, 500) sessions are in scope. Unavailable gaps stay NaN."""
+    from .live import sizing as SZ
+    need = SZ.GAP_WINDOW if min_history is None else int(min_history)
+    errs = []
+    if tuple(panel.sessions) != tuple(f.sessions):
+        errs.append("the session axis is not the panel's")
+    if tuple(panel.ids) != tuple(f.ids):
+        errs.append("the security axis is not the panel's (ids or their order differ)")
+    if any(a >= b for a, b in zip(f.sessions, f.sessions[1:])):
+        errs.append("sessions are not strictly increasing")
+    if len(set(f.ids)) != len(f.ids):
+        errs.append("duplicate security id")
+    if panel.as_of != f.sessions[-1]:
+        errs.append(f"as-of {panel.as_of} is not the input's last session {f.sessions[-1]}")
+    T, N = len(f.sessions), len(f.ids)
+    if np.shape(f.gap) != (T, N) or np.shape(f.status) != (T, N):
+        errs.append("gap or status matrix is not sessions x securities")
+    else:
+        scope = np.array([d >= f.context.history_start for d in f.sessions], dtype=bool)
+        if not np.array_equal(scope, f.in_scope):
+            errs.append("the history scope is not the declared history start")
+        if not f.built or f.built != f.fingerprint:
+            errs.append("the F20 input changed after it was built (fingerprint differs)")
+        finite = np.isfinite(f.gap)
+        avail = f.status == "available"
+        if (finite != avail).any() or (finite & ~f.in_scope[:, None]).any():
+            errs.append("gaps and statuses disagree (a value without an available status, or the reverse)")
+    if f.sources.get("eligibility") != eligibility.source:
+        errs.append("the eligibility evidence is not the evidence the input was built from")
+    if actions is None:
+        errs.append("no corporate-action register: price-basis resets cannot be qualified")
+    else:
+        reg = getattr(actions, "fingerprint", "unnamed")
+        if (f.sources.get("corporate_actions") or {}).get("register") != reg:
+            errs.append("the corporate-action register is not the one the input was built from")
+        if getattr(panel, "register", None) not in (None, reg):
+            errs.append("the panel carries a different corporate-action register")
+        errs += missing_inputs(f, eligibility, actions)
+    n = int(np.sum(f.in_scope))
+    if n < need:
+        errs.append(f"insufficient qualified history: {n} of {need} sessions in scope")
+    if comparison is not None and not comparison.get("check", {}).get("passed"):
+        errs.append("the gap/1 comparison failed")
+    if errs:
+        raise ValueError("; ".join(errs))
+    gaps = f.matrix()
+    gaps.setflags(write=False)
+    receipt = {"kind": "qualified F20", "version": F20_VERSION, "fingerprint": f.fingerprint,
+               "consumed_sha256": gap_digest(gaps, f.sessions, f.ids),
+               "sessions": [f.sessions[0].isoformat(), f.sessions[-1].isoformat(), T], "securities": N,
+               "history_start": f.context.history_start.isoformat(), "sessions_in_scope": n,
+               "available": int(np.isfinite(gaps).sum()), "eligibility": f.sources.get("eligibility"),
+               "corporate_actions": f.sources.get("corporate_actions"),
+               "comparison": None if comparison is None else "passed"}
+    return Binding(gaps, tuple(f.sessions), tuple(f.ids), receipt)
+
+
+def legacy_receipt(gaps, panel) -> dict:
+    """What a consumer read when no qualified input was bound: the legacy kernel, labelled unqualified."""
+    return {"kind": "legacy sizing.panel_gaps (unqualified)", "version": None,
+            "consumed_sha256": gap_digest(gaps, panel.sessions, panel.ids),
+            "sessions": [panel.sessions[0].isoformat(), panel.sessions[-1].isoformat(), len(panel.sessions)],
+            "securities": len(panel.ids), "available": int(np.isfinite(gaps).sum())}
+
+
+def qualify(con, panel, eligibility: Eligibility, history_start: dt.date, actions, g1=None,
+            min_history: int | None = None):
+    """Build, compare (before any overlay) and bind in one step for a research CLI. Returns (F20Input, Binding or
+    None, report); the report says why a binding was refused."""
+    from . import calendar as cal_mod
+    q = build(panel, cal_mod.load(con, panel.as_of).sessions, eligibility, Context(history_start), actions)
+    comparison = compare(q, panel, g1) if g1 is not None else None
+    report = {**q.report(), "missing_inputs": missing_inputs(q, eligibility, actions)}
+    if g1 is not None:
+        report["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, **comparison}
+    try:
+        b = bind(q, panel, eligibility, actions, comparison=comparison, min_history=min_history)
+        report["binding"] = b.receipt
+    except ValueError as exc:
+        b = None
+        report["binding"] = {"refused": str(exc)}
+    return q, b, report
 
 
 # ------------------------------------------------------------------------------------------------ CLI

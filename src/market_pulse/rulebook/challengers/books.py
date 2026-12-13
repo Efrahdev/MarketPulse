@@ -447,10 +447,16 @@ def main(argv=None):
     ap.add_argument("--capital", type=float, default=1_000_000.0)
     ap.add_argument("--seed", type=int, default=SEED)
     ap.add_argument("--out", default="runtime/rulebook/challengers")
+    from .. import gap_study as GS
+    GS.add_replay_gap_arguments(ap)
     a = ap.parse_args(argv)
+    GS.clear_outputs(Path(a.out) / f"challengers_{a.as_of.isoformat()}.json")
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
-    inp = RP.prepare(panel, kernels.assumed_reference(panel), U.restrict_from_db(con, panel.sessions, unknown="allow"))
+    panel, actions, binding, qual = GS.replay_gap_binding(ap, a, con, panel,
+                                                          Path(a.out) / f"challengers_{a.as_of.isoformat()}.json")
+    inp = RP.prepare(panel, kernels.assumed_reference(panel), U.restrict_from_db(con, panel.sessions, unknown="allow"),
+                     actions=actions, qualified=binding)
     fut = OI.load(con, panel)
     dl = DL.measure(panel, deal_day=DL.deal_days(con, panel), short_sold=DL.short_sold(con, panel))
     x = prepare_extras(inp, oi=(fut, OI.measure(panel, fut)), delivery=dl)
@@ -460,6 +466,9 @@ def main(argv=None):
     sessions = list(panel.sessions[runner.start:runner.end + 1])
     report["promotion"] = PR.to_json(PR.report(runner.curves(), sessions, runner.started(), seed=a.seed,
                                                exposure=runner.exposures()))
+    report["status"] = "F20 gaps bound" if binding else "unqualified: legacy gap kernel"
+    report["gap_input_consumed"] = inp.gap_source
+    report["f20"] = qual
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"challengers_{a.as_of.isoformat()}.json").write_text(json.dumps(report, indent=2, default=str))

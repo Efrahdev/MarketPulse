@@ -6,7 +6,9 @@ evaluation all describe exactly the same inputs, and the run manifest names them
   engine_version      order_sheet.engine_version() (every live number and gate semantic)
   source_digest       reconcile.source_digest: the database rows, recomputable by any implementation
   input_fingerprint   reconcile.input_fingerprint: the panel this engine built from them
-  gap_input           live.sizing.gap_input_audit: qualified one-session gaps and why the rest are unknown
+  gap_input_consumed  receipt (kind, version, fingerprint, SHA-256) of the gap matrix the study and the replay's
+                      held sizing, entry limits and challenger sizing all read; also in gap_study.json, replay.json
+  legacy_gap_audit    live.sizing.gap_input_audit: the legacy kernel's counts, for comparison only
   acceptance          the corpus-acceptance record supplied with --acceptance (path and sha256), or none
   f20                 f20.F20Input.report(): the qualified F20 gaps the study consumes, with their sources, reason
                       counters, missing evidence and the pre-overlay gap/1 comparison (the corpus is never substituted)
@@ -26,56 +28,56 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import calendar, f20, gap_study, kernels, pit, reconcile, replay, universe as U
+from . import f20, gap_study, kernels, pit, reconcile, replay, universe as U
 from .evaluation import evaluate
 from .live import order_sheet, sizing as SZ, tide
+
+
+OUTPUTS = ("manifest.json", "gap_study.json", "replay.json", "equity.csv", "cells_ours.csv", "acceptance_record.json")
 
 
 def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date | None = None,
         capital: float = 1_000_000.0, acceptance: Path | None = None, members=None, classification=None,
         step: int = 1, actions=None, gap1: Path | None = None, eligibility=None,
-        history_start: dt.date | None = None) -> dict:
+        history_start: dt.date | None = None, min_history: int | None = None) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    # this run's own files go first: a run that raises or is refused can never leave an earlier run's equity,
+    # replay or manifest looking like its own output
+    gap_study.clear_outputs(*(out / n for n in OUTPUTS))
     panel = pit.load(con, as_of, sessions)
     applied = None
     if actions is not None:
         panel, applied = pit.apply_actions(panel, actions)    # returns and factors, once; raw prices unchanged
     ref = kernels.assumed_reference(panel, members=members, classification=classification)
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
-    inp = replay.prepare(panel, ref, restrict, actions=actions)
 
     if (eligibility is None) != (history_start is None):
         raise ValueError("the qualified F20 input needs both dated eligibility and a declared history start")
     if acceptance is not None and eligibility is None:
         raise ValueError("a corpus comparison needs the qualified F20 input (dated eligibility and history start)")
-    qual, gap_input, missing = None, inp.gaps, []
-    if eligibility is not None:
-        q = f20.build(panel, calendar.load(con, as_of).sessions, eligibility, f20.Context(history_start), actions)
-        missing = f20.missing_inputs(q, eligibility, actions)
-        gap_input = q.matrix()                             # the study's own qualified gaps; never the corpus
-        qual = {**q.report(), "missing_inputs": missing}
-    acc, g1, chk = None, None, None
+    if acceptance is not None and gap1 is None:
+        raise ValueError("a corpus-acceptance record needs its corpus (gap1) to be checked")
+    acc, g1, qual, binding = None, None, None, None
     if acceptance is not None:
-        if gap1 is None:
-            raise ValueError("a corpus-acceptance record needs its corpus (gap1) to be checked")
         data = Path(acceptance).read_bytes()
         acc = {"file": Path(acceptance).name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
         (out / "acceptance_record.json").write_bytes(data)
         g1 = gap_study.load_gap1(gap1, acceptance)          # fails closed on a corpus that does not match its record
-        cmp_ = f20.compare(q, panel, g1)                    # before any overlay; nothing substituted
-        chk = cmp_["check"]
-        qual["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, **cmp_}
+    if eligibility is not None:
+        # one validated F20 input for the gap study AND every replay consumer; the corpus is compared, never used
+        _q, binding, qual = f20.qualify(con, panel, eligibility, history_start, actions, g1, min_history)
+    chk = None if qual is None or "gap1" not in qual else qual["gap1"]["check"]
     if eligibility is None:
         status = "unqualified: legacy gap kernel, no qualified F20 input"
-    elif missing:
-        status = "unqualified: the F20 input is missing evidence"
+    elif binding is None:
+        status = f"not qualified: the F20 input was refused ({qual['binding']['refused']})"
     elif acc is None:
         status = "unqualified: F20 gaps without a corpus acceptance record"
-    elif chk["passed"]:
-        status = "qualified: independent F20 gaps match the gap/1 corpus before any overlay"
     else:
-        status = "unqualified: F20 gaps do not match the gap/1 corpus"
+        status = "qualified: independent F20 gaps match the gap/1 corpus before any overlay"
+    inp = replay.prepare(panel, ref, restrict, actions=actions, qualified=binding)
+    consumed = None if eligibility is not None and binding is None else inp.gap_source
     manifest = {
         "status": status,
         "as_of": as_of.isoformat(), "first_session": panel.sessions[0].isoformat(),
@@ -83,7 +85,8 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
         "engine_version": order_sheet.engine_version(),
         "source_digest": reconcile.source_digest(con, panel.sessions[0], panel.sessions[-1]),
         "input_fingerprint": reconcile.input_fingerprint(panel, ref),
-        "gap_input": SZ.gap_input_audit(panel, actions),
+        "gap_input_consumed": consumed,
+        "legacy_gap_audit": SZ.gap_input_audit(panel, actions),
         "corporate_actions": applied if applied is not None else
         "none: share resets the source left unrebased read as raw returns",
         "acceptance": acc,
@@ -98,23 +101,25 @@ def run(con, as_of: dt.date, sessions: int = 1500, *, out: Path, first: dt.date 
                                   source_fingerprint=manifest["input_fingerprint"])
     manifest["c05_cells"] = {"rows": cells["rows"], "sha256": cells["sha256"]}
 
-    idx = gap_study.index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None)
-    if missing or (chk is not None and not chk["passed"]):
-        gaps = {"status": "not run: the F20 input is missing evidence or does not match the gap/1 corpus",
-                "check": chk, "missing_inputs": missing}
+    refused = eligibility is not None and binding is None
+    if refused:                                  # fail closed: no study, no portfolio outcome, no legacy fallback
+        why = f"not run: {status}"
+        gaps = {"status": why, "gap_input_consumed": None, "f20": qual}
+        rep = {"status": why, "gap_input_consumed": None}
     else:
-        gaps = gap_study.study(gap_input, idx, step=step)
+        idx = gap_study.index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None)
+        gaps = gap_study.study(inp.gaps, idx, step=step)    # the same array every replay consumer reads
         gaps["status"] = status
-    gaps["gap_input"] = manifest["gap_input"]
-    (out / "gap_study.json").write_text(json.dumps(gaps, indent=2), encoding="utf-8")
-
-    res = replay.walk(inp, capital)
-    rep = {"stats": res.stats, "evaluation": evaluate(res, capital), "biases": res.biases}
+        gaps["gap_input_consumed"] = consumed
+        res = replay.walk(inp, capital)
+        rep = {"status": status, "gap_input_consumed": consumed, "stats": res.stats,
+               "evaluation": evaluate(res, capital), "biases": res.biases}
+        with (out / "equity.csv").open("w") as fh:
+            fh.write("session,equity,exposure,allowed,binding\n")
+            for d, e, x, al, b in zip(res.sessions, res.equity, res.exposure, res.allowed, res.binding):
+                fh.write(f"{d.isoformat()},{e:.2f},{x:.6f},{al:.6f},{b}\n")
+    (out / "gap_study.json").write_text(json.dumps(gaps, indent=2, default=str), encoding="utf-8")
     (out / "replay.json").write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
-    with (out / "equity.csv").open("w") as fh:
-        fh.write("session,equity,exposure,allowed,binding\n")
-        for d, e, x, al, b in zip(res.sessions, res.equity, res.exposure, res.allowed, res.binding):
-            fh.write(f"{d.isoformat()},{e:.2f},{x:.6f},{al:.6f},{b}\n")
     manifest["outputs"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                            for p in sorted(out.iterdir()) if p.is_file() and p.name != "manifest.json"}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")

@@ -379,6 +379,50 @@ def f20_eligibility(ap, a):
         a.eligibility_c05, a.identity)
 
 
+def clear_outputs(*paths):
+    """Remove this run's own output files before any work, so a run that fails or is refused can never leave an
+    earlier successful run's report or equity curve looking like its own output. Only the named files go."""
+    from pathlib import Path
+    for p in paths:
+        Path(p).unlink(missing_ok=True)
+
+
+def add_replay_gap_arguments(ap):
+    """--actions, --gap1, --gap1-acceptance and the F20 arguments, for the replay and challenger CLIs."""
+    ap.add_argument("--actions", help="audited corporate-action register JSON (intelligence.corporate_actions, "
+                                      "or the archived C05 action_evidence.json)")
+    ap.add_argument("--gap1", help="MarketPulse.gap/1 corpus, compared only")
+    ap.add_argument("--gap1-acceptance", help="its acceptance record")
+    add_f20_arguments(ap)
+
+
+def replay_gap_binding(ap, a, con, panel, report_path):
+    """(panel, actions, binding or None, f20 report or None) for a research replay CLI. With dated eligibility the
+    qualified F20 input is bound or the run stops (SystemExit, the refusal written to `report_path`); without it
+    the replay uses the legacy kernel and its receipt says unqualified."""
+    import json
+    from pathlib import Path
+
+    from . import f20, pit
+    if bool(a.gap1) != bool(a.gap1_acceptance):
+        ap.error("--gap1 and --gap1-acceptance go together")
+    elig = f20_eligibility(ap, a)
+    actions = load_actions(a.actions) if a.actions else None
+    if actions is not None:
+        panel = pit.apply_actions(panel, actions)[0]
+    if elig is None:
+        return panel, actions, None, None
+    g1 = load_gap1(a.gap1, a.gap1_acceptance) if a.gap1 else None
+    _q, b, qual = f20.qualify(con, panel, elig, a.history_start, actions, g1)
+    if b is None:
+        why = f"not run: the F20 input was refused ({qual['binding']['refused']})"
+        Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(report_path).write_text(json.dumps({"status": why, "gap_input_consumed": None, "f20": qual},
+                                                indent=2, default=str), encoding="utf-8")
+        raise SystemExit(f"{why}; see {report_path}")
+    return panel, actions, b, qual
+
+
 def _date(text):
     import datetime as dt
     return dt.date.fromisoformat(text)
@@ -391,7 +435,7 @@ def main(argv=None):
 
     import duckdb
 
-    from . import calendar, f20, pit
+    from . import f20, pit
     from .live import tide
     ap = argparse.ArgumentParser(description="R5 gap-count threshold study (research only)")
     ap.add_argument("--db", default="data/research/rulebook.duckdb")
@@ -406,6 +450,7 @@ def main(argv=None):
     ap.add_argument("--gap1-acceptance", help="its acceptance record (gap_corpus_acceptance.json)")
     add_f20_arguments(ap)
     a = ap.parse_args(argv)
+    clear_outputs(a.out)                                   # a failed run leaves no earlier report behind
     if bool(a.gap1) != bool(a.gap1_acceptance):
         ap.error("--gap1 and --gap1-acceptance go together")
     elig = f20_eligibility(ap, a)
@@ -416,28 +461,26 @@ def main(argv=None):
     out.parent.mkdir(parents=True, exist_ok=True)
     if elig is None:
         gaps = SZ.panel_gaps(panel, actions)
-        label, qual, g1 = "unqualified: legacy gap kernel, no qualified F20 input", None, None
+        label, qual = "unqualified: legacy gap kernel, no qualified F20 input", None
+        consumed = f20.legacy_receipt(gaps, panel)
     else:
-        q = f20.build(panel, calendar.load(con, a.as_of).sessions, elig, f20.Context(a.history_start), actions)
-        missing = f20.missing_inputs(q, elig, actions)
-        qual = {**q.report(), "missing_inputs": missing}
-        gaps = q.matrix()                                  # the study's own qualified gaps; never the corpus
         g1 = load_gap1(a.gap1, a.gap1_acceptance) if a.gap1 else None
-        if g1 is not None:
-            qual["gap1"] = {**{k: g1[k] for k in ("source", "verified")}, **f20.compare(q, panel, g1)}
-        ok = not missing and (g1 is None or qual["gap1"]["check"]["passed"])
-        if g1 is not None and ok:
-            label = "qualified: independent F20 gaps match the gap/1 corpus before any overlay"
-        elif ok:
-            label = "unqualified: F20 gaps without a corpus comparison"
-        else:
-            label = "not run: the F20 input is missing evidence or does not match the gap/1 corpus"
-            out.write_text(json.dumps({"status": label, "f20": qual}, indent=2, default=str), encoding="utf-8")
+        if actions is not None and panel.register is None:
+            panel = pit.apply_actions(panel, actions)[0]
+        _q, b, qual = f20.qualify(con, panel, elig, a.history_start, actions, g1)
+        if b is None:
+            label = f"not run: the F20 input was refused ({qual['binding']['refused']})"
+            out.write_text(json.dumps({"status": label, "gap_input_consumed": None, "f20": qual}, indent=2,
+                                      default=str), encoding="utf-8")
             raise SystemExit(f"{label}; see {a.out}")
+        gaps, consumed = b.gaps, b.receipt                 # the study's own qualified gaps; never the corpus
+        label = ("qualified: independent F20 gaps match the gap/1 corpus before any overlay" if g1 is not None
+                 else "unqualified: F20 gaps without a corpus comparison")
     rep = study(gaps, index_returns(panel, tide.INDEX if tide.INDEX in panel.index_close else None),
                 step=a.step)
     rep["status"] = label
-    rep["gap_input"] = SZ.gap_input_audit(panel, actions)
+    rep["gap_input_consumed"] = consumed
+    rep["legacy_gap_audit"] = SZ.gap_input_audit(panel, actions)
     if qual is not None:
         rep["f20"] = qual
     out.write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")

@@ -114,7 +114,7 @@ class OneRun(unittest.TestCase):
             self.assertEqual(hashlib.sha256((self.out / name).read_bytes()).hexdigest(), digest, name)
 
     def test_the_halt_is_visible_in_the_gap_input(self):
-        g = self.m["gap_input"]
+        g = self.m["legacy_gap_audit"]
         self.assertGreaterEqual(g["after_no_trade_or_first_row"], 1)     # the day after the halt
         self.assertEqual(g["invalid_price"], 0)
         self.assertEqual(g["qualified_gaps"], g["rows_with_open"] - g["after_no_trade_or_first_row"])
@@ -122,7 +122,9 @@ class OneRun(unittest.TestCase):
     def test_gap_study_and_evaluation_ran_on_the_same_panel(self):
         self.assertGreater(self.r["gap_study"]["stock_evenings_with_span"], 0)
         self.assertIn("cagr_net", self.r["replay"]["evaluation"]["returns"])
-        self.assertEqual(self.r["gap_study"]["gap_input"], self.m["gap_input"])
+        self.assertEqual(self.r["gap_study"]["gap_input_consumed"], self.m["gap_input_consumed"])
+        self.assertEqual(self.r["replay"]["gap_input_consumed"], self.m["gap_input_consumed"])
+        self.assertEqual(self.m["gap_input_consumed"]["kind"], "qualified F20")
 
     def test_a_corpus_that_disagrees_leaves_the_run_unqualified_and_the_study_unrun(self):
         def shift(rows):
@@ -135,9 +137,96 @@ class OneRun(unittest.TestCase):
             r = research_run.run(self.con, self.days[-1], T, out=Path(d) / "run", acceptance=acc, gap1=csv_path,
                                  members=self.tax, classification=self.tax, step=50, actions=Registry(()),
                                  eligibility=self.elig, history_start=self.start)
-        self.assertTrue(r["manifest"]["status"].startswith("unqualified: F20 gaps do not match"))
+            outputs = {p.name for p in (Path(d) / "run").iterdir()}
+        self.assertTrue(r["manifest"]["status"].startswith("not qualified: the F20 input was refused"))
+        self.assertIn("comparison failed", r["manifest"]["status"])
         self.assertEqual(r["manifest"]["gap1"]["check"]["value_mismatch"]["count"], 1)
         self.assertTrue(r["gap_study"]["status"].startswith("not run"))
+        self.assertTrue(r["replay"]["status"].startswith("not run"))          # no portfolio outcome at all
+        self.assertNotIn("stats", r["replay"])
+        self.assertNotIn("equity.csv", outputs)
+        self.assertIsNone(r["manifest"]["gap_input_consumed"])                # and no silent legacy fallback
+
+    def test_stale_equity_from_an_earlier_success_cannot_pass_for_a_failed_run(self):
+        import shutil
+        self.assertTrue((self.out / "equity.csv").exists())          # the earlier successful invocation's curve
+        stale = (self.out / "equity.csv").read_bytes()
+
+        def shift(rows):
+            r = list(rows)
+            i = next(k for k, x in enumerate(r) if x[3] == "equivalent")
+            r[i] = r[i][:4] + (r[i][4] + 0.001,)
+            return r
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "run"
+            shutil.copytree(self.out, run)                            # same folder, same file names
+            bad_csv, bad_acc = corpus(self.con, self.days, Path(d), tamper=shift)
+            # 1. refused by the comparison: the folder holds only this run's own refusal
+            r = research_run.run(self.con, self.days[-1], T, out=run, acceptance=bad_acc, gap1=bad_csv,
+                                 members=self.tax, classification=self.tax, step=50, actions=Registry(()),
+                                 eligibility=self.elig, history_start=self.start)
+            self.assertFalse((run / "equity.csv").exists())
+            self.assertNotIn("equity.csv", r["manifest"]["outputs"])
+            on_disk = json.loads((run / "replay.json").read_text())
+            self.assertTrue(on_disk["status"].startswith("not run"))
+            self.assertNotIn("stats", on_disk)
+            self.assertIsNone(json.loads((run / "manifest.json").read_text())["gap_input_consumed"])
+            # 2. refused for a missing register, after a fresh success in the same folder
+            shutil.rmtree(run)
+            shutil.copytree(self.out, run)
+            research_run.run(self.con, self.days[-1], T, out=run, acceptance=self.gap1[1], gap1=self.gap1[0],
+                             members=self.tax, classification=self.tax, step=50,
+                             eligibility=self.elig, history_start=self.start)
+            self.assertFalse((run / "equity.csv").exists())
+            self.assertTrue(json.loads((run / "replay.json").read_text())["status"].startswith("not run"))
+            # 3. a corpus that fails its own acceptance record raises before any work: nothing earlier survives
+            shutil.rmtree(run)
+            shutil.copytree(self.out, run)
+            broken = Path(d) / "broken.json"
+            rec = json.loads(Path(self.gap1[1]).read_text())
+
+            def zero(o):                                              # every recorded digest made wrong
+                if isinstance(o, dict):
+                    return {k: ("0" * 64 if "sha256" in k and isinstance(v, str) else zero(v)) for k, v in o.items()}
+                return [zero(v) for v in o] if isinstance(o, list) else o
+            broken.write_text(json.dumps(zero(rec)))
+            with self.assertRaises(ValueError):
+                research_run.run(self.con, self.days[-1], T, out=run, acceptance=broken, gap1=self.gap1[0],
+                                 members=self.tax, classification=self.tax, step=50, actions=Registry(()),
+                                 eligibility=self.elig, history_start=self.start)
+            for name in research_run.OUTPUTS:
+                if name != "acceptance_record.json":                  # the record under test is copied first
+                    self.assertFalse((run / name).exists(), name)
+        self.assertEqual((self.out / "equity.csv").read_bytes(), stale)   # the original folder is untouched
+
+    def test_the_replay_command_leaves_no_earlier_equity_after_a_refusal(self):
+        from market_pulse.rulebook import replay as RP
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            db = d / "r.duckdb"
+            self.con.execute(f"ATTACH '{db}' AS f")
+            self.con.execute("COPY FROM DATABASE memory TO f")
+            self.con.execute("DETACH f")
+            rows = self.con.execute("SELECT DISTINCT trade_date, symbol FROM clean.stock_eod_1d").fetchall()
+            syms = sorted({s for _, s in rows})
+            (d / "e.csv").write_text("session,security_id,eligible\n"
+                                     + "".join(f"{x},{s},true\n" for x in self.days for s in syms))
+            (d / "a.json").write_text(json.dumps({"version": "corporate-actions-research-1.0",
+                                                  "coverage": "partial_unverified_vintage", "events": []}))
+            out = d / "rp"
+            out.mkdir()
+            tag = self.days[-1].isoformat()
+            (out / f"equity_{tag}.csv").write_text("session,equity\nstale,1\n")
+            (out / f"replay_{tag}.json").write_text(json.dumps({"status": "F20 gaps bound", "stats": {}}))
+            with self.assertRaises(SystemExit) as e:
+                RP.main(["--db", str(db), "--as-of", tag, "--sessions", str(T), "--eligibility", str(d / "e.csv"),
+                         "--history-start", self.days[100].isoformat(), "--actions", str(d / "a.json"),
+                         "--out", str(out)])
+            self.assertIn("insufficient qualified history", str(e.exception.code))
+            self.assertFalse((out / f"equity_{tag}.csv").exists())
+            rep = json.loads((out / f"replay_{tag}.json").read_text())
+            self.assertTrue(rep["status"].startswith("not run"))
+            self.assertIsNone(rep["gap_input_consumed"])
 
     def test_a_corpus_comparison_needs_the_qualified_input_and_its_evidence(self):
         with tempfile.TemporaryDirectory() as d:
@@ -147,14 +236,22 @@ class OneRun(unittest.TestCase):
             r = research_run.run(self.con, self.days[-1], T, out=Path(d) / "r", acceptance=self.gap1[1],
                                  gap1=self.gap1[0], members=self.tax, classification=self.tax, step=50,
                                  eligibility=self.elig, history_start=self.start)          # no register given
-        self.assertEqual(r["manifest"]["status"], "unqualified: the F20 input is missing evidence")
+        self.assertIn("no corporate-action register", r["manifest"]["status"])
         self.assertTrue(r["gap_study"]["status"].startswith("not run"))
+        self.assertTrue(r["replay"]["status"].startswith("not run"))
+        with tempfile.TemporaryDirectory() as d:                                       # history too short
+            r = research_run.run(self.con, self.days[-1], T, out=Path(d), acceptance=self.gap1[1],
+                                 gap1=self.gap1[0], members=self.tax, classification=self.tax, step=50,
+                                 actions=Registry(()), eligibility=self.elig, history_start=self.days[T - 499])
+        self.assertIn("insufficient qualified history: 499 of 500", r["manifest"]["status"])
+        self.assertNotIn("stats", r["replay"])
 
     def test_a_run_without_acceptance_is_labelled_unqualified(self):
         with tempfile.TemporaryDirectory() as d:
             r = research_run.run(self.con, self.days[-1], T, out=Path(d), members=self.tax,
                                  classification=self.tax, step=50, actions=Registry(()))
         self.assertTrue(r["manifest"]["status"].startswith("unqualified"))
+        self.assertTrue(r["manifest"]["gap_input_consumed"]["kind"].startswith("legacy"))   # labelled, not silent
         self.assertIsNone(r["manifest"]["acceptance"])
         self.assertEqual(r["manifest"]["source_digest"]["sha256"], self.m["source_digest"]["sha256"])
         self.assertEqual(r["manifest"]["input_fingerprint"], self.m["input_fingerprint"])

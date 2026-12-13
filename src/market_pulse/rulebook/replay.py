@@ -58,6 +58,7 @@ class Inputs:
     data_ok: np.ndarray        # [T] bool
     index_name: str
     bands: np.ndarray = None   # [T, N] price band % in force at each session's open, NaN unknown (review 3, point 7)
+    gap_source: dict = None    # receipt of the gap input every consumer reads (f20.Binding.receipt, or legacy)
 
 
 def _classification(ref, panel):
@@ -97,11 +98,16 @@ def _data_ok(panel, covered):
 
 
 def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None, bands=None,
-            actions=None) -> Inputs:
+            actions=None, qualified=None) -> Inputs:
     """Run every causal piece once over the panel. `restrict(day, symbols) -> {symbol: events.Check}`;
     None means no restriction data at all, treated as clear and reported. `actions`: the audited corporate-action
     register, applied to returns and factors once (pit.apply_actions) and to the gap input (sizing.action_breaks);
-    `Inputs.panel` is the panel with it applied."""
+    `Inputs.panel` is the panel with it applied.
+
+    `qualified`: an f20.Binding. When given, its gaps are the only gap input: held sizing, entry limits and the
+    challenger books read them through `snapshot`, and its axes must be this panel's, in order. Without it the
+    legacy kernel (sizing.panel_gaps) is used and `Inputs.gap_source` labels it unqualified (the nightly paper run's
+    default, unchanged)."""
     if actions is not None:
         from . import pit
         if panel.register is None:
@@ -118,12 +124,22 @@ def prepare(panel, ref=None, restrict=None, *, index_name=T.INDEX, settings=None
     close = panel.index_close.get(index_name)
     tide = T.stress_regime(close) if close is not None else dict(
         state=np.full(panel.T, "unknown", dtype=object), reason=np.full(panel.T, f"no {index_name} series"))
-    gaps = S.panel_gaps(panel, actions)
+    if qualified is not None:
+        if tuple(qualified.sessions) != tuple(panel.sessions) or tuple(qualified.ids) != tuple(panel.ids):
+            raise ValueError("the qualified gap input's axes are not this panel's")
+        if np.shape(qualified.gaps) != (panel.T, panel.N):
+            raise ValueError("the qualified gap input is not sessions x securities")
+        gaps, gap_source = qualified.gaps, dict(qualified.receipt)
+    else:
+        from . import f20
+        gaps = S.panel_gaps(panel, actions)
+        gap_source = f20.legacy_receipt(gaps, panel)
     sec, ind = _classification(ref, panel)
     if bands is not None and np.shape(bands) != (panel.T, panel.N):
         raise ValueError(f"bands must be [T, N] = {(panel.T, panel.N)}, not {np.shape(bands)}")
     return Inputs(panel, ref, run, lead, res, lan, uni, tide, _vols(panel), gaps, restrict, sec, ind,
-                  _data_ok(panel, uni.covered), index_name, None if bands is None else np.asarray(bands, float))
+                  _data_ok(panel, uni.covered), index_name, None if bands is None else np.asarray(bands, float),
+                  gap_source)
 
 
 def _assume_clear(day, symbols):
@@ -472,16 +488,23 @@ def main(argv=None):
     ap.add_argument("--sessions", type=int, default=1500, help="panel length, including warm-up")
     ap.add_argument("--capital", type=float, default=1_000_000.0)
     ap.add_argument("--out", default="runtime/rulebook/replay")
+    from . import gap_study as GS
+    GS.add_replay_gap_arguments(ap)
     a = ap.parse_args(argv)
+    out = Path(a.out)
+    GS.clear_outputs(out / f"replay_{a.as_of.isoformat()}.json", out / f"equity_{a.as_of.isoformat()}.csv")
     con = duckdb.connect(a.db, read_only=True)
     panel = pit.load(con, a.as_of, a.sessions)
+    panel, actions, binding, qual = GS.replay_gap_binding(ap, a, con, panel,
+                                                          out / f"replay_{a.as_of.isoformat()}.json")
     restrict = U.restrict_from_db(con, panel.sessions, unknown="allow")
-    inp = prepare(panel, kernels.assumed_reference(panel), restrict)
+    inp = prepare(panel, kernels.assumed_reference(panel), restrict, actions=actions, qualified=binding)
     res = walk(inp, a.capital)
-    out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     from . import evaluation
-    report = dict(stats=res.stats, evaluation=evaluation.evaluate(res, a.capital), biases=res.biases)
+    report = dict(status="F20 gaps bound" if binding else "unqualified: legacy gap kernel",
+                  gap_input_consumed=inp.gap_source, f20=qual,
+                  stats=res.stats, evaluation=evaluation.evaluate(res, a.capital), biases=res.biases)
     (out / f"replay_{a.as_of.isoformat()}.json").write_text(json.dumps(report, indent=2, default=str))
     with (out / f"equity_{a.as_of.isoformat()}.csv").open("w") as fh:
         fh.write("session,equity,exposure,allowed,binding\n")
