@@ -75,7 +75,11 @@ Record: the time (IST), which level was used, the commit checked out, the value 
 
 ## 5. Local rollout and rollback plan (guidance only; owner-run, nothing here is automated)
 
-Code candidate: `5034505abcd2a1f3264de549ebad6f4e044125e1` on `integration/forward-atlas-ui`, built on `main` at `16842f230c2000cbd9c68339d3d53568b0c86e13`. One Atlas tab with two internal views (Rotation map, Evidence); End of day folded into Setup. No merge, no database change, no credential change, no order or strategy path.
+**Approval: none recorded.** This section is guidance only. Rollout needs the owner's explicit approval, recorded outside this file.
+
+**Reviewed code: not yet fixed.** `CAND` below is a placeholder on purpose. The PC release gate (sections 1–2 plus the ten-date UI and latency check) names the one tested runtime commit and its source build. Until both are filled in, every step below refuses to run. Never use a branch name, the docs head or "latest" in its place. The code must be built on `main` at `16842f230c2000cbd9c68339d3d53568b0c86e13` (BASE). One Atlas tab with two internal views (Rotation map, Evidence); End of day folded into Setup. No merge, no database change, no credential change, no order or strategy path.
+
+**Backed by data:** the daily map, stock and sector R/L, trails and Discovery. Every other Evidence view stays visibly unavailable (swing, intraday, short, session records, ledger, notes, price and minute chart, per-input freshness, P03 class, 30-minute changes, minute replay). The release adds no forward-test function for them.
 
 ### 5.1 What the code supports, and the missing mechanism
 
@@ -100,14 +104,25 @@ Code candidate: `5034505abcd2a1f3264de549ebad6f4e044125e1` on `integration/forwa
     set C=%TEMP%\mp-candidate
     set R=%USERPROFILE%\mp-rollout-YYYYMMDD
     set BASE=16842f230c2000cbd9c68339d3d53568b0c86e13
-    set CAND=5034505abcd2a1f3264de549ebad6f4e044125e1
+    set CAND=<REVIEWED_RUNTIME_SHA>
+    set CAND_BUILD=<REVIEWED_SOURCE_BUILD>
     mkdir "%R%"
 
 `R` is outside both trees. Never run `reset`, `stash`, `clean` or `checkout` in `%L%`.
 
 ### 5.4 Build the patch outside the live tree (public repo, no credentials)
 
+Fail closed first: both values must be the ones the PC release gate recorded.
+
+    powershell -NoProfile -Command "if ($env:CAND -notmatch '^[0-9a-f]{40}$') { 'STOP: CAND is not a reviewed 40-character commit SHA'; exit 1 }; if ($env:CAND_BUILD -notmatch '^[0-9a-f]{12}$') { 'STOP: CAND_BUILD is not a 12-character build id'; exit 1 }; 'reviewed values present'"
     git clone --no-checkout https://github.com/Efrahdev/MarketPulse "%C%"
+    git -C "%C%" cat-file -e "%CAND%^{commit}"
+    git -C "%C%" merge-base --is-ancestor %BASE% %CAND%
+    git -C "%C%" checkout -q --detach %CAND%
+    "%L%\.venv\Scripts\python.exe" -B -c "import sys; sys.path.insert(0, r'%C%\src'); from market_pulse.perf import source_build; b = source_build(); print(b); sys.exit(0 if b == r'%CAND_BUILD%' else 1)"
+
+Stop if any of these exits non-zero. The last line proves that the clean code at `CAND` hashes to the build the gate tested. `%C%` is a scratch clone, never the live folder.
+
     git -C "%C%" diff --binary %BASE% %CAND% -- src config scripts > "%R%\atlas-candidate.patch"
     certutil -hashfile "%R%\atlas-candidate.patch" SHA256 > "%R%\patch.sha256"
 

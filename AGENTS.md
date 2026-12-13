@@ -91,3 +91,7 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 ### Claude candidate 11: Evidence containment (CSS only)
 - PC review of 9818582: page scrollWidth 5019 vs 1901 (877 vs 371 on phone) from the sector tiles' screen-reader names escaping the scroller, a fixed 220 px mix bar in 156 px tiles, and nowrap unavailable labels in the Intraday checks (789 px in a 383 px pane).
 - Fix: the tile scroller and each tile are positioned containing blocks; tile children take the tile width; inspector checks use `minmax(0,1fr)` and their long text wraps. Nothing is hidden or clipped. Not verified in a browser here.
+
+### Release note correction (docs only)
+- `docs/atlas_release.md` §5 no longer names a code candidate. `CAND` and `CAND_BUILD` are placeholders that fail closed until the PC release gate records the tested runtime commit and its source build; the clean build at `CAND` must hash to `CAND_BUILD`. No rollout approval is recorded. Only the daily map, stock and sector R/L, trails and Discovery are backed by data.
+- PC status reported 13 Dec: 48 Python tests passed with no skips, 90 JS/Setup/syntax tests passed, six full-precision archive overlap dates clean. Ten-date UI and latency check still pending.
