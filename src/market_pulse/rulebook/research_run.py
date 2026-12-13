@@ -144,6 +144,9 @@ def main(argv=None):
                                       "or the archived C05 action_evidence.json)")
     gap_study.add_f20_arguments(ap)
     a = ap.parse_args(argv)
+    # this command's own earlier outputs go before any check that can stop it (inconsistent F20 arguments, an
+    # unreadable actions file), so an early stop never leaves an earlier success beside it; nothing else is touched
+    gap_study.clear_outputs(*(Path(a.out) / n for n in OUTPUTS))
     elig = gap_study.f20_eligibility(ap, a)
     con = duckdb.connect(a.db, read_only=True)
     actions = None

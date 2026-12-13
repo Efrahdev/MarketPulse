@@ -199,6 +199,36 @@ class OneRun(unittest.TestCase):
                     self.assertFalse((run / name).exists(), name)
         self.assertEqual((self.out / "equity.csv").read_bytes(), stale)   # the original folder is untouched
 
+    def test_the_research_command_clears_its_earlier_outputs_before_its_early_checks(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            db = d / "r.duckdb"
+            self.con.execute(f"ATTACH '{db}' AS f")
+            self.con.execute("COPY FROM DATABASE memory TO f")
+            self.con.execute("DETACH f")
+            (d / "e.csv").write_text("session,security_id,eligible\n")
+            (d / "empty.json").write_text(json.dumps({"scope": {}, "source_reports": [], "events": []}))
+            base = ["--db", str(db), "--as-of", self.days[-1].isoformat(), "--sessions", str(T)]
+            cases = {
+                "eligibility without a history start": (base + ["--eligibility", str(d / "e.csv")], SystemExit),
+                "a history start without eligibility": (base + ["--history-start", self.days[0].isoformat()],
+                                                         SystemExit),
+                "an empty archived actions file": (base + ["--actions", str(d / "empty.json")], ValueError),
+            }
+            for why, (argv, err) in cases.items():
+                with self.subTest(why):
+                    run = d / "run"
+                    shutil.rmtree(run, ignore_errors=True)
+                    shutil.copytree(self.out, run)                    # an earlier successful run's folder
+                    (run / "notes.txt").write_text("not this command's")
+                    self.assertTrue((run / "equity.csv").exists())
+                    with self.assertRaises(err):
+                        research_run.main(argv + ["--out", str(run)])
+                    for name in research_run.OUTPUTS:
+                        self.assertFalse((run / name).exists(), name)
+                    self.assertEqual((run / "notes.txt").read_text(), "not this command's")   # only its own files
+
     def test_the_replay_command_leaves_no_earlier_equity_after_a_refusal(self):
         from market_pulse.rulebook import replay as RP
         with tempfile.TemporaryDirectory() as d:
