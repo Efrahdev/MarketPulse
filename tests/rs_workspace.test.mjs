@@ -476,6 +476,47 @@ test('finding 3: not prepared waits and asks on the next tick; a network failure
   assert.equal(W.state(P).state, 'ready');
 });
 
+test('MPZ 3c59be3 re-review: after the stream announces 42, a self-consistent old pair for 41 never shows again', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready');
+  assert.match(H.state(P).key, /\|41$/);
+  // the Rotation stream announces daily snapshot 42; the chart is withdrawn at once
+  H.ev.daily({ daily: { snapshot_id: 42 } }); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'refused');
+  assert.equal(H.ev.stats().latest, 42);
+  // the server still answers a mutually consistent old pair (status and workspace both 41) on every tick
+  for (let i = 0; i < 5; i++) { H.ev.tick(); await H.flush(); await H.flush(); }
+  const g = H.state(P);
+  assert.equal(g.state, 'refused', 'the old pair must not settle and display again');
+  assert.match(g.text, /withdrawn until the Atlas map for the new data/);
+  assert.ok(!H.calls.slice(2).some((u) => u.startsWith('/api/rotation/workspace')), 'an old status is not followed by a workspace request');
+  // repeated stream events for 42 neither count as new corrections nor unlock the old pair
+  H.ev.daily({ daily: { snapshot_id: 42 } }); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'refused');
+  // the status target moves to 42 but the workspace is still the 41 row: still refused
+  H.server.st = status({ snapshot: 42 }); H.ev.tick(); await H.flush(); await H.flush();
+  assert.notEqual(H.state(P).state, 'ready');
+  // both name 42: the chart returns, bound to 42
+  H.server.ws = reply({ snapshot: 42 }); H.ev.tick(); await H.flush(); await H.flush();
+  const done = H.state(P);
+  assert.equal(done.state, 'ready'); assert.match(done.key, /\|42$/);
+  assert.equal(H.ev.stats().bound, 42);
+});
+test('MPZ 3c59be3 re-review: a snapshot announced before the map arrives is kept, so an old pair cannot settle first', async () => {
+  const P = atlas(), H = harness();
+  H.ev.daily({ daily: { snapshot_id: 42 } });          // the stream speaks first; no map yet
+  H.ev.setMap(P); await H.flush(); await H.flush();    // the server still has the 41 pair
+  assert.notEqual(H.state(P).state, 'ready');
+  H.server.st = status({ snapshot: 42 }); H.server.ws = reply({ snapshot: 42 });
+  H.ev.tick(); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready'); assert.match(H.state(P).key, /\|42$/);
+  // a new map that still targets 41 (republished old map) is not shown either
+  const Q = { ...atlas(), published_at: '2026-12-11T20:00:00+05:30' }, K = harness({ st: status({ map: Q }) });
+  K.ev.daily({ daily: { snapshot_id: 42 } }); K.ev.setMap(Q); await K.flush(); await K.flush();
+  assert.notEqual(K.state(Q).state, 'ready');
+});
+
 // ---------------------------------------------------------------- the chart, in a small document stand-in
 function fakeDocument() {
   class Node {

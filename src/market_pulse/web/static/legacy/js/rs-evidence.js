@@ -8,20 +8,25 @@
 //                                            not prepared, a network failure); a settled pair asks nothing
 //   the existing Rotation stream event    -> when the daily snapshot it names is not the one bound, the pair is
 //                                            withdrawn at once (superseded) and asked again
+// The newest daily snapshot the stream announced is kept as a constraint of its own (`latest`): until a status and a
+// workspace for that snapshot arrive, an older pair, however consistent with itself, is not shown again.
 // One question at a time (single flight). An answer to a question asked before the latest event is discarded, so a
 // delayed reply can never pair with newer evidence. A contract fault (final) is not asked again until the map or the
 // daily snapshot changes. Intraday publications never touch the bound pair.
 import { STATUS_URL, checkStatus, freezeOf, workspaceUrl } from './rs-model.js';
 
 export function createEvidence({ fetchJson, onChange = () => {} }) {
-  let map = null, status = null, ws = null, superseded = null, bound = null, final = false;
+  let map = null, status = null, ws = null, superseded = null, bound = null, final = false, latest = null;
   let seq = 0, busy = false, again = false;
   const stats = { status: 0, workspace: 0, discarded: 0, superseded: 0 };
 
   // Settled: a status and a workspace are in hand and name the same daily snapshot. A pair whose snapshots differ is a
   // moment between two publications (the map is retargeted, or Rotation moved first), so the next tick asks again; any
   // other workspace fault is the server's contract and is not asked again until the map or the daily snapshot changes.
-  const settled = () => !!(map && !superseded && status?.data && ws?.data && ws.data?.meta?.snapshot_id === bound);
+  const settled = () => !!(map && !superseded && status?.data && ws?.data && ws.data?.meta?.snapshot_id === bound && !stale(bound));
+  // older than the newest daily snapshot the stream announced (no constraint before the first announcement)
+  const stale = (id) => latest !== null && id !== latest;
+  const WITHDRAWN = 'The daily Rotation data changed after this chart was drawn. It is withdrawn until the Atlas map for the new data is published and both agree.';
   function reset() { status = null; ws = null; bound = null; final = false; seq++; }
 
   async function resolve() {
@@ -34,9 +39,12 @@ export function createEvidence({ fetchJson, onChange = () => {} }) {
       stats.status++;
       try { st = { data: (await fetchJson(STATUS_URL))?.atlas }; } catch (e) { st = { error: e }; }
       if (s !== seq || P !== map) { stats.discarded++; return; }
-      status = st; ws = null; superseded = null;
+      status = st; ws = null;
       const ok = st.data ? checkStatus(st.data, P) : { refused: true, final: false };
-      if (ok.refused) { final = !!ok.final; onChange(); return; }
+      if (ok.refused) { superseded = null; final = !!ok.final; onChange(); return; }
+      // a status still naming an older daily snapshot than the stream announced: not paired, asked again on the tick
+      if (stale(ok.target.daily_snapshot_id)) { superseded = WITHDRAWN; onChange(); return; }
+      superseded = null;
       bound = ok.target.daily_snapshot_id;
       onChange();
       let w;
@@ -46,6 +54,7 @@ export function createEvidence({ fetchJson, onChange = () => {} }) {
       }
       if (s !== seq || P !== map) { stats.discarded++; return; }
       ws = w;
+      if (w.data && stale(w.data?.meta?.snapshot_id)) superseded = WITHDRAWN;
       onChange();
     } finally {
       busy = false;
@@ -68,14 +77,16 @@ export function createEvidence({ fetchJson, onChange = () => {} }) {
     /** The existing Rotation stream: `clocks.daily.snapshot_id` is the daily evidence now published. */
     daily(clocks) {
       const id = clocks && clocks.daily ? clocks.daily.snapshot_id : undefined;
+      // remembered even with no map yet: it is what any later pair must name
+      if (Number.isSafeInteger(id) && id > 0) latest = id;
       if (!map || id === undefined || id === bound) return;
       if (bound !== null) {
         stats.superseded++;
-        superseded = 'The daily Rotation data changed after this chart was drawn. It is withdrawn until the Atlas map for the new data is published and both agree.';
+        superseded = WITHDRAWN;
       }
       reset(); onChange(); resolve();
     },
     view: () => ({ status, ws, superseded }),
-    stats: () => ({ ...stats, bound, final, busy }),
+    stats: () => ({ ...stats, bound, final, busy, latest }),
   };
 }
