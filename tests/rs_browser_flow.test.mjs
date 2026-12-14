@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 // A small document stand-in that behaves like Chrome where it matters here.
 function chromeDocument() {
   const doc = { activeElement: null, listeners: {} };
-  class Ev { constructor(type, o = {}) { this.type = type; this.bubbles = !!o.bubbles; this.defaultPrevented = false; this.key = o.key; this.inputType = o.inputType; } preventDefault() { this.defaultPrevented = true; } }
+  class Ev { constructor(type, o = {}) { this.type = type; this.bubbles = !!o.bubbles; this.defaultPrevented = false; this.key = o.key; this.inputType = o.inputType; } preventDefault() { this.defaultPrevented = true; } stopPropagation() { this.stopped = true; } }
   class Node {
     constructor(tag) { this.tagName = tag; this.nodeName = tag; this.children = []; this.attrs = {}; this.style = { setProperty() {} }; this.dataset = {}; this.listeners = {}; this.parentNode = null; this._text = ''; this.hidden = false; this.disabled = false; this._value = '';
       this.classList = { set: new Set(), add: (...c) => c.forEach((x) => this.classList.set.add(x)), remove: (c) => this.classList.set.delete(c), toggle: (c, on) => { if (on === undefined ? !this.classList.set.has(c) : on) this.classList.set.add(c); else this.classList.set.delete(c); }, contains: (c) => this.classList.set.has(c) };
@@ -209,7 +209,8 @@ const pick = async (date) => { daySel.value = 'live|' + date; daySel.dispatchEve
 const land = async (date) => { loads[date].ok(); await flush(); };
 async function start(day = '2026-12-14') {
   state.dayKey = 'live|' + day; state.day = dayOf(day); pickingDay = null; state.requestedDay = null;
-  Object.assign(R.rvState(), { sc: 'sectors', hz: 20, sym: null, sel: null, query: '', match: '', clk: 'daily' });
+  Object.assign(R.rvState(), { sc: 'sectors', hz: 20, sym: null, sel: null, query: '', match: '', clk: 'daily',
+    lay: 'b', sort: { key: 'rs20', dir: 'desc' }, pins: { sectors: [], stocks: [] }, ref: { sectors: null, stocks: null }, full: false });
   render(); await flush(); render(); await flush();
   errors.length = 0;
 }
@@ -403,7 +404,7 @@ test('Field: the plain-language takeaway comes before the provenance, and the tw
   await start('2026-12-14');
   const kids = field().children.map((n) => n.className);
   assert.ok(kids.indexOf('rsx-a-take') >= 0 && kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta'), 'takeaway first: ' + kids.join(' > '));
-  assert.match(by('rsx-a-take').textContent, /ahead of the market with Atlas R above 0/);
+  assert.equal(by('rsx-a-take').textContent, 'Banks leads and Oil & Gas lags the equal-weight market over 20 sessions. The one sector ahead of the market also has Atlas R above 0.');
   assert.deepEqual(dates(), ['2026-12-11', '2026-12-14'], 'chart session, then dashboard day');
   assert.match(by('rsx-prov-lead').textContent, /no Atlas freeze yet/);
   assert.match(by('rsx-prov-btn').textContent, /Chart data.*completed session.*snapshot/);
@@ -450,9 +451,154 @@ test('Field: horizon and scope buttons keep their names and handlers, and a focu
 test('Field: the host classes are set and Leadership migration sits beside the chart as shipped; no sample data', async () => {
   await start();
   const view = main.children[0];
-  for (const c of ['pz', 'rsx-host', 'rsx-host-a', 'rsx-rail-shipped']) assert.ok(view.classList.contains(c), c);
+  for (const c of ['pz', 'rsx-host', 'rsx-rail-themed']) assert.ok(view.classList.contains(c), c);
+  assert.ok(!view.classList.contains('rsx-rail-shipped'), 'the Leadership card follows the app theme now (CSS only)');
   const ws = by('orb-workspace');
   assert.ok(ws && ws.children[0] === field() && ws.children[1].classList.contains('orb-rail'), 'chart, then the shipped card');
   assert.match(ws.children[1].textContent, /Leadership migration/);
   assert.ok(!/fixture|sample data|seeded/i.test(main.textContent));
+});
+
+// ---------------------------------------------------------------- 7. layouts A and B (15 Dec 2026), on the same shell
+// Presentation only: a ranking ledger sortable on RS 5D, RS 20D and Atlas R, up to four pinned peers compared with a
+// reference, and two layouts of the same parts. Sort, pins and the reference are page state: they survive a redraw, a
+// theme switch, a horizon or date change, and a scope switch keeps the other universe's pins aside, never mixed.
+const RS20 = { HDFCBANK: 3.5, SBIN: 2, RELIANCE: 1.1, AXISBANK: 0.75, KOTAKBANK: 0.2, NEWCO: 0.1, ICICIBANK: -2.0, ONGC: -4.2 };
+const RS5 = { HDFCBANK: 1.25, SBIN: 2, RELIANCE: -0.6, AXISBANK: null, KOTAKBANK: 0.4, NEWCO: 0.1, ICICIBANK: 0, ONGC: 0.9 };
+const ledgerIds = () => by('rsv-ledger-table').all().filter((n) => n.tagName === 'tr' && n.classList.contains('rsv-row')).map((n) => n.attrs['data-id']);
+const cmpIds = () => (by('rsv-cmp-table') ? by('rsv-cmp-table').all().filter((n) => n.tagName === 'tr' && n.classList.contains('rsv-row')).map((n) => n.attrs['data-id']) : []);
+const click = (n) => { n.dispatchEvent(new Event('click', { bubbles: true })); return flush(); };
+const sortBtn = (label, table = 'rsv-ledger-table') => by(table).all().find((n) => n.tagName === 'button' && n.classList.contains('rsv-sort') && n.textContent.startsWith(label));
+const th = (btn) => btn.parentNode;
+const toStocks = async () => { await click(main.all().find((n) => n.tagName === 'button' && n.textContent === 'Stocks')); };
+const pinRow = (id) => click(by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === id).all().find((n) => n.classList.contains('rsv-pin')));
+const ordered = (ids, vals, dir) => {        // finite values in order (ties by id), then every missing value, ties by id
+  const fin = ids.filter((i) => Number.isFinite(vals[i])), miss = ids.filter((i) => !Number.isFinite(vals[i]));
+  const want = [...fin].sort((a, b) => (dir === 'asc' ? vals[a] - vals[b] : vals[b] - vals[a]) || (a < b ? -1 : a > b ? 1 : 0));
+  return [...want, ...[...miss].sort()];
+};
+
+test('A/B: the ledger sorts on the numbers, N/A last both ways, with aria-sort and a visible direction', async () => {
+  await start(); await toStocks();
+  let ids = ledgerIds();
+  assert.equal(ids.length, Object.keys(RS20).length, 'every stock with a relative strength is ranked: ' + ids);
+  assert.deepEqual(ids, ordered(ids, RS20, 'desc'), 'RS 20D, highest first by default');
+  assert.equal(th(sortBtn('RS 20D')).attrs['aria-sort'], 'descending');
+  assert.equal(th(sortBtn('RS 5D')).attrs['aria-sort'], 'none');
+  await click(sortBtn('RS 5D'));
+  ids = ledgerIds();
+  assert.deepEqual(ids, ordered(ids, RS5, 'desc'));
+  assert.equal(ids.at(-1), 'AXISBANK', 'a missing RS 5D goes last descending');
+  assert.equal(th(sortBtn('RS 5D')).attrs['aria-sort'], 'descending');
+  await click(sortBtn('RS 5D'));
+  ids = ledgerIds();
+  assert.deepEqual(ids, ordered(ids, RS5, 'asc'));
+  assert.equal(ids.at(-1), 'AXISBANK', 'and last ascending');
+  assert.equal(th(sortBtn('RS 5D')).attrs['aria-sort'], 'ascending');
+  assert.match(sortBtn('RS 5D').textContent, /▲/);
+  assert.deepEqual(R.rvState().sort, { key: 'rs5', dir: 'asc' });
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: pins from the ledger fill the comparison with signed differences from the first pin; the reference can change', async () => {
+  await start(); await toStocks();
+  await pinRow('ICICIBANK'); await pinRow('HDFCBANK');
+  assert.deepEqual(R.rvState().pins.stocks, ['ICICIBANK', 'HDFCBANK']);
+  assert.deepEqual(cmpIds(), ['HDFCBANK', 'ICICIBANK'], 'pinned rows in the ledger sort (RS 20D, highest first)');
+  const refRow = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'ICICIBANK');
+  assert.ok(refRow.classList.contains('rsv-ref'), 'the first pin is the reference');
+  const hdfc = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'HDFCBANK');
+  assert.match(hdfc.textContent, /Δ \+5\.50 log pp/, 'RS 20D difference 3.5 − (−2.0), in log percentage points');
+  assert.match(by('rsv-cmp-note').textContent, /log percentage points \(log pp\), not a % return/);
+  await click(hdfc.all().find((n) => n.classList.contains('rsv-mkref')));
+  assert.equal(R.rvState().ref.stocks, 'HDFCBANK');
+  const icici = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'ICICIBANK');
+  assert.match(icici.textContent, /Δ −5\.50 log pp/);
+  await pinRow('HDFCBANK');
+  assert.deepEqual(R.rvState().pins.stocks, ['ICICIBANK']);
+  assert.equal(R.rvState().ref.stocks, null, 'unpinning the reference hands it back to the first pin');
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: a fifth pin is refused; pins and sort survive a theme switch, a horizon change and a date change', async () => {
+  await start(); await toStocks();
+  for (const id of ['HDFCBANK', 'SBIN', 'ONGC', 'RELIANCE']) await pinRow(id);
+  const fifth = by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'KOTAKBANK').all().find((n) => n.classList.contains('rsv-pin'));
+  assert.equal(fifth.disabled, true, 'at four pins the rest are disabled');
+  await click(sortBtn('RS 5D'));
+  const before = { pins: [...R.rvState().pins.stocks], sort: { ...R.rvState().sort }, ids: ledgerIds() };
+  // the shared theme switch (data.js display.apply, then render): only the class on <html> changes
+  doc.documentElement.classList.toggle('mp-dark', false); doc.documentElement.classList.toggle('mp-light', true); render(); await flush();
+  assert.deepEqual(ledgerIds(), before.ids, 'the theme switch keeps the order');
+  assert.deepEqual(R.rvState().pins.stocks, before.pins);
+  const calls = asked.length; render(); await flush();
+  assert.equal(asked.length, calls, 'a redraw asks the server for nothing');
+  await click(main.all().find((n) => n.tagName === 'button' && n.attrs['aria-label'] === '5 sessions'));
+  assert.deepEqual(R.rvState().sort, before.sort, 'the horizon keeps the sort');
+  assert.deepEqual(cmpIds().length, 4);
+  await pick('2026-12-11'); await land('2026-12-11');
+  assert.deepEqual(R.rvState().pins.stocks, before.pins, 'a new day keeps the pins and resolves them again on its own snapshot');
+  assert.deepEqual(R.rvState().sort, before.sort);
+  assert.equal(cmpIds().length, 4);
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: a scope switch keeps the other universe aside, a pin missing from the reading says so, a refused day keeps them', async () => {
+  await start(); await toStocks();
+  await pinRow('HDFCBANK');
+  await click(main.all().find((n) => n.tagName === 'button' && n.textContent === 'Sectors'));
+  assert.deepEqual(cmpIds(), [], 'stocks are never compared with sectors');
+  assert.match(by('rsv-cmp-aside').textContent, /1 pinned stocks kept aside/);
+  await toStocks();
+  assert.deepEqual(cmpIds(), ['HDFCBANK'], 'they come back');
+  Object.assign(R.rvState(), { pins: { sectors: [], stocks: ['HDFCBANK', 'GONECO'] } }); render(); await flush();
+  const gone = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'GONECO');
+  assert.ok(gone && gone.classList.contains('rsv-off'), 'an identity not in this snapshot stays listed, marked');
+  assert.match(gone.textContent, /not in this reading/);
+  assert.ok(!/\b0\.00/.test(gone.textContent), 'never a zero for missing data');
+  await pick('2026-12-10'); await land('2026-12-10');
+  assert.ok(by('rsx-gate-refused'));
+  assert.deepEqual(R.rvState().pins.stocks, ['HDFCBANK', 'GONECO'], 'a refusal draws nothing and forgets nothing');
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: the layout is an address key; both layouts hold the same parts and Leadership migration stays beside them', async () => {
+  await start();
+  assert.ok(field().classList.contains('rsv-b'), 'B, comparison-led, by default');
+  await click(main.all().find((n) => n.tagName === 'button' && n.textContent === 'A'));
+  assert.equal(R.rvState().lay, 'a');
+  assert.match(loc.hash, /lay=a/);
+  assert.ok(field().classList.contains('rsv-a') && !field().classList.contains('rsv-b'));
+  for (const c of ['rsv-glance', 'rsv-ledger', 'rsv-chart', 'rsv-cmp']) assert.ok(by(c), c);
+  const ws = by('orb-workspace');
+  assert.ok(ws.children[0] === field() && ws.children[1].classList.contains('orb-rail'));
+  R.routeRotation(new URLSearchParams('sc=sectors')); render(); await flush();
+  assert.equal(R.rvState().lay, 'b', 'an address without lay names layout B');
+  R.routeRotation(new URLSearchParams('lay=a')); render(); await flush();
+  assert.equal(R.rvState().lay, 'a');
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: picking a chart point and a ledger row select the same record; the chart pins with P', async () => {
+  await start(); await toStocks();
+  const nameOf = (id) => by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === id).all().find((n) => n.classList.contains('rsv-name'));
+  await click(nameOf('SBIN'));
+  assert.equal(R.rvState().sym, 'SBIN');
+  assert.match(by('rsv-focus-why').textContent, /^Not on this chart: /, 'ranked by RS, but with no Atlas R it has no place on the chart, and says so');
+  await click(nameOf('HDFCBANK'));
+  assert.equal(by('rsx-a-insp-name').textContent, 'HDFCBANK');
+  const row = by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'HDFCBANK');
+  assert.ok(row.classList.contains('rsv-on'), 'the row shows the selection');
+  const svg = main.all().find((n) => n.tagName === 'svg' && n.classList.contains('rsx-svg'));
+  svg.focus(); key('p'); await flush();
+  assert.deepEqual(R.rvState().pins.stocks, ['HDFCBANK'], 'P on the focused point pins it');
+  assert.equal(count('rsx-pin'), 1, 'the pinned point carries its outline');
+  assert.deepEqual(errors, []);
+});
+
+test('A/B: sector points carry their group for the Leadership card, and a point hover lights the card row (as shipped)', async () => {
+  await start();
+  const dot = main.all().find((n) => n.tagName === 'circle' && n.classList.contains('rsx-dot') && n.attrs['data-key'] === 'sector:sector:banks');
+  assert.ok(dot, 'the Banks point is drawn');
+  assert.equal(dot.dataset.group, 'sector:banks', 'the card finds the point by data-group');
 });

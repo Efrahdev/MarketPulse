@@ -9,7 +9,7 @@ not move, or text differences are only timing).
 
   python -B scripts/rs_browser_check.py --base http://127.0.0.1:8768 --compare-base http://127.0.0.1:8769
 
-Per viewport (1440, 1217, 390, 360 wide) and theme (dark, light), on /#rotation:
+Per viewport (1440, 1280, 1217, 390, 360, 320 wide) and theme (dark, light), on /#rotation:
   nav says Relative Strength, not Rotation; the chart is drawn (populated real data is required)
   the dots are exactly the identities of the independent API join (scripts/rs_check.py), not just the same count
   axis titles (relative log return; Atlas R, H40), zero lines, provenance names the daily snapshot row
@@ -19,6 +19,13 @@ Per viewport (1440, 1217, 390, 360 wide) and theme (dark, light), on /#rotation:
   keyboard (arrows and Enter), touch on phones; labels on phones: drawn, inside the plot, not overlapping
   Open stock card opens the stock's page in a NEW tab (#stock?sym=...) and leaves this tab where it was
   no console error, no CSP violation, no failed /static/ asset, no horizontal overflow
+Per viewport and layout (A plot-first, B comparison-led, #rotation?lay=a|b), 15 Dec 2026:
+  Leadership migration to the right on desktop, below at 1050 px and narrower; phones stack context, rankings, chart,
+  pinned comparison; no page-wide horizontal overflow; RS 20D and RS 5D sort on the numbers, N/A last both ways,
+  aria-sort follows, Enter flips; pins from the ledger and the chart (P) fill the comparison with log pp differences;
+  the shared theme button repaints the workspace, the table, the tooltip and the card together with no reload, no
+  request and no reset of order, sort or pins; a reload keeps the theme, sort and pins
+  the app theme wins over a contradicting system theme (both ways, desktop and phone)
 Once per run:
   request count: one status and one prepared workspace per chart load, none repeated over 40 s once settled
   (two /api/version ticks), and every prepared workspace answered 200 (a cache hit: prepared=1 never builds)
@@ -53,12 +60,24 @@ from urllib.parse import unquote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rs_check import FAILS, candidate_commit, check, pct, python_join, refuse_production, slug_rule  # noqa: E402
 
-VIEWPORTS = ((1440, 900), (1217, 900), (390, 844), (360, 780))
+VIEWPORTS = ((1440, 900), (1280, 800), (1217, 900), (390, 844), (360, 780), (320, 640))
 THEMES = ("dark", "light")
 OTHER_TABS = ("pulse", "atlas", "sectors", "stocks", "setup")
 READY = ".rsx-a .rsx-dot, .rsx-a .rsx-gate-refused"
 DRAWN = ".rsx-a .rsx-dot"
 RAIL_READY = ".orb-rail .orb-sector"
+
+
+# luminance of the first non-transparent background up the tree, and of the text, for the workspace and the card
+LOOK = """() => { const lum = (c) => { const m = (c.match(/[\\d.]+/g) || []).map(Number);
+        if (m.length < 3 || m[3] === 0) return null; const [r, g, b] = m.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+        return .2126 * r + .7152 * g + .0722 * b; };
+    const bgOf = (n) => { let bg = null; for (; n && bg === null; n = n.parentElement) bg = lum(getComputedStyle(n).backgroundColor); return bg; };
+    const f = document.querySelector('.rsx-a'), rail = document.querySelector('.orb-rail'), t = f.querySelector('h2'), kids = [...f.children].map(n => n.className);
+    const row = rail && rail.querySelector('.orb-sector');
+    return {bg: bgOf(f), ink: lum(getComputedStyle(f).color), rail_bg: rail ? bgOf(rail) : null, rail_ink: row ? lum(getComputedStyle(row).color) : null,
+            ledger_bg: bgOf(f.querySelector('.rsv-table td') || f), title: t.innerText, cut: t.scrollWidth > t.clientWidth + 1,
+            take_first: kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta'), html: document.documentElement.className}; }"""
 
 
 def get_json(url):
@@ -234,7 +253,7 @@ def main():
 
         def context(w, h, theme, **kw):
             ctx = browser.new_context(viewport={"width": w, "height": h}, **kw)
-            ctx.add_init_script(f"try{{localStorage.setItem('sp3.theme', JSON.stringify('{theme}'))}}catch(e){{}}")
+            ctx.add_init_script(f"try{{if(!sessionStorage.getItem('rs-check-theme')){{sessionStorage.setItem('rs-check-theme','1');localStorage.setItem('sp3.theme', JSON.stringify('{theme}'))}}}}catch(e){{}}")   # once per tab, so a reload keeps a theme the page switched
             ctx.add_init_script("""window.__csp=[];document.addEventListener('securitypolicyviolation',
                 e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI));""")
             return ctx
@@ -261,18 +280,14 @@ def main():
                 nav = page.evaluate("[...document.querySelectorAll('nav a')].map(a => a.textContent.trim())")
                 check(nav.count("Relative Strength") >= 1 and "Rotation" not in nav, f"{tag}: nav says Relative Strength, not Rotation ({nav})")
                 check(page.locator(".orb-rail").count() == 1, f"{tag}: one Leadership migration card")
-                # Field (14 Dec 2026 review in native Chrome): the chart follows the dashboard theme, and its title is never cut
-                look = page.evaluate("""() => { const f = document.querySelector('.rsx-a'), lum = (c) => { const m = (c.match(/[\\d.]+/g) || []).map(Number);
-                        if (m.length < 3 || m[3] === 0) return null; const [r, g, b] = m.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
-                        return .2126 * r + .7152 * g + .0722 * b; };
-                    let bg = null; for (let n = f; n && bg === null; n = n.parentElement) bg = lum(getComputedStyle(n).backgroundColor);
-                    const t = f.querySelector('h2'), kids = [...f.children].map(n => n.className);
-                    return {bg, ink: lum(getComputedStyle(f).color), title: t.innerText, cut: t.scrollWidth > t.clientWidth + 1,
-                            take_first: kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta')}; }""")
+                # day and night (15 Dec 2026): the workspace AND the Leadership migration card follow the dashboard theme;
+                # the title is never cut; the takeaway comes before the provenance
+                look = page.evaluate(LOOK)
                 dark = theme == "dark"
-                check(look["bg"] is not None and (look["bg"] < 0.2 if dark else look["bg"] > 0.6) and (look["ink"] > look["bg"]) == dark,
-                      f"{tag}: the Field chart is drawn in the {theme} theme {look}")
-                check("return vs the market" in look["title"] and not look["cut"], f"{tag}: the chart title is shown whole ({look['title']!r})")
+                follows = lambda bg, ink: bg is not None and (bg < 0.2 if dark else bg > 0.6) and (ink > bg) == dark
+                check(follows(look["bg"], look["ink"]), f"{tag}: the workspace is drawn in the {theme} theme {look}")
+                check(follows(look["rail_bg"], look["rail_ink"]), f"{tag}: the Leadership migration card is drawn in the {theme} theme {look}")
+                check("relative strength" in look["title"].lower() and not look["cut"], f"{tag}: the title is shown whole ({look['title']!r})")
                 check(look["take_first"], f"{tag}: the plain-language takeaway comes before the provenance")
                 if phone:
                     below = page.evaluate("""() => { const a = document.querySelector('.rsx-a').getBoundingClientRect(),
@@ -288,7 +303,7 @@ def main():
                 if day and day != fz:
                     check(page.locator(".rsx-a .rsx-prov-lead").count() == 1, f"{tag}: the dashboard day {day} differs from the freeze {fz} and the chart says so")
                 html = page.inner_html(".rsx-a .rsx-plot")
-                check("Relative log return" in html and "Atlas R, H40" in html, f"{tag}: both axis titles drawn (relative log return; Atlas R, H40)")
+                check("relative log return" in html.lower() and ("Atlas R, H40" in html or (phone and "Atlas R" in html)), f"{tag}: both axis titles drawn (relative log return; Atlas R, H40)")
                 check(page.locator(".rsx-a .rsx-zero").count() >= 2, f"{tag}: both zero lines drawn")
                 if phone:
                     lab = labels_ok(page)
@@ -454,6 +469,130 @@ def main():
                 run.update(errors=errors[:5], csp=csp[:5], assets=assets[:5])
                 receipt["runs"].append(run)
                 print(json.dumps(run), flush=True)
+                ctx.close()
+
+        # ---- layouts A and B (15 Dec 2026): placement, phone order and overflow at every width; sorting on the numbers
+        # with N/A last and keyboard-operable headers; pins from the ledger and from the chart; the shared theme switch
+        # repaints everything at once with no reload, no request and no reset; a reload keeps the theme, sort and pins;
+        # the app theme wins over a contradicting operating-system theme
+        receipt["layouts"] = lay_runs = []
+        ready_js = "() => { const s = document.querySelector('.rsx-a .rsx-a-search-input'); return s && !s.disabled; }"
+        geo_js = """() => { const r = (s) => { const n = document.querySelector(s); if (!n) return null; const b = n.getBoundingClientRect();
+                return {l: b.left, r: b.right, t: b.top, b: b.bottom}; };
+            return {desk: r('.rsx-a'), rail: r('.orb-rail'), glance: r('.rsv-glance'), ledger: r('.rsv-ledger'), chart: r('.rsv-chart'), cmp: r('.rsv-cmp'),
+                    over: document.scrollingElement.scrollWidth - window.innerWidth}; }"""
+        col_js = """k => [...document.querySelectorAll('.rsv-ledger-table tbody tr.rsv-row')].map(tr => {
+                const c = tr.querySelector('td.rsv-c-' + k); const t = c ? c.innerText.trim() : '';
+                return t.startsWith('N/A') ? null : parseFloat(t.replace('\\u2212', '-').replace('%', '')); })"""
+        aria_js = "k => document.querySelector('.rsv-ledger-table th.rsv-c-' + k)?.getAttribute('aria-sort')"
+
+        def ordered(vals, desc):
+            fin = [v for v in vals if v is not None]
+            nulls_last = all(v is None for v in vals[len(fin):])
+            mono = all((a >= b) if desc else (a <= b) for a, b in zip(fin, fin[1:]))
+            return nulls_last and mono
+
+        for (w, hgt) in VIEWPORTS:
+            phone, wide = w < 761, w > 1050
+            for lay in ("a", "b"):
+                tag = f"{w}x{hgt}-layout-{lay}"
+                ctx = context(w, hgt, "dark", has_touch=w < 700, is_mobile=w < 700)
+                page = ctx.new_page()
+                api = []
+                page.on("request", lambda r: api.append(r.url) if "/api/rotation" in r.url or "/api/day" in r.url else None)
+                page.goto(args.base + f"/#rotation?sc=stocks&lay={lay}", wait_until="domcontentloaded")
+                page.locator(DRAWN).first.wait_for(timeout=60000)
+                page.wait_for_function(ready_js, timeout=60000)
+                settle(page)
+                run = {"view": tag}
+                check(page.locator(f".rsx-a.rsv-{lay}").count() == 1, f"{tag}: layout {lay.upper()} is drawn from the address")
+                g = page.evaluate(geo_js)
+                run["geometry"] = g
+                check(g["over"] <= 1, f"{tag}: no page-wide horizontal overflow ({g['over']}px)")
+                if wide:
+                    check(g["rail"]["l"] >= g["desk"]["r"] - 1 and g["rail"]["t"] < g["desk"]["b"], f"{tag}: Leadership migration sits to the right")
+                else:
+                    check(g["rail"]["t"] >= g["desk"]["b"] - 1, f"{tag}: Leadership migration stacks below the workspace")
+                if phone:
+                    order = [g[k]["t"] for k in ("glance", "ledger", "chart", "cmp")]
+                    check(order == sorted(order), f"{tag}: phones stack context, rankings, chart, pinned comparison ({order})")
+                elif lay == "a":
+                    check(g["chart"]["t"] < g["ledger"]["t"], f"{tag}: A puts the chart first")
+                elif w >= 1240:
+                    check(abs(g["ledger"]["t"] - g["chart"]["t"]) < 4 and g["ledger"]["r"] <= g["chart"]["l"] + 1, f"{tag}: B sets the ledger beside the chart")
+                # sorting: RS 20D descending by default; RS 5D press, then again; N/A last both ways; aria-sort follows
+                check(page.evaluate(aria_js, "rs20") == "descending" and ordered(page.evaluate(col_js, "rs20"), True), f"{tag}: ranked by RS 20D, highest first, N/A last")
+                btn = page.locator(".rsv-ledger-table th.rsv-c-rs5 button.rsv-sort")
+                btn.click()
+                check(page.evaluate(aria_js, "rs5") == "descending" and ordered(page.evaluate(col_js, "rs5"), True), f"{tag}: RS 5D descending, N/A last")
+                btn.focus()
+                page.keyboard.press("Enter")
+                check(page.evaluate(aria_js, "rs5") == "ascending" and ordered(page.evaluate(col_js, "rs5"), False), f"{tag}: Enter flips to ascending, N/A still last")
+                box = btn.bounding_box()
+                if w < 700:
+                    check(box and box["height"] >= 39, f"{tag}: the sort header is touch-sized ({box})")
+                # pins: two from the ledger, one from the chart (keyboard P); the comparison lists them, the chart outlines them
+                pins = page.locator(".rsv-ledger-table .rsv-pin")
+                pins.nth(0).click()
+                pins.nth(1).click()
+                page.locator(".rsx-a .rsx-svg").focus()
+                page.keyboard.press("ArrowRight")
+                page.keyboard.press("p")
+                settle(page, 300)
+                n_cmp = page.locator(".rsv-cmp-table tbody tr.rsv-row").count()
+                check(n_cmp in (2, 3), f"{tag}: pinned from the ledger and the chart, compared side by side ({n_cmp})")
+                check(page.locator(".rsv-cmp-table .rsv-diff").count() > 0 and "log pp" in page.inner_text(".rsv-cmp"), f"{tag}: differences in log pp, not as % returns")
+                before = {"ids": page.evaluate("() => [...document.querySelectorAll('.rsv-ledger-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                          "pins": page.evaluate("() => [...document.querySelectorAll('.rsv-cmp-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                          "sort": page.evaluate(aria_js, "rs5")}
+                page.screenshot(path=str(out / f"rs-{tag}-dark.png"), full_page=True)
+                # the shared theme button: repaint, no reload, no request, nothing reset
+                n_api = len(api)
+                page.evaluate("() => { window.__noReload = true; }")
+                t0 = time.perf_counter()
+                page.locator("#themeBtn").click()
+                page.wait_for_function("() => document.documentElement.classList.contains('mp-light')", timeout=3000)
+                run["theme_switch_ms"] = round((time.perf_counter() - t0) * 1000)
+                look = page.evaluate(LOOK)
+                check(look["bg"] > 0.6 and look["rail_bg"] > 0.6 and look["ledger_bg"] > 0.6 and look["ink"] < look["bg"],
+                      f"{tag}: one press turns the workspace, the table and the card light together {look}")
+                after = {"ids": page.evaluate("() => [...document.querySelectorAll('.rsv-ledger-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                         "pins": page.evaluate("() => [...document.querySelectorAll('.rsv-cmp-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                         "sort": page.evaluate(aria_js, "rs5")}
+                check(after == before and page.evaluate("() => window.__noReload === true"), f"{tag}: the theme switch keeps order, sort and pins, without a reload")
+                check(len(api) == n_api, f"{tag}: the theme switch asks the server for nothing ({api[n_api:]})")
+                if not w < 700:
+                    page.locator(".rsx-a .rsx-dot").first.hover(force=True)
+                    settle(page, 150)
+                    tip = page.evaluate("() => { const t = document.querySelector('.rsx-a .rsx-tag'); return t && !t.hidden ? getComputedStyle(t).backgroundColor : null; }")
+                    check(tip is None or tip in ("rgb(255, 255, 255)",), f"{tag}: the tooltip follows the light theme ({tip})")
+                page.screenshot(path=str(out / f"rs-{tag}-light.png"), full_page=True)
+                page.reload(wait_until="domcontentloaded")
+                page.locator(DRAWN).first.wait_for(timeout=60000)
+                page.wait_for_function(ready_js, timeout=60000)
+                settle(page)
+                kept = {"ids": page.evaluate("() => [...document.querySelectorAll('.rsv-ledger-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                        "pins": page.evaluate("() => [...document.querySelectorAll('.rsv-cmp-table tbody tr.rsv-row')].map(r => r.dataset.id)"),
+                        "sort": page.evaluate(aria_js, "rs5")}
+                check("mp-light" in page.evaluate("document.documentElement.className") and kept == before, f"{tag}: a reload keeps the light theme, the sort and the pins")
+                lay_runs.append(run)
+                print(json.dumps(run)[:400], flush=True)
+                ctx.close()
+        # the app theme governs when the operating system says the opposite, at a desktop and a phone width
+        for (w, hgt) in ((1440, 900), (390, 844)):
+            for os_theme, app_theme in (("dark", "light"), ("light", "dark")):
+                tag = f"{w}x{hgt}-os-{os_theme}-app-{app_theme}"
+                ctx = context(w, hgt, app_theme, color_scheme=os_theme, has_touch=w < 700, is_mobile=w < 700)
+                page = ctx.new_page()
+                page.goto(args.base + "/#rotation", wait_until="domcontentloaded")
+                page.locator(DRAWN).first.wait_for(timeout=60000)
+                settle(page)
+                look = page.evaluate(LOOK)
+                dark = app_theme == "dark"
+                ok = all(v is not None and (v < 0.2 if dark else v > 0.6) for v in (look["bg"], look["rail_bg"], look["ledger_bg"]))
+                check(ok and ("mp-" + app_theme) in look["html"], f"{tag}: the app's {app_theme} theme wins over the system's {os_theme} {look}")
+                page.screenshot(path=str(out / f"rs-{tag}.png"), full_page=True)
+                lay_runs.append({"view": tag, "look": look})
                 ctx.close()
 
         # ---- request count and cache hits: one status and one prepared workspace per load, nothing repeated once settled

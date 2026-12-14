@@ -3,7 +3,7 @@
 // Everything here reads the shipped chartView() contract (rotation.js) and the shipped model (rs-model.js): the same
 // gate, the same joined records, the same layer() points and exclusions, the same handlers (pick, find, showGroup,
 // setScope, setHorizon, clear, jump). Nothing is recomputed differently: counts are derived from the points layer()
-// returns, and lists are ordered by the value shown (no blended score). Styles: rotation-field.css.
+// returns, and lists are ordered by the value shown (no blended score). Styles: rotation-desk.css.
 import { h, isNum, SVGNS } from './util.js';
 import { placeLabels, shortName } from './atlas-model.js';
 import { layer, ticks, REFERENCE } from './rs-model.js';

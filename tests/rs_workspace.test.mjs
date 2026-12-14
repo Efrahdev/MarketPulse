@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 const JS = new URL('../src/market_pulse/web/static/legacy/js/', import.meta.url);
 const read = (name) => readFileSync(new URL(name, JS), 'utf8');
 const M = await import(new URL('rs-model.js', JS));
+const RK = await import(new URL('rs-rank.js', JS)); // the routing code reads its sort and pin limits from here
 
 // ---------------------------------------------------------------- fixtures
 const FREEZE = '2026-12-11';
@@ -369,9 +370,9 @@ test('the retired panels are gone from the page and the shared exports other tab
   assert.match(read('app.js'), /const r = await api\('\/api\/version'\);\n\s*atlasReadiness\(r\.atlas\); relativeStrengthReadiness\(r\.atlas\);[^\n]*\n\s*if \(!force && r\.version === renderedVersion\)/);
 });
 test('old addresses land on the chart with their group, stock and context kept', () => {
-  const fn = new Function('state', 'store', 'linkTo', 'history', 'hooks',
+  const fn = (...a) => new Function('cleanSort', 'MAX_PINS', 'state', 'store', 'linkTo', 'history', 'hooks',
     cut(rot, 'const CLOCKS = [', '\n// ---------------------------------------------------------------- formatting') +
-    cut(rot, 'const RV0 = ', '\n/** The date the dashboard').replaceAll('export function', 'function') + ';return {routeRotation, rvState};');
+    cut(rot, 'const RV0 = ', '\n/** The date the dashboard').replaceAll('export function', 'function') + ';return {routeRotation, rvState};')(RK.cleanSort, RK.MAX_PINS, ...a);
   const route = (hash) => {
     const st = {}, x = fn(st, { get: () => ({}), set: () => {} }, () => '#', { replaceState() {} }, { render() {} });
     x.routeRotation(new URLSearchParams(hash)); return st.rv;
@@ -387,9 +388,9 @@ test('old addresses land on the chart with their group, stock and context kept',
 });
 
 test('Back and Forward: an address names the whole tab state, so a key it leaves out returns to its default', () => {
-  const fn = new Function('state', 'store', 'linkTo', 'history', 'hooks',
+  const fn = (...a) => new Function('cleanSort', 'MAX_PINS', 'state', 'store', 'linkTo', 'history', 'hooks',
     cut(rot, 'const CLOCKS = [', '\n// ---------------------------------------------------------------- formatting') +
-    cut(rot, 'const RV0 = ', '\n/** The date the dashboard').replaceAll('export function', 'function') + ';return {routeRotation, rvState};');
+    cut(rot, 'const RV0 = ', '\n/** The date the dashboard').replaceAll('export function', 'function') + ';return {routeRotation, rvState};')(RK.cleanSort, RK.MAX_PINS, ...a);
   const st = {}, x = fn(st, { get: () => ({}), set: () => {} }, () => '#', { replaceState() {} }, { render() {} });
   const go = (hash) => { x.routeRotation(new URLSearchParams(hash)); return { ...st.rv }; };
   const a = go('sc=stocks&g=sector:banks&sym=HDFCBANK&hz=5');

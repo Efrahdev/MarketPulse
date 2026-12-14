@@ -1,7 +1,7 @@
 // Relative Strength (internally still "rotation": the tab id, #rotation, /rotation, #scan and every /api/rotation/*
 // reply are unchanged). Since 14 Dec 2026 (Arhaan, Relative Strength workspace) the tab is one 2D chart beside the
 // Leadership migration card:
-//   the chart (drawn by rs-field.js, the approved "Field" presentation of 14 Dec, with rs-chart.js helpers; numbers
+//   the chart (drawn by rs-desk.js and rs-plot.js, layouts A and B of 15 Dec, with rs-chart.js helpers; numbers
 //     from rs-model.js): X = return against the tracked-universe equal-weight market
 //     over 5 or 20 sessions, Y = Atlas R (supported H40 expected-loss episode resilience), Sectors or Stocks, both
 //     axes from the one latest completed Atlas EOD freeze; it fails closed and says why when the two published
@@ -22,7 +22,8 @@ import { rotationQuery } from './stockfilters.js';
 import { createFollower } from './atlas-poll.js';
 import { build, gate, members, sectorId } from './rs-model.js';
 import { createEvidence } from './rs-evidence.js';
-import { createField } from './rs-field.js';
+import { createDesk } from './rs-desk.js';
+import { nextSort, togglePin, cleanSort, MAX_PINS } from './rs-rank.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
 // When the server is busy (start-up work holding the process), a burst of page requests can be refused and a style
@@ -101,29 +102,38 @@ export const bucketChip = (b, label) => (b ? h('span', { class: 'rt-chip', style
 // ---------------------------------------------------------------- state, address and data
 // sc = chart scope (sectors | stocks), hz = return horizon (5 | 20), sel = the shared group (card and chart),
 // sym = the focused stock, lvl / clk = the Leadership migration card's level and clock.
-const RV0 = { view: 'workspace', lvl: 'sector', sel: null, clk: 'auto', sc: 'sectors', hz: 20, sym: null, query: '' };
+// Presentation only (15 Dec 2026, rs-desk.js): lay = layout preview (a plot-first | b comparison-led, in the address
+// when not the default), and, kept in the browser but not in the address, sort = the one ranking order of the page,
+// pins = up to four pinned peers per universe (sectors and stocks are never compared with each other: the other
+// universe's pins are kept aside, not mixed), ref = the reference peer of each universe, full = full-range axes.
+const RV0 = { view: 'workspace', lvl: 'sector', sel: null, clk: 'auto', sc: 'sectors', hz: 20, sym: null, query: '',
+  lay: 'b', sort: { key: 'rs20', dir: 'desc' }, pins: { sectors: [], stocks: [] }, ref: { sectors: null, stocks: null }, full: false };
+const pinList = (x) => (Array.isArray(x) ? [...new Set(x.filter((v) => typeof v === 'string' && v))].slice(0, MAX_PINS) : []);
 export function rvState() {
   if (!state.rv) {
     const s = store.get('rv', {}) || {};
     state.rv = { ...RV0, lvl: s.lvl === 'industry' ? 'industry' : 'sector', sel: typeof s.sel === 'string' ? s.sel : null,
-      clk: CLOCKS.some((x) => x.v === s.clk) ? s.clk : 'auto', sc: s.sc === 'stocks' ? 'stocks' : 'sectors', hz: s.hz === 5 ? 5 : 20 };
+      clk: CLOCKS.some((x) => x.v === s.clk) ? s.clk : 'auto', sc: s.sc === 'stocks' ? 'stocks' : 'sectors', hz: s.hz === 5 ? 5 : 20,
+      lay: s.lay === 'a' ? 'a' : 'b', sort: cleanSort(s.sort), pins: { sectors: pinList(s.pins?.sectors), stocks: pinList(s.pins?.stocks) },
+      ref: { sectors: typeof s.ref?.sectors === 'string' ? s.ref.sectors : null, stocks: typeof s.ref?.stocks === 'string' ? s.ref.stocks : null }, full: s.full === true };
   }
   return state.rv;
 }
 function save() {
   const r = rvState();
-  store.set('rv', { lvl: r.lvl, sel: r.sel, clk: r.clk, sc: r.sc, hz: r.hz });
+  store.set('rv', { lvl: r.lvl, sel: r.sel, clk: r.clk, sc: r.sc, hz: r.hz, lay: r.lay, sort: r.sort, pins: r.pins, ref: r.ref, full: r.full });
   // the address carries the chart and the card's state, so reload, Back and a copied link land on the same place
-  try { history.replaceState(null, '', linkTo('rotation', { sc: r.sc, hz: r.hz, lvl: r.lvl, g: r.sel || '', clk: r.clk !== 'auto' ? r.clk : '', sym: r.sym || '' })); } catch (e) { /* sandboxed */ }
+  try { history.replaceState(null, '', linkTo('rotation', { sc: r.sc, hz: r.hz, lvl: r.lvl, g: r.sel || '', clk: r.clk !== 'auto' ? r.clk : '', sym: r.sym || '', lay: r.lay === 'a' ? 'a' : '' })); } catch (e) { /* sandboxed */ }
 }
-/** links.js applyRoute: '#rotation?sc=stocks&hz=5&g=sector:healthcare&lvl=industry&clk=daily&sym=BHEL'.
+/** links.js applyRoute: '#rotation?sc=stocks&hz=5&g=sector:healthcare&lvl=industry&clk=daily&sym=BHEL&lay=a'.
  *  Old addresses still land: v=radar → the chart; v=explorer&sec=…&ind=… → that group's constituents;
  *  v=candidates[&sym=…] → Stocks (with that stock focused). */
 export function routeRotation(q) {
   const r = rvState(), view = q.get('v');
   // An address that names any of the tab's own keys is the whole state (so Back and Forward land exactly where they
   // were): a key it leaves out takes its default. A bare #rotation (or one with only the day) keeps the last state.
-  if (['v', 'sec', 'ind', 'g', 'sc', 'hz', 'sym', 'lvl', 'clk'].some((k) => q.has(k))) Object.assign(r, { lvl: 'sector', clk: 'auto', sel: null, sc: 'sectors', hz: 20, sym: null, query: '', match: '' });
+  if (['v', 'sec', 'ind', 'g', 'sc', 'hz', 'sym', 'lvl', 'clk', 'lay'].some((k) => q.has(k))) Object.assign(r, { lvl: 'sector', clk: 'auto', sel: null, sc: 'sectors', hz: 20, sym: null, query: '', match: '', lay: 'b' });
+  if (q.get('lay') === 'a' || q.get('lay') === 'b') r.lay = q.get('lay');
   if (q.get('lvl') === 'sector' || q.get('lvl') === 'industry') r.lvl = q.get('lvl');
   if (CLOCKS.some((x) => x.v === q.get('clk'))) r.clk = q.get('clk');
   if (view === 'explorer') {
@@ -357,14 +367,14 @@ function refocus(k) {
 }
 function drawTab(el) {
   listen();
-  // Field (rs-field.js, rotation-field.css): the tab follows the dashboard's dark or light theme; the Leadership
-  // migration card keeps its shipped look (rsx-rail-shipped)
-  el.classList.add('pz', 'rsx-host', 'rsx-host-a', 'rsx-rail-shipped');
+  // The workspace (rs-desk.js, rotation-desk.css) follows the dashboard's dark or light theme, and so does the
+  // Leadership migration card: rsx-rail-themed maps its colours onto the theme in CSS only (its markup is unchanged)
+  el.classList.add('pz', 'rsx-host', 'rsx-rail-themed');
   const page = h('div', { class: 'pz-page' }), demo = h('div', { class: 'panel pz-demo' });
   page.append(demo);
   el.append(page);
   const entering = !RS.chart || !RS.chart.root.isConnected;
-  if (!RS.chart) RS.chart = createField({ openStock: (sym, V) => V.openStock(sym), dashboardDay });
+  if (!RS.chart) RS.chart = createDesk({ openStock: (sym, V) => V.openStock(sym), dashboardDay });
   const rail = railBlock();
   demo.append(h('div', { class: 'row orb-brand' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Relative Strength' }))),
     h('div', { class: 'two orb-workspace' }, RS.chart.root, rail.node));
@@ -398,6 +408,16 @@ export function chartView(railGroups = null) {
   return {
     gate: g, model, scope: sc, horizon: hz, groupId: sc === 'stocks' ? groupId : null, groupLabel, group,
     focus: focusRec ? focusRec.id : null, focusRec, match: r.match || '', query: r.query || '',
+    layout: r.lay === 'a' ? 'a' : 'b', sort: cleanSort(r.sort), pins: r.pins[sc], allPins: r.pins, refId: r.ref[sc], full: !!r.full,
+    setLayout: (v2) => set({ lay: v2 === 'a' ? 'a' : 'b' }),
+    setSort: (k) => set({ sort: nextSort(cleanSort(r.sort), k) }),
+    setRange: (on) => set({ full: !!on }),
+    togglePin: (id) => {
+      const list = togglePin(r.pins[sc], id), ref = list.includes(r.ref[sc]) ? r.ref[sc] : null;
+      set({ pins: { ...r.pins, [sc]: list }, ref: { ...r.ref, [sc]: ref } });
+    },
+    setRef: (id) => { if (r.pins[sc].includes(id)) set({ ref: { ...r.ref, [sc]: id } }); },
+    clearPins: () => set({ pins: { ...r.pins, [sc]: [] }, ref: { ...r.ref, [sc]: null } }),
     setScope: (v2) => set({ sc: v2 }),
     setHorizon: (v2) => set({ hz: v2 }),
     pick: (p) => {
