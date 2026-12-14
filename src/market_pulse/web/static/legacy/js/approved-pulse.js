@@ -2,9 +2,10 @@
 // come from the existing dashboard snapshot or the closed-candle strategy run.
 import {state,store,RD,RA,winPicks,mkt,gNow,st,cfg,isNum,fmt,fmtSigned,hhmm,vitals,intervalStreak,hooks,val,inScope,openStock} from './core.js';
 import {s} from './util.js';
-import {openVital,vfOk,vfCount} from './links.js';
+import {openVital,vfOk,vfCount,linkTo} from './links.js';
 import {slotPixel,lineSegments} from './precision-pulse.js';
 import {pulseSectorDatasets} from './participation-ruler.js';
+import {sessionLiveRun} from './strategy.js';
 import {approvedCSS,approvedMarkup,approvedMastCSS} from './approved-pulse-style.js';
 
 const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--pos-solid)',down='var(--neg-solid)',oi='var(--series-oi)',price='var(--series-price-neg)',rv='var(--series-rvol)';
@@ -128,10 +129,57 @@ if(typeof document!=='undefined')document.addEventListener('keydown',e=>{
   else if(k==='/'){e.preventDefault();e.stopPropagation();activeHost.shadowRoot?.getElementById('sectorSearch')?.focus();}
 },true);
 
+/* OI by Sector in automatic live-follow (14 Dec 2026, Arhaan). While the dashboard follows today's newest scan,
+   the sector panel shows the newest completed 15-minute scan whose readings are ready, never the forming slot.
+   Completed = the server's scan.forming is false (an elapsed clock alone is not readiness). Ready = finite
+   constituent observations (Unusual OI), or a usable result of the exact closed, non-rollover strategy run
+   (Steady OI, which never borrows Unusual readiness). A manual selection, even of the latest scan, pins that scan
+   by capture time until Resume Live, a day change or a window-mode change. Nothing here changes the shared as-of,
+   hooks or other panels. */
+const LIVE_FOLLOW={pin:null,intent:null};
+export function liveFollowState(){return LIVE_FOLLOW;}
+const SCAN_CONTROLS='#chips,#prevScan,#nextScan,#scanSlider,#tbScan,.mbar-t,#logBody',RESUME_CONTROLS='#liveBtn,.mlive';
+/** A manual selection, stamped with the day and scan count it was made on. The next panel render consumes it, so it
+ * needs no timer; a stamp that no longer matches (a new scan or another day arrived first) is discarded. */
+function noteSelect(){const d=RD();LIVE_FOLLOW.intent={day:state.dayKey,T:d?.T};}
+/** What a user event on app.js's own timeline controls means for the pin (mirrors app.js's handlers). */
+export function scanIntent(e){
+  const el=e.target;if(!el?.closest)return null;
+  if(e.type==='keydown'){
+    if(el.closest('input, textarea, select')||document.querySelector('.sheet.open'))return null;
+    return e.key==='ArrowLeft'||e.key==='ArrowRight'||(e.key==='Home'||e.key==='End')&&el.closest('#chips')?'select':null;
+  }
+  return el.closest(RESUME_CONTROLS)?'resume':el.closest(SCAN_CONTROLS)?'select':null;
+}
+/* One read-only capture listener, the only way to tell a manual pick of the newest scan from following it: app.js
+   handles a click on the newest chip and a click on Resume Live with the same setAsof(T-1, true), and a second click
+   on the newest chip changes no state at all. It never stops, changes or replaces any event or shared handler. */
+if(typeof document!=='undefined')for(const type of ['click','input','keydown'])document.addEventListener(type,e=>{
+  const kind=scanIntent(e);
+  if(kind==='resume'){LIVE_FOLLOW.pin=null;LIVE_FOLLOW.intent=null;}else if(kind==='select')noteSelect();
+},true);
+/** Newest completed (not forming), non-EOD scan of the selected scan's timeframe, at or before `selected`, that
+ * ready(t) accepts; null while none is. Never a blind step back: a completed, ready selected scan is itself. */
+export function sectorDisplayIndex(raw,selected,ready){
+  const tf=raw.scans[selected]?.tf;
+  for(let t=selected;t>=0;t--){const sc=raw.scans[t];if(sc&&!sc.eod&&!sc.forming&&sc.tf===tf&&sc.candles>=1&&ready(t))return t;}
+  return null;
+}
+
 export function approvedPulse(a,later,{keyRows}){
   activeObserver?.disconnect();
   const raw=RD(),selected=RA(),group=raw.groups.market[state.scope]||raw.groups.market.all;
   const tf=raw.scans[selected]?.tf||raw.tf,picks=winPicks(),picked=picks?new Set(picks):null;
+  const selScan=raw.scans[selected],explicitPicks=!!picks&&picks===state.win.picks&&picks.length>0;
+  const intent=LIVE_FOLLOW.intent;LIVE_FOLLOW.intent=null;
+  if(intent&&intent.day===state.dayKey&&intent.T===raw.T&&selScan)LIVE_FOLLOW.pin={day:state.dayKey,time:selScan.time,mode:state.win.mode};
+  // The pin is kept by capture time while following moves on (new scans, backfill shifting positions). It ends on
+  // Resume Live, another day, a window-mode change, picked candles, a scan no longer stored, or a non-following move.
+  let pin=LIVE_FOLLOW.pin,pinAt=pin?raw.scans.findIndex(sc=>sc.time===pin.time&&!sc.eod):-1;
+  if(pin&&(pin.day!==state.dayKey||pin.mode!==state.win.mode||explicitPicks||pinAt<0||!state.follow&&pinAt!==selected)){LIVE_FOLLOW.pin=pin=null;pinAt=-1;}
+  const pinned=!!pin&&pinAt!==selected;
+  const autoLive=!!state.follow&&raw.date===state.meta?.today_ist&&selected===raw.T-1&&!!selScan&&!selScan.eod&&!explicitPicks&&!pin;
+  const observed=t=>raw.stocks.some(m=>inScope(m)&&m.pres[t]&&isNum(m.d.add_new?.[t])&&isNum(m.d.red_new?.[t]));
   const ts=raw.scans.map((sc,t)=>t).filter(t=>t<=selected&&!raw.scans[t].eod&&raw.scans[t].tf===tf&&isNum(raw.xs[t]));
   const last=ts.at(-1),selectedData=gNow(mkt(),a),open=raw.open,close=raw.close;
   const read=t=>t>=0?st(group,t):{};
@@ -314,7 +362,6 @@ export function approvedPulse(a,later,{keyRows}){
     setText('lgOi',percent(q.oi_med));setText('lgRvol',isNum(q.rvol_med)?fmt(q.rvol_med/100,2)+'×':'—');setText('lgPrice',percent(q.med));
     $('lgPriceWrap').className='legend-item '+hue(q.med);$('lgPriceSwatch').style.background=isNum(q.med)&&q.med>=0?up:down;
     badge('locBadge',n(raw.stocks.filter(m=>inScope(m)).length)+(state.scope==='fo'?' F&O':' stocks'));
-    setText('sectorCandleTag',t==null&&picked?'Snapshot · '+picked.size+' picked':scan(i));
     for(const [id,vf] of [['lgRose','rose'],['lgFell','fell'],['lgAdded','add'],['lgReduced','red'],['lgOiUp','oiup'],['lgOi','oimed']]){
       const el=$(id),enabled=t==null&&vfOk(vf)&&isNum(vfCount(vf))&&vfCount(vf)>0;
       el.tabIndex=enabled?0:-1;el.style.cursor=enabled?'pointer':'';
@@ -328,7 +375,7 @@ export function approvedPulse(a,later,{keyRows}){
     const m=raw.stockBy[c.sym];return m&&m.pres?.[t]?val(m,field,t):null;
   }
   function token(c,mode,dir){
-    const el=btn('c-token '+dir,'',e=>{e.stopPropagation();openStock(c.sym);},{title:c.sym+' · '+(mode==='steady'?'Score ':'Unusual events ')+scoreText(c,mode),'aria-label':'Open '+c.sym});
+    const el=btn('c-token '+dir,'',e=>{e.stopPropagation();openShown(c.sym);},{title:c.sym+' · '+(mode==='steady'?'Score ':'Unusual events ')+scoreText(c,mode),'aria-label':'Open '+c.sym});
     el.append(span('c-sym',c.sym),span('c-suf mono',scoreText(c,mode)));if(c.isCrown)el.append(span('c-outlier','', 'Existing extreme outlier'));return el;
   }
   function track(sec){
@@ -350,15 +397,58 @@ export function approvedPulse(a,later,{keyRows}){
     const headings=node('div',{class:'rd-item rd-item-head'},span('','#'),span('','Constituent'),span('','Price %'),span('','Net OI %'),span('',mode==='steady'?'Score':'Events'));
     const rows=list.map((c,i)=>{
       const px=stockValue(c,t,'price_pct'),net=stockValue(c,t,'oi_pct'),m=raw.stockBy[c.sym];
-      const stock=btn('rd-stock-sym',c.sym,()=>openStock(c.sym),{title:'Open '+c.sym});if(c.isCrown)stock.append(span('c-outlier',''));
+      const stock=btn('rd-stock-sym',c.sym,()=>openShown(c.sym),{title:'Open '+c.sym});if(c.isCrown)stock.append(span('c-outlier',''));
       return node('li',{class:'rd-item'},span('rd-idx mono',(i+1)+'.'),node('div',{class:'rd-stock'},stock,span('rd-stock-name',m?.desc||m?.industry||'',m?.desc)),
         span('rd-metric mono '+hue(px),percent(px)),span('rd-metric mono '+hue(net),percent(net)),span('rd-score-tag '+dir+' mono',scoreText(c,mode)));
     });
     return node('div',{class:'rd-pane '+(positive?'pos-pane':'neg-pane')},head,headings,node('ol',{class:'rd-list'},rows));
   }
+  // One displayed index for the sector tag, scope, model, drill-down rows and stock links.
+  const sameDay=String(state.dayKey||'').split('|')[1]||raw.date;
+  function steadyState(){
+    const R=sessionLiveRun(),runs=[...(R.history||[]),R.live].filter(r=>r&&r.as_of===sameDay);
+    // A present payload counts only when it holds at least one usable, non-provisional constituent score.
+    const usable=new Set(runs.filter(r=>!r.roll_window&&(r.steady||[]).some(q=>q.usable_candles>0&&!q.provisional)).map(r=>r.scan_time));
+    return {R,usable,roll:runs.some(r=>r.roll_window)};
+  }
+  function sectorView(t){
+    const keep=()=>picked?'Snapshot · '+picked.size+' picked':scan(selected);
+    if(t!=null)return {index:t,model:sectorModel(t),tag:scan(t)};
+    if(pinned)return {index:pinAt,model:{...sectorModel(pinAt),unusualScope:scan(pinAt)+' candle · pinned'},tag:scan(pinAt)+' · pinned'};
+    if(!autoLive)return {index:selected,model:sectorModel(null),tag:keep()};
+    const at=i=>sectorModel(i===selected?null:i);
+    let index,summary,note;
+    if(UI.mode==='steady'){
+      // Steady waits for its own exact result; it never falls back to Unusual readiness.
+      const {R,usable,roll}=steadyState();
+      index=sectorDisplayIndex(raw,selected,i=>usable.has(raw.scans[i].time)&&at(i).available);
+      summary='Waiting for the first completed scan with a usable steady OI result';
+      note=!R.ready?(R.error?'Strategy run unavailable: '+R.error:'Loading steady OI…'):roll?'Rollover session: steady OI is not trusted.':'No completed scan of today has a usable steady OI result yet. Steady OI appears once one does.';
+    }else{
+      index=sectorDisplayIndex(raw,selected,observed);
+      summary='Waiting for the first completed '+selScan.tf+'-minute scan of today';
+      note=selScan.forming?'The '+scan(selected)+' candle is still forming. Sectors appear once a completed scan has readings.':'No completed scan has readings yet. Sectors appear once one does.';
+    }
+    if(index==null)return {index:null,waiting:true,tag:'Waiting',summary,note};
+    if(index===selected)return {index,model:sectorModel(null),tag:keep()};
+    return {index,model:{...sectorModel(index),unusualScope:scan(index)+' candle · latest completed'},tag:scan(index)};
+  }
+  // Stock links open the scan the panel shows. Following the newest scan would add live=1, which opens the forming
+  // window, so a displayed scan other than the followed one gets its own day and capture instead.
+  let shownAt=null;
+  function openShown(sym){
+    const t=shownAt,followLink=state.follow&&selected===raw.T-1&&!picks;
+    if(t==null||t===selected&&!followLink)return openStock(sym);
+    const href=linkTo('stock',{sym}),j=href.indexOf('?',href.indexOf('#')),q=new URLSearchParams(j<0?'':href.slice(j+1));
+    q.delete('live');q.set('at',raw.scans[t].time);
+    if(state.win.mode==='snap'){q.set('w','snap');q.set('p',raw.scans[t].time);}else{q.delete('w');q.delete('p');}
+    const w=window.open((j<0?href:href.slice(0,j))+'?'+q.toString().replace(/%7C/gi,'|').replace(/%3A/gi,':').replace(/%2C/gi,','),'_blank');
+    if(w){try{w.opener=null;}catch(err){/* cross-origin */}}
+  }
   function renderSectors(t){
-    const mode=UI.mode,model=sectorModel(t),q=UI.search.trim().toLowerCase(),set=UI.expanded[mode],at=t??selected;
-    const {ordered:all,ranks}=sortPulseSectors(model[mode],UI.sort.key,UI.sort.dir,mode);
+    const mode=UI.mode,view=sectorView(t),model=view.model,q=UI.search.trim().toLowerCase(),set=UI.expanded[mode],at=view.index;shownAt=at;
+    setText('sectorCandleTag',view.tag);
+    const {ordered:all,ranks}=view.waiting?{ordered:[],ranks:new Map()}:sortPulseSectors(model[mode],UI.sort.key,UI.sort.dir,mode);
     syncSort();
     const matches=s=>!q||[s.name,s.code,...s.all.map(c=>c.sym)].some(x=>String(x).toLowerCase().includes(q));
     const list=all.filter(s=>matches(s)&&sectorFilterPass(s,UI.filter));
@@ -366,7 +456,7 @@ export function approvedPulse(a,later,{keyRows}){
     const syncExpand=()=>{$('expandAllBtn').textContent=expandable.length&&expandable.every(s=>set.has(s.key))?'Collapse all':'Expand all';$('expandAllBtn').disabled=!expandable.length;};
     const oldTop=sectorScroll.scrollTop;
     const active=all.filter(s=>s.activeN>0).length;
-    setText('sectorSummarySub',mode==='steady'&&!model.available?(model.steadyMessage||'Steady OI unavailable at this reading'):active+' of '+all.length+' sectors active · '+(mode==='steady'?model.steadyScope:model.unusualScope));
+    setText('sectorSummarySub',view.waiting?view.summary:mode==='steady'&&!model.available?(model.steadyMessage||'Steady OI unavailable at this reading'):active+' of '+all.length+' sectors active · '+(mode==='steady'?model.steadyScope:model.unusualScope));
     const build=(sec,i)=>{
       const quiet=!sec.activeN;let opened=!quiet&&set.has(sec.key);
       const block=node('div',{class:'sector-item'+(quiet?' quiet':'')+(opened?' expanded':''),'data-code':sec.key});
@@ -396,7 +486,7 @@ export function approvedPulse(a,later,{keyRows}){
       row.addEventListener('click',e=>{if(!e.target.closest('button'))toggle();});return block;
     };
     ledger.replaceChildren(...list.map(build));
-    if(!list.length)ledger.append(node('p',{class:'quiet-note',style:{padding:'16px'},text:'No sectors match this filter.'}));
+    if(!list.length)ledger.append(node('p',{class:'quiet-note',style:{padding:'16px'},text:view.waiting?view.note:'No sectors match this filter.'}));
     applyPulseNumbers(ledger);
     sectorScroll.scrollTop=oldTop;
     $('expandAllBtn').onclick=()=>{const collapse=expandable.every(s=>set.has(s.key));for(const sec of expandable){if(collapse)set.delete(sec.key);else set.add(sec.key);}renderSectors(t);};
@@ -414,8 +504,8 @@ export function approvedPulse(a,later,{keyRows}){
   for(const {plot} of bands){
     plot.tabIndex=0;plot.setAttribute('aria-label','Time-series chart; use arrow keys to select a candle.');
     plot.addEventListener('pointermove',e=>{const t=nearest(e);if(t===hovered)return;hovered=t;if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(root.isConnected)readings(hovered);});});
-    plot.addEventListener('click',e=>{const t=nearest(e);if(t!=null)hooks.setAsof(t);});
-    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;readings(null);return;}const i=ts.indexOf(hovered??last),t=ts[Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))];if(t!=null)hooks.setAsof(t);});
+    plot.addEventListener('click',e=>{const t=nearest(e);if(t!=null){noteSelect();hooks.setAsof(t);}});
+    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;readings(null);return;}const i=ts.indexOf(hovered??last),t=ts[Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))];if(t!=null){noteSelect();hooks.setAsof(t);}});
   }
   body.addEventListener('pointerleave',()=>{hovered=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
   shadow.addEventListener('keydown',e=>{if(e.key==='Escape'){hovered=null;UI.search='';search.value='';readings(null);renderSectors(null);}});
