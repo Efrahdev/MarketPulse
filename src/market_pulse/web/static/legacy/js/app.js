@@ -272,6 +272,10 @@ let historyNote = '';
 // A busy server (503) is retried a few times with growing gaps, then left: today's overview stays on screen
 // with its time, and the next refresh (or the Retry button) tries again. Leaving the day stops the retries.
 const HISTORY_RETRY_GAPS = [1000, 2000, 4000];
+// An earlier day picked in the date menu is built once on the server and then kept on disk (web/day_store.py), so a
+// later pick opens at once. While its first build runs, a busy reply (503) or the browser's 60 s limit is not a
+// failure: the build goes on, and the day is asked for again for up to PICK_PATIENCE_MS while it is still the pick.
+const PICK_PATIENCE_MS = 5 * 60 * 1000;
 async function loadHistoricalMetrics() {
   if (!RD()?.overview || state.requestedDay) return false;
   const key = state.dayKey;
@@ -689,8 +693,7 @@ function wire() {
     pickingDay = key; dayNote = '';
     renderNotices();
     try {
-      // A busy server (503: its dashboard lane is building another product) is asked again, as for today's
-      // historical metrics, instead of leaving the page on the old day with only a toast.
+      const started = Date.now();
       for (let attempt = 0; ; attempt++) {
         try {
           if (await loadDay(key)) {
@@ -699,10 +702,11 @@ function wire() {
           }
           break;
         } catch (error) {
-          if (error.status !== 503 || attempt >= HISTORY_RETRY_GAPS.length) throw error;
-          dayNote = `The server is busy. Trying again (${attempt + 1} of ${HISTORY_RETRY_GAPS.length})…`;
+          const waiting = error.status === 503 || error.name === 'TimeoutError';
+          if (!waiting || Date.now() - started > PICK_PATIENCE_MS) throw error;
+          dayNote = `Preparing ${fmtDay(key.split('|')[1])} for the first time. It is kept afterwards and opens at once.`;
           renderNotices();
-          await new Promise(resolve => setTimeout(resolve, HISTORY_RETRY_GAPS[attempt]));
+          await new Promise(resolve => setTimeout(resolve, HISTORY_RETRY_GAPS[Math.min(attempt, HISTORY_RETRY_GAPS.length - 1)]));
           if (state.requestedDay !== key) return;
         }
       }

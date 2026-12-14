@@ -24,7 +24,7 @@ from market_pulse import perf
 from market_pulse.admission import ADMISSION
 from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
-from market_pulse.web import legacy_view
+from market_pulse.web import day_store, legacy_view
 from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistory, PastFold, SlotIndex, available_dates,
                                           available_table, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
@@ -391,12 +391,16 @@ def collector_status():
         return {}
 
 
-def serve(db, port):
+def serve(db, port, day_folder=None):
     reads = SharedReads()
     chart_results = ChartResults()
     database_path = db.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchone()[0]
     cache_file = history.collector.ROOT / "runtime/market_history_15m.parquet"
     market_history = MarketHistory(cache_file if database_path and Path(database_path) == history.collector.DB else None)
+    # Finished days built once and kept on disk (day_store.py); off for other databases unless a folder is given.
+    if day_folder is None and database_path and Path(database_path) == history.collector.DB:
+        day_folder = history.collector.ROOT / "runtime/days"
+    days = day_store.DayStore(day_folder) if day_folder is not None else None
     small = {"/api/watchlist", "/api/symbols", "/api/version", "/api/meta", "/api/instruments", "/api/status"}
     routes = small | legacy_view.DAY_DATA | {
         "/api/chart", "/api/prices", "/api/strategy", "/api/export.csv", "/api/sessions",
@@ -426,6 +430,8 @@ def serve(db, port):
         elif path == "/api/day" and args.get("overview") == ["1"] and (
                 args.get("day") or args.get("date") or [str(now.date())])[0] == str(now.date()):
             lane = "overview"
+        elif day_store.product(path, args, now.date()):
+            lane = "past"  # an earlier day from the date menu: never queued behind today's board
         inputs = None
         if path in SNAPSHOTS:
             try:
@@ -714,7 +720,9 @@ def serve(db, port):
             if url.path in PREBUILT:
                 prebuild.asked(url.path, args, now)
             try:
-                body = reads.get(key, lane, ttl, lambda: read_data(url.path, args, now, counters))
+                body = kept_day(url.path, args, now, counters, key, lane, ttl)
+                if body is None:
+                    body = reads.get(key, lane, ttl, lambda: read_data(url.path, args, now, counters))
                 self.reply(200, "text/csv" if url.path == "/api/export.csv" else "application/json", body)
             except ReadBusy:
                 self.json(503, {"error": "Market history is being calculated. Please retry shortly."})
@@ -931,6 +939,56 @@ def serve(db, port):
             except (ValueError, TimeoutError) as exc:
                 self.json(400, {"error": str(exc)})
 
+    def kept_day(path, args, now, counters, key, lane, ttl):
+        """A finished day's product from runtime/days, built and filed there first if it is missing (day_store.py).
+        None when the request is not one of those products."""
+        kept = day_store.product(path, args, now.date()) if days is not None else None
+        if kept is None:
+            return None
+        with perf.stage("day store"), db.cursor() as conn:
+            conn.execute("BEGIN TRANSACTION")
+            mark = days.fingerprint(conn, kept[0])
+            conn.execute("COMMIT")
+        body = days.load(*kept, mark)
+        if body is not None:
+            perf.note("cache", "disk")
+            return body
+        return reads.get(key, lane, ttl, lambda: days.save(*kept, mark, read_data(path, args, now, counters)))
+
+    checked = {"inputs": None, "days": set(), "rest": 0.0}
+
+    def fill_days(now=None):
+        """Outside market hours: file the newest finished day that is not kept yet (one per call; the pre-build
+        thread calls this when it has nothing else to do). Returns the day built, or None."""
+        now = now or datetime.now(history.IST)
+        if days is None or not day_store.quiet(now) or monotonic() < checked["rest"]:
+            return None
+        counters = REVISIONS.frozen()
+        inputs = (counters.process, counters.history, counters.eod, counters.delivery, counters.instruments,
+                  nightly.revision)
+        if checked["inputs"] != inputs:
+            checked["inputs"], checked["days"] = inputs, set()
+        with db.cursor() as conn:
+            sessions = sorted({day for day, _ in slot_index.rows(conn, now, nightly.revision, counters)
+                               if day < now.date()} - checked["days"], reverse=True)
+        for day in sessions[:20]:
+            args = {"dataset": ["live"], "date": [day.isoformat()]}
+            kept = day_store.product("/api/day", args, now.date())
+            with db.cursor() as conn:
+                conn.execute("BEGIN TRANSACTION")
+                mark = days.fingerprint(conn, day)
+                conn.execute("COMMIT")
+            checked["days"].add(day)
+            if days.has(*kept, mark):
+                continue
+            key, lane, ttl = plan("/api/day", args, now, counters)
+            with ADMISSION.background("history"):
+                reads.get(key, lane, ttl, lambda: days.save(*kept, mark, read_data("/api/day", args, now, counters)))
+            return day
+        if not sessions:
+            checked["rest"] = monotonic() + 60  # every finished day is kept: look again in a minute
+        return None
+
     def identity():
         uptime = (datetime.now(history.IST) - perf.STARTED).total_seconds()
         return {**perf.IDENTITY, "database": database_path, "uptime_s": round(uptime),
@@ -938,6 +996,7 @@ def serve(db, port):
                 "chart_memory": bar_store.memory(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
                 "past_fold": {"hits": past_fold.hits, "misses": past_fold.misses},
                 "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures},
+                "day_store": {"reads": days.reads, "writes": days.writes} if days is not None else None,
                 "revisions": {k: str(v) if k == "latest_closed" else v for k, v in REVISIONS.snapshot().items()}}
 
     def perf_report(args):
@@ -969,6 +1028,10 @@ def serve(db, port):
     server.bar_store = bar_store
     server.prebuild = prebuild
     server.past_fold = past_fold
+    server.reads = reads
+    server.day_store = days
+    server.fill_days = fill_days
+    prebuild.idle = fill_days
     prebuild.start()
     # Sector rotation engine: publishes snapshots in the background at `snapshot` priority (intelligence/engine.py).
     rotation = RotationEngine(db)

@@ -36,6 +36,7 @@ class Prebuild:
         self.last = None
         self.builds = 0
         self.failures = 0
+        self.idle = None  # called when a check built nothing (set by the server)
 
     # ---- what pages ask for ----------------------------------------------------------------------
     def watching(self):
@@ -63,7 +64,8 @@ class Prebuild:
     def _run(self):
         while not self.stop_event.wait(POLL_SECONDS):
             try:
-                self.step()
+                if not self.step() and self.idle is not None:
+                    self.idle()  # nothing of today's to build: file an earlier day (server.fill_days)
             except Exception as exc:  # never stop the thread; the request path still builds on demand
                 self.failures += 1
                 print(f"Dashboard pre-build failed ({type(exc).__name__}).", flush=True)
