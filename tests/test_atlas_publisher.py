@@ -809,11 +809,12 @@ class EngineOffTheLock(unittest.TestCase):
     def test_cold_start_schedules_the_map_before_the_slow_pre_warm_and_intraday(self):
         """Cold start (candidate 24): the map build starts right after the daily publication, while the legacy
         volume-profile pre-warm and the intraday refresh are still held, on the step's own connection."""
-        gate, order, eng = threading.Event(), [], self.eng
+        gate, entered, order, eng = threading.Event(), threading.Event(), [], self.eng
         real_profile, real_intraday = eng.warm_profile, eng.intraday
 
         def slow_profile(*a, **kw):                          # the lengthy pre-warm, held until the build has begun
             order.append(("profile", self.inside.is_set()))
+            entered.set()
             gate.wait(30)
             return real_profile(*a, **kw)
 
@@ -824,6 +825,9 @@ class EngineOffTheLock(unittest.TestCase):
         stepper = threading.Thread(target=lambda: order.append(("done", eng.step())), name="cold-step")
         stepper.start()
         self.assertTrue(self.inside.wait(10), "the map build did not start while the pre-warm was held")
+        # The map build runs on its own thread and may begin before the step reaches the pre-warm; wait for both
+        # (the pre-warm is still held by `gate`), so the order checked below does not depend on thread timing.
+        self.assertTrue(entered.wait(10), "the pre-warm did not start")
         self.assertEqual(order[0][0], "profile")
         self.assertEqual(self.reads[0][0], "snapshot")
         self.assertEqual(self.reads[0][2], "cold-step")                    # same connection, the step's own thread
