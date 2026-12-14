@@ -28,7 +28,9 @@ class GitIdentity(TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
 
     def git(self, *args):
-        return subprocess.run([GIT, "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout.strip()
+        # An identity for commits and annotated tags: a CI runner has none configured.
+        return subprocess.run([GIT, "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
 
     def test_a_clean_checkout(self):
         found = perf.git_identity(self.root)
