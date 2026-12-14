@@ -1,7 +1,7 @@
 """L1 validation: coverage, consistency and reconciliation before any feature is calculated.
 
 Findings never change data. They are stored (intel.quality_day, intel.quality_issue), carried into every
-snapshot's Confidence score, and shown on the Data health view. A stock that fails a check on a session
+snapshot's Data coverage score, and shown on the Data health view. A stock that fails a check on a session
 is treated as unavailable for that session's features (never as a zero).
 """
 from __future__ import annotations

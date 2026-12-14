@@ -317,7 +317,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
                 "thin": bool(sc["thin"][t, g]),
                 "scores": {"momentum": num(sc["momentum"][t, g], 1), "emergence": num(sc["emergence"][t, g], 1),
                            "participation": num(sc["participation"][t, g], 1),
-                           "confidence": num(sc["confidence"][t, g], 1)},
+                           "data_coverage": num(sc["data_coverage"][t, g], 1)},
                 "coverage": {"momentum": num(sc["momentum_coverage"][t, g], 3),
                              "emergence": num(sc["emergence_coverage"][t, g], 3),
                              "participation": num(sc["participation_coverage"][t, g], 3),
@@ -373,7 +373,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
             entities.append({"type": level, "id": gid, "parent": group_parent(ev, gid),
                              "momentum": payload["scores"]["momentum"], "emergence": payload["scores"]["emergence"],
                              "participation": payload["scores"]["participation"], "entry_quality": None,
-                             "risk": None, "confidence": payload["scores"]["confidence"], "opportunity": None,
+                             "risk": None, "data_coverage": payload["scores"]["data_coverage"], "opportunity": None,
                              "state": confirmed[t][g], "payload": payload})
             ev_rows[gid] = payload
     # institutional overlay (sector level, context only)
@@ -439,7 +439,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         opp = ranked[j]
         columns = {"momentum": num(ss["momentum"][t, j], 1), "participation": num(ss["participation"][t, j], 1),
                    "entry_quality": num(ss["entry_quality"][t, j], 1), "risk": num(ss["risk"][t, j], 1),
-                   "confidence": num(ss["confidence"][t, j], 1), "opportunity": num(opp["opportunity"], 1)}
+                   "data_coverage": num(ss["data_coverage"][t, j], 1), "opportunity": num(opp["opportunity"], 1)}
         payload = {"id": symbol, "name": c.company if c else symbol, "scores": columns}
         if full_stocks:
             q = feats.quadrant[t, j]
@@ -619,7 +619,7 @@ def publish(conn, snap: Snapshot, signal_rows=(), *, make_current=True):
                       snap.summary["model_version"], snap.fingerprint, snap.provisional, snap.replayed, now,
                       (snap.summary.get("timings_ms") or {}).get("total"), json.dumps(snap.summary, default=str)])
         cols = list(zip(*[(e["type"], e["id"], e["parent"], e.get("momentum"), e.get("emergence"),
-                           e.get("participation"), e.get("entry_quality"), e.get("risk"), e.get("confidence"),
+                           e.get("participation"), e.get("entry_quality"), e.get("risk"), e.get("data_coverage"),
                            e.get("opportunity"), e.get("state"),
                            json.dumps(e["payload"], default=str, allow_nan=False)) for e in snap.entities]))
         conn.execute("""INSERT INTO intel.snapshot_entity

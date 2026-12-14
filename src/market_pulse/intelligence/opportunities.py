@@ -2,7 +2,7 @@
 
 Gates, in order (a failed gate is shown with its reason; a high momentum score never overrides one):
   1. data valid and eligible (universe.py)          2. not in the F&O ban
-  3. risk below `max_risk`                             4. confidence at least `min_confidence`
+  3. risk below `max_risk`                             4. data coverage at least `min_data_coverage`
   5. at least one setup qualifies
 Then the ranking score (research configuration, config "weights.opportunity"):
   Opportunity = (context 30% + leadership 30% + entry quality 25% + participation 15%) / available weight
@@ -26,7 +26,7 @@ import numpy as np
 
 from .settings import model
 
-GATES = {"max_risk": 80.0, "min_confidence": 50.0}
+GATES = {"max_risk": 80.0, "min_data_coverage": 50.0}
 
 
 def setups(feats, ss, group_context_e, t):
@@ -82,8 +82,8 @@ def rank(panel, eligible, valid, feats, ss, context_m, context_e, t, settings=No
             gate = "in F&O ban"
         elif not np.isnan(risk[j]) and risk[j] >= GATES["max_risk"]:
             gate = f"risk {risk[j]:.0f} >= {GATES['max_risk']:.0f}"
-        elif not (ss["confidence"][t, j] >= GATES["min_confidence"]):
-            gate = "confidence below %d" % GATES["min_confidence"]
+        elif not (ss["data_coverage"][t, j] >= GATES["min_data_coverage"]):
+            gate = "data coverage below %d" % GATES["min_data_coverage"]
         elif not kinds:
             gate = "no qualifying setup"
         value = float(score[j]) if gate is None and not np.isnan(score[j]) else None

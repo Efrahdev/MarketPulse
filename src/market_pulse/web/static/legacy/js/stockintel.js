@@ -55,12 +55,12 @@ export function compactIntelTiles(sym) {
         h('div', { class: 'sc2-rs-cell' }, h('span', { class: 'muted', text: label }),
           h('b', { class: signedTone(value), text: isNum(value) ? sg(value, 2, '%') : '–' })))),
       stamp(x));
-    q.node.title = 'Rotation scores, 0–100. Higher participation, entry quality and confidence are preferred; lower risk is preferred. Colours indicate the standard selection gates, not a buy/sell signal.';
+    q.node.title = 'Rotation scores, 0–100. Higher participation, entry quality and data coverage are preferred; lower risk is preferred. Colours indicate the standard selection gates, not a buy/sell signal.';
     q.body.replaceChildren(h('div', { class: 'sc2-quality-list' },
       metric('Participation', sc.P, 55, false, 'Volume, delivery and OI support'),
       metric('Entry quality', sc.Q, 65, false, 'Quality of entry location'),
       metric('Risk', sc.R, 60, true, 'Lower is better'),
-      metric('Confidence', sc.C, 80, false, 'Momentum input reliability, not win probability')),
+      metric('Data coverage', sc.D, 80, false, 'Share of the momentum inputs present and fresh; not a win probability')),
       stamp(x));
   }).catch((e) => {
     const msg = e.status === 503 ? 'Rotation not published' : e.status === 404 ? 'No Rotation reading' : 'Rotation unavailable';
@@ -125,10 +125,10 @@ function fill(box, j) {
       `5D ${sg(rel.rs5_pct, 1, '%')} · 60D ${isNum(rel.rs60_pct) ? sg(rel.rs60_pct, 1, '%') : 'n/a'} · vs ${rel.peer_benchmark || 'peers'} ${sg(rel.peer_rs20_pct, 1, '%')} · accel. ${sg(rel.acceleration_pct, 1, ' pp')}`),
     h('div', { class: 'bx kpi' }, h('span', { class: 'bx-l', text: 'Scores · 0 to 100' }),
       h('div', { class: 'si-scs' }, score('Participation', sc.P, isNum(sc.P) && sc.P >= 55 ? 'up' : 'ink3'), score('Entry quality', sc.Q, isNum(sc.Q) && sc.Q >= 65 ? 'up' : 'warn'),
-        score('Risk (lower is better)', sc.R, isNum(sc.R) && sc.R >= 60 ? 'down' : 'ink3'), score('Confidence', sc.C, 'ink3'))));
+        score('Risk (lower is better)', sc.R, isNum(sc.R) && sc.R >= 60 ? 'down' : 'ink3'), score('Data coverage', sc.D, 'ink3'))));
   const why = h('details', { class: 'si-why' }, h('summary', {}, 'Why? Signed contributions, selection tests and sources'), whyBody(x));
   box.replaceChildren(...[
-    h('div', { class: 'si-h' }, h('h3', { class: 'bx-t' }, h('span', { class: 'bx-sw', style: { background: v(bc) } }), 'Rotation intelligence'), h('span', { class: 'bx-hs', text: `${when} · confidence is input reliability, not a probability` })),
+    h('div', { class: 'si-h' }, h('h3', { class: 'bx-t' }, h('span', { class: 'bx-sw', style: { background: v(bc) } }), 'Rotation intelligence'), h('span', { class: 'bx-hs', text: `${when} · data coverage is input completeness, not a probability` })),
     tiles,
     h('div', { class: 'bx si-read' }, h('p', { text: sentence(x) }), impulseLine(x), why)].filter(Boolean));
 }

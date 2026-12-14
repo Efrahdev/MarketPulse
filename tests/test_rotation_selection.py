@@ -37,10 +37,10 @@ class Selection(TestCase):
                 elif any(c.startswith("extended_") for c in codes):
                     self.assertEqual(r["bucket"], "extended", r)
                 if r["bucket"] == "leadership":
-                    self.assertTrue({"stock_leading", "group_leading", "confidence", "entry_quality_and_risk",
+                    self.assertTrue({"stock_leading", "group_leading", "data_coverage", "entry_quality_and_risk",
                                      "setup", "eligible"} <= codes, r)
                 if r["bucket"] in ("emerging", "early_observation"):
-                    self.assertTrue({"stock_emerging", "group_emerging", "confidence"} <= codes, r)
+                    self.assertTrue({"stock_emerging", "group_emerging", "data_coverage"} <= codes, r)
                 if r["bucket"] == "early_observation":
                     self.assertIn("not_setup", codes)
             self.assertEqual(sum(out["counts"].values()), sum(1 for r in out["rows"] if r["bucket"]))
@@ -64,7 +64,7 @@ class Selection(TestCase):
         self.assertEqual(out["counts"]["emerging"] + out["counts"]["leadership"] + out["counts"]["early_observation"], 0)
         self.assertEqual(out["shortlist"], [])
         loose = deepcopy(self.cfg)
-        loose["selection"]["common"].update(min_confidence=0, min_entry_quality=0, max_risk=101, min_participation=0)
+        loose["selection"]["common"].update(min_data_coverage=0, min_entry_quality=0, max_risk=101, min_participation=0)
         self.assertGreaterEqual(self.evaluate(loose)["funnel"][8]["count"], self.evaluate()["funnel"][8]["count"])
 
     def test_unknown_risk_fails_the_entry_gate(self):
@@ -131,7 +131,7 @@ def sel(rows):
     return {"rows": rows}
 
 
-def srow(sym, bucket="emerging", m=70, reasons=("eligible", "confidence"), sector="S", industry=None, rank=1):
+def srow(sym, bucket="emerging", m=70, reasons=("eligible", "data_coverage"), sector="S", industry=None, rank=1):
     return {"symbol": sym, "bucket": bucket, "momentum": m, "reasons": list(reasons), "sector": sector,
             "industry": industry or sym, "pool_rank": rank}
 
@@ -166,7 +166,7 @@ class LiveList(TestCase):
 
     def test_hard_failure_removes_at_once(self):
         live = transitions.LiveList.start(TODAY, [srow("A")], self.at(0))
-        bad = sel([srow("A", None, reasons=("not_eligible", "confidence"))])
+        bad = sel([srow("A", None, reasons=("not_eligible", "data_coverage"))])
         transitions.step(live, bad, bad, self.at(0), self.cfg)
         self.assertEqual(live.members["A"].status, "removed")
 
