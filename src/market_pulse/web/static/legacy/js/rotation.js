@@ -20,6 +20,7 @@ import { linkTo } from './links.js';
 import { rotationQuery } from './stockfilters.js';
 import { createFollower } from './atlas-poll.js';
 import { build, gate, members, sectorId } from './rs-model.js';
+import { createEvidence } from './rs-evidence.js';
 import { createChart } from './rs-chart.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
@@ -119,6 +120,9 @@ function save() {
  *  v=candidates[&sym=…] → Stocks (with that stock focused). */
 export function routeRotation(q) {
   const r = rvState(), view = q.get('v');
+  // An address that names any of the tab's own keys is the whole state (so Back and Forward land exactly where they
+  // were): a key it leaves out takes its default. A bare #rotation (or one with only the day) keeps the last state.
+  if (['v', 'sec', 'ind', 'g', 'sc', 'hz', 'sym', 'lvl', 'clk'].some((k) => q.has(k))) Object.assign(r, { lvl: 'sector', clk: 'auto', sel: null, sc: 'sectors', hz: 20, sym: null, query: '', match: '' });
   if (q.get('lvl') === 'sector' || q.get('lvl') === 'industry') r.lvl = q.get('lvl');
   if (CLOCKS.some((x) => x.v === q.get('clk'))) r.clk = q.get('clk');
   if (view === 'explorer') {
@@ -127,7 +131,7 @@ export function routeRotation(q) {
     if (ind || sec) r.sc = 'stocks';
   }
   if (view === 'candidates') r.sc = 'stocks';
-  if (q.get('g')) r.sel = q.get('g');
+  if (q.get('g')) { r.sel = q.get('g'); if (!q.get('lvl') && r.sel.startsWith('industry:')) r.lvl = 'industry'; }
   if (q.get('sc') === 'sectors' || q.get('sc') === 'stocks') r.sc = q.get('sc');
   if (q.get('hz') === '5' || q.get('hz') === '20') r.hz = Number(q.get('hz'));
   if (q.get('sym')) { r.sym = q.get('sym').toUpperCase(); if (!q.get('sc')) r.sc = 'stocks'; }
@@ -166,6 +170,7 @@ function listen() {
     try { d = JSON.parse(e.data); } catch { return; }
     if (!rotationVisible()) { source.close(); source = null; return; }
     // a new generation, or the first one after an unpublished start: every view reloads once (a failed load is never kept)
+    RS_EVIDENCE.daily(d.clocks);   // the chart's pair is bound to one daily snapshot; intraday events leave it alone
     const failed = [...cache.values()].some((x) => x.error);
     if ((generation !== null && d.generation !== generation) || failed) { cache.clear(); hooks.render(); }
     generation = d.generation;
@@ -278,12 +283,18 @@ export function plotSeries(series, { min = 0, max = 100, w = 540, h: hh = 150, l
 // The chart's Atlas map follows the published map through the same generation-aware follower as the Atlas tab
 // (atlas-poll.js): no timer of its own, the status rides on app.js's existing /api/version tick, one request per
 // published map, and a map that the latest status no longer names is withdrawn at once (fail closed).
-const RS = { atlas: null, chart: null, P: null, data: null, model: null };
+// The chart's two replies (the Atlas status naming the daily snapshot, and the prepared workspace for it) are kept
+// by rs-evidence.js, outside the Rotation views' shared cache, so an intraday publication never evicts them.
+const RS = { atlas: null, chart: null, P: null, data: null, model: null, key: null };
 const rsVisible = () => state.tab === 'rotation' && typeof document !== 'undefined' && document.visibilityState !== 'hidden';
-const RS_FOLLOW = createFollower({ getMap: () => api('/api/rotation/atlas'), show: (r) => { RS.atlas = r; if (state.tab === 'rotation') hooks.render(); }, active: rsVisible });
+const rsRender = () => { if (state.tab === 'rotation') hooks.render(); };
+const RS_EVIDENCE = createEvidence({ fetchJson: (url) => api(url), onChange: rsRender });
+const RS_FOLLOW = createFollower({ getMap: () => api('/api/rotation/atlas'), show: (r) => { RS.atlas = r; RS_EVIDENCE.setMap(r && r.kind === 'map' ? r.map : null); rsRender(); }, active: rsVisible });
 /** Called by app.js on every existing /api/version tick, beside the Atlas tab's own follower. */
-export function relativeStrengthReadiness(st) { RS_FOLLOW.status(st); }
-if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (rsVisible()) RS_FOLLOW.enter(); });
+export function relativeStrengthReadiness(st) { RS_FOLLOW.status(st); if (rsVisible()) RS_EVIDENCE.tick(); }
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (rsVisible()) { RS_FOLLOW.enter(); RS_EVIDENCE.tick(); } });
+/** For checks: the chart's request counts and binding (read-only). */
+export const relativeStrengthEvidence = () => RS_EVIDENCE.stats();
 
 export function renderRotation(el) {
   listen();
@@ -297,25 +308,19 @@ export function renderRotation(el) {
   demo.append(h('div', { class: 'row orb-brand' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Relative Strength' }))),
     h('div', { class: 'two orb-workspace' }, RS.chart.root, rail.node));
   RS.chart.update(chartView(rail.groups));
-  if (entering) { RS_FOLLOW.enter(); RS.chart.attached(); }
+  if (entering) { RS_FOLLOW.enter(); RS_EVIDENCE.tick(); RS.chart.attached(); }
 }
 
 // ---------------------------------------------------------------- the chart's inputs and actions
-let rsRetry = null;
-/** Everything the chart draws, from the Atlas map and the one workspace reply that matches its freeze. */
+/** Everything the chart draws, from the Atlas map and the one workspace reply bound to the same daily snapshot. */
 export function chartView(railGroups = null) {
-  const r = rvState(), atlas = RS.atlas, picked = pickedDate();
-  let g = gate({ atlas, picked, ws: null }), ws = null;
-  if (g.url) {
-    ws = load(g.url);
-    if (ws.error && !rsRetry) rsRetry = setTimeout(() => { rsRetry = null; if (cache.get(g.url)?.error) cache.delete(g.url); if (state.tab === 'rotation') hooks.render(); }, 5000);
-    g = gate({ atlas, picked, ws });
-  }
+  const r = rvState(), atlas = RS.atlas, picked = pickedDate(), ev = RS_EVIDENCE.view();
+  const g = gate({ atlas, picked, ev });
   let model = null;
   if (g.state === 'ready') {
-    if (RS.P !== atlas.map || RS.data !== ws.data) { RS.P = atlas.map; RS.data = ws.data; RS.model = build(atlas.map, ws.data); }
+    if (RS.P !== atlas.map || RS.data !== ev.ws.data || RS.key !== g.key) { RS.P = atlas.map; RS.data = ev.ws.data; RS.key = g.key; RS.model = build(atlas.map, ev.ws.data); }
     model = RS.model;
-  }
+  } else { RS.model = null; RS.P = null; RS.data = null; RS.key = null; }
   const sc = r.sc === 'stocks' ? 'stocks' : 'sectors', hz = r.hz === 5 ? 5 : 20;
   const parentOf = (id) => (railGroups || []).find((x) => x.id === id)?.parent_id || null;
   // the shared group: a sector or an industry chosen on the card or on the chart
@@ -341,7 +346,7 @@ export function chartView(railGroups = null) {
     },
     clear: () => set(sc === 'stocks' && r.sym ? { sym: null } : { sel: null }),
     clearGroup: () => set({ sel: null }),
-    showGroup: (id) => set({ sc: 'stocks', sel: id }),
+    showGroup: (id) => set(groupFocus(id)),
     openStock: (sym) => rotationStock(sym, { row: { session: model.session } }),
     type: (text) => { r.query = text; },
     find: (text) => {
@@ -358,8 +363,14 @@ export function chartView(railGroups = null) {
   };
 }
 
+/** Stocks with a group in focus; a focused stock outside that group is cleared (it would no longer be shown as a
+ *  member). With no drawn reading, membership cannot be checked, so the stock is cleared too. */
+function groupFocus(id) {
+  const r = rvState(), keep = r.sym && RS.model ? members(RS.model, id).has(r.sym) : false;
+  return { sc: 'stocks', sel: id, sym: keep ? r.sym : null };
+}
 /** Explore group → on the chart: Stocks, with that group's constituents in focus (the old explorer is retired). */
-function explore(g) { set({ sc: 'stocks', sel: g.id }); }
+function explore(g) { set(groupFocus(g.id)); }
 
 // ---------------------------------------------------------------- the Leadership migration card, on its own clock
 let railRetry = null;

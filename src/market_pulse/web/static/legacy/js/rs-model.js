@@ -8,8 +8,12 @@
 //    Stocks: /api/rotation/atlas cells[symbol][freeze] column R, used only when the stock is eligible at the freeze
 //    and its R gate state is known (positive | not_positive). r_diagnostic is never a coordinate.
 //    Sectors: sector_points[id][freeze].R, the median over eligible members with a known R, with its coverage.
-// Both replies are anchored to the same latest completed Atlas EOD freeze: the workspace is requested with
-// clock=daily&date=<freeze> and refused unless it comes back as that same completed session from the daily clock.
+// Both replies are bound to one daily evidence generation, not just one date: the Atlas status names the daily
+// Rotation snapshot row its map was built for (target.daily_snapshot_id, with the session), and the workspace is
+// requested with clock=daily&date=<freeze>&prepared=1 and refused unless its meta names that same snapshot row, the
+// same completed session and the daily clock, with every marker present and of the right type. A same-day correction
+// writes a new snapshot row, so a map or a workspace from before it no longer pairs. The two sides' fingerprints are
+// different things and are never compared with each other.
 // Joins: stocks by exact symbol; sectors by canonical id ('sector:' + slug(name), the server's rule on both sides);
 // a stock's sector is cross-checked between the two replies. Anything missing, thin or contradictory is counted and
 // shown as unavailable, never as zero. Quadrants and signs are descriptive positions, not admissions or R+ claims.
@@ -73,20 +77,49 @@ export function checkAtlas(P) {
   for (const [id, seq] of Object.entries(P.sector_points)) if (!Array.isArray(seq) || seq.length !== n) return `The Atlas sector points for ${id} do not match its freezes.`;
   return null;
 }
-/** The address of the one workspace reply that may be paired with this freeze. */
-export const workspaceUrl = (freeze) => `/api/rotation/workspace?clock=daily&date=${freeze.session}`;
-/** The Rotation reply must be the same completed session as the freeze, from the daily clock (no silent fallback). */
-export function checkWorkspace(reply, freeze) {
-  const w = reply?.workspace, row = w?.row;
-  if (!row || typeof row.session !== 'string') return 'The Rotation reply has no session.';
+/** The address of the one workspace reply that may be paired with this freeze. prepared=1: the server answers only
+ *  from what the engine has already built (503 {prepared: false} otherwise), so the chart never starts a build. */
+export const workspaceUrl = (freeze) => `/api/rotation/workspace?clock=daily&date=${freeze.session}&prepared=1`;
+export const STATUS_URL = '/api/rotation/atlas/status';
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isId = (v) => Number.isSafeInteger(v) && v > 0;
+/** The Atlas status (GET /api/rotation/atlas/status, its `atlas` object) must be ready, name exactly the map in hand
+ *  and name the daily evidence it was built for. Returns { target } or { refused, final }. final: retrying cannot help
+ *  until the map or the daily evidence changes (a contract fault, not a state still settling). */
+export function checkStatus(st, P) {
+  const freeze = freezeOf(P);
+  if (!isObj(st) || typeof st.state !== 'string') return { refused: 'The server did not report the Atlas map’s status, so the evidence behind R cannot be checked.', final: true };
+  if (st.state !== 'ready') return { refused: atlasStatusText(st), final: false };
+  if (st.model_version !== P.model?.version || st.source_fingerprint !== P.source?.fingerprint || st.published_at !== P.published_at)
+    return { refused: 'The Atlas status names a different map than the one loaded, so the map is not used until they agree.', final: false };
+  const t = st.target;
+  if (!isObj(t) || typeof t.session !== 'string') return { refused: 'The Atlas status does not say which daily data its map was built for.', final: true };
+  if (t.session !== freeze.session) return { refused: `The Atlas map's freeze is ${freeze.session} but its status names daily data for ${t.session}.`, final: true };
+  if (!isId(t.daily_snapshot_id)) return { refused: 'The Atlas status does not name the daily Rotation snapshot its map was built for, so the two axes cannot be shown to share evidence.', final: true };
+  return { target: t };
+}
+/** The Rotation reply must be the very daily evidence the Atlas map was built for: same snapshot row, same completed
+ *  session, the daily clock, the date asked for, nothing provisional. Every marker must be present and typed; a
+ *  missing one refuses (no silent fallback, no default). */
+export function checkWorkspace(reply, freeze, target) {
+  const w = reply?.workspace, row = w?.row, c = reply?.clock, m = reply?.meta;
+  if (!isObj(reply) || !isObj(w)) return 'The Rotation reply is empty.';
+  if (!isObj(c) || typeof c.served !== 'string' || typeof c.provisional !== 'boolean' || typeof c.generation_session !== 'string') return 'The Rotation reply lacks its clock markers (served clock, session, provisional).';
+  if (!isObj(m) || typeof m.clock !== 'string' || typeof m.session !== 'string' || typeof m.provisional !== 'boolean' || !isId(m.snapshot_id)) return 'The Rotation reply lacks its snapshot markers (clock, session, provisional, snapshot).';
+  if (!isObj(row) || typeof row.session !== 'string' || typeof row.provisional !== 'boolean') return 'The Rotation reply lacks its row markers (session, provisional).';
+  if (typeof reply.requested_date !== 'string') return 'The Rotation reply does not echo the date asked for.';
   if (row.session !== freeze.session) return `Rotation answered for ${row.session}, not for the Atlas freeze ${freeze.session}, so the two axes would come from different sessions.`;
-  if (row.provisional) return `Rotation answered with a provisional intraday reading for ${row.session}, not the completed session.`;
-  if (reply.clock && reply.clock.served && reply.clock.served !== 'daily') return `Rotation served its ${reply.clock.served} clock, not the completed daily clock.`;
-  if (reply.requested_date != null && reply.requested_date !== freeze.session) return `Rotation answered a request for ${reply.requested_date}, not ${freeze.session}.`;
-  if (!w.stocks || typeof w.stocks !== 'object' || Array.isArray(w.stocks)) return 'The Rotation reply has no stock index.';
+  if (reply.requested_date !== freeze.session) return `Rotation answered a request for ${reply.requested_date}, not ${freeze.session}.`;
+  if (c.served !== 'daily' || m.clock !== 'daily') return `Rotation served its ${c.served !== 'daily' ? c.served : m.clock} clock, not the completed daily clock.`;
+  if (c.provisional || m.provisional || row.provisional) return `Rotation answered with a provisional reading for ${row.session}, not the completed session.`;
+  if (c.generation_session !== freeze.session || m.session !== freeze.session) return `Rotation's daily snapshot is for ${m.session}, not for the Atlas freeze ${freeze.session}.`;
+  if (target && m.snapshot_id !== target.daily_snapshot_id) return `Rotation's daily snapshot (${m.snapshot_id}) is not the one the Atlas map was built for (${target.daily_snapshot_id}): the daily data changed between them, so the chart waits for both to agree.`;
+  if (!isObj(w.stocks)) return 'The Rotation reply has no stock index.';
   if (!Array.isArray(w.groups?.sector)) return 'The Rotation reply has no sector rows.';
   return null;
 }
+/** One key for the evidence a model was built from: map identity, freeze, and the daily snapshot row. */
+export const evidenceKey = (P, target) => [P?.model?.version, P?.source?.fingerprint, P?.published_at, freezeOf(P)?.session, target?.daily_snapshot_id].join('|');
 export const REFERENCE = {
   verified: 'Observed reference: the membership on this date was recorded at the time',
   assumed: 'Assumed reference: no membership record for this date, so today’s membership is assumed',
@@ -116,7 +149,14 @@ export const WHY = {
   r_contradictory: 'R gate known but no score',
   thin: 'too few valid members (thin)',
   no_r: 'no eligible member with a supported R',
+  no_support: 'R given without a positive supported-member count',
   duplicate: 'identity appears twice',
+  no_sector: 'no sector in the reply',
+  unknown_sector: 'sector not in the Atlas sector list',
+  bad_identity: 'id does not match its name',
+  bad_eligibility: 'eligibility is not a true or false value',
+  bad_state: 'R gate state is not one of the published states',
+  bad_flags: 'thin flag or member count is malformed',
   no_x: 'no return over this horizon',
 };
 
@@ -128,22 +168,31 @@ export function build(P, reply) {
   const ws = w.stocks, cells = P.cells;
   const syms = [...new Set([...Object.keys(ws), ...Object.keys(cells)])].sort();
   const stocks = [], badSectors = new Set();
+  const atlasNames = new Map((Array.isArray(P.sectors) ? P.sectors : []).filter((x) => isObj(x) && typeof x.id === 'string').map((x) => [x.id, x.name]));
+  const atlasIds = new Set(atlasNames.keys());
   for (const sym of syms) {
     const s = Object.prototype.hasOwnProperty.call(ws, sym) ? ws[sym] : null;
     const a = Object.prototype.hasOwnProperty.call(cells, sym) ? cells[sym][k] : null;
-    const rotSector = sectorId(s?.sector), atlasSector = a ? a[col.sector] || null : null;
+    const rotSector = sectorId(s?.sector), atlasSector = a && typeof a[col.sector] === 'string' && a[col.sector] ? a[col.sector] : null;
+    const elig = a ? a[col.eligible] : null, stateIx = a ? a[col.r_state] : null;
     const rec = {
       kind: 'stock', id: sym, name: sym, sector: rotSector || atlasSector, sectorName: s?.sector || null,
       industry: industryId(s?.industry), industryName: s?.industry || null,
       x: { 5: isNum(s?.rs5_pct) ? s.rs5_pct : null, 20: isNum(s?.rs20_pct) ? s.rs20_pct : null },
-      R: null, rState: a ? st(a[col.r_state]) : null, eligible: a ? !!a[col.eligible] : null,
+      R: null, rState: a ? st(stateIx) : null, eligible: typeof elig === 'boolean' ? elig : null,
       rReason: a && Number.isInteger(a[col.r_reason]) ? (P.reasons || [])[a[col.r_reason]] ?? null : null,
       episodes: a && isNum(a[col.r_episodes]) ? a[col.r_episodes] : null, atlasSector, why: null,
     };
-    if (!s) rec.why = 'not_in_rotation';
-    else if (!a) rec.why = 'not_in_atlas';
-    else if (rotSector && atlasSector && rotSector !== atlasSector) { rec.why = 'sector_mismatch'; badSectors.add(rotSector); badSectors.add(atlasSector); }
-    else if (!rec.eligible) rec.why = 'ineligible';
+    // a qualified same-session roster: in both replies, one sector each, the same canonical sector on both sides,
+    // that sector known to the Atlas map, and typed eligibility and gate state
+    if (!s || !isObj(s)) rec.why = 'not_in_rotation';
+    else if (!a || !Array.isArray(a)) rec.why = 'not_in_atlas';
+    else if (!rotSector || !atlasSector) rec.why = 'no_sector';
+    else if (!atlasIds.has(atlasSector)) rec.why = 'unknown_sector';
+    else if (rotSector !== atlasSector) { rec.why = 'sector_mismatch'; badSectors.add(rotSector); badSectors.add(atlasSector); }
+    else if (typeof elig !== 'boolean') rec.why = 'bad_eligibility';
+    else if (!elig) rec.why = 'ineligible';
+    else if (stateIx !== null && stateIx !== undefined && !(Number.isInteger(stateIx) && stateIx >= 0 && stateIx < P.states.length)) rec.why = 'bad_state';
     else if (!KNOWN.has(rec.rState)) rec.why = 'r_unknown';
     else if (!isNum(a[col.R])) rec.why = 'r_contradictory';
     else rec.R = a[col.R];
@@ -151,7 +200,7 @@ export function build(P, reply) {
   }
   const rows = new Map(), dup = new Set();
   for (const g of w.groups.sector) { if (rows.has(g.id)) dup.add(g.id); rows.set(g.id, g); }
-  const names = new Map((P.sectors || []).map((x) => [x.id, x.name]));
+  const names = atlasNames;
   const ids = [...new Set([...rows.keys(), ...Object.keys(P.sector_points)])].sort();
   const sectors = ids.map((id) => {
     const g = rows.get(id) || null, pt = P.sector_points[id] ? P.sector_points[id][k] : null;
@@ -159,21 +208,27 @@ export function build(P, reply) {
       kind: 'sector', id, name: g?.name || names.get(id) || id, sector: id, sectorName: g?.name || names.get(id) || id,
       x: { 5: isNum(g?.rs5) ? g.rs5 : null, 20: isNum(g?.x) ? g.x : null }, R: null,
       cov: pt ? { elig: pt.elig, rk: pt.rk, lk: pt.lk, pk: pt.pk, inel: pt.inel } : null,
-      valid: g ? g.valid : null, members: g ? g.eligible : null, thin: g ? !!g.thin : null, why: null,
+      valid: g ? g.valid : null, members: g ? g.eligible : null, thin: g && typeof g.thin === 'boolean' ? g.thin : null, why: null,
     };
+    const named = (nm) => typeof nm === 'string' && sectorId(nm) === id;
+    // supported coverage must be coherent: a positive count of members with a known R, no more than the eligible
+    const support = pt && Number.isInteger(pt.rk) && Number.isInteger(pt.elig) && pt.rk >= 1 && pt.rk <= pt.elig;
     if (dup.has(id)) rec.why = 'duplicate';
     else if (!g) rec.why = 'not_in_rotation';
     else if (!pt) rec.why = 'not_in_atlas';
-    else if (g.thin) rec.why = 'thin';
+    else if (!named(g.name) || (names.has(id) && !named(names.get(id)))) rec.why = 'bad_identity';
+    else if (typeof g.thin !== 'boolean' || !Number.isInteger(g.valid) || g.valid < 0) rec.why = 'bad_flags';
+    else if (g.thin || g.valid < 1) rec.why = 'thin';
     else if (badSectors.has(id)) rec.why = 'membership_mismatch';
     else if (!isNum(pt.R)) rec.why = 'no_r';
+    else if (!support) rec.why = 'no_support';
     else rec.R = pt.R;
     return rec;
   });
   return {
     freeze, session: freeze.session, reference: freeze.reference || 'unknown', evidence: freeze.evidence || null,
     published_at: P.published_at || null, model: P.model?.version || null, source: P.source?.fingerprint || null,
-    rotation: { model: w.versions?.model || null, snapshot: w.snapshot?.snapshot_id ?? null, replayed: !!w.snapshot?.replayed },
+    rotation: { model: w.versions?.model || null, snapshot: reply.meta?.snapshot_id ?? null, generated: reply.meta?.as_of || null },
     ranges: { sectors: isNum(P.ranges?.sectors?.x) ? P.ranges.sectors.x : null, stocks: isNum(P.ranges?.stocks?.x) ? P.ranges.stocks.x : null },
     sectors, stocks, byId: new Map([...sectors, ...stocks].map((r) => [r.kind + ':' + r.id, r])),
   };
@@ -206,8 +261,10 @@ export function members(model, groupId) {
   const key = groupId.startsWith('industry:') ? 'industry' : 'sector';
   return new Set(model.stocks.filter((r) => r[key] === groupId).map((r) => r.id));
 }
-/** The chart's state machine: what to request and what to show. Pure, so every refusal is testable. */
-export function gate({ atlas, picked, ws }) {
+/** The chart's state machine: what to show, from the followed Atlas map and the evidence controller's two replies
+ *  (rs-evidence.js). Pure, so every refusal is testable. ev = { status, ws, superseded } where status is
+ *  {data: atlas status} | {error}, ws is {data} | {error} | {pending: true}, and superseded is a reason text. */
+export function gate({ atlas, picked, ev = {} }) {
   if (!atlas) return { state: 'loading', text: 'Loading the published Atlas map…' };
   if (atlas.kind === 'notReady') return { state: 'refused', text: atlasStatusText(atlas.status) };
   if (atlas.kind === 'error') return { state: 'refused', text: `The Atlas map could not be loaded (${atlas.error?.message || atlas.error || 'unknown error'}).` };
@@ -216,9 +273,17 @@ export function gate({ atlas, picked, ws }) {
   const freeze = freezeOf(P);
   if (picked && picked !== freeze.session) return { state: 'refused', freeze, text: `The chart is published only for the latest completed session, ${freeze.session}. The dashboard date is ${picked}, so the chart is not drawn rather than mix sessions.` };
   const url = workspaceUrl(freeze);
-  if (!ws || (!ws.data && !ws.error)) return { state: 'loading', freeze, url, text: `Loading the completed Rotation reading for ${freeze.session}…` };
-  if (ws.error) return { state: 'refused', freeze, url, text: ws.error.status === 503 ? 'Rotation has not published its completed reading yet, so X is unavailable.' : `The Rotation reading could not be loaded (${ws.error.message || ws.error.status}).` };
-  const wrong = checkWorkspace(ws.data, freeze);
-  if (wrong) return { state: 'refused', freeze, url, text: wrong };
-  return { state: 'ready', freeze, url };
+  if (ev.superseded) return { state: 'refused', freeze, url, text: ev.superseded };
+  const { status, ws } = ev;
+  if (!status) return { state: 'loading', freeze, url, text: 'Checking which daily data the Atlas map was built for…' };
+  if (status.error) return { state: 'refused', freeze, url, text: status.error.status === 503 ? atlasStatusText(status.error.data?.atlas) : `The Atlas status could not be read (${status.error.message || status.error.status}).` };
+  const ok = checkStatus(status.data, P);
+  if (ok.refused) return { state: 'refused', freeze, url, text: ok.refused };
+  const target = ok.target;
+  if (!ws) return { state: 'loading', freeze, url, target, text: `Loading the completed Rotation reading for ${freeze.session}…` };
+  if (ws.pending) return { state: 'loading', freeze, url, target, text: `Rotation is still preparing its completed reading for ${freeze.session}. The chart draws when it is ready.` };
+  if (ws.error) return { state: 'refused', freeze, url, target, text: ws.error.status === 503 ? 'Rotation has not published its completed reading yet, so X is unavailable.' : `The Rotation reading could not be loaded (${ws.error.message || ws.error.status}).` };
+  const wrong = checkWorkspace(ws.data, freeze, target);
+  if (wrong) return { state: 'refused', freeze, url, target, text: wrong };
+  return { state: 'ready', freeze, url, target, key: evidenceKey(P, target) };
 }

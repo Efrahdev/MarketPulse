@@ -35,9 +35,12 @@ function atlas({ session = FREEZE, reference = 'verified', cells, points, sector
   };
 }
 const stock = (sector, rs5, rs20, industry = 'Private Banks') => ({ sector, industry, rs5_pct: rs5, rs20_pct: rs20, bucket: null });
-function reply({ session = FREEZE, provisional = false, served = 'daily', requested = FREEZE, stocks, groups } = {}) {
+const SNAP = 41;
+function reply({ session = FREEZE, provisional = false, served = 'daily', requested = FREEZE, stocks, groups, snapshot = SNAP, meta = {} } = {}) {
   return {
     clock: { requested: 'daily', served, generation_session: session, provisional, reason: null }, requested_date: requested,
+    meta: { snapshot_id: snapshot, clock: served, session, as_of: session + 'T15:30:00+05:30', provisional, replayed: false, model_version: 'rot-v9', ...meta },
+    session,
     workspace: {
       row: { session, provisional, pre_session: '2026-12-10' }, versions: { model: 'rot-v9' }, snapshot: { snapshot_id: 41, replayed: false },
       stocks: stocks || {
@@ -53,6 +56,12 @@ function reply({ session = FREEZE, provisional = false, served = 'daily', reques
   };
 }
 const ready = (P = atlas(), R = reply()) => ({ P, R, m: M.build(P, R) });
+// the Atlas status (GET /api/rotation/atlas/status → atlas) for the fixture map, naming the daily snapshot it was built for
+function status({ session = FREEZE, snapshot = SNAP, state = 'ready', map = atlas(), target } = {}) {
+  return { state, model_version: map.model.version, source_fingerprint: map.source.fingerprint, published_at: map.published_at,
+    target: target === undefined ? { session, daily_generation: 3, warmstart: null, daily_snapshot_id: snapshot } : target };
+}
+const evOf = (R = reply(), st = status()) => ({ status: { data: st }, ws: { data: R } });
 
 // ---------------------------------------------------------------- identity and scales
 test('the slug and sector id follow the server rule (benchmarks.slug), so canonical ids join, not display names', () => {
@@ -170,25 +179,89 @@ test('values beyond the scale are pinned to the edge and counted, not dropped', 
 });
 
 // ---------------------------------------------------------------- one session, failing closed
-test('the workspace is requested for the Atlas freeze on the completed daily clock', () => {
+test('the workspace is requested for the Atlas freeze on the completed daily clock, prepared only', () => {
   const f = M.freezeOf(atlas());
-  assert.equal(M.workspaceUrl(f), '/api/rotation/workspace?clock=daily&date=2026-12-11');
-  const g = M.gate({ atlas: { kind: 'map', map: atlas() }, picked: null, ws: null });
-  assert.equal(g.state, 'loading'); assert.equal(g.url, M.workspaceUrl(f));
+  assert.equal(M.workspaceUrl(f), '/api/rotation/workspace?clock=daily&date=2026-12-11&prepared=1');
+  const g = M.gate({ atlas: { kind: 'map', map: atlas() }, picked: null, ev: {} });
+  assert.equal(g.state, 'loading'); assert.match(g.text, /which daily data/);
+  assert.equal(M.gate({ atlas: { kind: 'map', map: atlas() }, picked: null, ev: { status: { data: status() } } }).state, 'loading');
+  assert.equal(M.gate({ atlas: { kind: 'map', map: atlas() }, picked: null, ev: evOf() }).state, 'ready');
 });
-test('a reply for another session (silent fallback), a provisional row, an intraday clock or another requested date is refused', () => {
+test('finding 1: both axes must name the same daily snapshot, not just the same date', () => {
   const map = { kind: 'map', map: atlas() };
+  // a same-day correction: Rotation wrote snapshot 42 for the same session, the map was built for 41
+  let g = M.gate({ atlas: map, picked: null, ev: evOf(reply({ snapshot: 42 })) });
+  assert.equal(g.state, 'refused'); assert.match(g.text, /\(42\) is not the one the Atlas map was built for \(41\)/);
+  // and the other way round: the map was rebuilt for 42 but the workspace in hand is 41
+  g = M.gate({ atlas: map, picked: null, ev: evOf(reply(), status({ snapshot: 42 })) });
+  assert.equal(g.state, 'refused');
+  // a status that does not name the daily snapshot (older server) cannot be paired, and retrying cannot help
+  const none = M.checkStatus(status({ snapshot: null }), atlas());
+  assert.match(none.refused, /does not name the daily Rotation snapshot/); assert.equal(none.final, true);
+  assert.equal(M.checkStatus(status({ target: null }), atlas()).final, true);
+  assert.equal(M.checkStatus(status({ snapshot: '41' }), atlas()).final, true, 'a string id is not an id');
+  // a status for another map than the one in hand (a newer publication between the two reads), or not ready
+  const other = status(); other.published_at = '2026-12-11T20:00:00+05:30';
+  assert.equal(M.checkStatus(other, atlas()).final, false);
+  assert.match(M.gate({ atlas: map, picked: null, ev: evOf(reply(), other) }).text, /different map/);
+  assert.match(M.gate({ atlas: map, picked: null, ev: evOf(reply(), status({ state: 'pending' })) }).text, /being built/);
+  assert.match(M.gate({ atlas: map, picked: null, ev: evOf(reply(), status({ session: '2026-12-10' })) }).text, /status names daily data for 2026-12-10/);
+  // the two sides' fingerprints are never compared with each other: a different Rotation model changes nothing
+  assert.equal(M.gate({ atlas: map, picked: null, ev: evOf(reply({ meta: { model_version: 'other' } })) }).state, 'ready');
+  // the evidence key changes with the snapshot, so a model is never reused across a correction
+  assert.notEqual(M.evidenceKey(atlas(), { daily_snapshot_id: 41 }), M.evidenceKey(atlas(), { daily_snapshot_id: 42 }));
+  // a superseded pair is refused at once with its reason
+  assert.match(M.gate({ atlas: map, picked: null, ev: { ...evOf(), superseded: 'The daily Rotation data changed' } }).text, /daily Rotation data changed/);
+});
+test('finding 2: every clock, date, provisional and snapshot marker must be present and typed; none defaults', () => {
+  const map = { kind: 'map', map: atlas() };
+  const drop = (f) => { const R = reply(); f(R); return R; };
   const cases = [
-    [reply({ session: '2026-12-10' }), /2026-12-10, not for the Atlas freeze 2026-12-11/],
+    [reply({ session: '2026-12-10', requested: FREEZE }), /2026-12-10, not for the Atlas freeze 2026-12-11/],
     [reply({ provisional: true }), /provisional/],
     [reply({ served: 'intraday' }), /intraday clock/],
     [reply({ requested: '2026-12-09' }), /request for 2026-12-09/],
+    [drop((R) => { delete R.clock; }), /clock markers/],
+    [drop((R) => { delete R.clock.served; }), /clock markers/],
+    [drop((R) => { delete R.clock.provisional; }), /clock markers/],
+    [drop((R) => { R.clock.provisional = 'false'; }), /clock markers/],
+    [drop((R) => { delete R.requested_date; }), /does not echo the date/],
+    [drop((R) => { delete R.meta; }), /snapshot markers/],
+    [drop((R) => { delete R.meta.provisional; }), /snapshot markers/],
+    [drop((R) => { delete R.meta.snapshot_id; }), /snapshot markers/],
+    [drop((R) => { delete R.workspace.row.provisional; }), /row markers/],
+    [drop((R) => { R.meta.session = '2026-12-10'; }), /snapshot is for 2026-12-10/],
   ];
   for (const [R, re] of cases) {
-    const g = M.gate({ atlas: map, picked: null, ws: { data: R } });
-    assert.equal(g.state, 'refused'); assert.match(g.text, re);
+    const g = M.gate({ atlas: map, picked: null, ev: evOf(R) });
+    assert.equal(g.state, 'refused', String(re)); assert.match(g.text, re);
   }
-  assert.equal(M.gate({ atlas: map, picked: null, ws: { data: reply() } }).state, 'ready');
+});
+test('finding 2: eligibility must be a real boolean, stock and sector identities must be qualified, support coherent', () => {
+  const P = atlas();
+  P.cells.HDFCBANK[0][5] = 'false';                 // a string, not false: never read as eligible or ineligible
+  P.cells.ICICIBANK[0][4] = 'sector:unknown';       // a sector the map does not list
+  const R = reply();
+  delete R.workspace.stocks.RELIANCE.sector;        // a stock with no sector in the Rotation reply
+  const m = M.build(P, R), why = (s) => m.byId.get('stock:' + s).why;
+  assert.equal(why('HDFCBANK'), 'bad_eligibility');
+  assert.equal(why('ICICIBANK'), 'unknown_sector');
+  assert.equal(why('RELIANCE'), 'no_sector');
+  assert.equal(why('AXISBANK'), null, 'a qualified member still plots');
+  // zero supported members with a finite R, or more supported than eligible, is not coherent support
+  for (const pt of [{ rk: 0, elig: 4 }, { rk: 5, elig: 4 }, { rk: null, elig: 4 }, { rk: 2, elig: '4' }]) {
+    const Q = atlas(); Object.assign(Q.sector_points['sector:banks'][0], pt);
+    assert.equal(M.build(Q, reply()).byId.get('sector:sector:banks').why, 'no_support', JSON.stringify(pt));
+  }
+  // a row whose name does not give its id, a malformed thin flag, or no valid member
+  const bad = (g) => { const Rx = reply(); Object.assign(Rx.workspace.groups.sector[0], g); return M.build(atlas(), Rx).byId.get('sector:sector:banks').why; };
+  assert.equal(bad({ name: 'Bank' }), 'bad_identity');
+  assert.equal(bad({ thin: 'no' }), 'bad_flags');
+  assert.equal(bad({ valid: 0 }), 'thin');
+  assert.equal(bad({ valid: '5' }), 'bad_flags');
+  // a gate state index outside the published list
+  const S = atlas(); S.cells.AXISBANK[0][3] = 9;
+  assert.equal(M.build(S, reply()).byId.get('stock:AXISBANK').why, 'bad_state');
 });
 test('an Atlas map that is not current, not this contract, or malformed is refused with its reason', () => {
   assert.match(M.gate({ atlas: { kind: 'notReady', status: { state: 'pending', last_good: { last_session: '2026-12-10' } } } }).text, /being built.*2026-12-10.*not used/);
@@ -204,20 +277,23 @@ test('an Atlas map that is not current, not this contract, or malformed is refus
 });
 test('a past dashboard date is refused rather than mixed with the latest freeze; today shows the latest freeze', () => {
   const map = { kind: 'map', map: atlas() };
-  const g = M.gate({ atlas: map, picked: '2026-12-05', ws: null });
+  const g = M.gate({ atlas: map, picked: '2026-12-05', ev: {} });
   assert.equal(g.state, 'refused'); assert.match(g.text, /latest completed session, 2026-12-11.*2026-12-05/);
-  assert.equal(M.gate({ atlas: map, picked: FREEZE, ws: { data: reply() } }).state, 'ready');
-  assert.equal(M.gate({ atlas: map, picked: null, ws: { data: reply() } }).state, 'ready');
+  assert.equal(M.gate({ atlas: map, picked: FREEZE, ev: evOf() }).state, 'ready');
+  assert.equal(M.gate({ atlas: map, picked: null, ev: evOf() }).state, 'ready');
 });
 test('a new freeze moves both axes together: a new workspace address, and the old reply is refused', () => {
   const next = { kind: 'map', map: atlas({ session: '2026-12-12' }) };
-  const g = M.gate({ atlas: next, picked: null, ws: null });
-  assert.equal(g.url, '/api/rotation/workspace?clock=daily&date=2026-12-12');
-  assert.equal(M.gate({ atlas: next, picked: null, ws: { data: reply() } }).state, 'refused');
+  const g = M.gate({ atlas: next, picked: null, ev: {} });
+  assert.equal(g.url, '/api/rotation/workspace?clock=daily&date=2026-12-12&prepared=1');
+  assert.equal(M.gate({ atlas: next, picked: null, ev: evOf(reply(), status({ session: '2026-12-12', map: atlas({ session: '2026-12-12' }) })) }).state, 'refused');
 });
-test('Rotation not yet published is unavailable, not empty', () => {
-  const g = M.gate({ atlas: { kind: 'map', map: atlas() }, picked: null, ws: { error: { status: 503 } } });
+test('Rotation not yet published is unavailable, not empty; not yet prepared is waiting, not built on the request', () => {
+  const map = { kind: 'map', map: atlas() };
+  let g = M.gate({ atlas: map, picked: null, ev: { status: { data: status() }, ws: { error: { status: 503 } } } });
   assert.equal(g.state, 'refused'); assert.match(g.text, /X is unavailable/);
+  g = M.gate({ atlas: map, picked: null, ev: { status: { data: status() }, ws: { pending: true } } });
+  assert.equal(g.state, 'loading'); assert.match(g.text, /still preparing/);
 });
 test('provenance: the freeze reference is reported as observed, assumed or unknown, and the evidence as reconstructed', () => {
   for (const ref of ['verified', 'assumed', 'unknown']) {
@@ -274,6 +350,130 @@ test('old addresses land on the chart with their group, stock and context kept',
   assert.equal(route('hz=7').hz, 20, 'only 5 or 20 sessions');
   assert.equal(route('sym=TCS').sc, 'stocks');
   assert.equal(route('v=radar').view, 'workspace');
+});
+
+test('Back and Forward: an address names the whole tab state, so a key it leaves out returns to its default', () => {
+  const fn = new Function('state', 'store', 'linkTo', 'history', 'hooks',
+    cut(rot, 'const CLOCKS = [', '\n// ---------------------------------------------------------------- formatting') +
+    cut(rot, 'const RV0 = ', '\n/** The date the dashboard').replaceAll('export function', 'function') + ';return {routeRotation, rvState};');
+  const st = {}, x = fn(st, { get: () => ({}), set: () => {} }, () => '#', { replaceState() {} }, { render() {} });
+  const go = (hash) => { x.routeRotation(new URLSearchParams(hash)); return { ...st.rv }; };
+  const a = go('sc=stocks&g=sector:banks&sym=HDFCBANK&hz=5');
+  const b = go('sc=sectors&g=sector:it');
+  assert.equal(b.sym, null, 'Forward to an address without a stock clears the stock');
+  assert.equal(b.hz, 20, 'and the horizon returns to its default');
+  const back = go('sc=stocks&g=sector:banks&sym=HDFCBANK&hz=5');
+  for (const k of ['sc', 'sel', 'sym', 'hz', 'lvl', 'clk']) assert.equal(back[k], a[k], 'Back restores ' + k);
+  // the old Rotation links still land, in the same session, one after another
+  assert.equal(go('v=candidates&sym=bhel').sym, 'BHEL');
+  assert.deepEqual((({ sc, sel, sym }) => ({ sc, sel, sym }))(go('v=explorer&sec=sector:banks')), { sc: 'stocks', sel: 'sector:banks', sym: null });
+  // a bare #rotation (only the tab) keeps the state the user had
+  const before = go('sc=stocks&g=sector:banks&sym=AXISBANK');
+  assert.deepEqual(go(''), before);
+});
+
+test('explore and show group: a focused stock outside the new group is cleared; one inside it is kept', () => {
+  const body = cut(rot, '/** Stocks with a group in focus', '\n// ---------------------------------------------------------------- the Leadership');
+  const fn = new Function('rvState', 'RS', 'members', 'set', body + ';return {groupFocus, explore};');
+  const model = M.build(atlas(), reply());
+  let r = { sc: 'stocks', sel: 'sector:banks', sym: 'HDFCBANK' };
+  const patches = [];
+  const x = fn(() => r, { model }, M.members, (p) => { patches.push(p); Object.assign(r, p); });
+  x.explore({ id: 'sector:banks' });
+  assert.equal(r.sym, 'HDFCBANK', 'a member of the explored group stays in focus');
+  x.explore({ id: 'sector:it' });
+  assert.deepEqual(patches.at(-1), { sc: 'stocks', sel: 'sector:it', sym: null }, 'a stock outside the explored group is cleared');
+  r = { sc: 'sectors', sel: null, sym: 'TCS' };
+  const y = fn(() => r, { model: null }, M.members, (p) => Object.assign(r, p));
+  y.explore({ id: 'sector:it' });
+  assert.equal(r.sym, null, 'with no drawn reading membership cannot be checked, so the stock is cleared');
+});
+
+// ---------------------------------------------------------------- finding 3: the chart's two questions, no timer of its own
+import { createEvidence } from '../src/market_pulse/web/static/legacy/js/rs-evidence.js';
+function harness({ st = status(), ws = reply() } = {}) {
+  const calls = [], pending = [];
+  const server = { st, ws, mode: 'answer' };
+  const fetchJson = (url) => {
+    calls.push(url);
+    if (server.mode === 'hold') return new Promise((res, rej) => pending.push({ url, res, rej }));
+    if (url.startsWith('/api/rotation/atlas/status')) return Promise.resolve({ atlas: server.st });
+    if (server.ws === 'pending') { const e = new Error('503'); e.status = 503; e.data = { prepared: false }; return Promise.reject(e); }
+    if (server.ws === 'down') return Promise.reject(Object.assign(new Error('network'), { status: 0 }));
+    return Promise.resolve(server.ws);
+  };
+  let renders = 0;
+  const ev = createEvidence({ fetchJson, onChange: () => { renders++; } });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const state = (P) => M.gate({ atlas: { kind: 'map', map: P }, picked: null, ev: ev.view() });
+  return { ev, calls, pending, server, flush, state, renders: () => renders };
+}
+test('finding 3: a settled pair asks nothing more on the status tick; intraday stream events never touch it', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready');
+  assert.deepEqual(H.calls, ['/api/rotation/atlas/status', '/api/rotation/workspace?clock=daily&date=2026-12-11&prepared=1']);
+  for (let i = 0; i < 20; i++) H.ev.tick();
+  // the Rotation stream fires for every publication; intraday ones carry the same daily snapshot, so nothing moves
+  for (let i = 0; i < 20; i++) H.ev.daily({ daily: { snapshot_id: 41 }, intraday: { snapshot_id: 900 + i } });
+  await H.flush();
+  assert.equal(H.calls.length, 2, 'no request after the pair settled: no retry loop, no eviction by intraday');
+  assert.equal(H.state(P).state, 'ready');
+  const src = readFileSync(new URL('../src/market_pulse/web/static/legacy/js/rs-evidence.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /setTimeout|setInterval/, 'the evidence controller has no timer of its own');
+  assert.doesNotMatch(cut(rot, 'export function chartView', '\n  return {'), /setTimeout|setInterval|load\(/, 'the chart path has no timer and no shared-cache load');
+});
+test('finding 3: same-day correction withdraws the chart at once, then rebinds to the new snapshot only when both agree', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  // Rotation writes a corrected daily row (42); the map is being retargeted (status pending)
+  H.server.st = status({ state: 'pending' }); H.server.ws = reply({ snapshot: 42 });
+  H.ev.daily({ daily: { snapshot_id: 42 } }); await H.flush();
+  let g = H.state(P); assert.equal(g.state, 'refused'); assert.match(g.text, /being built/);
+  assert.equal(H.ev.stats().superseded, 1);
+  // the server has the new map target (same map bytes, new snapshot); the next tick pairs 42 with 42
+  H.server.st = status({ snapshot: 42 });
+  H.ev.tick(); await H.flush(); await H.flush();
+  g = H.state(P); assert.equal(g.state, 'ready'); assert.match(g.key, /\|42$/);
+});
+test('finding 3: a reply to a question asked before a newer event is discarded, never paired', async () => {
+  const P = atlas(), H = harness();
+  H.server.mode = 'hold';
+  H.ev.setMap(P); await H.flush();
+  assert.equal(H.pending.length, 1);
+  // while the status question is out, the daily snapshot moves twice
+  H.ev.daily({ daily: { snapshot_id: 42 } });
+  H.pending.shift().res({ atlas: status() }); await H.flush(); await H.flush();
+  assert.equal(H.ev.stats().discarded, 1, 'the late status answer is discarded');
+  assert.equal(H.state(P).state, 'loading');
+  // the re-asked status (for 42) and its workspace complete
+  H.pending.shift().res({ atlas: status({ snapshot: 42 }) }); await H.flush();
+  H.ev.daily({ daily: { snapshot_id: 43 } });   // a newer correction while the workspace question is out
+  H.pending.shift().res(reply({ snapshot: 42 })); await H.flush(); await H.flush();
+  assert.equal(H.ev.stats().discarded, 2, 'the late workspace answer is discarded too');
+  assert.notEqual(H.state(P).state, 'ready');
+});
+test('finding 3: not prepared waits and asks on the next tick; a network failure recovers; a contract fault is not retried', async () => {
+  const P = atlas(), H = harness({ ws: 'pending' });
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  assert.match(H.state(P).text, /still preparing/);
+  H.server.ws = 'down'; H.ev.tick(); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'refused');
+  H.server.ws = reply(); H.ev.tick(); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready', 'recovers on the existing tick');
+  // an older server whose status names no daily snapshot: refused and final, not asked again on ticks
+  const Q = atlas({ session: '2026-12-12' }), K = harness({ st: status({ snapshot: null, session: '2026-12-12', map: Q }) });
+  K.ev.setMap(Q); await K.flush();
+  const n = K.calls.length;
+  for (let i = 0; i < 10; i++) K.ev.tick();
+  await K.flush();
+  assert.equal(K.calls.length, n); assert.equal(K.ev.stats().final, true);
+  // a workspace whose snapshot is not the target is a moment between publications: asked again on the tick
+  const W = harness({ ws: reply({ snapshot: 40 }) });
+  W.ev.setMap(P); await W.flush(); await W.flush();
+  assert.equal(W.state(P).state, 'refused');
+  W.server.ws = reply(); W.ev.tick(); await W.flush(); await W.flush();
+  assert.equal(W.state(P).state, 'ready');
 });
 
 // ---------------------------------------------------------------- the chart, in a small document stand-in
@@ -377,7 +577,7 @@ test('keyboard: arrows move between points, Enter picks, Escape clears', () => {
   svg.fire('keydown', { key: 'Enter' });
   assert.equal(calls.at(-1)[0], 'pick');
   assert.ok(calls.at(-1)[1].id, 'a point was picked');
-  assert.match(find(chart.root, (n) => n.attrs.role === 'status' && n.attrs['aria-live'] === 'polite').textContent, /Return vs market/);
+  assert.match(find(chart.root, (n) => n.attrs.role === 'status' && n.attrs['aria-live'] === 'polite').textContent, /Relative log return/);
   chart.update({ ...v, focus: 'HDFCBANK', focusRec: m.byId.get('stock:HDFCBANK') });
   svg.fire('keydown', { key: 'Escape' });
   assert.equal(calls.at(-1)[0], 'clear');

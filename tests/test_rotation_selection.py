@@ -242,6 +242,34 @@ class Workspace(TestCase):
         self.assertEqual(a, b)
         self.assertEqual(json.loads(a)["meta"]["snapshot_id"], self.published.pick("daily", TODAY).snap.snapshot_id)
 
+    def test_prepared_only_answers_from_what_the_engine_built(self):
+        """Relative Strength (MPZ finding 3): ?prepared=1 never builds on the request thread. A row the engine has
+        not warmed answers 503 {"prepared": false}; the same request answers 200 once that row is built."""
+        bundle = self.published.pick("daily", TODAY)
+        sessions = bundle.result.inputs.panel.sessions
+        code, latest = self.get("/api/rotation/workspace", clock="daily", date=fixture.END.isoformat(), prepared="1")
+        self.assertEqual(code, 200)                                        # the engine warms the newest rows
+        self.assertEqual(latest["meta"]["snapshot_id"], bundle.snap.snapshot_id)
+        self.assertEqual((latest["meta"]["clock"], latest["meta"]["provisional"]), ("daily", False))
+        cold = sessions[-12].isoformat()                                   # never warmed (only the last 5 are)
+        t = bundle.row_of(sessions[-12])
+        self.assertIsNone(bundle.cached(("workspace", t)))
+        code, body = self.get("/api/rotation/workspace", clock="daily", date=cold, prepared="1")
+        self.assertEqual((code, body["prepared"], body["session"]), (503, False, cold))
+        self.assertIsNone(bundle.cached(("workspace", t)), "prepared=1 built nothing")
+        self.assertEqual(self.get("/api/rotation/workspace", clock="daily", date=cold)[0], 200)   # the old path builds
+        code, body = self.get("/api/rotation/workspace", clock="daily", date=cold, prepared="1")
+        self.assertEqual(code, 200)
+
+    def test_atlas_target_names_the_daily_snapshot_row(self):
+        """Relative Strength (MPZ finding 1): the Atlas map's target names the daily Rotation snapshot row it is for,
+        so the chart can pair the map with the workspace reply whose meta names the same row."""
+        bundle = self.published.pick("daily", TODAY)
+        target = self.eng.atlas_target(bundle.snap.session)
+        self.assertEqual(target["daily_snapshot_id"], bundle.snap.snapshot_id)
+        self.assertIsInstance(target["daily_snapshot_id"], int)
+        self.assertIsNone(self.eng.atlas_target(bundle.snap.session - timedelta(days=1))["daily_snapshot_id"])
+
     def test_stock_intel_contributions_add_up(self):
         sym = self.published.pick("daily", TODAY).result.inputs.panel.symbols[3]
         code, body = self.get(f"/api/rotation/stock-intel/{sym}")

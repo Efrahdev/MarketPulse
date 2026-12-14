@@ -422,7 +422,8 @@ BOARD_ROUTES = {"workspace": "workspace", "stock-intel": "stock_intel", "group":
 def _board(parts, args, today, clock, published):
     """GET /api/rotation/workspace | stock-intel/<symbol> | group/<id>, with ?date=YYYY-MM-DD (point in time).
     A past date is served from the daily generation's row for that session; today (or no date) follows the
-    clock. A cache miss is built on the request thread as a user's request (background work pauses)."""
+    clock. A cache miss is built on the request thread as a user's request (background work pauses), except
+    with ?prepared=1, which answers 503 {"prepared": false} instead of building."""
     raw = (args.get("date") or [None])[0]
     try:
         day = Date.fromisoformat(raw) if raw else None
@@ -445,6 +446,11 @@ def _board(parts, args, today, clock, published):
     clock_info = published.explain_clock(clock, bundle, today, day)
     head = b'{"clock":' + dumps(clock_info) + b',"requested_date":' + dumps(raw) + b','
     hit = bundle.cached((name, t, *parts[1:]))
+    if hit is None and (args.get("prepared") or [None])[0] == "1":
+        # prepared=1 (the Relative Strength chart): answer only from what the engine has already built, never
+        # build on the request thread. The page asks again on its existing status tick.
+        return 503, dumps({"error": "This reading is not prepared yet.", "prepared": False,
+                           "session": bundle.result.inputs.panel.sessions[t].isoformat(), "clock": clock_info})
     if hit is None:
         with ADMISSION.request():
             try:

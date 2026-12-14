@@ -283,9 +283,15 @@ class Engine:
         """What the map must match: the daily publication (session, generation) and the warm-start files' stamp.
         `generation`: the one the daily put is about to make (the engine thread is the only writer)."""
         from . import atlas_warmstart
+        bundle = self.daily_bundle
         return {"session": session.isoformat(),
                 "daily_generation": self.published.generation if generation is None else generation,
-                "warmstart": atlas_warmstart.signature()}
+                "warmstart": atlas_warmstart.signature(),
+                # The daily Rotation snapshot row this map is for (persistent id; a same-day correction writes a new
+                # row). The Relative Strength chart pairs the map with the workspace reply whose meta names the same
+                # row, so both axes come from one daily evidence generation. Equality-compared only, like the rest.
+                "daily_snapshot_id": bundle.snap.snapshot_id
+                if bundle is not None and bundle.snap.session == session else None}
 
     def atlas_step(self, conn):
         """Start the Forward Atlas map build for the current daily data when it is due (atlas.Retry decides: once

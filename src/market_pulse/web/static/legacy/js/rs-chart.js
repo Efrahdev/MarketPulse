@@ -107,7 +107,7 @@ export function createChart() {
     corner(b.x1 - 8, b.y1 - 8, 'end', 'Ahead · R below 0');
     corner(b.x0 + 8, b.y1 - 8, 'start', 'Behind · R below 0');
     se('text', { class: 'rs-axis', x: (b.x0 + b.x1) / 2, y: size.h - 6, 'text-anchor': 'middle' }, gGrid).textContent =
-      `${size.w < 560 ? 'vs market' : 'Return against the equal-weight market'}, ${L.horizon} sessions (%)  ·  0 = level with the market`;
+      `${size.w < 560 ? 'Relative log return' : 'Relative log return against the equal-weight market'}, ${L.horizon} sessions (%)  ·  0 = level with the market`;
     const ay = se('text', { class: 'rs-axis', x: 0, y: 0, 'text-anchor': 'middle', transform: `translate(12 ${(b.y0 + b.y1) / 2}) rotate(-90)` }, gGrid);
     ay.textContent = 'Atlas R, H40 loss resilience  ·  0 = gate line';
 
@@ -165,9 +165,9 @@ export function createChart() {
   // ---------------------------------------------------------------- reading a point
   function describe(p) {
     const xs = [5, 20].map((n) => `${n} sessions ${sgn(p.x[n], 2, '%')}${n === L.horizon ? ' (shown)' : ''}`).join(' · ');
-    const lines = [position(p.X, p.Y), `Return vs market: ${xs}`];
+    const lines = [position(p.X, p.Y), `Relative log return: ${xs}`];
     if (p.kind === 'stock') lines.push(`Atlas R ${fmt(p.Y, 2)} · gate ${String(p.rState).replace('_', ' ')}${isNum(p.episodes) ? ` · ${p.episodes} loss episodes` : ''}`, `Sector: ${p.sectorName || 'unclassified'}`);
-    else lines.push(`Atlas R ${fmt(p.Y, 2)} · median of ${p.cov.rk} of ${p.cov.elig} eligible members with a supported R`, `Rotation: ${p.valid} of ${p.members} members with a valid return`);
+    else lines.push(`Atlas R ${fmt(p.Y, 2)}: Atlas's median over ${p.cov.rk} of its ${p.cov.elig} eligible members with a supported R`, `Return: Rotation's sector return from ${p.valid} of its ${p.members} eligible members with a valid return`);
     if (p.out) lines.push('Beyond the scale: drawn on the edge at its true direction');
     return lines;
   }
@@ -279,8 +279,8 @@ export function createChart() {
       h('strong', { text: dayLong(m.session) }),
       h('span', { title: ref, text: m.reference === 'verified' ? 'Observed reference' : m.reference === 'assumed' ? 'Assumed reference' : 'Unknown reference' }),
       h('span', { title: 'The Atlas freeze is rebuilt from stored end-of-day data, not recorded live on the day.', text: m.evidence === 'reconstructed' ? 'Reconstructed' : (m.evidence || 'evidence not stated') }),
-      h('span', { text: 'Both axes from this one session' }),
-      h('span', { class: 'rs-muted', text: `Atlas model ${m.model || '–'} · Rotation model ${m.rotation.model || '–'}${m.rotation.snapshot != null ? ` · snapshot ${m.rotation.snapshot}${m.rotation.replayed ? ' (replayed)' : ''}` : ''}` }));
+      h('span', { text: `Both axes from daily snapshot ${m.rotation.snapshot} of this session` }),
+      h('span', { class: 'rs-muted', text: `Atlas model ${m.model || '–'} · Rotation model ${m.rotation.model || '–'}` }));
   }
   function inspector() {
     const p = V.focusPoint;
@@ -297,7 +297,7 @@ export function createChart() {
     }
     const rec = p.rec, plotted = p.point;
     const title = rec.kind === 'sector' ? rec.name : rec.id;
-    const rows = plotted ? describe(plotted) : [`Not on this chart: ${whyText(V.focusWhy, V.horizon)}.`, `Return vs market: 5 sessions ${sgn(rec.x[5], 2, '%')} · 20 sessions ${sgn(rec.x[20], 2, '%')}`];
+    const rows = plotted ? describe(plotted) : [`Not on this chart: ${whyText(V.focusWhy, V.horizon)}.`, `Relative log return: 5 sessions ${sgn(rec.x[5], 2, '%')} · 20 sessions ${sgn(rec.x[20], 2, '%')}`];
     const actions = [];
     if (rec.kind === 'sector') actions.push(h('button', { type: 'button', class: 'rs-primary', onclick: () => V.showGroup(rec.id) }, 'Show constituents'));
     else {
@@ -315,7 +315,7 @@ export function createChart() {
       h('span', { text: `${L.points.length} of ${L.total} ${noun} plotted` }),
       ex.length ? h('span', { text: 'Not plotted: ' + ex.map(([k, n]) => `${n} ${whyText(k, L.horizon)}`).join(' · ') }) : h('span', { text: 'None left out' }),
       L.beyond ? h('span', { text: `${L.beyond} beyond the scale, drawn on the edge` }) : null,
-      h('span', { class: 'rs-muted', text: L.scope === 'sectors' ? 'Circle size grows with members that have a valid return.' : '' }),
+      h('span', { class: 'rs-muted', text: L.scope === 'sectors' ? 'Circle size grows with the Rotation members that have a valid return.' : '' }),
       h('span', { class: 'rs-muted', text: 'Positions are descriptive. They are not signals or admissions.' }));
   }
 
