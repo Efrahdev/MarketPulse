@@ -229,6 +229,6 @@ def regime(panel, bench, feats, market_ev, sector_ev, eligible, t):
         "sector_concentration_n_eff": round(neff, 2),
         "india_vix": vix_now, "india_vix_change_20_pct": None if vix_change is None else round(100 * vix_change, 1),
         "futures": {"oi_change_5_pct": None if g("oi_change_5") is None else round(100 * g("oi_change_5"), 2),
-                    "long_buildup_share_pct": None if g("long_buildup_share") is None else round(100 * g("long_buildup_share"), 1),
-                    "short_buildup_share_pct": None if g("short_buildup_share") is None else round(100 * g("short_buildup_share"), 1)},
+                    "price_up_oi_up_share_pct": None if g("price_up_oi_up_share") is None else round(100 * g("price_up_oi_up_share"), 1),
+                    "price_down_oi_up_share_pct": None if g("price_down_oi_up_share") is None else round(100 * g("price_down_oi_up_share"), 1)},
     }

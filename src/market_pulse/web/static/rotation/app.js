@@ -9,6 +9,12 @@ const cls = (v) => (v === null || v === undefined ? '' : v > 0 ? 'up' : v < 0 ? 
 const STATES = ['emerging', 'accelerating', 'established', 'weakening', 'dormant', 'neutral'];
 const stateColour = (s) => `var(--s-${STATES.includes(s) ? s : 'other'})`;
 const label = (s) => (s || '–').replace(/_/g, ' ');
+// Price-OI states are stored under neutral names (market_pulse/oi_states.py); trader words are display labels only.
+// Snapshots saved before 15 Dec 2026 carry the former names, so both map to the same label.
+const PRICE_OI_LABEL = { price_up_oi_up: 'Long build-up', price_down_oi_up: 'Short build-up', price_up_oi_down: 'Short covering',
+  price_down_oi_down: 'Long unwinding', long_buildup: 'Long build-up', short_buildup: 'Short build-up',
+  short_covering: 'Short covering', long_unwinding: 'Long unwinding' };
+const priceOiLabel = (s) => PRICE_OI_LABEL[s] || label(s);
 
 const VIEWS = [
   ['regime', 'Market regime'], ['map', 'Rotation map'], ['explorer', 'Sector explorer'],
@@ -167,7 +173,7 @@ async function regime(main) {
       ${tile(fmt(r.breadth_absolute_20_pct, 1, '%'), 'Stocks up over 20 sessions', `${fmt(r.above_20_session_average_pct, 1, '%')} above their 20-session average`)}
       ${tile(esc(r.sectors_up_20 || '–'), 'Sectors up over 20 sessions', `Leadership spread: ${fmt(r.sector_concentration_n_eff, 1)} effective sectors`)}
       ${tile(fmt(r.india_vix, 2), 'India VIX', `${signed(r.india_vix_change_20_pct, 1)} over 20 sessions`)}
-      ${tile(signed(fut.oi_change_5_pct), 'Stock futures OI, 5 sessions', `Today: long build-up ${fmt(fut.long_buildup_share_pct, 0, '%')} · short build-up ${fmt(fut.short_buildup_share_pct, 0, '%')}`)}
+      ${tile(signed(fut.oi_change_5_pct), 'Stock futures OI, 5 sessions', `Today: long build-up ${fmt(fut.price_up_oi_up_share_pct ?? fut.long_buildup_share_pct, 0, '%')} · short build-up ${fmt(fut.price_down_oi_up_share_pct ?? fut.short_buildup_share_pct, 0, '%')}`)}
       ${tile(signed(r.equal_minus_nifty50_20_pp, 2, ' pp'), 'Equal weight minus Nifty 50', 'Positive = broad participation beats the largest stocks')}
       ${tile(`${o.health.eligible_stocks} / ${o.health.tracked}`, 'Eligible stocks', `${o.health.issues} data findings today`)}
     </div>
@@ -311,7 +317,7 @@ async function radar(main) {
       { k: 'rs20', n: 'RS 20d', v: (s) => s.rs_20_pct, h: (s) => `<span class="${cls(s.rs_20_pct)}">${signed(s.rs_20_pct)}</span>` },
       { k: 'peer', n: 'vs peers 20d', v: (s) => s.rs_peer_20_pct, h: (s) => `<span class="${cls(s.rs_peer_20_pct)}">${signed(s.rs_peer_20_pct)}</span>` },
       { k: 'rv', n: 'RVOL', v: (s) => s.rvol, h: (s) => fmt(s.rvol, 2) },
-      { k: 'oi', n: 'Price–OI', l: true, v: (s) => s.price_oi_today, h: (s) => esc(label(s.price_oi_today)) },
+      { k: 'oi', n: 'Price–OI', l: true, v: (s) => s.price_oi_today, h: (s) => esc(priceOiLabel(s.price_oi_today)) },
     ], (s) => `data-open="${esc(s.id)}"`)}
     <p class="note">Research watchlist, not advice or orders. Group context = industry (or sector when the industry is thin) momentum / emergence; it enters the ranking once.</p></div>`;
   const on = (id, fn) => $(id).addEventListener('change', (e) => { fn(e.target); render(); });

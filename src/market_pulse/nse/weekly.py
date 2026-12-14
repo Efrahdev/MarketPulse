@@ -65,8 +65,8 @@ def build(f: pd.DataFrame, c: dict, sb: pd.DataFrame | None = None) -> pd.DataFr
         g["w_run_up"] = (g["ret_5d_pct"] / (wk["run_up_full_atr"] * g["atr_14_pct"])).clip(-1, 1)
         dv = ((g["deliv_rvol_20"] - 1).clip(-1, 1) * np.sign(g["ret_1d_pct"])).where(g["deliv_rvol_20"].notna())
         g["w_delivery"] = roll(dv)
-        bt = g["buildup"].map({"long_buildup": 1.0, "short_covering": 0.5, "short_buildup": -1.0,
-                               "long_unwinding": -0.5}).astype(float)
+        bt = g["buildup"].map({"price_up_oi_up": 1.0, "price_up_oi_down": 0.5, "price_down_oi_up": -1.0,
+                               "price_down_oi_down": -0.5}).astype(float)
         mix = roll(bt.fillna(0).where(g["buildup"].notna() | g["fut_oi_shares"].notna()))
         steady = g["_sb"].rolling(n, min_periods=1).mean()
         g["w_oi"] = np.where(steady.notna(), 0.7 * mix + 0.3 * steady, mix)

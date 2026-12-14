@@ -10,7 +10,7 @@ const CAT = {
 const n = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? '–' : Number(x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const sg = (x, d = 1) => (x === null || x === undefined ? '–' : `${x > 0 ? '+' : ''}${n(x, d)}`);
 const yes = (b, t, f) => (b === null || b === undefined ? h('span', { class: 'muted', text: '–' }) : h('span', { class: b ? 'up' : 'down', text: b ? t : f }));
-const BUILD = { long_buildup: ['Long BU', 'up', 'Long build-up: price up, OI up'], short_buildup: ['Short BU', 'down', 'Short build-up: price down, OI up'], short_covering: ['Covering', 'up', 'Short covering: price up, OI down'], long_unwinding: ['Unwinding', 'down', 'Long unwinding: price down, OI down'] };
+const BUILD = { price_up_oi_up: ['Long BU', 'up', 'Long build-up: price up, OI up'], price_down_oi_up: ['Short BU', 'down', 'Short build-up: price down, OI up'], price_up_oi_down: ['Covering', 'up', 'Short covering: price up, OI down'], price_down_oi_down: ['Unwinding', 'down', 'Long unwinding: price down, OI down'] };
 
 let current = null, currentTv = null;
 export async function renderTray(sym, el, head, {standalone=false}={}) {

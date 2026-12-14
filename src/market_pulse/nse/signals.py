@@ -13,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from market_pulse import relative_strength as K
+from market_pulse import oi_states, relative_strength as K
 from market_pulse.intelligence.settings import model as rotation_model
 
 from . import adjust
@@ -166,8 +166,8 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
         pr = g["ret_1d_pct"]
         g["buildup"] = np.select(
             [(pr > 0) & (doi > 0), (pr < 0) & (doi > 0), (pr > 0) & (doi < 0), (pr < 0) & (doi < 0)],
-            ["long_buildup", "short_buildup", "short_covering", "long_unwinding"], default=None)
-        for k in ("long_buildup", "short_buildup", "short_covering", "long_unwinding"):
+            list(oi_states.STATES), default=None)          # neutral names: market_pulse/oi_states.py
+        for k in oi_states.STATES:
             g[f"{k}_days_20"] = (g["buildup"] == k).astype(float).rolling(20, min_periods=5).sum()
         g["oi_chg_1d_pct"] = 100.0 * doi / (oi - doi).replace(0, np.nan)
         for n in (5, 20):
@@ -175,7 +175,7 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
             g[f"oi_chg_{n}d_pct"] = 100.0 * add / (oi - add).replace(0, np.nan)
         g["oi_rank_60d"] = own_rank(oi)
         px = g["near_close"].fillna(g["close"])
-        lb, sb = g["buildup"] == "long_buildup", g["buildup"] == "short_buildup"
+        lb, sb = g["buildup"] == "price_up_oi_up", g["buildup"] == "price_down_oi_up"
         la = doi.where(lb, 0).rolling(20, min_periods=3).sum()
         sa = doi.where(sb, 0).rolling(20, min_periods=3).sum()
         g["long_cost_basis"] = (px * doi).where(lb, 0).rolling(20, min_periods=3).sum() / la.replace(0, np.nan)
@@ -209,10 +209,10 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
         known = limit.notna() & limit.ne("")
         g["in_ban_next"] = limit.str.contains("No Fresh", case=False, na=False).where(
             known, g["in_ban"].fillna(False)).astype(bool)
-        prev10_l = (g["buildup"] == "long_buildup").astype(float).shift(1).rolling(10, min_periods=10).sum()
-        prev10_s = (g["buildup"] == "short_buildup").astype(float).shift(1).rolling(10, min_periods=10).sum()
-        g["first_long_buildup"] = lb & (prev10_l == 0)
-        g["first_short_buildup"] = sb & (prev10_s == 0)
+        prev10_l = (g["buildup"] == "price_up_oi_up").astype(float).shift(1).rolling(10, min_periods=10).sum()
+        prev10_s = (g["buildup"] == "price_down_oi_up").astype(float).shift(1).rolling(10, min_periods=10).sum()
+        g["first_price_up_oi_up"] = lb & (prev10_l == 0)
+        g["first_price_down_oi_up"] = sb & (prev10_s == 0)
         return g
     out = per_symbol(m, f)
     out["rollover_vs_usual"] = out["rollover_pct"] - out.groupby("trade_date")["rollover_pct"].transform("median")

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS sig.stock_setup_1d (
     short_dtc DOUBLE, long_dtc DOUBLE,                 -- trapped OI / normal daily futures volume
     short_dtc_rank DOUBLE, long_dtc_rank DOUBLE,
     in_ban_next BOOLEAN,                               -- 'No Fresh Positions' for the next day, or in ban
-    first_long_buildup BOOLEAN, first_short_buildup BOOLEAN,
+    first_price_up_oi_up BOOLEAN, first_price_down_oi_up BOOLEAN,
     PRIMARY KEY (trade_date, symbol)
 );
 

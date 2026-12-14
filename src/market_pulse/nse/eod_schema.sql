@@ -490,9 +490,9 @@ CREATE TABLE IF NOT EXISTS sig.stock_volume_delivery_1d (   -- absorption, accum
 
 CREATE TABLE IF NOT EXISTS sig.stock_oi_1d (          -- sponsorship and fuel from futures and options
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
-    buildup VARCHAR,                                   -- long_buildup | short_buildup | short_covering | long_unwinding
-    long_buildup_days_20 INTEGER, short_buildup_days_20 INTEGER,
-    short_covering_days_20 INTEGER, long_unwinding_days_20 INTEGER,
+    buildup VARCHAR,                                   -- price_up_oi_up | price_down_oi_up | price_up_oi_down | price_down_oi_down
+    price_up_oi_up_days_20 INTEGER, price_down_oi_up_days_20 INTEGER,
+    price_up_oi_down_days_20 INTEGER, price_down_oi_down_days_20 INTEGER,
     oi_chg_1d_pct DOUBLE, oi_chg_5d_pct DOUBLE, oi_chg_20d_pct DOUBLE,
     oi_rank_60d DOUBLE,                                -- 100 = the highest OI in 60 days
     long_cost_basis DOUBLE, short_cost_basis DOUBLE,   -- average price where new longs / shorts came in
