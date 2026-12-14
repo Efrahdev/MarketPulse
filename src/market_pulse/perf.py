@@ -18,6 +18,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
+import subprocess
 import sys
 import sysconfig
 from threading import Lock, Thread, active_count, local
@@ -43,6 +45,78 @@ def source_build(root=SOURCE):
     return digest.hexdigest()[:12]
 
 
+def _git_dir(root):
+    """The repository's git folder (a worktree's .git file names it), or None."""
+    dot = root / ".git"
+    if dot.is_file():
+        text = dot.read_text(encoding="utf-8", errors="replace").strip()
+        if text.startswith("gitdir:"):
+            folder = Path(text[7:].strip())
+            return folder if folder.is_absolute() else (root / folder).resolve()
+        return None
+    return dot if dot.is_dir() else None
+
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: no console flash when the app has none
+
+
+def _git_binary():
+    found = shutil.which("git")
+    if found:
+        return found
+    for candidate in (r"C:\Program Files\Git\cmd\git.exe", r"C:\Program Files (x86)\Git\cmd\git.exe"):
+        if Path(candidate).is_file():
+            return candidate
+    return None
+
+
+def git_identity(root=ROOT):
+    """Which commit the running code came from, read once at start (the build id above is a hash of the files on
+    disk, which differs between Windows and Linux line endings; the commit does not).
+
+    commit and branch are read from the .git folder itself, so they work without Git on PATH. `modified` (tracked
+    files under src/ or config/ differ from the commit) and `release` (a tag on this commit) need the git program;
+    they are None when it cannot be run. Never raises."""
+    found = {"commit": None, "branch": None, "modified": None, "release": None}
+    try:
+        folder = _git_dir(root)
+        if folder is None:
+            return found
+        common = folder
+        if (folder / "commondir").is_file():  # a linked worktree keeps refs in the main repository
+            common = (folder / (folder / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        head = (folder / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            found["branch"] = ref.removeprefix("refs/heads/")
+            loose = common / ref
+            if loose.is_file():
+                found["commit"] = loose.read_text(encoding="utf-8").strip()
+            elif (common / "packed-refs").is_file():
+                for line in (common / "packed-refs").read_text(encoding="utf-8").splitlines():
+                    if line.endswith(" " + ref):
+                        found["commit"] = line.split(" ", 1)[0]
+                        break
+        else:
+            found["commit"] = head
+    except OSError:
+        return found
+    git = _git_binary()
+    if git and found["commit"]:
+        try:
+            status = subprocess.run([git, "-C", str(root), "status", "--porcelain", "--untracked-files=no", "--",
+                                     "src", "config"], capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW)
+            if status.returncode == 0:
+                found["modified"] = bool(status.stdout.strip())
+            tags = subprocess.run([git, "-C", str(root), "tag", "--points-at", "HEAD"],
+                                  capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW)
+            if tags.returncode == 0:
+                found["release"] = ", ".join(sorted(tags.stdout.split())) or None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return found
+
+
 def _gil_enabled():
     check = getattr(sys, "_is_gil_enabled", None)
     return True if check is None else bool(check())
@@ -60,6 +134,7 @@ IDENTITY = {
     "gil_enabled": _gil_enabled(),
     "executable": sys.executable,
     "source": str(SOURCE),
+    **git_identity(),
 }
 
 # ---- per-request timer ---------------------------------------------------------------------
