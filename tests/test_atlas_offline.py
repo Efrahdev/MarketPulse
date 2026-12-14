@@ -359,6 +359,78 @@ class Races(Base):
         (self.root / "CURRENT").write_bytes(ptr1)          # and a pointer rolled back is refused, not served
         self.assertEqual(c.serve()[0], 503)
 
+    def gate_first_hit(self, c):
+        """Wrap c._hit: the first call that returns True pauses right after returning, before the state check."""
+        returned, release, real, hits = threading.Event(), threading.Event(), c._hit, []
+
+        def gated(*a):
+            ok = real(*a)
+            if ok:
+                hits.append(1)
+                if len(hits) == 1:
+                    returned.set()
+                    self.assertTrue(release.wait(10))
+            return ok
+        c._hit = gated
+        return returned, release
+
+    def test_a_paused_warm_hit_never_returns_the_old_view_after_a_newer_one_is_accepted(self):
+        self.publish(M1)
+        ptr2 = clone_view(self.root, off.read_pointer(self.root), 2)
+        c = self.consumer(M1)
+        self.assertEqual(c.readiness()["publication_id"], 1)          # warm: A/id 1 cached
+        returned, release = self.gate_first_hit(c)
+        t, out = self.late(c)
+        self.assertTrue(returned.wait(10))                            # A's warm hit returned true, check pending
+        (self.root / "CURRENT").write_bytes(ptr2)
+        done = {}
+        t2 = threading.Thread(target=lambda: done.setdefault("r", c.readiness()))
+        t2.start()
+        t2.join(10)
+        self.assertEqual(done["r"]["publication_id"], 2)              # B/id 2 accepted on another thread
+        release.set()
+        t.join(10)
+        code, body, st = out["reply"]
+        if code == 200:
+            self.assertEqual(json.loads(body)["publication"]["id"], 2)   # retried onto B, never A
+            self.assertEqual(st["publication_id"], 2)
+        else:
+            self.assertNotEqual(st.get("publication_id"), 1)
+        r = c.readiness()
+        self.assertEqual((r["state"], r["publication_id"]), ("ready", 2))
+
+    def test_an_unchanged_key_is_a_warm_hit_without_revalidation_or_a_new_state(self):
+        self.publish(M1)
+        c = self.consumer(M1)
+        calls, real = [], c._validate
+        c._validate = lambda *a: calls.append(1) or real(*a)
+        first = c.serve()
+        state = c._state
+        for _ in range(5):
+            self.assertEqual(c.serve(), first)
+        self.assertEqual(len(calls), 1)                               # body hashed once
+        self.assertIs(c._state, state)                                # warm hits commit nothing
+        # A validate-and-commit of the view that is already committed keeps the same tuple, so a concurrent
+        # warm hit is not sent back to retry.
+        c._hit = lambda *a: False
+        c.serve()
+        self.assertEqual(len(calls), 2)
+        self.assertIs(c._state, state)
+
+    def test_expect_during_a_paused_warm_hit_refuses_the_old_view(self):
+        self.publish(M1)
+        c = self.consumer(M1)
+        self.assertEqual(c.serve()[0], 200)                           # warm
+        returned, release = self.gate_first_hit(c)
+        t, out = self.late(c)
+        self.assertTrue(returned.wait(10))
+        c.expect({**expected(M1), "target": {**off.target_of(M1), "as_of_session": "2099-01-01"}})
+        release.set()
+        t.join(10)
+        code, _, st = out["reply"]
+        self.assertEqual((code, st["state"]), (503, "stale"))
+        self.assertEqual(c.readiness()["state"], "stale")
+
     def test_statuses_and_expected_pins_are_private_copies(self):
         self.publish(M1)
         exp = expected(M1)

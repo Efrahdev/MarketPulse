@@ -18,7 +18,9 @@ id is monotonic: once a higher id has been validated, a lower one is refused as 
 Concurrency: the consumer's state (expected pins and their epoch, the highest validated publication, the cached view
 and the dated last-good record) is one immutable tuple. All file reads and hashing happen outside the lock; the lock
 only guards the final compare-and-commit, which refuses a result validated under older expected pins or below the
-high-water mark. Every status handed out is a fresh copy.
+high-water mark. A cached view is served only if the whole state tuple is still the one it was read from, so a
+newer publication accepted meanwhile (or an expect()) sends the reader back to the pointer. Every status handed out
+is a fresh copy.
 """
 from __future__ import annotations
 
@@ -243,7 +245,10 @@ class Consumer:
             try:
                 raw, ptr = self._pointer()
                 if self._hit(cached, raw):
-                    if self._state[0] == epoch:          # no expect() since the snapshot
+                    # Serve the cached view only if nothing was committed and no expect() ran since the snapshot:
+                    # any commit or expect() replaces the whole tuple, so identity covers the epoch, the cached
+                    # entry and the high-water mark at once. Otherwise read the pointer again.
+                    if self._state is snap:
                         return cached
                     continue
                 entry = self._validate(raw, ptr, exp, highest)
@@ -259,9 +264,12 @@ class Consumer:
                     raise Refused("stale", f"Publication {entry['pid']} is superseded by publication {top}")
                 if entry["pid"] == top and entry["sha"] != top_sha:
                     raise Refused("failed", f"Publication {top} was replaced in place; a publication never changes")
+                cur_cached = self._state[3]
+                if cur_cached is not None and all(cur_cached[k] == entry[k] for k in ("ptr", "meta", "sig", "sha")):
+                    return cur_cached                    # the same view is already committed: keep the tuple
                 self._state = (cur_epoch, cur_exp, (entry["pid"], entry["sha"]), entry, entry["last_good"])
             return entry
-        raise Refused("failed", "The expected pins kept changing during validation; nothing is served")
+        raise Refused("failed", "The published view or the expected pins kept changing while it was read; nothing is served")
 
     # ---- the same semantics as atlas.Store ----------------------------------------------------------------
     @staticmethod
