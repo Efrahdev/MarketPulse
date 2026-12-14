@@ -1,19 +1,22 @@
 // Relative Strength workspace: the chart's arithmetic on two published replies. No DOM, no network, no scoring.
 //
-// X  tracked-universe equal-weight benchmark-relative log return (%), over exactly 5 or 20 trading sessions.
-//    Stocks: /api/rotation/workspace  workspace.stocks[symbol].rs5_pct | rs20_pct
-//    Sectors: workspace.groups.sector[] rs5 | x   (the sector's own equal-weight return against the same market
-//    benchmark; never an average or median of stock RS). Never y (the old radar's acceleration RS5 - RS20 / 4).
+// Both axes come from one Atlas run (tracker item 14): one universe (the Atlas eligibility at each close), one return
+// definition (the Atlas's accepted close-to-close returns) and one freeze.
+// X  RS over exactly 5 or 20 sessions, in %: 100 x the sum of daily log returns relative to the equal-weight market of
+//    the stocks eligible at the previous close (the one RS kernel, relative_strength.py, run by the Atlas producer).
+//    Stocks: /api/rotation/atlas cells[symbol][freeze] columns x5 | x20.
+//    Sectors: sector_points[id][freeze].x5 | x20, the median over the same eligible members as the sector's R.
+//    Never y (the old radar's acceleration RS5 - RS20 / 4) and never the Rotation workspace's own RS.
 // Y  Atlas R: the supported H40 expected-loss episode resilience, dimensionless, unchanged.
-//    Stocks: /api/rotation/atlas cells[symbol][freeze] column R, used only when the stock is eligible at the freeze
-//    and its R gate state is known (positive | not_positive). r_diagnostic is never a coordinate.
+//    Stocks: cells[symbol][freeze] column R, used only when the stock is eligible at the freeze and its R gate state is
+//    known (positive | not_positive). r_diagnostic is never a coordinate.
 //    Sectors: sector_points[id][freeze].R, the median over eligible members with a known R, with its coverage.
-// Both replies are bound to one daily evidence generation, not just one date: the Atlas status names the daily
-// Rotation snapshot row its map was built for (target.daily_snapshot_id, with the session), and the workspace is
-// requested with clock=daily&date=<freeze>&prepared=1 and refused unless its meta names that same snapshot row, the
-// same completed session and the daily clock, with every marker present and of the right type. A same-day correction
-// writes a new snapshot row, so a map or a workspace from before it no longer pairs. The two sides' fingerprints are
-// different things and are never compared with each other.
+// The Rotation workspace supplies names, industries and the sector roster only. It is bound to the same daily
+// evidence generation: the Atlas status names the daily Rotation snapshot row its map was built for
+// (target.daily_snapshot_id, with the session), and the workspace is requested with clock=daily&date=<freeze>&prepared=1
+// and refused unless its meta names that same snapshot row, the same completed session and the daily clock, with every
+// marker present and of the right type. A same-day correction writes a new snapshot row, so a map or a workspace from
+// before it no longer pairs. The two sides' fingerprints are different things and are never compared with each other.
 // Joins: stocks by exact symbol; sectors by canonical id ('sector:' + slug(name), the server's rule on both sides);
 // a stock's sector is cross-checked between the two replies. Anything missing, thin or contradictory is counted and
 // shown as unavailable, never as zero. Quadrants and signs are descriptive positions, not admissions or R+ claims.
@@ -22,7 +25,7 @@ export const CONTRACT = 'MarketPulse.atlas/1';
 export const SCOPES = ['sectors', 'stocks'];
 export const HORIZONS = [5, 20];
 const KNOWN = new Set(['positive', 'not_positive']);
-const NEED = ['R', 'r_state', 'sector', 'eligible', 'r_reason', 'r_episodes'];
+const NEED = ['R', 'r_state', 'sector', 'eligible', 'r_reason', 'r_episodes', 'x5', 'x20'];
 export const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
 /** The server's group-id slug (intelligence/benchmarks.py): lower-case letters and digits, every other run is '-'. */
@@ -178,7 +181,7 @@ export function build(P, reply) {
     const rec = {
       kind: 'stock', id: sym, name: sym, sector: rotSector || atlasSector, sectorName: s?.sector || null,
       industry: industryId(s?.industry), industryName: s?.industry || null,
-      x: { 5: isNum(s?.rs5_pct) ? s.rs5_pct : null, 20: isNum(s?.rs20_pct) ? s.rs20_pct : null },
+      x: { 5: a && isNum(a[col.x5]) ? a[col.x5] : null, 20: a && isNum(a[col.x20]) ? a[col.x20] : null },
       R: null, rState: a ? st(stateIx) : null, eligible: typeof elig === 'boolean' ? elig : null,
       rReason: a && Number.isInteger(a[col.r_reason]) ? (P.reasons || [])[a[col.r_reason]] ?? null : null,
       episodes: a && isNum(a[col.r_episodes]) ? a[col.r_episodes] : null, atlasSector, why: null,
@@ -206,7 +209,7 @@ export function build(P, reply) {
     const g = rows.get(id) || null, pt = P.sector_points[id] ? P.sector_points[id][k] : null;
     const rec = {
       kind: 'sector', id, name: g?.name || names.get(id) || id, sector: id, sectorName: g?.name || names.get(id) || id,
-      x: { 5: isNum(g?.rs5) ? g.rs5 : null, 20: isNum(g?.x) ? g.x : null }, R: null,
+      x: { 5: isNum(pt?.x5) ? pt.x5 : null, 20: isNum(pt?.x20) ? pt.x20 : null }, R: null,
       cov: pt ? { elig: pt.elig, rk: pt.rk, lk: pt.lk, pk: pt.pk, inel: pt.inel } : null,
       valid: g ? g.valid : null, members: g ? g.eligible : null, thin: g && typeof g.thin === 'boolean' ? g.thin : null, why: null,
     };

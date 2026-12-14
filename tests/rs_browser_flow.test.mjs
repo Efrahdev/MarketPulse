@@ -100,10 +100,10 @@ const M = await import(new URL('rs-model.js', JS));
 // ---------------------------------------------------------------- fixtures (as in rs_workspace.test.mjs)
 // ---------------------------------------------------------------- fixtures
 const FREEZE = '2026-12-11';
-const COLUMNS = ['L', 'R', 'l_state', 'r_state', 'sector', 'eligible', 'l_reason', 'r_reason', 'category', 'r_diagnostic', 'r_episodes'];
+const COLUMNS = ['L', 'R', 'l_state', 'r_state', 'sector', 'eligible', 'l_reason', 'r_reason', 'category', 'r_diagnostic', 'r_episodes', 'x5', 'x20'];
 const STATES = ['positive', 'not_positive', 'unknown', 'ineligible'];
-// cell: [L, R, lState, rState, sector, eligible, lReason, rReason, cat, rDiag, episodes]
-const cell = (R, rState = R > 0 ? 0 : 1, sector = 'sector:banks', eligible = true, diag = null, ep = 9) => [0.2, R, 0, rState, sector, eligible, null, rState >= 2 ? 0 : null, 0, diag, ep];
+// cell: [L, R, lState, rState, sector, eligible, lReason, rReason, cat, rDiag, episodes, x5, x20]
+const cell = (R, rState = R > 0 ? 0 : 1, sector = 'sector:banks', eligible = true, diag = null, ep = 9, x5 = 0.1, x20 = 0.1) => [0.2, R, 0, rState, sector, eligible, null, rState >= 2 ? 0 : null, 0, diag, ep, x5, x20];
 function atlas({ session = FREEZE, reference = 'verified', cells, points, sectors } = {}) {
   return {
     contract: 'MarketPulse.atlas/1', model: { version: 'atlas-v1' }, source: { fingerprint: 'fp1' }, published_at: '2026-12-11T19:00:00+05:30',
@@ -111,12 +111,14 @@ function atlas({ session = FREEZE, reference = 'verified', cells, points, sector
     sectors: sectors || [{ id: 'sector:banks', name: 'Banks' }, { id: 'sector:oil-gas-consumable-fuels', name: 'Oil, Gas & Consumable Fuels' }],
     stocks: [], columns: COLUMNS, states: STATES, reasons: ['too few loss episodes'], categories: ['peer'],
     cells: cells || {
-      HDFCBANK: [cell(0.42)], ICICIBANK: [cell(-0.18)], AXISBANK: [cell(0)], KOTAKBANK: [cell(null, 2, 'sector:banks', true, 0.9)],
-      SBIN: [cell(0.3, 0, 'sector:banks', false)], RELIANCE: [cell(0.11, 0, 'sector:oil-gas-consumable-fuels')], ONGC: [cell(-0.5, 1, 'sector:oil-gas-consumable-fuels')],
+      HDFCBANK: [cell(0.42, 0, 'sector:banks', true, null, 9, 1.25, 3.5)], ICICIBANK: [cell(-0.18, 1, 'sector:banks', true, null, 9, 0, -2.0)],
+      AXISBANK: [cell(0, 1, 'sector:banks', true, null, 9, null, 0.75)], KOTAKBANK: [cell(null, 2, 'sector:banks', true, 0.9, 9, 0.4, 0.2)],
+      SBIN: [cell(0.3, 0, 'sector:banks', false, null, 9, 2, 2)], RELIANCE: [cell(0.11, 0, 'sector:oil-gas-consumable-fuels', true, null, 9, -0.6, 1.1)],
+      ONGC: [cell(-0.5, 1, 'sector:oil-gas-consumable-fuels', true, null, 9, 0.9, -4.2)],
     },
     sector_points: points || {
-      'sector:banks': [{ L: 0.2, R: 0.12, q: 'x', mix: {}, elig: 4, inel: 1, lk: 4, rk: 3, pk: 3 }],
-      'sector:oil-gas-consumable-fuels': [{ L: 0.1, R: -0.19, q: 'x', mix: {}, elig: 2, inel: 0, lk: 2, rk: 2, pk: 2 }],
+      'sector:banks': [{ L: 0.2, R: 0.12, q: 'x', mix: {}, elig: 4, inel: 1, lk: 4, rk: 3, pk: 3, x5: 0.85, x5k: 4, x20: 1.8, x20k: 4 }],
+      'sector:oil-gas-consumable-fuels': [{ L: 0.1, R: -0.19, q: 'x', mix: {}, elig: 2, inel: 0, lk: 2, rk: 2, pk: 2, x5: 0.05, x5k: 2, x20: -0.7, x20k: 2 }],
     },
     ranges: { sectors: { x: 0.5, y: 0.5 }, stocks: { x: 1, y: 1 } },
   };
@@ -463,8 +465,9 @@ test('Field: the host classes are set and Leadership migration sits beside the c
 // Presentation only: a ranking ledger sortable on RS 5D, RS 20D and Atlas R, up to four pinned peers compared with a
 // reference, and two layouts of the same parts. Sort, pins and the reference are page state: they survive a redraw, a
 // theme switch, a horizon or date change, and a scope switch keeps the other universe's pins aside, never mixed.
-const RS20 = { HDFCBANK: 3.5, SBIN: 2, RELIANCE: 1.1, AXISBANK: 0.75, KOTAKBANK: 0.2, NEWCO: 0.1, ICICIBANK: -2.0, ONGC: -4.2 };
-const RS5 = { HDFCBANK: 1.25, SBIN: 2, RELIANCE: -0.6, AXISBANK: null, KOTAKBANK: 0.4, NEWCO: 0.1, ICICIBANK: 0, ONGC: 0.9 };
+// RS comes from the Atlas map (tracker item 14): NEWCO is only in the Rotation workspace, so it has none
+const RS20 = { HDFCBANK: 3.5, SBIN: 2, RELIANCE: 1.1, AXISBANK: 0.75, KOTAKBANK: 0.2, NEWCO: null, ICICIBANK: -2.0, ONGC: -4.2 };
+const RS5 = { HDFCBANK: 1.25, SBIN: 2, RELIANCE: -0.6, AXISBANK: null, KOTAKBANK: 0.4, NEWCO: null, ICICIBANK: 0, ONGC: 0.9 };
 const ledgerIds = () => by('rsv-ledger-table').all().filter((n) => n.tagName === 'tr' && n.classList.contains('rsv-row')).map((n) => n.attrs['data-id']);
 const cmpIds = () => (by('rsv-cmp-table') ? by('rsv-cmp-table').all().filter((n) => n.tagName === 'tr' && n.classList.contains('rsv-row')).map((n) => n.attrs['data-id']) : []);
 const click = (n) => { n.dispatchEvent(new Event('click', { bubbles: true })); return flush(); };
@@ -488,12 +491,12 @@ test('A/B: the ledger sorts on the numbers, N/A last both ways, with aria-sort a
   await click(sortBtn('RS 5D'));
   ids = ledgerIds();
   assert.deepEqual(ids, ordered(ids, RS5, 'desc'));
-  assert.equal(ids.at(-1), 'AXISBANK', 'a missing RS 5D goes last descending');
+  assert.deepEqual(ids.slice(-2), ['AXISBANK', 'NEWCO'], 'a missing RS 5D goes last descending');
   assert.equal(th(sortBtn('RS 5D')).attrs['aria-sort'], 'descending');
   await click(sortBtn('RS 5D'));
   ids = ledgerIds();
   assert.deepEqual(ids, ordered(ids, RS5, 'asc'));
-  assert.equal(ids.at(-1), 'AXISBANK', 'and last ascending');
+  assert.deepEqual(ids.slice(-2), ['AXISBANK', 'NEWCO'], 'and last ascending');
   assert.equal(th(sortBtn('RS 5D')).attrs['aria-sort'], 'ascending');
   assert.match(sortBtn('RS 5D').textContent, /▲/);
   assert.deepEqual(R.rvState().sort, { key: 'rs5', dir: 'asc' });

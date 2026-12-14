@@ -8,6 +8,10 @@ Axes (MPZ canonical display binding, 13 Dec 2026):
   y = L  continuous H20 robust peer-relative strength: the 20-session peer-relative log sum divided by
          1.4826 x prior-60 MAD x sqrt(20).
   Neither axis is a percentage.
+  x5, x20 (the Relative Strength tab's X, tracker item 14): RS over 5 and 20 sessions from the one RS kernel
+         (relative_strength.py), in % (100 x the sum of daily log relative returns against the equal-weight market),
+         computed from these same returns and this same eligibility, so both axes of that chart share one universe,
+         one return definition and one freeze. Sector x5/x20: the median over the same eligible members as R.
 
 Stage (ring, crossings, ladder) is the gated canonical state, never the sign of a score: L+ needs an H20 peer rank
 of at least 80, positive absolute and peer-relative logs and a daily scale of at least 20 bp; R+ needs a supported
@@ -52,7 +56,9 @@ STATES = ("positive", "not_positive", "unknown", "ineligible")
 STAGE_OF = {("positive", "positive"): "lead", ("not_positive", "positive"): "emer",
             ("positive", "not_positive"): "frag", ("not_positive", "not_positive"): "none"}
 COLUMNS = ("L", "R", "l_state", "r_state", "sector", "eligible", "l_reason", "r_reason", "category",
-           "r_diagnostic", "r_episodes")
+           "r_diagnostic", "r_episodes", "x5", "x20")
+RS_HORIZONS = (5, 20)
+XCOL = COLUMNS.index("x5")
 HERE = Path(__file__).resolve().parent
 
 
@@ -94,8 +100,9 @@ def code_version() -> str:
     """sha256 over this module, the pinned gates and the kernels they read (any edit changes the version)."""
     from . import (benchmarks, conditional_resilience, conditional_return, rolling_statistics, stock_leadership,
                    stock_ranking, temporal_groups)
+    from market_pulse import relative_strength
     mods = [stock_leadership, stock_ranking, conditional_return, conditional_resilience, rolling_statistics,
-            temporal_groups, benchmarks]
+            temporal_groups, benchmarks, relative_strength]
     h = hashlib.sha256(CONTRACT.encode())
     for p in [Path(__file__), *(HERE / "atlas_pinned" / n for n in sorted(GATES["blobs"])),
               *(Path(m.__file__) for m in mods)]:
@@ -137,6 +144,20 @@ def compute(m: MathInputs, pause=None):
     pause()
     R = resilience.measure(run)
     return L, R, lanes.classify(L, R)
+
+
+def market_rs(m: MathInputs) -> dict:
+    """{h: [T, N] RS over h sessions in %} from the one RS kernel on the Atlas's own returns and eligibility.
+
+    The benchmark is the equal-weight return of the stocks eligible at the previous close with a valid return
+    (relative_strength.market); a stock counts only on days it was itself eligible at the previous close."""
+    from market_pulse import relative_strength as K
+    from .benchmarks import prior_eligible
+    r = np.array(m.returns, dtype=float)
+    r[~np.isfinite(r) | (r <= -1)] = np.nan
+    eligible = np.asarray(m.eligible, dtype=bool)
+    rel = K.relative(np.where(prior_eligible(eligible), r, np.nan), K.market(r, eligible))
+    return {h: 100.0 * K.rs(rel, h) for h in RS_HORIZONS}
 
 
 DIGITS = 6     # published precision; medians are taken at full precision first, then rounded
@@ -190,6 +211,7 @@ def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, ef
     always computed from unrounded scores, so rounding never moves a median beyond its own last digit.
     pause: called every 256 stocks and per sector (a yield-or-cancel point; it changes no value)."""
     L, R, LN = cells if cells is not None else compute(m)
+    X = market_rs(m)
     T = len(m.sessions)
     rows = list(range(max(0, T - freezes - baseline), T))
     eligible = np.asarray(m.eligible, dtype=bool)
@@ -220,7 +242,8 @@ def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, ef
                         intern(R.reason[t, j], reasons, reason_code),
                         intern(LN.category[t, j], cats, cat_code),
                         _num(R.diagnostic[t, j], digits) if rs not in KNOWN else None,
-                        int(ep) if np.isfinite(ep) else None])
+                        int(ep) if np.isfinite(ep) else None,
+                        *(_num(X[h][t, j], None) for h in RS_HORIZONS)])
         if not any(c[4] for c in seq):
             continue
         cells_out[str(sym)] = seq
@@ -240,14 +263,20 @@ def build(m: MathInputs, cells=None, *, published_at: datetime | None = None, ef
             mix = {"lead": 0, "emer": 0, "frag": 0, "none": 0, "unk": 0}
             for c in el:
                 mix[stage(STATES[c[2]], STATES[c[3]]) or "unk"] += 1
-            pts.append({"L": _num(Lm, digits), "R": _num(Rm, digits), "q": quad(Lm, Rm), "mix": mix, "elig": len(el), "inel": len(mem) - len(el),
-                        "lk": sum(c[0] is not None for c in el), "rk": sum(c[1] is not None for c in el),
-                        "pk": sum(c[0] is not None and c[1] is not None for c in el)})
+            pt = {"L": _num(Lm, digits), "R": _num(Rm, digits), "q": quad(Lm, Rm), "mix": mix, "elig": len(el), "inel": len(mem) - len(el),
+                  "lk": sum(c[0] is not None for c in el), "rk": sum(c[1] is not None for c in el),
+                  "pk": sum(c[0] is not None and c[1] is not None for c in el)}
+            for i, h in enumerate(RS_HORIZONS, start=XCOL):
+                pt[f"x{h}"] = _num(median([c[i] for c in el]), digits)
+                pt[f"x{h}k"] = sum(c[i] is not None for c in el)
+            pts.append(pt)
         sector_points[g] = pts
 
     for seq in cells_out.values():                       # round the published scores only after the medians
         for c in seq:
             c[0], c[1] = _num(c[0], digits), _num(c[1], digits)
+            for i in range(XCOL, XCOL + len(RS_HORIZONS)):
+                c[i] = _num(c[i], digits)
 
     eff = [effective(m.sessions[t]) if effective else None for t in rows]
     sec_pts = [p for pts in sector_points.values() for p in pts]
