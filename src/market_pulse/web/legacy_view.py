@@ -1,6 +1,6 @@
 """Translate the project's DuckDB data to the legacy dashboard's API contract."""
 import csv
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from functools import lru_cache
 import json
 from io import StringIO
@@ -275,4 +275,20 @@ def setup(db, now, pipeline_status):
     capital = json.loads(strategy_file.read_text(encoding="utf-8"))["sizing"].get("capital_rupees")
     return {"glossary": glossary, "folders": folders, "status": status, "pipeline": pipeline_status,
             "capital": capital, "strategy_config": str(strategy_file), "inbox": str(nse_settings.path("inbox")),
-            "snapshot_as_of": pipeline.read_snapshot("strategy_latest.json").get("as_of")}
+            "snapshot_as_of": pipeline.read_snapshot("strategy_latest.json").get("as_of"),
+            "received": received(db, now)}
+
+
+def received(db, now, days=15):
+    """What Zerodha sent, one row per session of the last `days` calendar days: one-minute rows saved from the live
+    feed and from Kite history, the instruments they cover, how many carry open interest, and the latest save."""
+    since = history.session_time(now.date() - timedelta(days=days), time.min)
+    def ist(moment):
+        return moment.astimezone(history.IST).isoformat(timespec="minutes") if moment else None
+    return [dict(zip(("day", "live", "history", "instruments", "with_oi", "last_saved"), (*row[:5], ist(row[5])))) for row in db.execute("""
+        SELECT CAST(timezone('Asia/Kolkata', bar_start) AS DATE) AS day,
+               count(*) FILTER (WHERE source = 'kite_websocket'), count(*) FILTER (WHERE source = 'kite_historical'),
+               count(DISTINCT instrument_id), count(open_interest), max(last_observed_at)
+        FROM market.bars_1m WHERE bar_start >= ? AND bar_start < ?
+        GROUP BY 1 ORDER BY 1 DESC
+    """, [since, now]).fetchall() if history.regular_day(row[0])]

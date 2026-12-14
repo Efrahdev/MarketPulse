@@ -317,7 +317,7 @@ class HistoryTests(TestCase):
             with urlopen(base + "/api/stock?symbol=SBIN", timeout=5) as response:
                 self.assertIn(b'"symbol": "SBIN"', response.read())
             with urlopen(base + "/api/setup", timeout=5) as response:
-                self.assertIn(b'"storedMinutes": 0', response.read())
+                self.assertIn(b'"received": []', response.read())
             with urlopen(base + "/api/instruments", timeout=5) as response:
                 self.assertEqual(response.read(), b"[]")
             with urlopen(base + "/api/status", timeout=5) as response:
