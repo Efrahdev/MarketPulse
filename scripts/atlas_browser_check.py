@@ -87,7 +87,7 @@ def main():
                     check(n == len(payload["sectors"]), f"{tag}: ladder lists all {len(payload['sectors'])} published sectors ({n})")
                     check("Resilience (R, H40)" in page.inner_html(".atlas #field") and
                           "Relative strength (L, H20)" in page.inner_html(".atlas #field"), f"{tag}: both axis titles drawn")
-                    check("%" not in page.inner_text(".atlas #field"), f"{tag}: no axis value shown as a percentage")
+                    check("%" not in (page.text_content(".atlas #field") or ""), f"{tag}: no axis value shown as a percentage")
                     if len(payload["freezes"]) == 1:     # latest-only release: one freeze, nothing to step or replay
                         latest = page.inner_text(".atlas #fzl")
                         check(page.locator(".atlas #fzd button").count() == 1, f"{tag}: the stepper holds one freeze")

@@ -315,7 +315,7 @@ export function renderRotation(el) {
 /** Everything the chart draws, from the Atlas map and the one workspace reply bound to the same daily snapshot. */
 export function chartView(railGroups = null) {
   const r = rvState(), atlas = RS.atlas, picked = pickedDate(), ev = RS_EVIDENCE.view();
-  const g = gate({ atlas, picked, ev });
+  const g = gate({ atlas, picked, newest: newestDay(), ev });
   let model = null;
   if (g.state === 'ready') {
     if (RS.P !== atlas.map || RS.data !== ev.ws.data || RS.key !== g.key) { RS.P = atlas.map; RS.data = ev.ws.data; RS.key = g.key; RS.model = build(atlas.map, ev.ws.data); }
@@ -348,6 +348,7 @@ export function chartView(railGroups = null) {
     clearGroup: () => set({ sel: null }),
     showGroup: (id) => set(groupFocus(id)),
     openStock: (sym) => rotationStock(sym, { row: { session: model.session } }),
+    jump: g.mismatch ? jumpTo(g.freeze.session) : null,
     type: (text) => { r.query = text; },
     find: (text) => {
       const t = String(text || '').trim();
@@ -361,6 +362,22 @@ export function chartView(railGroups = null) {
       toast(`Nothing on this reading is named “${t}”.`);
     },
   };
+}
+
+/** The newest stored dashboard day (demo data aside), or null. */
+function newestDay() {
+  let best = null;
+  for (const x of (state.meta && state.meta.days) || []) if (x.dataset !== 'demo' && x.date && (!best || x.date > best)) best = x.date;
+  return best;
+}
+/** An explicit jump to the freeze's own day through the dashboard's day picker (its normal change handler loads the
+ *  day), or null when no stored day matches. It moves the dashboard date only, never the card's clock. */
+function jumpTo(session) {
+  const day = ((state.meta && state.meta.days) || []).find((x) => x.dataset !== 'demo' && x.date === session);
+  const sel = typeof document !== 'undefined' ? document.getElementById('daySel') : null;
+  if (!day || !sel) return null;
+  const key = `${day.dataset}|${day.date}`;
+  return { session, go: () => { sel.value = key; if (sel.value === key) sel.dispatchEvent(new Event('change', { bubbles: true })); } };
 }
 
 /** Stocks with a group in focus; a focused stock outside that group is cleared (it would no longer be shown as a

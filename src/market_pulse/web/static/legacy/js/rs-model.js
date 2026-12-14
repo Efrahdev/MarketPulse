@@ -264,14 +264,18 @@ export function members(model, groupId) {
 /** The chart's state machine: what to show, from the followed Atlas map and the evidence controller's two replies
  *  (rs-evidence.js). Pure, so every refusal is testable. ev = { status, ws, superseded } where status is
  *  {data: atlas status} | {error}, ws is {data} | {error} | {pending: true}, and superseded is a reason text. */
-export function gate({ atlas, picked, ev = {} }) {
+export function gate({ atlas, picked, newest = null, ev = {} }) {
   if (!atlas) return { state: 'loading', text: 'Loading the published Atlas map…' };
   if (atlas.kind === 'notReady') return { state: 'refused', text: atlasStatusText(atlas.status) };
   if (atlas.kind === 'error') return { state: 'refused', text: `The Atlas map could not be loaded (${atlas.error?.message || atlas.error || 'unknown error'}).` };
   const P = atlas.map, bad = checkAtlas(P);
   if (bad) return { state: 'refused', text: bad };
   const freeze = freezeOf(P);
-  if (picked && picked !== freeze.session) return { state: 'refused', freeze, text: `The chart is published only for the latest completed session, ${freeze.session}. The dashboard date is ${picked}, so the chart is not drawn rather than mix sessions.` };
+  // The dashboard on its newest stored day, later than the freeze, is treated like today: nothing newer exists, so the
+  // latest completed freeze is the reading as of that day (no look-ahead) and is drawn under its own date, with the
+  // dashboard date named beside it. Any other dashboard date that is not the freeze's is refused, with a way to jump.
+  const lead = picked && picked !== freeze.session && picked === newest && picked > freeze.session ? picked : null;
+  if (picked && picked !== freeze.session && !lead) return { state: 'refused', freeze, mismatch: picked, text: `The chart is published only for the latest completed session, ${freeze.session}. The dashboard date is ${picked}, so the chart is not drawn rather than mix sessions.` };
   const url = workspaceUrl(freeze);
   if (ev.superseded) return { state: 'refused', freeze, url, text: ev.superseded };
   const { status, ws } = ev;
@@ -285,5 +289,5 @@ export function gate({ atlas, picked, ev = {} }) {
   if (ws.error) return { state: 'refused', freeze, url, target, text: ws.error.status === 503 ? 'Rotation has not published its completed reading yet, so X is unavailable.' : `The Rotation reading could not be loaded (${ws.error.message || ws.error.status}).` };
   const wrong = checkWorkspace(ws.data, freeze, target);
   if (wrong) return { state: 'refused', freeze, url, target, text: wrong };
-  return { state: 'ready', freeze, url, target, key: evidenceKey(P, target) };
+  return { state: 'ready', freeze, url, target, key: evidenceKey(P, target), lead };
 }

@@ -276,7 +276,8 @@ export function createChart() {
     const ref = REFERENCE[m.reference] || REFERENCE.unknown;
     prov.replaceChildren(
       h('span', { class: 'rs-pill', text: 'COMPLETED SESSION' }),
-      h('strong', { text: dayLong(m.session) }),
+      h('strong', {}, h('time', { datetime: m.session, text: dayLong(m.session) })),
+      V.gate.lead ? h('span', { class: 'rs-lead', text: `The dashboard is on ${dayLong(V.gate.lead)}, which has no Atlas freeze yet; this is the newest completed one` }) : null,
       h('span', { title: ref, text: m.reference === 'verified' ? 'Observed reference' : m.reference === 'assumed' ? 'Assumed reference' : 'Unknown reference' }),
       h('span', { title: 'The Atlas freeze is rebuilt from stored end-of-day data, not recorded live on the day.', text: m.evidence === 'reconstructed' ? 'Reconstructed' : (m.evidence || 'evidence not stated') }),
       h('span', { text: `Both axes from daily snapshot ${m.rotation.snapshot} of this session` }),
@@ -328,7 +329,8 @@ export function createChart() {
       if (V.gate.state !== 'ready') {
         state.hidden = false;
         state.replaceChildren(h('p', { class: V.gate.state === 'loading' ? 'rs-muted' : 'rs-refused', text: V.gate.text }),
-          V.gate.state === 'refused' ? h('p', { class: 'rs-muted', text: 'Nothing is drawn rather than mix sessions or show a guess. The Leadership migration card keeps its own clock.' }) : null);
+          V.gate.state === 'refused' ? h('p', { class: 'rs-muted', text: 'Nothing is drawn rather than mix sessions or show a guess. The Leadership migration card keeps its own clock.' }) : null,
+          V.gate.state === 'refused' && V.jump ? h('p', {}, h('button', { type: 'button', class: 'rs-primary rs-jump', onclick: V.jump.go, title: 'Moves the dashboard date to the Atlas freeze; the Leadership migration clock is unchanged' }, `Show ${dayLong(V.jump.session)}`)) : null);
         plot.hidden = true; inspect.replaceChildren(); foot.replaceChildren(); L = null; built = null;
         for (const c of nodes.values()) c.remove(); nodes.clear(); gLab.replaceChildren(); gRing.replaceChildren();
         return;

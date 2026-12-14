@@ -282,6 +282,24 @@ test('a past dashboard date is refused rather than mixed with the latest freeze;
   assert.equal(M.gate({ atlas: map, picked: FREEZE, ev: evOf() }).state, 'ready');
   assert.equal(M.gate({ atlas: map, picked: null, ev: evOf() }).state, 'ready');
 });
+test('Windows acceptance 14 Dec: the dashboard on its newest stored day, later than the freeze, shows the latest freeze like today', () => {
+  const map = { kind: 'map', map: atlas() };
+  // staging copy: data through 2026-12-14, Atlas freeze 2026-12-11; the dashboard lands on its newest day
+  let g = M.gate({ atlas: map, picked: '2026-12-14', newest: '2026-12-14', ev: evOf() });
+  assert.equal(g.state, 'ready'); assert.equal(g.lead, '2026-12-14'); assert.equal(g.freeze.session, FREEZE);
+  assert.equal(M.gate({ atlas: map, picked: FREEZE, newest: '2026-12-14', ev: evOf() }).lead, null, 'the freeze day itself needs no note');
+  assert.equal(M.gate({ atlas: map, picked: null, newest: '2026-12-14', ev: evOf() }).lead, null);
+  // an older day chosen on purpose is still refused, and says which date to jump to
+  g = M.gate({ atlas: map, picked: '2026-12-10', newest: '2026-12-14', ev: evOf() });
+  assert.equal(g.state, 'refused'); assert.equal(g.mismatch, '2026-12-10'); assert.equal(g.freeze.session, FREEZE);
+  // a newest day earlier than the freeze would be look-ahead: refused
+  assert.equal(M.gate({ atlas: map, picked: '2026-12-10', newest: '2026-12-10', ev: evOf() }).state, 'refused');
+  // no list of days (or an unknown one): the old rule stands
+  assert.equal(M.gate({ atlas: map, picked: '2026-12-14', ev: evOf() }).state, 'refused');
+  // the rest of the evidence checks still apply on the newest day
+  assert.equal(M.gate({ atlas: map, picked: '2026-12-14', newest: '2026-12-14', ev: evOf(reply({ snapshot: 42 })) }).state, 'refused');
+  assert.equal(M.gate({ atlas: map, picked: '2026-12-14', newest: '2026-12-14', ev: { ...evOf(), superseded: 'withdrawn' } }).state, 'refused');
+});
 test('a new freeze moves both axes together: a new workspace address, and the old reply is refused', () => {
   const next = { kind: 'map', map: atlas({ session: '2026-12-12' }) };
   const g = M.gate({ atlas: next, picked: null, ev: {} });
@@ -314,6 +332,22 @@ test('group focus uses the Rotation reply’s own classification (sector or indu
 const rot = read('rotation.js');
 const cut = (s, a, b) => { const i = s.indexOf(a), j = b ? s.indexOf(b, i) : s.length; assert.ok(i >= 0 && j > i, a); return s.slice(i, j); };
 const sha = (x) => createHash('sha256').update(x).digest('hex');
+test('Windows acceptance 14 Dec: the newest stored day and the jump use the dashboard day picker, never the card clock', () => {
+  const src = cut(rot, '/** The newest stored dashboard day', '/** Stocks with a group in focus');
+  assert.doesNotMatch(src, /rvState|clk|set\(/, 'no chart or card state is touched');
+  const sel = { value: 'live|2026-12-14', events: [], dispatchEvent(e) { this.events.push([e.type, this.value]); } };
+  const st = { meta: { days: [{ dataset: 'live', date: '2026-12-14' }, { dataset: 'demo', date: '2026-12-20' }, { dataset: 'live', date: '2026-12-11' }, { dataset: 'eod', date: '2026-12-11' }] } };
+  globalThis.Event ||= class { constructor(t) { this.type = t; } };
+  const mk = new Function('state', 'document', src + ';return { newestDay, jumpTo };');
+  const { newestDay, jumpTo } = mk(st, { getElementById: (id) => (id === 'daySel' ? sel : null) });
+  assert.equal(newestDay(), '2026-12-14', 'demo data is never the newest day');
+  const j = jumpTo('2026-12-11');
+  assert.equal(j.session, '2026-12-11');
+  j.go();
+  assert.deepEqual(sel.events, [['change', 'live|2026-12-11']], 'the picker is moved and its own change handler loads the day');
+  assert.equal(jumpTo('2026-12-05'), null, 'no stored day, no jump');
+  assert.equal(mk({ meta: { days: [] } }, { getElementById: () => sel }).newestDay(), null);
+});
 test('the Leadership migration card is byte-identical to production c2e6333 apart from the one controls slot', () => {
   const now = cut(rot, 'function migrationPanel(', '\n// ---------------------------------------------------------------- stock card')
     .replace('function migrationPanel(groups, sel, w, controls = null) {', 'function migrationPanel(groups, sel, w) {')
@@ -667,6 +701,22 @@ test('a refused gate draws nothing and says why', () => {
   assert.equal(dots(chart).length, 0);
   assert.match(chart.root.textContent, /not for the Atlas freeze/);
   assert.match(chart.root.textContent, /keeps its own clock/);
+});
+test('Windows acceptance 14 Dec: the provenance carries the session as a machine date, names a newer dashboard date, and a refusal offers the jump', () => {
+  const { m } = ready(), chart = C.createChart(), { v } = view(m);
+  chart.update(v);
+  const t = find(chart.root, (n) => n.tagName === 'time');
+  assert.equal(t.attrs.datetime, FREEZE, 'the displayed date is tied to the ISO session');
+  assert.ok(!find(chart.root, (n) => n.classList.contains('rs-lead')), 'no note when the dashboard is on the freeze day or today');
+  chart.update({ ...v, gate: { ...v.gate, lead: '2026-12-14' } });
+  assert.match(find(chart.root, (n) => n.classList.contains('rs-lead')).textContent, /dashboard is on .*14 Dec.* no Atlas freeze yet/);
+  let jumped = 0;
+  chart.update({ ...v, model: null, gate: { state: 'refused', mismatch: '2026-12-10', text: 'The chart is published only for the latest completed session, 2026-12-11.' }, jump: { session: FREEZE, go: () => jumped++ } });
+  const b = find(chart.root, (n) => n.classList.contains('rs-jump'));
+  assert.match(b.textContent, /Show .*11 Dec/);
+  b.fire('click'); assert.equal(jumped, 1);
+  chart.update({ ...v, model: null, gate: { state: 'refused', text: 'other' }, jump: null });
+  assert.ok(!find(chart.root, (n) => n.classList.contains('rs-jump')), 'no jump without a stored day for the freeze');
 });
 test('focus and group: the focused stock is labelled, others outside the group are dimmed, and the card offers the stock card', () => {
   const { m } = ready(), chart = C.createChart();

@@ -42,6 +42,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,6 +69,23 @@ def dots(page):
     return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.rs-panel .rs-dot')].map(c => {
         const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(c.style.transform) || [];
         return [c.dataset.key, [+m[1], +m[2]]]; }))""")
+
+
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def shown_date(page, iso):
+    """The provenance date as displayed: its <time datetime> must be the ISO session and its text must read as that
+    day (weekday, day, month, year), whatever punctuation the browser's en-GB format adds (e.g. 'Tue, 8 Dec 2026')."""
+    t = page.locator(".rs-panel .rs-prov time")
+    if t.count() != 1:
+        return False, "no <time> in the provenance"
+    attr, text = t.get_attribute("datetime"), t.inner_text().strip()
+    d = date.fromisoformat(iso)
+    words = [str(int(w)) if w.isdigit() else w for w in re.findall(r"[A-Za-z]+|\d+", text)]
+    ok = attr == iso and words == [WEEKDAYS[d.weekday()], str(d.day), MONTHS[d.month - 1], str(d.year)]
+    return ok, f"datetime={attr!r} shown={text!r}"
 
 
 def settle(page, ms=700):
@@ -121,7 +139,11 @@ def main():
     if not check(all(len(v["points"]) > 0 for v in expect.values()), "every layer has plotted points on this data (populated real data)"):
         return 1
     want = {k: {("sector:" if k.startswith("sectors") else "stock:") + i for i in v["points"]} for k, v in expect.items()}
-    some_stock = sorted(expect["stocks:20"]["points"])[0]
+    # a stock plotted at both horizons, so the 5-session search must also focus exactly one dot
+    both = sorted(set(expect["stocks:20"]["points"]) & set(expect["stocks:5"]["points"]))
+    if not check(bool(both), "a stock is plotted at both horizons"):
+        return 1
+    some_stock = both[0]
     plotted_sectors = sorted(expect["sectors:20"]["points"])
     receipt = {"base": args.base, "compare_base": args.compare_base, "candidate_commit": candidate_commit(), "freeze": fz,
                "daily_snapshot_id": snap, "runs": [], "expected": {k: len(v["points"]) for k, v in expect.items()}}
@@ -150,7 +172,11 @@ def main():
                 t0 = time.perf_counter()
                 page.goto(args.base + "/#rotation", wait_until="domcontentloaded")
                 page.locator(DRAWN).first.wait_for(timeout=60000)
-                run = {"view": tag, "cold_ms": round((time.perf_counter() - t0) * 1000)}
+                # the dashboard's own day loads after the first paint: wait until the chart is ready on that day
+                # (search enabled), so later steps never race a re-render. The default day is the newest stored day.
+                page.wait_for_function("() => { const s = document.querySelector('.rs-panel .rs-search'); return s && !s.disabled; }", timeout=60000)
+                run = {"view": tag, "cold_ms": round((time.perf_counter() - t0) * 1000),
+                       "dashboard_day": page.evaluate("() => document.getElementById('daySel')?.value || null")}
                 nav = page.evaluate("[...document.querySelectorAll('nav a')].map(a => a.textContent.trim())")
                 check(nav.count("Relative Strength") >= 1 and "Rotation" not in nav, f"{tag}: nav says Relative Strength, not Rotation ({nav})")
                 check(page.locator(".orb-rail").count() == 1, f"{tag}: one Leadership migration card")
@@ -162,7 +188,11 @@ def main():
                 check(drawn == want["sectors:20"], f"{tag}: sector dots are exactly the {len(want['sectors:20'])} identities of the API join "
                       f"(missing {sorted(want['sectors:20'] - drawn)[:5]}, extra {sorted(drawn - want['sectors:20'])[:5]})")
                 prov = page.inner_text(".rs-panel .rs-prov")
-                check(f"daily snapshot {snap}" in prov and fz in prov, f"{tag}: provenance names daily snapshot {snap} of {fz} ({prov[:140]!r})")
+                ok, said = shown_date(page, fz)
+                check(f"daily snapshot {snap}" in prov and ok, f"{tag}: provenance shows {fz} and daily snapshot {snap} ({said}; {prov[:140]!r})")
+                day = (run["dashboard_day"] or "|").split("|")[1]
+                if day and day != fz:
+                    check(page.locator(".rs-panel .rs-lead").count() == 1, f"{tag}: the dashboard day {day} differs from the freeze {fz} and the chart says so")
                 html = page.inner_html(".rs-panel .rs-plot")
                 check("Relative log return" in html and "Atlas R, H40" in html, f"{tag}: both axis titles drawn (relative log return; Atlas R, H40)")
                 check(page.locator(".rs-panel .rs-zero").count() >= 2, f"{tag}: both zero lines drawn")
@@ -202,7 +232,12 @@ def main():
                       f"(missing {sorted(want['stocks:5'] - drawn)[:5]}, extra {sorted(drawn - want['stocks:5'])[:5]})")
                 page.fill(".rs-panel .rs-search", some_stock)
                 page.press(".rs-panel .rs-search", "Enter")
-                settle(page, 300)
+                try:
+                    page.wait_for_function("""s => { const i = document.querySelector('.rs-panel .rs-inspect .rs-card-head strong');
+                        return i && i.textContent === s && document.querySelectorAll('.rs-panel .rs-on').length === 1; }""",
+                                           arg=some_stock, timeout=5000)
+                except Exception:  # noqa: BLE001 - reported by the checks below
+                    pass
                 check(some_stock in page.inner_text(".rs-panel .rs-inspect"), f"{tag}: search focuses {some_stock} and shows its inspector")
                 check(page.locator(".rs-panel .rs-on").count() == 1, f"{tag}: exactly one dot is focused")
                 # Open stock card: a NEW tab on that stock's page; this tab stays

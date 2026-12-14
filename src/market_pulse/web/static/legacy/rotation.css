@@ -675,6 +675,9 @@ html .view-rotation.pz {
 .view-rotation.pz .rs-muted {color:var(--pz-muted);}
 .view-rotation.pz .rs-state {padding:28px 6px;min-height:200px;}
 .view-rotation.pz .rs-refused {border-left:3px solid var(--pz-amber);background:#fbf6ec;padding:10px 12px;margin:0 0 8px;}
+.view-rotation.pz .rs-lead {color:var(--pz-amber);font-family:system-ui,sans-serif;}
+.view-rotation.pz .rs-jump {font-size:12px;min-height:32px;padding:6px 12px;font-weight:600;color:var(--pz-blue);border:1px solid var(--pz-blue);background:transparent;border-radius:6px;cursor:pointer;}
+@media (pointer:coarse) { .view-rotation.pz .rs-jump {min-height:44px;} }
 .view-rotation.pz .rs-plot {position:relative;min-width:0;}
 .view-rotation.pz .rs-svg {display:block;width:100%;height:auto;touch-action:manipulation;user-select:none;}
 .view-rotation.pz .rs-svg:focus-visible {outline:2px solid var(--pz-blue);outline-offset:3px;border-radius:3px;}
