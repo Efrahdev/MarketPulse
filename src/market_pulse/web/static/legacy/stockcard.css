@@ -249,7 +249,7 @@
 .detail.bento-card.sc2-card {
   --sc-paper: #edf1f6; --sc-white: #fff; --sc-edge: #d9e1eb; --sc-ink: #26374c;
   --sc-muted: #536577; --sc-depth: 0 3px 8px rgba(24,56,83,.12);
-  --volc:#b3c5d6; --dlvc:#4a779e; --cup:#089582; --cdn:#e64c5d;
+  --volc:#b3c5d6; --dlvc:#4a779e; /* candles keep the shared TradingView pair, --cup and --cdn, as on Momentum */
   --up:#087f65; --down:#bd3443; --oiadd:#087f65; --oired:#bd3443;
   background:var(--sc-paper); color:var(--sc-ink); border:0; border-radius:16px;
   padding:clamp(10px,1.45vw,22px);

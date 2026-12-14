@@ -17,6 +17,7 @@
 // Rollback: core.js ATLAS_ENABLED = false hides the tab ('#atlas' then lands on Rotation); config/atlas.json
 // producer_enabled = false stops the producer. Nothing else in the dashboard depends on this file.
 import { state, api } from './core.js';
+import { pulseInfo } from './util.js';
 import { Q, QSUB, QORD, WK, model, ticks, trailSegments, placeLabels, freezeDayKey, frozenCardHref } from './atlas-model.js';
 import { createFollower, mapKey } from './atlas-poll.js';
 
@@ -50,18 +51,21 @@ const SHELL = `
     <div class="seg" role="group" aria-label="What the map shows"><button data-mode="sectors" aria-pressed="true">Sectors</button><button data-mode="stocks" aria-pressed="false">All stocks</button></div>
     <span class="crumb" id="crumb"></span>
     <div class="fz" aria-label="Daily freeze"><button class="stp" id="fzPrev" aria-label="Previous freeze">‹</button><div class="fzd" id="fzd"></div><button class="stp" id="fzNext" aria-label="Next freeze">›</button><button class="stp" id="fzPlay" aria-label="Replay the last ten freezes">▶</button><span class="fzl" id="fzl"></span></div>
+    <span class="finfo" id="fInfo"></span>
+    <button class="fx" id="fExpand" type="button" aria-haspopup="dialog" aria-controls="radarDlg" aria-expanded="false" aria-label="Expand the map" title="Expand the map"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/></svg></button>
    </div>
    <svg class="field" id="field" role="group" aria-label="Resilience against peer strength"></svg>
    <div class="tip" id="tip" role="status"></div>
    <div class="fleg" id="fleg"></div>
   </div>
-  <aside class="side">
-   <section><div class="sh"><h2>Sectors by stage</h2><span class="s" id="ladS">last 10 freezes</span></div><div class="ribh" aria-hidden="true"><span></span><span id="ribd"></span><span style="text-align:right" id="ribx">5-day drift</span></div><div class="lad" id="ladder"></div></section>
-   <section id="pickSec"><div id="pick"></div></section>
-   <section><div class="sh"><h2 id="crossT">Crossed this week</h2><span class="s" id="crossS"></span></div><div class="cx" id="cross"></div></section>
+  <aside class="side stagep">
+   <section><div class="sh"><h2>Sectors by stage</h2><span class="s" id="ladS">last 10 freezes</span><span class="finfo" id="ladInfo"></span></div><div class="ribh" aria-hidden="true"><span id="ribd"></span><span id="ribx">5-day drift</span></div><div class="lad" id="ladder"></div></section>
   </aside>
  </div>
- <div class="rfoot" id="rfoot"></div>
+ <div class="rlow">
+  <section id="pickSec"><div id="pick"></div></section>
+  <section><div class="sh"><h2 id="crossT">Crossed this week</h2><span class="s" id="crossS"></span></div><div class="cx" id="cross"></div></section>
+ </div>
 </section>
 <section id="vEv" role="tabpanel" aria-labelledby="tEv" hidden>
 <section class="bar" aria-label="Replay clock">
@@ -90,7 +94,8 @@ const SHELL = `
 <h4>Anywhere on Atlas</h4><table><tr><td><kbd>R</kbd> <kbd>E</kbd></td><td>Rotation or Evidence</td></tr><tr><td><kbd>?</kbd></td><td>This list</td></tr></table>
 <h4>Rotation</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous or next freeze</td></tr><tr><td><kbd>Tab</kbd> then <kbd>Enter</kbd></td><td>Open a sector or pick a stock</td></tr><tr><td><kbd>S</kbd></td><td>Sectors or all stocks</td></tr><tr><td><kbd>Esc</kbd></td><td>Back to sectors</td></tr><tr><td><kbd>O</kbd></td><td>Open the picked stock in Evidence</td></tr><tr><td><kbd>P</kbd></td><td>Replay the last ten freezes</td></tr></table>
 <h4>Evidence</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd> or <kbd>[</kbd> <kbd>]</kbd></td><td>Previous or next freeze (minute steps are unavailable)</td></tr><tr><td><kbd>L</kbd></td><td>Latest freeze</td></tr><tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>Next or previous stock</td></tr><tr><td><kbd>1</kbd> to <kbd>4</kbd></td><td>Discovery, Swing, Intraday, Record</td></tr><tr><td><kbd>/</kbd></td><td>Search</td></tr></table>
-</div></dialog>`;
+</div></dialog>
+<dialog id="radarDlg" class="atlas-dlg radar-dlg" aria-labelledby="radarT"><div class="dh"><strong id="radarT">Resilience against peer strength</strong><button id="radarX" type="button" aria-label="Close the expanded map">Close</button></div><div class="rdb" id="radarBody"></div></dialog>`;
 
 // ---------------------------------------------------------------- field geometry
 let W = 900, H = 760; const MG = { l: 46, r: 14, t: 14, b: 38 };
@@ -232,7 +237,7 @@ const cov = p => `L ${p.lk} · R ${p.rk} · paired ${p.pk} of ${p.elig}`;
 const since = k => (k == null ? 'since: unavailable' : 'since ' + M.dl(k));
 const COVT = 'Eligible stocks with known peer strength (L), with supported resilience (R), and with both. Each median uses its own axis’s known stocks.';
 function renderLadder() {
-  const i = rot.i; $('#ribd').innerHTML = `<span>${M.latestOnly ? 'earlier: unavailable' : M.dl(Math.max(M.FW0, i - 9))}</span><span>${M.dl(i)}</span>`;
+  const i = rot.i; $('#ribd').textContent = M.latestOnly ? 'Ribbon: earlier unavailable, ' + M.dl(i) : 'Ribbon: ' + M.dl(Math.max(M.FW0, i - 9)) + ' to ' + M.dl(i);
   $('#ladS').textContent = M.latestOnly ? 'latest freeze only' : 'last 10 freezes'; $('#ribx').textContent = M.latestOnly ? '5-day drift: unavailable' : '5-day drift';
   const rows = M.SECTORS.map(s => ({ s, p: M.sp(s.id, i) })).filter(r => r.p)
     .sort((a, b) => (a.p.q ? QORD[a.p.q] : 9) - (b.p.q ? QORD[b.p.q] : 9) || ((b.p.L ?? 0) / dom().y + (b.p.R ?? 0) / dom().x) - ((a.p.L ?? 0) / dom().y + (a.p.R ?? 0) / dom().x));
@@ -259,11 +264,11 @@ function noCross(i) {
   return `No stock changed stage in the last ${WK} freezes${where}${n < pool.length ? ` among the ${n} of ${pool.length} with a known stage on consecutive freezes` : ''}.`;
 }
 function renderPick() {
-  const el = $('#pick'), i = rot.i;
+  const el = $('#pick'), i = rot.i; $('#pickSec').hidden = false;
   if (!rot.sym) {
     if (rot.sec) { const p = M.sp(rot.sec, i); const d = M.drift(p, M.sp(rot.sec, i - 5), M.P.ranges.sectors);
-      el.innerHTML = `<div class="pk"><h3>${esc(M.SECN[rot.sec])} <small>${p.elig} eligible${p.inel ? ` · ${p.inel} ineligible` : ''}</small></h3><div class="sc2"><div><label>Stage</label><strong class="${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</strong></div><div><label>Resilience</label><strong>${f2(p.R)}</strong></div><div><label>Rel. strength</label><strong>${f2(p.L)}</strong></div></div><div class="ps">${p.q ? `<div><span>Since</span><span>${M.latestOnly ? na(NA.earlier) : M.dl(M.secSince(rot.sec, i))}</span></div>` : `<div><span>Not plotted</span><span>${esc(M.secWhy(p))}</span></div>`}${d ? `<div><span>5-day drift</span><span>${d.g} ${d.txt}</span></div>` : ''}<div><span title="${COVT}">Coverage</span><span>${cov(p)}</span></div></div><p class="empty">Pick a stock on the map or in the list below.</p></div>`; return; }
-    el.innerHTML = `<p class="empty">Click a sector to see its stocks, or switch to all stocks.</p>`; return; }
+      el.innerHTML = `<div class="pk"><h3>${esc(M.SECN[rot.sec])} <small>${p.elig} eligible${p.inel ? ` · ${p.inel} ineligible` : ''}</small></h3><div class="sc2"><div><label>Stage</label><strong class="${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</strong></div><div><label>Resilience</label><strong>${f2(p.R)}</strong></div><div><label>Rel. strength</label><strong>${f2(p.L)}</strong></div></div><div class="ps">${p.q ? `<div><span>Since</span><span>${M.latestOnly ? na(NA.earlier) : M.dl(M.secSince(rot.sec, i))}</span></div>` : `<div><span>Not plotted</span><span>${esc(M.secWhy(p))}</span></div>`}${d ? `<div><span>5-day drift</span><span>${d.g} ${d.txt}</span></div>` : ''}<div><span title="${COVT}">Coverage</span><span>${cov(p)}</span></div></div></div>`; return; }
+    el.replaceChildren(); $('#pickSec').hidden = true; return; }
   const sym = rot.sym, p = M.stk(sym, i), c = M.cell(sym, i), unk = !p || p.q == null, cat = c ? M.category(c[8]) : null;
   el.innerHTML = `<div class="pk"><h3>${esc(sym)} <small>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')}${p ? '' : ' · not eligible'}</small></h3>
    <div class="sc2"><div><label>Stage</label><strong class="${unk ? '' : 'c-' + p.q}">${unk ? 'Not plotted' : Q[p.q]}</strong></div><div><label>Resilience</label><strong>${p && p.R != null ? f2(p.R) : '?'}</strong></div><div><label>Rel. strength</label><strong>${p && p.L != null ? f2(p.L) : '?'}</strong></div></div>
@@ -283,30 +288,25 @@ function renderHead() {
 }
 function renderBar() {
   const i = rot.i; $$('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === rot.mode && !(rot.mode === 'sectors' && rot.sec))));
-  $('#crumb').innerHTML = rot.sec ? `<button data-back="1">All sectors</button> / <b style="color:var(--ink)">${esc(M.SECN[rot.sec])}</b> stocks` : rot.mode === 'stocks' ? 'Every eligible stock with both gates known' : 'Sector medians, ring shows members by stage';
+  $('#crumb').innerHTML = rot.sec ? `<button data-back="1">All sectors</button> / <b style="color:var(--ink)">${esc(M.SECN[rot.sec])}</b> stocks` : '';
   let d = ''; for (let k = M.I0; k <= M.IN; k++) d += `<button data-fz="${k}" aria-label="${M.dl(k, true)} freeze" aria-current="${k === i}" title="${M.dl(k)}"><i></i></button>`;
   $('#fzd').innerHTML = d; $('#fzl').textContent = M.dl(i, true);
   $('#fzPrev').disabled = i <= M.I0; $('#fzNext').disabled = i >= M.IN; $('#fzPlay').textContent = rot.play ? '❚❚' : '▶'; $('#fzPlay').setAttribute('aria-label', rot.play ? 'Pause' : M.latestOnly ? 'Replay unavailable: ' + NA.earlier : 'Replay the last ten freezes');
   $('#fzPlay').disabled = M.latestOnly; $('#fzPlay').title = M.latestOnly ? 'Replay unavailable: ' + NA.earlier : '';
   const un = unplotted(), dot = q => `<svg viewBox="-7 -7 14 14"><circle r="5" style="fill:${COL[q]}"/></svg>`;
-  $('#fleg').innerHTML = (rot.mode === 'sectors' && !rot.sec ? `<span><svg viewBox="-7 -7 14 14"><circle r="5" fill="var(--ink2)"/><circle r="6.3" fill="none" stroke="var(--lead)" stroke-width="1.5"/></svg>Bubble: sector median · number: eligible names · ring: members by stage</span><span>${M.latestOnly ? 'Trail: unavailable (latest freeze only)' : 'Trail: last 10 freezes, faint to strong'}</span>` : `<span>${dot('lead')}${dot('emer')}${dot('frag')}${dot('none')} Stock stage (from the L and R gates)</span><span><svg viewBox="-8 -8 16 16"><circle r="3.5" fill="var(--ink2)"/><circle r="6.5" fill="none" stroke="var(--ink2)" stroke-width="1.3"/></svg>${M.latestOnly ? 'Crossed this week: unavailable' : 'Crossed this week'}</span><span>${M.latestOnly ? 'Trail: unavailable (latest freeze only)' : 'Hover or pick a stock for its trail'}</span>`)
-    + `<span>Usual order of a rotation: Neither → Emerging → Leadership → Leader only (a reading guide, not a rule)</span>`
-    + (un.length ? `<span>Not plotted: ${un.map(u => u.sec ? `<button class="btnl" data-rsec="${esc(u.sec)}">${esc(u.name)}</button> (${esc(u.why)})` : `<button class="btnl" data-rsym="${esc(u.sym)}">${esc(u.sym)}</button> (${esc(u.why)})`).join(', ')}</span>` : '');
+  // The reading guide (bubbles, rings, trails, the usual order of a rotation) lives in the map's (i) note.
+  // Data that is missing stays on the surface: what the latest-only release cannot show, and what is not plotted.
+  const gaps = M.latestOnly ? ['Trail: unavailable (latest freeze only)', ...(rot.mode === 'stocks' || rot.sec ? ['Crossed this week: unavailable'] : [])] : [];
+  $('#fleg').innerHTML = gaps.map(g => `<span>${g}</span>`).join('') + (un.length ? `<span>Not plotted: ${un.map(u => u.sec ? `<button class="btnl" data-rsec="${esc(u.sec)}">${esc(u.name)}</button> (${esc(u.why)})` : `<button class="btnl" data-rsym="${esc(u.sym)}">${esc(u.sym)}</button> (${esc(u.why)})`).join(', ')}</span>` : '');
 }
 function renderFoot() {
   const P = M.P, s = P.source;
-  $('#rfoot').innerHTML = `<span>Resilience (x) is the supported H40 expected-loss episode score; peer strength (y) is the continuous H20 robust peer-relative score (Atlas’s own; the RS columns elsewhere are against the equal-weight F&O market). Neither is a percentage. A stock’s colour is its gate stage (L+ and R+), not the sign of its score, so a stock can sit above zero without being L+.</span><span>Sector point: median of its eligible names, each axis over its own known stocks. Points beyond the axis range sit on its edge.</span>`;
-  $('#afoot').innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span><span>Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.</span>`;
+  $('#afoot').innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span>`;
 }
-function renderRot() { renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); fitLadder(); }
-/** Desktop: cap only the ladder so the whole side column (ladder, pick, crossings) fits beside the map. */
-function fitLadder() {
-  const lad = $('#ladder'), side = lad && lad.closest('.side'), f = svg(); if (!side || !f) return;
-  lad.style.removeProperty('--lad-max');
-  if (innerWidth <= 900) return;
-  const other = side.getBoundingClientRect().height - lad.getBoundingClientRect().height, fh = f.getBoundingClientRect().height;
-  if (fh > 0) lad.style.setProperty('--lad-max', Math.max(220, Math.round(fh - other)) + 'px');
-}
+function renderRot() { if (RADAR_HOME && !$('#radarDlg').open) restoreMap(false); renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); fitLadder(); }
+/** Sectors by stage shows every sector at once (owner brief 22, 23): no cap and no inner scroll. Kept as a hook so an
+ *  older cap set by an earlier build is cleared. */
+function fitLadder() { const lad = $('#ladder'); if (lad) lad.style.removeProperty('--lad-max'); }
 
 // ---------------------------------------------------------------- tooltip
 function showTip(n) {
@@ -523,13 +523,55 @@ function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }
 const live = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && !!M;   // keys and resize act only on a shown map
 
+/* The map's own notes, on demand (owner brief 17): what the axes, bubbles and trails mean, and where the data comes from. */
+function mapNotes() {
+  $('#fInfo').replaceChildren(pulseInfo('atlas-map-info', 'Reading the map',
+    { h: 'Axes' },
+    { p: [{ b: 'Resilience (x)' }, ' is the supported H40 expected-loss episode score. ', { b: 'Peer strength (y)' }, ' is the continuous H20 robust peer-relative score: Atlas’s own, while the RS columns elsewhere are against the equal-weight F&O market. Neither is a percentage.'] },
+    { p: ['A stock’s colour is its ', { u: 'gate stage' }, ' (L+ and R+), not the sign of its score, so a stock can sit above zero without being L+.'] },
+    { h: 'Sectors' },
+    { ul: [['Bubble: the median of the sector’s eligible names, each axis over its own known stocks.'], ['Number: eligible names. Ring: members by stage.'], ['Trail: the last 10 freezes, faint to strong.'], ['Points beyond the axis range sit on its edge.']] },
+    { h: 'All stocks' },
+    { ul: [['Every eligible stock with both gates known, coloured by stage.'], ['A ringed point crossed stage this week.'], ['Hover or pick a stock for its trail.']] },
+    { h: 'Rotation' },
+    { p: ['Usual order: ' + Q.none + ' → ' + Q.emer + ' → ' + Q.lead + ' → ' + Q.frag + '. A reading guide, ', { b: 'not a rule' }, '.'] },
+    { h: 'Source' },
+    'Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.',
+    { p: ['Select a sector to see its stocks; ', { k: 'Esc' }, ' goes back to sectors.'] }));
+  $('#ladInfo').replaceChildren(pulseInfo('atlas-ladder-info', 'Reading Sectors by stage',
+    { ul: [[{ b: 'Ribbon' }, ': the sector’s stage on each of the last 10 freezes, oldest on the left.'], [{ b: 'Drift' }, ': how the sector point moved over the last 5 freezes.'], [{ b: 'Bar' }, ': its eligible names by stage.'], [{ b: 'Coverage' }, ': ' + COVT]] },
+    { p: ['Sorted by stage, then by position on the map. Select a sector to see its stocks.'] }));
+}
+/* The expanded map (owner brief 21): the same map moved into a dialog of about 90% of the viewport, then moved back.
+   One map element, so every point, label, key and click behaves exactly as on the page. */
+let RADAR_HOME = null;
+function expandMap() {
+  const d = $('#radarDlg'), fw = $('#fwrap'); if (!d || d.open || !fw) return;
+  RADAR_HOME = { parent: fw.parentNode, next: fw.nextSibling };
+  $('#radarBody').append(fw); fw.classList.add('expanded'); $('#fExpand').setAttribute('aria-expanded', 'true');
+  d.showModal(); drawField(); $('#radarX').focus();
+}
+function restoreMap(focus = true) {
+  const fw = $('#fwrap'); if (!fw || !RADAR_HOME) return;
+  fw.classList.remove('expanded'); RADAR_HOME.parent.insertBefore(fw, RADAR_HOME.next); RADAR_HOME = null;
+  $('#fExpand').setAttribute('aria-expanded', 'false');
+  if (rot.view === 'rot' && focus) { drawField(); fitLadder(); }
+  if (focus) $('#fExpand').focus();
+}
 function bind() {
   if (BOUND) return; BOUND = true;
+  mapNotes();
+  const radar = $('#radarDlg');
+  radar.addEventListener('close', () => restoreMap(true));
+  // a click on the dimmed backdrop (the dialog box itself, outside its content) closes it
+  radar.addEventListener('click', e => { if (e.target === radar) radar.close(); });
   ROOT.addEventListener('click', e => {
     if (!M) return;
     const tb = e.target.closest('[data-view]'); if (tb) { setView(tb.dataset.view); return; }
     if (e.target.closest('#keysBtn')) { $('#keys').showModal(); return; }
     if (e.target.closest('#keysX')) { $('#keys').close(); return; }
+    if (e.target.closest('#fExpand')) { expandMap(); return; }
+    if (e.target.closest('#radarX')) { $('#radarDlg').close(); return; }
     const n = LAYER && fieldTarget(e); if (n) { if (n.dataset.kind === 'sec') drill(n.dataset.id); else pickStock(n.dataset.id); return; }
     const tr = e.target.closest('tr[data-esym]'); if (tr) { ev.sym = tr.dataset.esym; ev.sheet = innerWidth <= 900; renderEv(); return; }
     const it = e.target.closest('[data-itab]'); if (it) { ev.tab = it.dataset.itab; renderInsp(); return; }
@@ -567,6 +609,7 @@ function bind() {
     if (!live()) return;
     const tag = (e.target.tagName || '').toLowerCase(); if (tag === 'input' && e.target.type !== 'checkbox' && e.target.type !== 'range' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
     if ($('#keys').open || document.querySelector('.sheet.open')) return;
+    if ($('#radarDlg').open && e.key === 'Escape') return;   // the dialog closes itself and returns focus to its button
     const own = (fn) => { e.preventDefault(); e.stopImmediatePropagation(); fn(); };
     if (e.key === '?') return own(() => $('#keys').showModal());
     if (e.key === 'r' || e.key === 'R') return own(() => setView('rot'));

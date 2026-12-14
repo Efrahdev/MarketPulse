@@ -15,9 +15,16 @@ test('approved renderer and design tokens parse',()=>{
   assert.ok(approvedCSS.includes(':host([data-mode="dark"])'));
   assert.ok(approvedMastCSS.includes('html:has(.approved-pulse-host)'));
 });
-test('approved four-card workspace and split columns are retained',()=>{
-  for(const name of ['band-momentum','band-participation','band-convergence','band-location','OI Share','Breadth','Top Constituents','sectorSearch','expandAllBtn'])
+test('four cards on the left: Momentum, Participation, the compact Price card, then OI · RVOL; one PD strip above',()=>{
+  for(const name of ['band-momentum','band-participation','band-price','band-oirvol','OI Share','Breadth','Top Constituents','sectorSearch','expandAllBtn'])
     assert.ok(approvedMarkup.includes(name),name);
+  for(const gone of ['band-convergence','band-location','levelsList','lgPrice'])assert.ok(!approvedMarkup.includes(gone),gone);
+  const stack=approvedMarkup.slice(approvedMarkup.indexOf('id="syncStack"'));
+  const order=['band-momentum','band-participation','band-price','band-oirvol'].map(c=>stack.indexOf(c));
+  assert.deepEqual([...order].sort((a,b)=>a-b),order);                       // OI · RVOL is the fourth and last card
+  assert.equal((approvedMarkup.match(/class="pd-strip"/g)||[]).length,1);    // exactly one PD strip
+  assert.ok(approvedMarkup.indexOf('class="pd-strip"')<approvedMarkup.indexOf('class="twin-grid"'));  // between the timeline and the cards
+  assert.ok(js.includes("const bands=[{plot:$('plotMomentum')},{plot:$('plotParticipation')},{plot:$('plotPrice')},{plot:$('plotOiRvol')}];"));
   for(const [,id] of js.matchAll(/\$\('([^']+)'\)/g))assert.ok(approvedMarkup.includes('id="'+id+'"'),'Missing template binding: '+id);
 });
 test('approved renderer uses native snapshot and sector data, not demonstration calculations',()=>{
@@ -44,28 +51,32 @@ test('alignment guide is plot-only, dashed, non-interactive and does not dim can
   assert.ok(!js.includes("hovered!=null&&i!==t"));
   assert.ok(!js.includes("crosshairBand').style"));
 });
-test('homepage uses All Stocks numeric typography and retains compact constituent typography',()=>{
-  assert.ok(approvedCSS.includes("--font-sans: 'MP Digits', Inter, Arial, sans-serif"));
-  assert.ok(approvedMastCSS.includes("src:local('Arial Bold'),local('Arial-BoldMT')"));
-  assert.ok(approvedMastCSS.includes('unicode-range:U+0030-0039'));
-  assert.ok(approvedCSS.includes('font-size: 14px !important'));
-  assert.ok(approvedCSS.includes('font-size:12px !important'));
-  assert.ok(approvedCSS.includes('calc(var(--mp-stock-value-size) - 1px)'));
+test('Home uses the shared type tokens: the timeline digit face for numbers, one text face, one scale',()=>{
+  const type=fs.readFileSync(new URL(base+'../type.css',import.meta.url),'utf8');
+  assert.ok(type.includes("@font-face {font-family:'MP Digits';src:local('Arial Bold'),local('Arial-BoldMT')"));
+  assert.ok(type.includes('unicode-range:U+0030-0039'));
+  assert.ok(type.includes("--mp-font: 'MP Digits', var(--mp-font-text);"));
+  assert.ok(approvedCSS.includes("--font-sans: var(--mp-font, 'MP Digits', Rubik, Inter, Arial, sans-serif);"));
+  assert.ok(approvedCSS.includes('font-family: var(--font-sans) !important;\n  font-size: var(--mp-size-body, 13px) !important;'));
+  assert.ok(!/font-family:\s*Inter/.test(approvedCSS),'no Inter-only rule left inside the Home workspace');
+  assert.ok(!/Inter,'Segoe UI'/.test(approvedMastCSS),'no Inter-only rule left on the Home page');
   assert.ok(approvedCSS.includes('.constituents-cell *'));
   assert.ok(approvedCSS.includes('.sector-col-head > :nth-child(6)'));
-  const app=fs.readFileSync(new URL(base+'../app.css',import.meta.url),'utf8');
-  assert.ok(app.includes('--mp-stock-value-size:clamp(13px,.86vw,16px)'));
-  assert.ok(app.includes('--mp-value-size:var(--mp-stock-value-size)'));
-  assert.ok(approvedCSS.includes('.c-suf {font-size:12px !important;font-weight:500;}'));
-  assert.ok(approvedMastCSS.includes('#tabbar,#railWrap,#mbar,#main'));
+  assert.ok(approvedCSS.includes('.c-suf {font-size:var(--mp-size-label, 12px) !important;font-weight:500;}'));
+  // shared chrome is no longer restyled on Home only; type.css sets it on every tab
+  assert.ok(!approvedMastCSS.includes('#tabbar,#railWrap,#mbar'));
+  assert.ok(!/\.brand-n\{font:/.test(approvedMastCSS));
+  assert.ok(approvedMastCSS.includes(':is(#main,#feedStatus,#notices,.foot,#tip,#tray,#logSheet)'));
+  assert.ok(approvedCSS.includes(':host .sector-title {\n  font-size:var(--mp-size-h1, 20px) !important;font-weight:var(--mp-weight-h1, 650);'));
   assert.ok(!js.includes('fonts.googleapis.com'));
 });
 
 test('compact chart axis labels retain matching drawing and pointer gutters',()=>{
-  assert.ok(approvedCSS.includes('svg text.pulse-axis-number {font-size:10px'));
+  assert.ok(approvedCSS.includes('svg text.pulse-axis-number {font-size:var(--mp-size-axis, 11px)'));
   assert.ok(approvedCSS.includes('.plot-area > .plot-svg {position:absolute'));
   assert.ok(js.includes('label.getBBox()'));
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important'));
+  assert.ok(js.includes('bottom=H-(k===4?24:12)'));                                   // hour labels sit under the last card
   assert.ok(js.includes("class:'pulse-axis-number'"));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,w,tf,PL,PR)'));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)'));
@@ -190,10 +201,10 @@ test('pattern cards reuse authoritative palette declarations for every mode',()=
   }
   for(const x of ['--surface:var(--bg-surface)','--up:var(--pos-ink)','--down:var(--neg-ink)','--oiadd:var(--pos-solid)','--oired:var(--neg-solid)','border:1px solid var(--border-card);border-radius:var(--radius-md)','box-shadow:var(--shadow-card)','background:var(--bg-surface-hover)'])assert.ok(approvedMastCSS.includes(x),x);
 });
-test('pattern typography retains shared number sizing and the approved text and chip styles',()=>{
+test('pattern typography uses the shared number sizing, text face and chip styles',()=>{
   assert.ok(approvedMastCSS.includes('--pulse-number-size:calc(var(--mp-stock-value-size) - 1px)'));
-  assert.ok(approvedMastCSS.includes('font-size:calc(var(--mp-stock-value-size) - 1px) !important'));
-  assert.ok(approvedMastCSS.includes('font-family:Inter,\'Segoe UI\',Arial,sans-serif !important;'));
+  assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;\n  font-size:var(--mp-size-body,13px) !important;'));
+  assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;\n  font-size:1em !important;'));
   assert.ok(approvedMastCSS.includes('.oc-caps :is(.cap,.cap *)'));
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important;'));
   assert.ok(approvedMastCSS.includes('.oc-sh,.oc-sh.r,.oc-sh.oc-stk'));
@@ -212,4 +223,60 @@ test('OI by Sector starts in the cleared state with all sectors and no classific
     assert.equal(sectorTagText(sec,ui.filter),null);
   }
   assert.ok(!approvedMarkup.includes('class="f-pill active"'));
+});
+
+// ---- Owner brief (15 Dec 2026): the PD strip keeps the former levels card's arithmetic exactly.
+const isNum=v=>typeof v==='number'&&Number.isFinite(v);
+const sign=v=>isNum(v)?(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(0):'—';
+const pdSrc=js.slice(js.indexOf('export function pdItems'),js.indexOf('const hue=')).replace('export function','function');
+const {pdItems}=new Function('isNum','sign',pdSrc+';return {pdItems};')(isNum,sign);
+// The former levels card, verbatim (main e46dfa7, structural()):
+function oldLevel(r){
+  const share=isNum(r.k)&&r.n>0?100*r.k/r.n:null,was=isNum(r.pk)&&r.pn>0?100*r.pk/r.pn:null;
+  const comparable=isNum(r.n)&&isNum(r.pn)&&r.pn>0&&Math.abs(r.n-r.pn)/r.pn<=.1;
+  const delta=comparable&&isNum(r.k)&&isNum(r.pk)?r.k-r.pk:null;
+  const tone=!isNum(delta)||!delta?'flat':r.good===0?'flat':delta*r.good>0?'pos':'neg';
+  const pill=isNum(delta)?sign(delta):!comparable&&isNum(r.pk)&&isNum(r.k)?'n/c':'—';
+  return {share,was,comparable,delta,tone,pill,pct:share==null?'—':Math.round(share)+'%'};
+}
+test('PD strip values equal the former levels card on every edge case',()=>{
+  const cases=[
+    {ac:'PDH',k:41,n:200,pk:36,pn:198,good:1},{ac:'PDV',k:120,n:200,pk:130,pn:200,good:1},
+    {ac:'PDL',k:12,n:200,pk:9,pn:200,good:-1},{ac:'PDL',k:8,n:200,pk:9,pn:200,good:-1},
+    {ac:'RVOL',k:30,n:180,pk:22,pn:180,good:0},{ac:'PDH',k:41,n:200,pk:30,pn:150,good:1},   // base moved >10%: n/c
+    {ac:'PDH',k:5,n:0,pk:4,pn:0,good:1},{ac:'PDV',k:null,n:null,pk:null,pn:null,good:1},
+    {ac:'PDH',k:7,n:100,pk:7,pn:100,good:1},{ac:'PDH',k:7,n:100,pk:undefined,pn:undefined,good:1},
+    {ac:'PDL',k:0,n:220,pk:0,pn:210,good:-1},{ac:'PDH',k:51,n:200,pk:50,pn:181.8,good:1}];
+  for(const r of cases){
+    const got=pdItems([r])[0],want=oldLevel(r);
+    for(const k of Object.keys(want))assert.deepEqual(got[k],want[k],r.ac+' '+k+' '+JSON.stringify(r));
+  }
+});
+test('the PD strip shows label, percentage and (change) only, and keeps counts, threshold and drill-down',()=>{
+  assert.ok(js.includes("label,span('pd-value mono',r.pct),span('pd-delta mono '+r.tone,'('+r.pill+')')"));
+  assert.ok(js.includes("clickable=t==null&&r.k>0&&vfOk(r.vf)&&isNum(vfCount(r.vf))"));
+  assert.ok(js.includes("btn('pd-label',r.ac,()=>openVital(r.vf)"));
+  assert.ok(js.includes("n(r.k)+' of '+n(r.n)+' valid'"));
+  assert.ok(js.includes("['RVOL','ABOVE '+cfg().rvol_active,'rvol','rvol',0]"));
+  assert.ok(!/level-track|level-fill|level-was-marker/.test(js));                      // no decorative bars or markers
+  assert.ok(approvedCSS.includes('--pd-h:calc(var(--pd-base, 30px) * 1.1);'));          // the region is 10% taller than a card header
+});
+test('the compact Price card shows the same median price reading, in the shared candle colours',()=>{
+  assert.ok(js.includes("badge('priceBadge',percent(q.med),hue(q.med));"));
+  assert.ok(js.includes("const pp=pts.map(p=>isNum(p.q.med)?[x(p.t),y(p.q.med)]:null);"));
+  assert.ok(js.includes("const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)';"));
+  assert.ok(approvedCSS.includes('.band-price .plot-area {flex:none;height:clamp(68px,19.2cqw,175px);min-height:68px;}'));
+  // OI and RVOL keep their own series, scales and drill-downs in the fourth card
+  assert.ok(js.includes("series(getRV,yr,rv,1.75);series(q=>q.oi_med,y,oi,2);"));
+  assert.ok(js.includes("setText('lgOi',percent(q.oi_med));setText('lgRvol',isNum(q.rvol_med)?fmt(q.rvol_med/100,2)+'×':'—');"));
+  const sc=fs.readFileSync(new URL(base+'../stockcard.css',import.meta.url),'utf8');
+  assert.ok(!/sc2-card[^}]*--cup:#089582/.test(sc));                                  // stock detail now uses the same pair
+  assert.ok(sc.includes('.mp-dark { --volc: #303C4D; --dlvc: #4A73A3; --cup: #089981; --cdn: #F23645; }'));
+});
+test('Home explanations sit behind (i) notes, and the footer is status only',()=>{
+  assert.ok(js.includes("$('pdInfoSlot').replaceChildren(pulseInfo('pd-strip-info','Previous-day levels'"));
+  assert.ok(js.includes("$('footInfoSlot').replaceChildren(pulseInfo('pulse-chart-help','Using the charts'"));
+  assert.ok(js.includes("setText('footerStatus',t!=null?'Preview · '+scan(t):picked?'Snapshot · '+picked.size+' picked':scan(i));"));
+  assert.ok(!approvedMarkup.includes('kbd-hint'));
+  assert.ok(js.includes("shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popOpen()){"));   // Esc closes a note without resetting Home
 });

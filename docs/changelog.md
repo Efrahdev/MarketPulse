@@ -2,6 +2,15 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026: visual refactor from the owner's 25-point brief (draft, not merged)
+
+- Typography: `legacy/type.css` maps every older font variable to one pair, 'MP Digits' for numbers (the Home timeline's existing face: local Arial Bold, digits only) and Rubik for text, with tabular figures, one scale (11, 12, 13, 14, 18 px) and one page-heading token (650, 18 px, 17 px on phones). The Home-only overrides of the tab bar, rail and market bar were removed, so the shared chrome is identical on every tab. Where Arial Bold is not installed, digits fall back to Rubik.
+- Home: the Price · OI · RVOL card was split. A compact Price card (median price % on the day, the stock-detail price pane's proportions and the shared TradingView candle colours) is third; OI · RVOL is fourth. The PD levels card became one strip above the cards, 1.1 × the card-header height, each item showing label, % of valid readings and (change in count since the previous comparable reading), with counts and the RVOL threshold in its title and (i) note. The arithmetic is unchanged and pinned by a test against the former card's formula.
+- Commentary moved behind (i) notes with headings, bold, underline and lists: the PD strip, the chart hints, the Pulse pattern cards and Atlas (axes, bubbles, trails, the usual order of a rotation, provenance, the ladder's ribbon and coverage).
+- Atlas: Sectors by stage is a primary panel beside the map with matching top and bottom edges, every sector as a small card in as many columns as fit, and no inner scroll (the old row overhang and the height cap are gone). The pick and crossings panels sit below. An expand button opens the same map in a modal dialog of 90% of the viewport; Esc or Close puts it back and returns focus. Below 1200 px the map and the panel stack.
+- Stock detail candles now use the shared TradingView pair (`--cup`, `--cdn`) instead of their own softer pair.
+- Not changed: models, calculations, data sources, metric definitions, interaction paths.
+
 ## 14 December 2026: release-2026-12-14 (main = 006e61b)
 
 - Tracker 1: `main` became the one working branch. It holds PR #33 (Relative Strength layouts A and B) plus every item below. Old PRs were closed; the other branches are archived as `archive/<name>` tags by `Tidy GitHub branches.cmd`.

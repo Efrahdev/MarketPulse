@@ -1,0 +1,91 @@
+/* One typography system for every tab (owner brief, 15 Dec 2026, points 01 to 04).
+   Linked last in index.html, so it settles any older per-tab font choice.
+
+   Numbers: the face the Home timeline interval header already uses, 'MP Digits', which is the computer's own
+   Arial Bold for the ten digits only (unicode-range 0-9). Where Arial Bold is not installed (most Linux and
+   Android devices) the digits fall back to the text face below.
+   Text: Rubik, bundled with the app: legible, slightly rounded and not condensed. Inter is the fallback.
+   Code-like strings (keys, hashes) keep a monospace face. */
+@font-face {font-family:'MP Digits';src:local('Arial Bold'),local('Arial-BoldMT');font-style:normal;font-weight:100 900;unicode-range:U+0030-0039;font-display:swap;}
+
+:root {
+  --mp-font-text: Rubik, Inter, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --mp-font: 'MP Digits', var(--mp-font-text);
+  --mp-font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* One small scale. Axis 11, label 12, body and values 13, section heading 14, page heading 18. */
+  --mp-size-axis: 11px;
+  --mp-size-label: 12px;
+  --mp-size-body: 13px;
+  --mp-size-h2: 14px;
+  --mp-size-h1: 18px;
+  --mp-weight-h1: 650;
+  --mp-weight-h2: 600;
+  --mp-lh-tight: 1.25;
+  --mp-lh-body: 1.45;
+  --mp-track-h1: -.01em;
+  --mp-track-label: .04em;
+
+  /* Every older font variable now points at the same two faces. */
+  --I: var(--mp-font); --IT: var(--mp-font); --M: var(--mp-font);
+  --NUM: var(--mp-font); --l9-num: var(--mp-font);
+  --su-sans: var(--mp-font); --su-mono: var(--mp-font); --su-serif: var(--mp-font);
+  --ledger-sans: var(--mp-font); --ledger-mono: var(--mp-font); --ledger-display: var(--mp-font);
+  --x-font: var(--mp-font); --pulse-home-font: var(--mp-font);
+}
+/* The same remap where a tab re-declares the variables on its own container. */
+:is(.atlas, .view-setup, .view-strategy, .view-scan, .view-momentum, .view-last90, .view-rotation, .oc-pulse, .rs-desk, [class*="view-"]) {
+  --I: var(--mp-font); --IT: var(--mp-font); --M: var(--mp-font); --NUM: var(--mp-font); --l9-num: var(--mp-font);
+  --su-sans: var(--mp-font); --su-mono: var(--mp-font); --su-serif: var(--mp-font);
+  --sans: var(--mp-font); --head: var(--mp-font); --mono: var(--mp-font);
+  --ledger-sans: var(--mp-font); --ledger-mono: var(--mp-font); --ledger-display: var(--mp-font); --x-font: var(--mp-font);
+}
+/* Home's shadow-root workspace reads these at its host. */
+.approved-pulse-host { --font-sans: var(--mp-font); --font-mono: var(--mp-font); }
+
+/* One family everywhere, with figures that line up in columns. */
+html body, html body :not(code, kbd, samp, pre, .hash, .mono-code), html body svg text {
+  font-family: var(--mp-font) !important;
+}
+html body { font-variant-numeric: tabular-nums lining-nums; }
+html body :is(code, kbd, samp, pre, .hash, .mono-code) { font-family: var(--mp-font-code) !important; }
+
+/* Page headings: one size, weight, height and intensity on every tab. */
+html body :is(.page-h h1, .page-h.tight h1, .sx-ttl h1, .sx-head.v2 h1, .mhead h1, .st-h1, .mq-h1, .view-setup .su-mast h1,
+  .l9-ph h1, .view-scan .page-h h1, .empty h1, .atlas .rhead h1, .atlas .changed h1, .rs-desk h1) {
+  font-size: var(--mp-size-h1) !important;
+  font-weight: var(--mp-weight-h1) !important;
+  line-height: var(--mp-lh-tight) !important;
+  letter-spacing: var(--mp-track-h1) !important;
+  font-style: normal !important;
+  color: var(--ink, inherit);
+}
+html body :is(.atlas .sh h2, .page-h h2, .sx-ttl h2) {
+  font-size: var(--mp-size-h2) !important;
+  font-weight: var(--mp-weight-h2) !important;
+  line-height: var(--mp-lh-tight) !important;
+  letter-spacing: 0 !important;
+}
+
+/* Shared chrome is identical on every tab, Home included. */
+html body .tabbar .brand-n, html body .tabbar.navy .brand-n { font-size: 15px !important; font-weight: 650 !important; line-height: 1 !important; letter-spacing: -.005em; }
+html body .tabbar .navl, html body .tabbar.navy .navl { font-size: var(--mp-size-body) !important; font-weight: 500 !important; line-height: 1 !important; }
+html body #rail .ri-t, html body .rail .ri-t { font-size: var(--mp-size-label) !important; font-weight: 600 !important; line-height: 18px !important; }
+html body #rail .rchip, html body .rail .rchip { font-size: var(--mp-size-label) !important; font-weight: 500 !important; }
+html body #rail .rchip.on, html body #rail .rchip.cur { font-weight: 650 !important; }
+
+@media (max-width: 760px) {
+  :root { --mp-size-h1: 17px; }
+}
+
+/* On-demand explanation (brief 06, 07): the same small (i) and the same formatted note on every tab. */
+.pulse-info-pop, .ix-pop { line-height: var(--mp-lh-body); }
+.pulse-info-pop > strong { display: block; margin: 0 0 6px; font-size: var(--mp-size-body); font-weight: 650; color: var(--ink); }
+:is(.pulse-info-pop, .ix-pop) h4 { margin: 10px 0 4px; font-size: var(--mp-size-body); font-weight: 600; color: var(--ink); }
+:is(.pulse-info-pop, .ix-pop) > strong + h4 { margin-top: 2px; }
+:is(.pulse-info-pop, .ix-pop) b { font-weight: 600; color: var(--ink); }
+:is(.pulse-info-pop, .ix-pop) u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
+:is(.pulse-info-pop, .ix-pop) ul { margin: 4px 0 0; padding-left: 16px; }
+:is(.pulse-info-pop, .ix-pop) li + li { margin-top: 3px; }
+:is(.pulse-info-pop, .ix-pop) kbd { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 3px; text-align: center; font-size: var(--mp-size-label); color: var(--ink); }
+.pulse-info-pop p { margin: 6px 0 0; }

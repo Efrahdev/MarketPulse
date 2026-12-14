@@ -22,7 +22,9 @@ function applyAttrs(el, attrs, svg) {
 function addKids(el, kids) {
   for (const k of kids.flat(Infinity)) {
     if (k == null || k === false) continue;
-    el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+    // a node is appended as it is; anything else becomes text (nodeType covers DOMs that define no Node global)
+    const isNode = (typeof Node !== 'undefined' && k instanceof Node) || (typeof k === 'object' && !!k.nodeType);
+    el.append(isNode ? k : document.createTextNode(String(k)));
   }
 }
 /** HTML element: h('div', { class, style, text, onclick }, ...children) */
@@ -185,9 +187,34 @@ export const ICON = {
 };
 
 /** Compact, keyboard-accessible source notes. Native popover handles Escape and outside-click dismissal. */
+/* Rich, on-demand explanation behind a discreet (i). Content items: a string is a paragraph; {h:'Heading'};
+   {p:[run,...]} where a run is a string, {b:'bold'}, {u:'underlined'} or {k:'key'}; {ul:[[run,...],...]}.
+   Everything is built as DOM text nodes, so data and labels can never become markup. */
+function infoRuns(runs) {
+  return [].concat(runs).map(r => typeof r === 'string' ? r
+    : r.b != null ? h('b', { text: r.b }) : r.u != null ? h('u', { text: r.u }) : r.k != null ? h('kbd', { text: r.k }) : '');
+}
+export function infoBlocks(content) {
+  return content.map(c => typeof c === 'string' ? h('p', { text: c })
+    : c && typeof c === 'object' && (c.nodeType || (typeof Node !== 'undefined' && c instanceof Node)) ? c
+    : c.h != null ? h('h4', { text: c.h })
+    : c.ul ? h('ul', {}, ...c.ul.map(item => h('li', {}, ...infoRuns(item))))
+    : h('p', {}, ...infoRuns(c.p ?? '')));
+}
+/* Keep the open note beside its button and inside the viewport, wherever the button sits (page or shadow root). */
+export function placeInfo(button, pop) {
+  const r = button.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, w = Math.min(360, vw - 16);
+  pop.style.position = 'fixed'; pop.style.margin = '0'; pop.style.inset = 'auto';
+  pop.style.left = Math.max(8, Math.min(vw - w - 8, r.right - w)) + 'px';
+  const below = r.bottom + 6, ph = Math.min(pop.scrollHeight || 240, vh * .7);
+  pop.style.top = (below + ph > vh - 8 && r.top - 6 - ph > 8 ? r.top - 6 - ph : Math.min(below, vh - ph - 8)) + 'px';
+}
 export function pulseInfo(id, label, ...content) {
-  return h('span', { class: 'pulse-info' },
-    h('button', { type: 'button', class: 'pulse-info-btn', popovertarget: id, 'aria-label': label, title: label, onclick: e => e.stopPropagation() }, 'i'),
-    h('div', { id, popover: 'auto', class: 'pulse-info-pop', role: 'note', 'aria-label': label, onclick: e => e.stopPropagation() },
-      h('strong', { text: label }), ...content.map(c => typeof c === 'string' ? h('p', { text: c }) : c)));
+  const button = h('button', { type: 'button', class: 'pulse-info-btn', popovertarget: id, 'aria-label': label, title: label, onclick: e => e.stopPropagation() }, 'i');
+  const pop = h('div', { id, popover: 'auto', class: 'pulse-info-pop', role: 'note', 'aria-label': label, onclick: e => e.stopPropagation() },
+    h('strong', { text: label }), ...infoBlocks(content));
+  pop.addEventListener('beforetoggle', e => { button.setAttribute('aria-expanded', String(e.newState === 'open')); if (e.newState === 'open') placeInfo(button, pop); });
+  pop.addEventListener('toggle', e => { if (e.newState === 'open') placeInfo(button, pop); });
+  button.setAttribute('aria-expanded', 'false');
+  return h('span', { class: 'pulse-info' }, button, pop);
 }
