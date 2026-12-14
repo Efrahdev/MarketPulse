@@ -517,6 +517,81 @@ test('MPZ 3c59be3 re-review: a snapshot announced before the map arrives is kept
   assert.notEqual(K.state(Q).state, 'ready');
 });
 
+test('MPZ 96edd2b final review: a stream report with no published daily snapshot withdraws the chart at once', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready');
+  const asked = H.calls.length, drawn = H.renders();
+  H.ev.daily({});                                     // the engine restarted: the stream reconnects with no daily bundle
+  const g = H.state(P);                               // synchronously, before any reply
+  assert.equal(g.state, 'refused');
+  assert.match(g.text, /no published daily data/);
+  assert.equal(H.ev.stats().latest, 'none'); assert.equal(H.ev.stats().superseded, 1);
+  assert.equal(H.renders(), drawn + 1, 'one redraw for the withdrawal');
+  // repeated unresolved reports, in either shape, and status ticks ask nothing and redraw nothing
+  for (let i = 0; i < 10; i++) { H.ev.daily({}); H.ev.daily({ daily: { snapshot_id: null } }); H.ev.daily({ daily: {} }); H.ev.tick(); }
+  await H.flush(); await H.flush();
+  assert.equal(H.calls.length, asked, 'no request while no daily snapshot is published');
+  assert.equal(H.renders(), drawn + 1);
+  assert.equal(H.state(P).state, 'refused');
+  // a map shown meanwhile is refused too, without asking
+  const Q = { ...atlas(), published_at: '2026-12-11T20:00:00+05:30' };
+  H.ev.setMap(Q); await H.flush();
+  assert.equal(H.calls.length, asked); assert.match(H.state(Q).text, /no published daily data/);
+});
+test('MPZ 96edd2b final review: replies asked before the unpublished report are discarded, never shown', async () => {
+  const P = atlas(), H = harness();
+  H.server.mode = 'hold';
+  H.ev.setMap(P); await H.flush();
+  H.pending.shift().res({ atlas: status() }); await H.flush(); await H.flush();   // status 41 accepted, workspace asked
+  assert.equal(H.pending.length, 1);
+  H.ev.daily({});                                                                 // restart reported mid-question
+  H.pending.shift().res(reply()); await H.flush(); await H.flush();              // the delayed 41 workspace arrives
+  assert.equal(H.ev.stats().discarded, 1);
+  assert.equal(H.state(P).state, 'refused');
+  // a stale pair asked before a newer snapshot, answered after the restart report: also discarded
+  const K = harness(); K.ev.setMap(P); await K.flush(); await K.flush();
+  K.server.mode = 'hold'; K.ev.daily({ daily: { snapshot_id: 42 } }); await K.flush();
+  assert.equal(K.pending.length, 1);
+  K.ev.daily({});
+  K.pending.shift().res({ atlas: status({ snapshot: 42 }) }); await K.flush(); await K.flush();
+  assert.equal(K.pending.length, 0, 'the late status is not followed by a workspace request');
+  assert.equal(K.state(P).state, 'refused');
+});
+test('MPZ 96edd2b final review: recovery only after a valid publication that the pair matches', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  H.ev.daily({}); await H.flush();
+  // the engine publishes again; the stream names 43 while the server still holds the 41 pair: still refused
+  H.ev.daily({ daily: { snapshot_id: 43 } }); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'refused');
+  assert.equal(H.ev.stats().latest, 43);
+  // the Atlas status and workspace for 43 arrive: shown on the next tick, bound to 43
+  H.server.st = status({ snapshot: 43 }); H.server.ws = reply({ snapshot: 43 });
+  H.ev.tick(); await H.flush(); await H.flush();
+  assert.equal(H.state(P).state, 'ready'); assert.match(H.state(P).key, /\|43$/);
+  // the same snapshot republished after a restart (41 again) recovers at once on the stream event, no tick needed
+  const K = harness(); K.ev.setMap(P); await K.flush(); await K.flush();
+  K.ev.daily({}); await K.flush();
+  K.ev.daily({ daily: { snapshot_id: 41 } }); await K.flush(); await K.flush();
+  assert.equal(K.state(P).state, 'ready'); assert.match(K.state(P).key, /\|41$/);
+});
+test('MPZ 96edd2b final review: a repeated announcement never discards the question in flight', async () => {
+  const P = atlas(), H = harness();
+  H.ev.setMap(P); await H.flush(); await H.flush();
+  H.server.mode = 'hold';
+  H.ev.daily({ daily: { snapshot_id: 42 } }); await H.flush();
+  assert.equal(H.pending.length, 1);
+  for (let i = 0; i < 5; i++) H.ev.daily({ daily: { snapshot_id: 42 } });       // repeats while the status is out
+  assert.equal(H.pending.length, 1, 'no extra request while one is in flight');
+  H.pending.shift().res({ atlas: status({ snapshot: 42 }) }); await H.flush(); await H.flush();
+  assert.equal(H.ev.stats().discarded, 0, 'the in-flight answer is used, not discarded');
+  H.pending.shift().res(reply({ snapshot: 42 })); await H.flush(); await H.flush();
+  // the repeats coalesce into one more question after the flight, which confirms the same pair
+  while (H.pending.length) { const q = H.pending.shift(); q.res(q.url.includes('/status') ? { atlas: status({ snapshot: 42 }) } : reply({ snapshot: 42 })); await H.flush(); await H.flush(); }
+  assert.equal(H.state(P).state, 'ready'); assert.match(H.state(P).key, /\|42$/);
+});
+
 // ---------------------------------------------------------------- the chart, in a small document stand-in
 function fakeDocument() {
   class Node {

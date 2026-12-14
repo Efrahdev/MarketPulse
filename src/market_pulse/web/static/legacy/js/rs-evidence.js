@@ -10,10 +10,15 @@
 //                                            withdrawn at once (superseded) and asked again
 // The newest daily snapshot the stream announced is kept as a constraint of its own (`latest`): until a status and a
 // workspace for that snapshot arrive, an older pair, however consistent with itself, is not shown again.
+// A stream report with no published daily snapshot (a restarted engine that has not published yet) withdraws the chart
+// at once and asks nothing until the stream names a valid snapshot; a repeat of an announcement already in hand never
+// discards the question in flight (it is asked once more after it), so repeats cannot slow recovery.
 // One question at a time (single flight). An answer to a question asked before the latest event is discarded, so a
 // delayed reply can never pair with newer evidence. A contract fault (final) is not asked again until the map or the
 // daily snapshot changes. Intraday publications never touch the bound pair.
 import { STATUS_URL, checkStatus, freezeOf, workspaceUrl } from './rs-model.js';
+
+const NONE = 'none';   // the stream reported no published daily snapshot
 
 export function createEvidence({ fetchJson, onChange = () => {} }) {
   let map = null, status = null, ws = null, superseded = null, bound = null, final = false, latest = null;
@@ -27,10 +32,11 @@ export function createEvidence({ fetchJson, onChange = () => {} }) {
   // older than the newest daily snapshot the stream announced (no constraint before the first announcement)
   const stale = (id) => latest !== null && id !== latest;
   const WITHDRAWN = 'The daily Rotation data changed after this chart was drawn. It is withdrawn until the Atlas map for the new data is published and both agree.';
+  const UNPUBLISHED = 'The Rotation engine reports no published daily data (it has restarted or not published yet). The chart is withdrawn until it publishes and the Atlas map for that data agrees.';
   function reset() { status = null; ws = null; bound = null; final = false; seq++; }
 
   async function resolve() {
-    if (!map) return;
+    if (!map || latest === NONE) return;
     if (busy) { again = true; return; }
     busy = true; again = false;
     const s = seq, P = map;
@@ -66,24 +72,30 @@ export function createEvidence({ fetchJson, onChange = () => {} }) {
     /** The follower showed a map (or withdrew it: null). */
     setMap(P) {
       if (P === map) return;
-      map = P || null; superseded = null; reset(); onChange();
+      map = P || null; superseded = latest === NONE ? UNPUBLISHED : null; reset(); onChange();
       if (map) resolve();
     },
     /** The existing status tick (or the tab became visible): ask again only if the pair is not settled. */
     tick() {
-      if (!map || settled() || final || busy) return;
+      if (!map || latest === NONE || settled() || final || busy) return;
       reset(); resolve();
     },
     /** The existing Rotation stream: `clocks.daily.snapshot_id` is the daily evidence now published. */
     daily(clocks) {
-      const id = clocks && clocks.daily ? clocks.daily.snapshot_id : undefined;
-      // remembered even with no map yet: it is what any later pair must name
-      if (Number.isSafeInteger(id) && id > 0) latest = id;
-      if (!map || id === undefined || id === bound) return;
-      if (bound !== null) {
-        stats.superseded++;
-        superseded = WITHDRAWN;
+      if (!clocks || typeof clocks !== 'object') return;   // not a stream report
+      const raw = clocks.daily ? clocks.daily.snapshot_id : undefined;
+      const id = Number.isSafeInteger(raw) && raw > 0 ? raw : NONE;
+      if (id === latest) {
+        // a repeat: nothing new to withdraw; an unsettled pair is asked once more, never by discarding the question
+        // already in flight
+        if (id === NONE || !map || settled() || final) return;
+        if (busy) { again = true; return; }
+        reset(); resolve(); return;
       }
+      latest = id;   // remembered even with no map yet: it is what any later pair must name
+      if (!map || id === bound) return;
+      if (bound !== null) stats.superseded++;
+      superseded = id === NONE ? UNPUBLISHED : bound !== null ? WITHDRAWN : null;
       reset(); onChange(); resolve();
     },
     view: () => ({ status, ws, superseded }),
