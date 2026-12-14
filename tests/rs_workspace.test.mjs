@@ -14,10 +14,13 @@ const RK = await import(new URL('rs-rank.js', JS)); // the routing code reads it
 
 // ---------------------------------------------------------------- fixtures
 const FREEZE = '2026-12-11';
-const COLUMNS = ['L', 'R', 'l_state', 'r_state', 'sector', 'eligible', 'l_reason', 'r_reason', 'category', 'r_diagnostic', 'r_episodes'];
+const COLUMNS = ['L', 'R', 'l_state', 'r_state', 'sector', 'eligible', 'l_reason', 'r_reason', 'category', 'r_diagnostic', 'r_episodes', 'x5', 'x20'];
 const STATES = ['positive', 'not_positive', 'unknown', 'ineligible'];
-// cell: [L, R, lState, rState, sector, eligible, lReason, rReason, cat, rDiag, episodes]
-const cell = (R, rState = R > 0 ? 0 : 1, sector = 'sector:banks', eligible = true, diag = null, ep = 9) => [0.2, R, 0, rState, sector, eligible, null, rState >= 2 ? 0 : null, 0, diag, ep];
+const X5 = COLUMNS.indexOf('x5'), X20 = COLUMNS.indexOf('x20');
+// cell: [L, R, lState, rState, sector, eligible, lReason, rReason, cat, rDiag, episodes, x5, x20]
+const cell = (R, rState = R > 0 ? 0 : 1, sector = 'sector:banks', eligible = true, diag = null, ep = 9, x5 = 0.1, x20 = 0.1) => [0.2, R, 0, rState, sector, eligible, null, rState >= 2 ? 0 : null, 0, diag, ep, x5, x20];
+// RS 5 / 20 sessions (%) published on the Atlas map: both chart axes come from one Atlas run (tracker item 14)
+const withX = (c, x5, x20) => { c[X5] = x5; c[X20] = x20; return c; };
 function atlas({ session = FREEZE, reference = 'verified', cells, points, sectors } = {}) {
   return {
     contract: 'MarketPulse.atlas/1', model: { version: 'atlas-v1' }, source: { fingerprint: 'fp1' }, published_at: '2026-12-11T19:00:00+05:30',
@@ -25,12 +28,13 @@ function atlas({ session = FREEZE, reference = 'verified', cells, points, sector
     sectors: sectors || [{ id: 'sector:banks', name: 'Banks' }, { id: 'sector:oil-gas-consumable-fuels', name: 'Oil, Gas & Consumable Fuels' }],
     stocks: [], columns: COLUMNS, states: STATES, reasons: ['too few loss episodes'], categories: ['peer'],
     cells: cells || {
-      HDFCBANK: [cell(0.42)], ICICIBANK: [cell(-0.18)], AXISBANK: [cell(0)], KOTAKBANK: [cell(null, 2, 'sector:banks', true, 0.9)],
-      SBIN: [cell(0.3, 0, 'sector:banks', false)], RELIANCE: [cell(0.11, 0, 'sector:oil-gas-consumable-fuels')], ONGC: [cell(-0.5, 1, 'sector:oil-gas-consumable-fuels')],
+      HDFCBANK: [withX(cell(0.42), 1.25, 3.5)], ICICIBANK: [withX(cell(-0.18), 0, -2.0)], AXISBANK: [withX(cell(0), null, 0.75)],
+      KOTAKBANK: [withX(cell(null, 2, 'sector:banks', true, 0.9), 0.4, 0.2)], SBIN: [withX(cell(0.3, 0, 'sector:banks', false), 2, 2)],
+      RELIANCE: [withX(cell(0.11, 0, 'sector:oil-gas-consumable-fuels'), -0.6, 1.1)], ONGC: [withX(cell(-0.5, 1, 'sector:oil-gas-consumable-fuels'), 0.9, -4.2)],
     },
     sector_points: points || {
-      'sector:banks': [{ L: 0.2, R: 0.12, q: 'x', mix: {}, elig: 4, inel: 1, lk: 4, rk: 3, pk: 3 }],
-      'sector:oil-gas-consumable-fuels': [{ L: 0.1, R: -0.19, q: 'x', mix: {}, elig: 2, inel: 0, lk: 2, rk: 2, pk: 2 }],
+      'sector:banks': [{ L: 0.2, R: 0.12, q: 'x', mix: {}, elig: 4, inel: 1, lk: 4, rk: 3, pk: 3, x5: 0.85, x5k: 4, x20: 1.8, x20k: 4 }],
+      'sector:oil-gas-consumable-fuels': [{ L: 0.1, R: -0.19, q: 'x', mix: {}, elig: 2, inel: 0, lk: 2, rk: 2, pk: 2, x5: 0.05, x5k: 2, x20: -0.7, x20k: 2 }],
     },
     ranges: { sectors: { x: 0.5, y: 0.5 }, stocks: { x: 1, y: 1 } },
   };
@@ -86,28 +90,31 @@ test('the R scale half-width matches the server (atlas.domain) on the same value
 });
 
 // ---------------------------------------------------------------- source parity
-test('sector points carry the published sector return (x, rs5) and the published sector R, never a stock average', () => {
+test('both axes come from one Atlas run: sector X and R are the map\'s own sector point, never the Rotation workspace', () => {
   const { m, R, P } = ready();
-  for (const g of R.workspace.groups.sector) {
-    const rec = m.byId.get('sector:' + g.id);
-    assert.equal(rec.x[20], g.x, g.name + ' X20');
-    assert.equal(rec.x[5], g.rs5, g.name + ' X5');
-    assert.equal(rec.R, P.sector_points[g.id][0].R, g.name + ' R');
+  for (const [id, [pt]] of Object.entries(P.sector_points)) {
+    const rec = m.byId.get('sector:' + id);
+    assert.equal(rec.x[20], pt.x20, id + ' X20');
+    assert.equal(rec.x[5], pt.x5, id + ' X5');
+    assert.equal(rec.R, pt.R, id + ' R');
   }
-  // the old radar's acceleration (y) is never an axis
-  const L20 = M.layer(m, 'sectors', 20);
-  assert.ok(L20.points.every((p) => p.Y !== R.workspace.groups.sector.find((g) => g.id === p.id).y));
-  // a sector X differs from the mean of its members' X: it is the sector's own published return
-  const banks = m.stocks.filter((s) => s.sector === 'sector:banks' && s.x[20] !== null);
-  const mean = banks.reduce((a, s) => a + s.x[20], 0) / banks.length;
-  assert.notEqual(m.byId.get('sector:sector:banks').x[20], mean);
+  // the Rotation workspace's own sector RS and the old radar's acceleration (y) are never an axis
+  R.workspace.groups.sector[0].x = 99; R.workspace.groups.sector[0].rs5 = 99; R.workspace.groups.sector[0].y = 99;
+  const again = M.build(P, R).byId.get('sector:sector:banks');
+  assert.deepEqual([again.x[5], again.x[20]], [0.85, 1.8]);
 });
-test('stock points carry rs5_pct / rs20_pct and the Atlas cell R for the same symbol at the freeze', () => {
+test('stock points carry the Atlas cell x5 / x20 and R for the same symbol at the freeze, never the workspace RS', () => {
   const { m } = ready();
   const h = m.byId.get('stock:HDFCBANK');
   assert.deepEqual([h.x[5], h.x[20], h.R, h.rState], [1.25, 3.5, 0.42, 'positive']);
   const o = m.byId.get('stock:ONGC');
   assert.deepEqual([o.x[5], o.x[20], o.R, o.rState, o.sector], [0.9, -4.2, -0.5, 'not_positive', 'sector:oil-gas-consumable-fuels']);
+  const R = reply(); R.workspace.stocks.HDFCBANK.rs20_pct = 77; R.workspace.stocks.HDFCBANK.rs5_pct = 77;
+  assert.deepEqual(M.build(atlas(), R).byId.get('stock:HDFCBANK').x, { 5: 1.25, 20: 3.5 });
+});
+test('a map without the x5 / x20 columns is refused, not drawn from another source', () => {
+  const P = atlas(); P.columns = COLUMNS.filter((c) => c !== 'x5' && c !== 'x20');
+  assert.match(M.checkAtlas(P), /lacks the columns x5, x20/);
 });
 test('switching 5 and 20 sessions changes X only: R, the date and the set of identities stay', () => {
   const { m } = ready();
@@ -171,8 +178,8 @@ test('a duplicated sector id is refused rather than picked', () => {
 });
 test('values beyond the scale are pinned to the edge and counted, not dropped', () => {
   const R = reply(), P = atlas();
-  for (let i = 0; i < 300; i++) { R.workspace.stocks['FILL' + i] = stock('Banks', 0.1, ((i % 41) - 20) / 4); P.cells['FILL' + i] = [cell(0.05)]; }
-  R.workspace.stocks.HDFCBANK.rs20_pct = 400;
+  for (let i = 0; i < 300; i++) { R.workspace.stocks['FILL' + i] = stock('Banks', 0.1, 0.1); P.cells['FILL' + i] = [withX(cell(0.05), 0.1, ((i % 41) - 20) / 4)]; }
+  P.cells.HDFCBANK[0][X20] = 400;
   const L = M.layer(M.build(P, R), 'stocks', 20);
   const p = L.points.find((q) => q.id === 'HDFCBANK');
   assert.ok(p && p.out); assert.equal(L.beyond, 1);

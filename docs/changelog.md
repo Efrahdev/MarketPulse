@@ -2,6 +2,11 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026
+
+- Tracker 12: `CLAUDE.md` cut from 84 KB to about 13 KB (rules and current architecture); the former file is kept below.
+- Tracker 14: the Relative Strength chart's two axes now come from one Atlas run. Before, X was the Rotation engine's RS (its turnover-filtered universe) and Y was Atlas R (the Atlas roster and returns), so a stock could sit on the chart with X and Y from different universes. The Atlas producer now publishes `x5`/`x20` per stock (the one RS kernel on its own returns and eligibility) and per sector (the median over the same eligible members as R). Stocks only in the Rotation workspace now show no RS on that tab.
+
 ## 14 December 2026: release-2026-12-14 (main = 006e61b)
 
 - Tracker 1: `main` became the one working branch. It holds PR #33 (Relative Strength layouts A and B) plus every item below. Old PRs were closed; the other branches are archived as `archive/<name>` tags by `Tidy GitHub branches.cmd`.

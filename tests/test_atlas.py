@@ -86,6 +86,49 @@ class Payload(unittest.TestCase):
         self.assertEqual(self.p["baseline"], atlas.BASELINE)
         self.assertTrue(all(f["evidence"] == "reconstructed" for f in self.p["freezes"]))
 
+    def test_rs_x_is_the_one_kernel_on_the_atlas_own_returns_and_eligibility(self):
+        """Tracker item 14: the Relative Strength chart's X (x5, x20) comes from the same run as R. Checked against a
+        plain loop: equal-weight market of the stocks eligible at the previous close with a valid return, the stock
+        counted only when it was itself eligible at the previous close, 100 x the sum of exactly h log differences."""
+        m, p = self.m, self.p
+        r = np.array(m.returns, dtype=float)
+        e = np.asarray(m.eligible, dtype=bool)
+        T, N = r.shape
+        rel = np.full((T, N), np.nan)
+        for t in range(1, T):
+            mem = [j for j in range(N) if e[t - 1, j] and np.isfinite(r[t, j]) and r[t, j] > -1]
+            if not mem:
+                continue
+            bench = sum(r[t, j] for j in mem) / len(mem)
+            for j in mem:
+                rel[t, j] = math.log1p(r[t, j]) - math.log1p(bench)
+        col = {c: i for i, c in enumerate(p["columns"])}
+        rows = range(T - len(p["freezes"]), T)
+        checked = 0
+        for j, sym in enumerate(m.symbols):
+            seq = p["cells"].get(str(sym))
+            if seq is None:
+                continue
+            for k, t in enumerate(rows):
+                for h in (5, 20):
+                    w = rel[t - h + 1:t + 1, j] if t - h + 1 >= 0 else np.array([np.nan])
+                    want = 100 * float(w.sum()) if len(w) == h and np.isfinite(w).all() else None
+                    got = seq[k][col[f"x{h}"]]
+                    self.assertEqual(got is None, want is None, (sym, t, h))
+                    if want is not None:
+                        self.assertAlmostEqual(got, want, places=5)
+                        checked += 1
+        self.assertGreater(checked, 500)
+        # a sector's X is the median over the same eligible members as its R
+        k = len(p["freezes"]) - 1
+        for g, pts in p["sector_points"].items():
+            el = [seq[k] for seq in p["cells"].values() if seq[k][col["sector"]] == g and seq[k][col["eligible"]]]
+            for h in (5, 20):
+                xs = [c[col[f"x{h}"]] for c in el if c[col[f"x{h}"]] is not None]
+                self.assertEqual(pts[k][f"x{h}k"], len(xs))
+                if xs:
+                    self.assertAlmostEqual(pts[k][f"x{h}"], float(np.median(xs)), places=5)
+
     def test_coordinates_only_where_the_gate_state_is_known(self):
         st = self.p["states"]
         n_known = 0
