@@ -16,6 +16,8 @@ import re
 import numpy as np
 
 VERSION = "corporate-actions-research-1.0"
+# The one register of corporate actions: Atlas (atlas_inputs) and the end-of-day strategy (nse/adjust.py) both read it.
+REGISTER = Path(__file__).resolve().parents[3] / "config" / "quant_corporate_actions_2026_research.json"
 
 
 @dataclass(frozen=True, slots=True)

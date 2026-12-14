@@ -22,7 +22,7 @@ import numpy as np
 
 from . import atlas
 
-REGISTER = Path(__file__).resolve().parents[3] / "config" / "quant_corporate_actions_2026_research.json"
+from .corporate_actions import REGISTER  # noqa: E402  (the same file the end-of-day strategy reads)
 PROCEDURE = "atlas-inputs/1: temporal reference + validated returns + Phase L1 eligibility"
 
 
