@@ -119,6 +119,11 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - 360 px: the sector tile header wraps, so the quadrant badge drops below the name or wraps; nothing hidden.
 - Tests added: `DailyGate`, `OneView`, `SpawnFailure`, `Identity` and an engine test of the daily order (DuckDB; skipped here), and deferred-promise follower tests plus a badge CSS test in `tests/atlas.test.mjs`. Not run here: anything that needs DuckDB, any browser. Light mode still to be retested on the PC.
 
+### Claude candidate 15: shown map withdrawn at once (14 Dec 2026; unreleased, held)
+- QA of fe66a5e8: with map A already shown, a newer ready B whose request hung (60 s GET timeout) left A on screen through a later disabled or pending status, and wrong-key answers for B left A shown as current indefinitely.
+- Fix (`atlas-poll.js`): every status first withdraws a shown map it no longer names: not ready shows its reason at once; a ready status for another map shows "a newer map is loading" (one new `notCurrent` case in `atlas.js`). Wrong answers are discarded; when the 3 tries for the new map run out on them, a final error is shown. One request at most, no timer, no change on an unchanged ready key. A hidden tab also withdraws a superseded map, without a request.
+- Tests: two loaded-map regressions (disabled and pending during a hung request), four wrong bodies, unchanged key, hidden tab. Not verified in a browser here.
+
 ### Independent release gate — candidate 13 remains held
 - Daily/Atlas publication ordering must mark the previous map stale before exposing the new Daily bundle; prove that a deliberately paused post-publication warm cannot serve an old map as current.
 - Use one immutable readiness view for the target, fingerprint, status and returned bytes; cover a publication swap during the read with a deterministic regression test. Measure body size from the actual emitted bytes.

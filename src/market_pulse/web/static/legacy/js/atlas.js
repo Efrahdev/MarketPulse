@@ -601,6 +601,7 @@ export function notCurrent(st) {
   switch (st && st.state) {
     case 'disabled': return `The Atlas map is switched off.${when}`;
     case 'pending': return `The Atlas map for the latest daily data is being built.${when}`;
+    case 'ready': return 'A newer Atlas map has been published and is loading. The map shown before is withdrawn because it is no longer current.';
     case 'stale': case 'failed': return `The Atlas map for the latest daily data could not be built (${esc(st.detail || 'unknown reason')}).${st.retry ? ' ' + esc(st.retry) : ''}${when}`;
     default: return 'No Atlas map is published yet. It is built after the daily data for the latest session is in; until then nothing is shown in its place.';
   }

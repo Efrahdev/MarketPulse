@@ -351,6 +351,80 @@ test('statuses arriving during a flight never start a second request; retries st
   assert.deepEqual(h.log, ['map:a']);
 });
 
+// ---- fe66a5e8 QA (Maayaan): a map that is ALREADY shown must not stay on screen as current
+async function loadedA() {
+  const h = deferredHarness();
+  const run = h.follow.status(ready('a'));
+  await h.settle();
+  h.calls[0].ok('a');
+  await run;
+  assert.deepEqual(h.log, ['map:a']);
+  assert.equal(h.follow.loaded, 'v|a|t');
+  return h;
+}
+
+for (const state of ['disabled', 'pending']) {
+  test(`shown map A is withdrawn at once when ready B is pending and ${state} follows, even while B's request hangs`, async () => {
+    const h = await loadedA();
+    const run = h.follow.status(ready('b'));
+    assert.deepEqual(h.log, ['map:a', 'not:ready']);           // withdrawn before any request settles
+    assert.equal(h.follow.loaded, null);
+    await h.settle();
+    assert.equal(h.calls.length, 2);                           // one request for B, unresolved
+    h.follow.status({ state });
+    assert.deepEqual(h.log, ['map:a', 'not:ready', 'not:' + state]);   // shown at once, not after B settles
+    assert.equal(h.calls.length, 2);                           // still one request
+    h.calls[1].ok('b');                                        // B lands after the state changed: discarded
+    await run;
+    assert.deepEqual(h.log, ['map:a', 'not:ready', 'not:' + state]);
+    assert.equal(h.follow.loaded, null);
+  });
+}
+
+test('wrong bodies for a newer ready key never leave the old map current; tries stay bounded and end in a final error', async () => {
+  const h = await loadedA();
+  for (let i = 0; i < 4; i++) {
+    const run = h.follow.status(ready('b'));
+    await h.settle();
+    const pending = h.calls.length - 1;
+    if (pending >= 1 && !h.calls[pending].done) { h.calls[pending].done = true; h.calls[pending].ok('a'); }
+    await run;
+  }
+  assert.equal(h.calls.length, 1 + MAX_TRIES);                 // bounded: no fourth request for B
+  assert.equal(h.follow.discarded, MAX_TRIES);
+  assert.equal(h.follow.loaded, null);
+  assert.deepEqual(h.log, ['map:a', 'not:ready', 'error:final']);
+});
+
+test('an unchanged ready key does not withdraw or redraw the shown map', async () => {
+  const h = await loadedA();
+  for (let i = 0; i < 3; i++) await h.follow.status(ready('a'));
+  assert.deepEqual(h.log, ['map:a']);
+  assert.equal(h.calls.length, 1);
+});
+
+test('a hidden tab still withdraws a shown map that a newer status supersedes', async () => {
+  const log = [], calls = [];
+  let visible = true;
+  const P = key => ({ model: { version: 'v' }, source: { fingerprint: key }, published_at: 't' });
+  const follow = createFollower({
+    getMap: () => new Promise(resolve => calls.push(fp => resolve(P(fp)))),
+    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.source.fingerprint : r.kind === 'notReady' ? 'not:' + r.status.state : 'error'),
+    active: () => visible,
+  });
+  const run = follow.status(ready('a'));
+  await new Promise(r => setImmediate(r));
+  calls[0]('a'); await run;
+  visible = false;
+  await follow.status(ready('b'));
+  assert.deepEqual(log, ['map:a', 'not:ready']);
+  assert.equal(calls.length, 1);                               // no request while hidden
+});
+
+test('the view explains a withdrawn map without inventing a reason', () => {
+  assert.match(view, /case 'ready': return 'A newer Atlas map has been published and is loading\. The map shown before is withdrawn because it is no longer current\.';/);
+});
+
 test('the tab follows only while visible and clears refused maps', () => {
   assert.match(view, /document\.visibilityState !== 'hidden'/);
   assert.match(view, /r\.kind === 'notReady'\) \{ stopPlay\(\); M = null;/);

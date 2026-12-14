@@ -10,6 +10,10 @@
  * same flight acts on it as soon as the request settles. A completed request is shown only if it is the map the
  * latest status names: a map that a newer status has superseded (disabled, pending or another map) is discarded,
  * and so is a refusal that a newer status has overtaken.
+ * A shown map is withdrawn the moment a status no longer names it, before any request: a not-ready status shows its
+ * reason, and a ready status for another map shows that a newer map is loading (state 'ready'). So a request that
+ * hangs, or answers with the wrong map, never leaves the old map on screen as current. If the tries for the newer
+ * map run out on wrong answers, a final error says so. An unchanged ready status changes nothing on screen.
  * A failed map fetch is retried on later status ticks only, at most MAX_TRIES times for the same published map.
  * Entering the tab, or making it visible again, acts on the last status seen; with none yet it fetches the map once
  * (a refused map carries its status, so that one request answers both).
@@ -47,9 +51,21 @@ export function createFollower({ getMap, show, active }) {
       else show({ kind: 'error', error: e, final: tries >= MAX_TRIES });
       return;
     }
-    if (seen && mapKey(P) !== statusKey(last)) { discarded++; return; }   // not the map the latest status names
+    if (seen && mapKey(P) !== statusKey(last)) {                         // not the map the latest status names
+      discarded++;
+      if (version === asked && tries >= MAX_TRIES) show({ kind: 'error', error: new Error('the server answered with a different map than the published one'), final: true });
+      return;
+    }
     loaded = mapKey(P); shownNotReady = null; tries = 0;
     show({ kind: 'map', map: P });
+  }
+
+  /** Withdraw a shown map that the latest status no longer names; runs on every status, even while a request hangs. */
+  function invalidate() {
+    if (!seen) return;
+    const key = statusKey(last);
+    if (key === null) { if (loaded !== null || active()) notReady(last); }
+    else if (loaded !== null && key !== loaded) notReady(last);         // superseded: a newer map is published
   }
 
   async function once() {
@@ -61,6 +77,7 @@ export function createFollower({ getMap, show, active }) {
   }
 
   function reconcile() {
+    invalidate();
     if (!active()) return Promise.resolve();
     if (busy) return busy;                       // the flight in progress re-reads the latest status before it ends
     const run = (async () => {
