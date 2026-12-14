@@ -666,8 +666,7 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         if od["p"] is None:
             why_reject.append("no past cases of this playbook yet: odds unknown")
         if rr and rr > 0 and od["p"] is not None:
-            costs_r = (o["costs_pct_roundtrip"] / 100 * entry) / risk
-            ev = od["p"] * rr - (1 - od["p"]) - costs_r
+            ev = od["p"] * rr - (1 - od["p"])           # gross: costs belong to the backtest (backtest/costs.py)
             passes = ev >= o["min_expected_value_r"] and od["p_low"] > 1 / (1 + rr)
             if not passes:
                 why_reject.append(f"expected value {ev:+.2f}R or the low end of the range ({od['p_low']:.0%}) "

@@ -200,8 +200,6 @@
       101
     ],
     "min_cases_for_proven": 30,
-    "costs_pct_roundtrip": 0.1,
-    "_costs": "Brokerage, taxes and slippage as % of price for a round trip. Starting value: CHECK against your broker's charges.",
     "min_expected_value_r": 0.25,
     "same_day_stop_and_target": "loss",
     "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice)."

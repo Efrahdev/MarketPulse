@@ -39,9 +39,9 @@ def spearman(a, b):
     return float(np.corrcoef(ra, rb)[0, 1])
 
 
-def evaluate(score, fwd, h, cost_pct):
-    """Information coefficient by date, its mean over independent dates (every h-th), top-minus-bottom
-    tercile spread, and the spread net of a round-trip cost."""
+def evaluate(score, fwd, h):
+    """Information coefficient by date, its mean over independent dates (every h-th) and the top-minus-bottom
+    tercile spread, gross: trading costs belong to the backtest (backtest/costs.py), not the app."""
     T = score.shape[0]
     ics = np.array([spearman(score[t], fwd[t]) for t in range(T)])
     ok = np.flatnonzero(~np.isnan(ics))
@@ -64,8 +64,7 @@ def evaluate(score, fwd, h, cost_pct):
     return {"dates": int(ok.size), "independent_dates": int(independent.size),
             "mean_ic": round(float(np.nanmean(ics)), 3), "mean_ic_independent": round(float(ind.mean()), 3),
             "t_stat_independent": None if t_stat is None else round(t_stat, 2),
-            "top_minus_bottom_tercile_pct": None if spread is None else round(100 * spread, 2),
-            "net_of_cost_pct": None if spread is None else round(100 * spread - cost_pct, 2)}
+            "top_minus_bottom_tercile_pct": None if spread is None else round(100 * spread, 2)}
 
 
 def variants(result, level, settings):
@@ -186,7 +185,7 @@ def run(result, settings=None):
         fw = {h: forward(rel, h) for h in hs}
         comp = {}
         for name, score in {**variants(result, level, settings), **ablation(result, level, settings)}.items():
-            comp[name] = {f"h{h}": evaluate(score, fw[h], h, r["round_trip_cost_pct"]) for h in hs}
+            comp[name] = {f"h{h}": evaluate(score, fw[h], h) for h in hs}
         comp["V4"] = {"status": "unavailable", "reason": "needs FPI fortnightly files (institutional.py)"}
         comp["V5"] = {"status": "gated", "reason": f"needs {r['adaptive_min_sessions']} sessions; have {T}"}
         report["levels"][level] = {"models": comp, "signals": signal_outcomes(result, level, settings, hs)}
@@ -196,7 +195,7 @@ def run(result, settings=None):
     for h in hs:
         fwd = forward(rel, h)
         score = np.where(result.eligible, result.stock["momentum"], np.nan)
-        stock[f"h{h}"] = evaluate(score, fwd, h, r["round_trip_cost_pct"])
+        stock[f"h{h}"] = evaluate(score, fwd, h)
     report["stocks"] = {"momentum": stock}
     report["walk_forward"] = {"status": "unavailable" if T < r["adaptive_min_sessions"] else "pending",
                               "reason": f"walk-forward with purged folds needs {r['adaptive_min_sessions']} sessions"}

@@ -69,7 +69,7 @@
     "max_extension_atr": 3.0,
     "event_days": 5
   },
-  "research": {"forward_horizons": [5, 10, 20], "adaptive_min_sessions": 120, "round_trip_cost_pct": 0.20,
+  "research": {"forward_horizons": [5, 10, 20], "adaptive_min_sessions": 120, 
                "event_top_quantile": 0.25, "event_horizon": 10, "event_min_breadth": 0.5},
   "intraday": {"slot_minutes": 15, "rvol_lookback": 20, "retain_every_slots": 4, "start": "09:30", "end": "15:46"}
 }
