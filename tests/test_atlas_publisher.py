@@ -5,7 +5,7 @@ The pure scheduler tests run anywhere. The engine tests (real Rotation engine on
 the app's DuckDB package and run on the owner's PC."""
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sys
@@ -617,103 +617,8 @@ except ImportError:
     HAVE_DB = False
 
 
-@unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
-class EngineOffTheLock(unittest.TestCase):
-    """The real engine on the synthetic NSE fixture: the map build runs on its own thread, never inside the step."""
-
-    def setUp(self):
-        sys.path.insert(0, str(ROOT / "tests"))
-        import rotation_fixture as fixture
-        from market_pulse.intelligence import api, atlas_warmstart, engine
-        self.fixture, self.ws = fixture, atlas_warmstart
-        self.tmp = tempfile.TemporaryDirectory()
-        self.store = atlas.Store(Switch(self.tmp.name).path)
-        self.release, self.inside = threading.Event(), threading.Event()
-        self.real = (atlas_warmstart.snapshot, atlas_warmstart.inputs_from)
-        self.reads = []
-
-        def snapshot(conn, session, **kw):
-            self.reads.append(("snapshot", session, threading.current_thread().name))
-            return session
-
-        def inputs_from(ev, **kw):
-            self.reads.append(("inputs_from", ev, threading.current_thread().name))
-            self.inside.set()
-            self.release.wait(30)
-            kw["pause"]()
-            return synthetic(N=24, seed=5), None
-
-        atlas_warmstart.snapshot, atlas_warmstart.inputs_from = snapshot, inputs_from
-        self.published = api.Published()
-        self.eng = engine.Engine(fixture.database(), published=self.published,
-                                 clock=lambda: fixture.at(date(2026, 12, 7), 8, 0),
-                                 row_reader=fixture.intraday_reader(), atlas_store=self.store)
-
-    def tearDown(self):
-        self.release.set()
-        self.eng.atlas.shutdown(timeout=10)
-        self.ws.snapshot, self.ws.inputs_from = self.real
-        self.tmp.cleanup()
-
-    def test_ticks_finish_while_the_build_is_blocked_then_it_publishes(self):
-        done = self.eng.step()
-        self.assertTrue(done["daily"].startswith("published"), done)
-        self.assertEqual(self.eng.atlas.last, "started")
-        self.assertTrue(self.inside.wait(10))
-        for _ in range(3):
-            t0 = time.perf_counter()
-            done = self.eng.step()                           # takes the step lock while the build is stuck
-            self.assertNotIn("error", done)
-            self.assertEqual(self.eng.atlas.last, "running")
-            self.assertLess(time.perf_counter() - t0, 10.0)
-        self.release.set()
-        self.eng.atlas.active.thread.join(30)
-        self.assertEqual(self.eng.atlas.last, "published")
-        self.assertEqual(self.store.serve()[0], 200)
-        names = [r[2] for r in self.reads]
-        self.assertEqual(names[0], threading.current_thread().name)     # database part on the stepping thread
-        self.assertTrue(names[1].startswith("atlas-publish-"))         # the rest on the build thread
-        st = self.store.status
-        self.assertEqual(json.loads(self.store.serve()[1])["published_at"], st["published_at"])
-        self.assertIn("snapshot_ms", st)
-
-    def test_new_daily_data_is_never_exposed_beside_the_old_map(self):
-        """Seed map A; publish daily B with a probe at the bundle put and in the post-publication warm."""
-        self.release.set()
-        self.eng.step()
-        job = self.eng.atlas.active
-        if job is not None:
-            job.thread.join(30)
-        self.assertEqual(self.store.serve()[0], 200)
-        seen, store, eng = [], self.store, self.eng
-        real_put, real_warm = self.published.put, eng.warm
-
-        def put(bundle):
-            seen.append(("put", store.serve()[0]))
-            real_put(bundle)
-            seen.append(("after put", store.serve()[0]))
-
-        def warm(*a, **kw):
-            seen.append(("warm", store.serve()[0]))
-            return real_warm(*a, **kw)
-        self.published.put, eng.warm = put, warm
-        self.release.clear()
-        self.inside.clear()
-        eng.daily_key = None                                 # same session, new daily publication (B)
-        done = eng.step()
-        self.assertTrue(done["daily"].startswith("published"), done)
-        self.assertTrue(seen)
-        self.assertTrue(all(code == 503 for _, code in seen), seen)
-
-    def test_stop_cancels_the_running_build(self):
-        self.eng.step()
-        self.assertTrue(self.inside.wait(10))
-        job = self.eng.atlas.active
-        self.eng.stop()
-        self.release.set()
-        job.thread.join(30)
-        self.assertEqual(self.eng.atlas.last, "discarded")
-        self.assertIsNone(self.store.current)
+# EngineOffTheLock was removed with the in-process producer path: the engine no longer builds an Atlas map, so it
+# has no build thread to test. atlas_publisher.py is kept unreferenced on this branch (rollback = 9e655f37).
 
 
 if __name__ == "__main__":

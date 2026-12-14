@@ -30,3 +30,7 @@ migration/originals/
 .pytest_cache/
 .mypy_cache/
 desktop.ini
+
+# Forward Atlas offline view control (local only; absent = off)
+config/atlas_view.local.json
+config/atlas_view.local.json.tmp

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, SHORT, shortName, freezeDayKey, frozenCardHref } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
-import { createFollower, statusKey, MAX_TRIES } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
+import { createFollower, statusKey, MAX_TRIES, validStatus, UNAVAILABLE } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
 const read = p => readFileSync(here(p), 'utf8');
@@ -658,4 +658,77 @@ test('publication id in readiness and body tells equal-clock publications apart;
 test('without a publication id the live keys are unchanged', () => {
   assert.equal(statusKey({ state: 'ready', model_version: 'v', source_fingerprint: 'a', published_at: 't' }), 'v|a|t');
   assert.equal(statusKey({ state: 'ready', model_version: 'v', source_fingerprint: 'a', published_at: 't', publication_id: 3 }), 'v|a|t|p3');
+});
+
+// ---- rollback: a successful feed reply without valid Atlas readiness (a server without the Atlas service) fails closed
+test('a feed reply with no valid Atlas status withdraws a shown map and recovers on the next valid one', async () => {
+  const h = harness();
+  h.serve(ready('a')); await h.follow.status(ready('a'));
+  assert.deepEqual(h.log, ['map:a']);
+  h.serve(null); await h.follow.status(undefined);             // the server was rolled back: {version} only
+  assert.deepEqual(h.log, ['map:a', 'not:unavailable']);
+  assert.equal(h.follow.loaded, null);
+  assert.equal(h.maps, 1);                                     // withdrawn without a request
+  await h.follow.status(undefined);
+  assert.deepEqual(h.log, ['map:a', 'not:unavailable']);       // unchanged: no redraw, no request
+  assert.equal(h.maps, 1);
+  h.serve(ready('a')); await h.follow.status(ready('a'));      // the service is back: the same map is fetched again
+  assert.deepEqual(h.log, ['map:a', 'not:unavailable', 'map:a']);
+  assert.equal(h.maps, 2);
+});
+
+test('a map request in flight when the Atlas status disappears is discarded, then recovery fetches it again', async () => {
+  const h = deferredHarness();
+  const run = h.follow.status(ready('a'));
+  await h.settle();
+  assert.equal(h.calls.length, 1);                             // request A paused in flight
+  h.follow.status(undefined);                                  // rolled-back server: version reply without atlas
+  assert.deepEqual(h.log, ['not:unavailable']);                // reason shown at once, before the request ends
+  h.calls[0].ok('a');                                          // A resumes after the rollback
+  await run;
+  assert.deepEqual(h.log, ['not:unavailable']);                // A is never painted
+  assert.equal(h.follow.loaded, null);
+  assert.equal(h.follow.discarded, 1);
+  assert.equal(h.calls.length, 1);
+  const back = h.follow.status(ready('a'));
+  await h.settle();
+  h.calls[1].ok('a');
+  await back;
+  assert.deepEqual(h.log, ['not:unavailable', 'map:a']);
+});
+
+test('a shown map with a ready request in flight is withdrawn by a missing status, then by an explicit disabled one', async () => {
+  const h = deferredHarness();
+  const first = h.follow.status(ready('a'));
+  await h.settle(); h.calls[0].ok('a'); await first;
+  assert.deepEqual(h.log, ['map:a']);
+  const run = h.follow.status(ready('b'));                     // a newer map is loading
+  await h.settle();
+  h.follow.status(undefined);
+  h.calls[1].ok('b');
+  await run;
+  assert.deepEqual(h.log, ['map:a', 'not:ready', 'not:unavailable']);
+  assert.equal(h.follow.loaded, null);
+  await h.follow.status({ state: 'disabled' });                // an explicit disabled state withdraws too
+  assert.deepEqual(h.log.at(-1), 'not:disabled');
+});
+
+test('only a valid status passes; anything else on a successful reply is unavailable', () => {
+  for (const bad of [undefined, null, 'ready', 7, [], {}, { state: '' }, { state: 3 }, { state: 'ready' },
+                     { state: 'ready', model_version: 'v', source_fingerprint: 'a' }])
+    assert.equal(validStatus(bad), UNAVAILABLE, JSON.stringify(bad));
+  for (const ok of [ready('a'), { state: 'disabled' }, { state: 'waiting' }, { state: 'stale', detail: 'x' }])
+    assert.equal(validStatus(ok), ok);
+  assert.equal(statusKey(UNAVAILABLE), null);
+  assert.match(view, /case 'unavailable': return 'The server did not report the Atlas map\\'s status, so no map is shown\.[^']*rollback\. Refresh this page once the server is updated/);
+});
+
+test('a refused map without an Atlas status fails closed as unavailable', async () => {
+  const h = deferredHarness();
+  const run = h.follow.enter();                                // entry before any feed reply still fetches once
+  await h.settle();
+  assert.equal(h.calls.length, 1);
+  h.calls[0].refuse(undefined);
+  await run;
+  assert.deepEqual(h.log, ['not:unavailable']);
 });

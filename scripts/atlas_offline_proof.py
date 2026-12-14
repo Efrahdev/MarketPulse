@@ -9,6 +9,10 @@ the running server, no schedule, no config change. Output goes to a folder you n
               read-only: publish one view. The manifest must hash to --manifest-sha256 or nothing is read.
   verify      recompute the expected pins from the same immutable inputs in a new process (input reads only, no
               kernels) and check the published view through the detached Consumer (GET / status / readiness).
+              With --publication-id N (the id the fixture run printed) and --pin-out FILE it also writes the
+              trusted daily pin the app's Atlas route needs (atlas_route.py): the recomputed pins plus N, never
+              values read from the view. Write it AFTER the app has published the day's daily data: a pin older
+              than the current daily publication is never admitted.
 
 Exit codes: 0 ok, 1 refused or failed, 2 bad arguments or a guard tripped.
 
@@ -18,7 +22,8 @@ Example (PC, project root; <private> folders are outside the repository):
       --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view
   .\\.venv\\Scripts\\python.exe -B scripts\\atlas_offline_proof.py verify --db <immutable copy>.duckdb ^
       --through 2026-12-11 --assume-current-reference ^
-      --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view
+      --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view ^
+      --publication-id <id printed by fixture> --pin-out <private>\\atlas_pin.json
   then compare the served body with the independent anchors (tolerance 5e-7 on the 6-digit wire):
   .\\.venv\\Scripts\\python.exe -B scripts\\atlas_oracle_compare.py --evidence <private>\\atlas_sector_evidence.json ^
       --receipt <private>\\verification_receipt.json --payload <private>\\atlas_view\\views\\<id>-<sha12>\\body.json
@@ -116,6 +121,24 @@ def expected_pins(m, pins, target, evidence):
             "evidence": evidence}
 
 
+def write_pin(path, expected, publication_id, sha256=None):
+    """The trusted daily pin: recomputed expected pins plus the publication id the producer reported. Atomic."""
+    from market_pulse.intelligence import atlas_route
+    pin = {"kind": atlas_route.PIN_KIND, **expected, "publication_id": publication_id,
+           "label": "Engineering fixture pin: retrospective, reference assumed where provenance says so; "
+                    "not dated observations and not an operational pin.",
+           "written_at": datetime.now(timezone.utc).isoformat()}
+    if sha256:
+        pin["sha256"] = sha256
+    atlas_route.check_pin(pin)
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(pin, sort_keys=True, indent=1), encoding="utf-8")
+    import os
+    os.replace(tmp, path)
+    print("pin written:", path.name, "publication", publication_id)
+
+
 def report_consumer(out, expected, extra_fp=None):
     from market_pulse.intelligence import atlas_view
     if extra_fp and extra_fp != expected["source_fingerprint"]:
@@ -143,6 +166,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("synthetic")
     s.add_argument("--out", required=True)
+    s.add_argument("--pin-out", help="also write a pin for the synthetic view (engineering smoke tests only)")
     for name in ("fixture", "verify"):
         f = sub.add_parser(name)
         f.add_argument("--db", required=True)
@@ -152,7 +176,14 @@ def main(argv=None):
         f.add_argument("--out", required=True)
         if name == "verify":
             f.add_argument("--expect-source-fingerprint", help="an independent fingerprint to require as well")
+            f.add_argument("--publication-id", type=int, help="the id the fixture run printed (for --pin-out)")
+            f.add_argument("--sha256", help="optional: the body sha256 the fixture run printed (for --pin-out)")
+            f.add_argument("--pin-out", help="write the trusted daily pin here (outside the repository)")
     args = ap.parse_args(argv)
+    pin_out = getattr(args, "pin_out", None)
+    if pin_out and (ROOT == Path(pin_out).resolve().parent or ROOT in Path(pin_out).resolve().parents):
+        print("REFUSED: --pin-out is inside the repository; pins stay outside it")
+        return 2
     bad = guard_paths(args)
     if bad:
         print("REFUSED:", bad)
@@ -171,7 +202,11 @@ def main(argv=None):
         print("publish", json.dumps(out, sort_keys=True))
         fresh = synthetic_inputs()                      # expected pins from a new panel, not from the view
         p2, e2, t2 = synthetic_evidence(fresh)
-        return report_consumer(args.out, expected_pins(fresh, p2, t2, e2))
+        exp = expected_pins(fresh, p2, t2, e2)
+        rc = report_consumer(args.out, exp)
+        if rc == 0 and args.pin_out:
+            write_pin(args.pin_out, exp, out["publication_id"])
+        return rc
 
     try:
         m, pins, evidence, target, stamp = fixture_inputs(args)
@@ -189,7 +224,23 @@ def main(argv=None):
             return 1
         print("publish", json.dumps(out, sort_keys=True))
         return 0
-    return report_consumer(args.out, expected_pins(m, pins, target, evidence), args.expect_source_fingerprint)
+    exp = expected_pins(m, pins, target, evidence)
+    if args.pin_out:
+        if not args.publication_id:
+            print("REFUSED: --pin-out needs --publication-id (the id the fixture run printed)")
+            return 2
+        exp = {**exp, "min_publication_id": args.publication_id, **({"sha256": args.sha256} if args.sha256 else {})}
+    rc = report_consumer(args.out, exp, args.expect_source_fingerprint)
+    if rc != 0 or not args.pin_out:
+        return rc
+    from market_pulse.intelligence import atlas_view
+    got = atlas_view.Consumer(args.out, exp).readiness()
+    if got["publication_id"] != args.publication_id:
+        print(f"REFUSED: the view serves publication {got['publication_id']}, not {args.publication_id}; no pin written")
+        return 1
+    clean = {k: v for k, v in exp.items() if k not in ("min_publication_id", "sha256")}
+    write_pin(args.pin_out, clean, args.publication_id, args.sha256)
+    return 0
 
 
 if __name__ == "__main__":

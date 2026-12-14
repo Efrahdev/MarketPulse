@@ -643,11 +643,14 @@ class ReadOnlyConsumer(Base):
         self.assertNotRegex(src, r"\bopen\([^)]*[\"'](w|a|x)")    # never opens anything for writing
 
     def test_nothing_in_the_app_imports_the_proof(self):
+        """Only atlas_route reads the consumer; nothing in the app imports the offline producer."""
         for p in (ROOT / "src").rglob("*.py"):
             if p.name in ("atlas_offline.py", "atlas_view.py"):
                 continue
             text = p.read_text(encoding="utf-8")
-            self.assertNotRegex(text, r"atlas_offline|atlas_view", str(p))
+            self.assertNotRegex(text, r"(?m)^\s*(from|import)\s.*\batlas_offline\b", str(p))
+            if p.name != "atlas_route.py":
+                self.assertNotRegex(text, r"(?m)^\s*(from|import)\s.*\batlas_view\b", str(p))
 
 
 class SameSemantics(Base):

@@ -454,19 +454,11 @@ def _board(parts, args, today, clock, published):
     return 200, head + hit[1:]
 
 
-def atlas_reply(parts, store=None):
-    """GET /api/rotation/atlas: the published Forward Atlas map bytes, as built at publication (atlas.py), only
-    when that map is ready for the current daily data and the switch is on; otherwise 503 with the status, which
-    dates the last good map as not current. /api/rotation/atlas/status: state, target, version, fingerprint and
-    build cost. Never computes: a request only reads the current reference."""
-    from . import atlas
-    store = store or atlas.STORE
-    if parts == ["atlas", "status"]:
-        return 200, dumps({"atlas": store.effective_status()})
-    if parts != ["atlas"]:
-        return 404, dumps({"error": "Unknown rotation endpoint."})
-    code, body = store.serve()   # 200 only for a ready map of the current daily data, with the switch on
-    return (code, body) if code == 200 else (code, dumps(body))
+def atlas_reply(parts, route=None):
+    """GET /api/rotation/atlas and /api/rotation/atlas/status: answered by atlas_route from the validated offline
+    view behind its default-off control. Never computes and never falls back to an in-process map."""
+    from . import atlas_route
+    return atlas_route.reply(parts, route)
 
 
 def handle(path, args, today, published=PUBLISHED):

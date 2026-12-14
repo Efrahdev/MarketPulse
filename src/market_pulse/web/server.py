@@ -29,7 +29,7 @@ from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistor
                                           available_table, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
 from market_pulse.intelligence import api as rotation_api
-from market_pulse.intelligence import atlas
+from market_pulse.intelligence import atlas_route
 from market_pulse.intelligence.engine import Engine as RotationEngine
 
 STATIC = Path(__file__).with_name("static")
@@ -704,7 +704,7 @@ def serve(db, port):
                 # Built from the change counters only (no rows read), so it is answered fresh every time.
                 prebuild.watching()
                 self.json(200, {"version": legacy_view.version(db, datetime.now(history.IST), nightly.revision),
-                                "atlas": atlas.STORE.readiness()})
+                                "atlas": atlas_route.ROUTE.readiness()})
                 return
 
             now = datetime.now(history.IST)

@@ -17,6 +17,10 @@
  * A failed map fetch is retried on later status ticks only, at most MAX_TRIES times for the same published map.
  * Entering the tab, or making it visible again, acts on the last status seen; with none yet it fetches the map once
  * (a refused map carries its status, so that one request answers both).
+ * status() is called only after a successful feed-status reply. A reply that carries no valid Atlas status (no
+ * object, no state, or a ready state that names no map), as from a server rolled back to a version without the
+ * Atlas service, counts as the status 'unavailable': the shown map and any request in flight are withdrawn, the
+ * reason is shown, and the next valid status recovers. Entry before the first reply still fetches the map once.
  */
 export const MAX_TRIES = 3;
 
@@ -25,6 +29,14 @@ export const MAX_TRIES = 3;
 // exactly as before.
 const withId = (parts, id) => (id === undefined || id === null ? parts : [...parts, 'p' + id]).join('|');
 export const statusKey = st => (st && st.state === 'ready' ? withId([st.model_version, st.source_fingerprint, st.published_at], st.publication_id) : null);
+/** The status a successful feed reply stands for: its own when valid, else 'unavailable' (fail closed). */
+export const UNAVAILABLE = Object.freeze({ state: 'unavailable', detail: 'The server did not report the Atlas map\'s status. It may be running a version without the Atlas service, for example after a rollback.' });
+const isText = v => typeof v === 'string' && v !== '';
+export function validStatus(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st) || !isText(st.state)) return UNAVAILABLE;
+  if (st.state === 'ready' && !(isText(st.model_version) && isText(st.source_fingerprint) && isText(st.published_at))) return UNAVAILABLE;
+  return st;
+}
 export const mapKey = P => withId([P?.model?.version, P?.source?.fingerprint, P?.published_at], P?.publication?.id);
 
 /**
@@ -51,7 +63,7 @@ export function createFollower({ getMap, show, active }) {
       P = await getMap();
     } catch (e) {
       if (version !== asked) { discarded++; return; }          // a newer status decides, not this answer
-      if (e && e.status === 503) { last = e.data?.atlas || null; seen = true; notReady(last); }
+      if (e && e.status === 503) { last = validStatus(e.data?.atlas); seen = true; notReady(last); }
       else show({ kind: 'error', error: e, final: tries >= MAX_TRIES });
       return;
     }
@@ -96,8 +108,8 @@ export function createFollower({ getMap, show, active }) {
   }
 
   return {
-    /** A status from the shared feed tick (on any tab); acted on only while the Atlas tab is visible. */
-    status(st) { if (st && typeof st === 'object') { last = st; seen = true; version++; } return reconcile(); },
+    /** A status from a successful shared feed tick (on any tab); acted on only while the Atlas tab is visible. */
+    status(st) { last = validStatus(st); seen = true; version++; return reconcile(); },
     /** Tab entered or made visible again: a fresh visit gets fresh tries. */
     enter() { triedKey = undefined; return reconcile(); },
     get loaded() { return loaded; },

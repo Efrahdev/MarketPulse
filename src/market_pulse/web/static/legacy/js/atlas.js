@@ -600,6 +600,7 @@ export function notCurrent(st) {
   const lg = st && st.last_good, when = lg ? ` The last good map was for ${esc(lg.last_session)}, published ${esc(String(lg.published_at || '').slice(0, 16).replace('T', ' '))}. It is not shown because it is not current.` : '';
   switch (st && st.state) {
     case 'disabled': return `The Atlas map is switched off.${when}`;
+    case 'unavailable': return 'The server did not report the Atlas map\'s status, so no map is shown. The server may be running a version without the Atlas service, for example after a rollback. Refresh this page once the server is updated; the map comes back by itself when the server reports it again.';
     case 'pending': return `The Atlas map for the latest daily data is being built.${when}`;
     case 'ready': return 'A newer Atlas map has been published and is loading. The map shown before is withdrawn because it is no longer current.';
     case 'stale': case 'failed': return `The Atlas map for the latest daily data could not be built (${esc(st.detail || 'unknown reason')}).${st.retry ? ' ' + esc(st.retry) : ''}${when}`;

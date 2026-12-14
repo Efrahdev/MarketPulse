@@ -15,7 +15,7 @@ Failures publish nothing; the previous generation stays and the status says why 
 """
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timezone
 from threading import Event, Lock, Thread
 import json
 import time as clock_time
@@ -39,7 +39,7 @@ def selection_versions(cfg=None):
 
 class Engine:
     def __init__(self, db, published=api.PUBLISHED, clock=now_ist, row_reader=None, poll=20.0, bucket_reader=None,
-                 atlas_store=None, atlas_spawn=None):
+                 atlas_route=None):
         self.db = db
         self.published = published
         self.clock = clock
@@ -61,14 +61,11 @@ class Engine:
         self.last_error = None
         self.live = None               # today's live shortlist (transitions.LiveList)
         self.live_journal = []         # today's candidate events (newest last)
-        from . import atlas, atlas_publisher
+        from . import atlas_route as atlas_routes
         self.monotonic = clock_time.monotonic
-        # Forward Atlas map: own target and bounded retry (atlas.Retry), built off this step's lock on one
-        # low-priority background thread (atlas_publisher.Publisher); the step only hands over the database part.
-        extra = {"spawn": atlas_spawn} if atlas_spawn is not None else {}
-        self.atlas = atlas_publisher.Publisher(atlas_store or atlas.STORE, clock=lambda: self.clock(),
-                                               monotonic=lambda: self.monotonic(), admission=ADMISSION,
-                                               wake=self.wake.set, **extra)
+        # Forward Atlas: served only from a validated offline view (atlas_route.OfflineAtlas, default off). The
+        # engine computes, schedules and warm-starts no Atlas map; it only passes the daily identity it already has.
+        self.atlas = atlas_route if atlas_route is not None else atlas_routes.ROUTE
 
     # ---- supervision (Control Centre) ---------------------------------------------------------------
     def status(self):
@@ -96,7 +93,6 @@ class Engine:
 
     def stop(self):
         self.stop_event.set()
-        self.atlas.shutdown()          # a running map build is cancelled; anything finishing later is refused
         self.wake.set()
 
     def _run(self):
@@ -104,6 +100,7 @@ class Engine:
             return
         while not self.stop_event.is_set():
             self.step()
+            self.atlas_refresh()       # after the step, outside its lock: small reads, the body once per change
             self.wake.wait(self.poll)
             self.wake.clear()
 
@@ -122,11 +119,6 @@ class Engine:
                     done["daily"] = self.daily(conn)
                     ADMISSION.pause()
                     done["intraday"] = self.intraday(conn)
-                    ADMISSION.pause()
-                    try:
-                        self.atlas_step(conn)   # outcome in self.atlas.last; retried on its own, not with the daily key
-                    except Exception as exc:    # an Atlas-only error never fails the Rotation step
-                        print(f"Atlas step failed ({type(exc).__name__}: {exc}); Rotation continues.", flush=True)
             self.last_success = self.clock()
         except Exception as exc:
             self.failures += 1
@@ -252,8 +244,8 @@ class Engine:
         journal = self.journal(conn)
         self.daily_result = result
         self.daily_bundle = api.Bundle(latest_snap, result, journal, report, self.candidate_history(conn, sessions))
-        # The previous Atlas map is refused before this bundle is visible, with no map commit in between.
-        self.atlas.daily_gate(lambda: self.atlas_target(session, self.published.generation + 1),
+        # The prior Atlas view is withdrawn before this bundle is visible (the gate exposes it under its own lock).
+        self.atlas.daily_gate(self.atlas_identity(session, self.published.generation + 1),
                               lambda: self.published.put(self.daily_bundle))
         self.warm(self.daily_bundle, range(max(1, len(sessions) - 5), len(sessions)))
         for day in sessions[-3:]:
@@ -266,59 +258,17 @@ class Engine:
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
         return f"published {published}"
 
-    def atlas_target(self, session, generation=None):
-        """What the map must match: the daily publication (session, generation) and the warm-start files' stamp.
-        `generation`: the one the daily put is about to make (the engine thread is the only writer)."""
-        from . import atlas_warmstart
-        return {"session": session.isoformat(),
-                "daily_generation": self.published.generation if generation is None else generation,
-                "warmstart": atlas_warmstart.signature()}
+    def atlas_identity(self, session, generation):
+        """The daily identity the Atlas view is bound to: the session and the generation of the daily put that is
+        about to happen (the engine thread is the only writer). Nothing is read for it."""
+        return {"session": session.isoformat(), "daily_generation": generation}
 
-    def atlas_step(self, conn):
-        """Start the Forward Atlas map build for the current daily data when it is due (atlas.Retry decides: once
-        per target, bounded backoff on failure, nothing on an unchanged published target). Never in a request.
-        Only the database part is read here; the build runs on its own background thread and never holds this
-        step's lock. A changed warm-start manifest or archive folder (two file stats per step) makes a new target."""
-        from . import atlas_warmstart
-        if self.atlas.held is not None and self.daily_bundle is not None:   # the daily gate could not name it
-            self.atlas.due(self.atlas_target(self.daily_bundle.snap.session))
-        target = self.atlas.target
-        if target is not None:
-            stamp = atlas_warmstart.signature()
-            if stamp != target.get("warmstart"):
-                self.atlas.due({**target, "warmstart": stamp})
-        return self.atlas.step(lambda t: self.prepare_atlas(conn, t), self.monotonic())
-
-    def prepare_atlas(self, conn, target):
-        """The engine-thread part of a map build, on this step's own reader: the dated database inputs (bounded: the
-        tail after the warm-start boundary, or the whole database inputs when no warm-start is configured). Returns
-        the Work for the background thread, which holds no connection: archive prefix, private in-memory join,
-        canonical cells and encoded body (atlas.prepare). Off with config/atlas.json "producer_enabled": false.
-        Writes nothing. When the warm-start is configured but unavailable, nothing is published."""
-        from . import atlas, atlas_inputs, atlas_publisher, atlas_warmstart, membership_history
-        store = self.atlas.store
-        session = datetime.fromisoformat(target["session"]).date()
-        bundle = self.daily_bundle
-        started = clock_time.perf_counter()
-        evidence = atlas_warmstart.snapshot(conn, session, assumed=membership_history.runtime_observation(self.clock))
-        snapshot_ms = round((clock_time.perf_counter() - started) * 1000, 1)
-        extra = {"snapshot_ms": snapshot_ms}
-
-        def run(pause):
-            t0 = clock_time.perf_counter()
-            m, warm = atlas_warmstart.inputs_from(evidence, pause=pause)
-            extra["read_ms"] = round((clock_time.perf_counter() - t0) * 1000, 1)
-            extra["warmstart"] = warm
-            current = store.current
-            prepared = atlas.prepare(m, effective=atlas_inputs.effective_time, pause=pause,
-                                     current_key=current[0] if current is not None else None)
-            print(f"Atlas map for {session} ready to publish: {prepared.meta} {extra}", flush=True)
-            return prepared
-
-        def still_valid():
-            return self.daily_bundle is bundle and atlas_warmstart.signature() == target.get("warmstart")
-
-        return atlas_publisher.Work(run, still_valid, extra)
+    def atlas_refresh(self):
+        """Admit or withdraw the engineering pin and check the offline view (atlas_route). Never fails the engine."""
+        try:
+            self.atlas.refresh()
+        except Exception as exc:
+            print(f"Atlas view check failed ({type(exc).__name__}: {exc}); Rotation continues.", flush=True)
 
     def warm(self, bundle, rows):
         """Build the Rotation workspace replies of recent rows now (newest first), so the page opens from the

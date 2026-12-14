@@ -1,9 +1,9 @@
 """Forward Atlas detached consumer: serves a map that was computed offline, read-only, and refuses anything else.
 
-FIXTURE-ONLY PROOF (draft PR 29). Nothing in the app imports this module: the live /api/rotation/atlas route is
-still served by engine.py -> atlas_publisher.Publisher -> atlas.Store (computed in-process). This module shows what
-a consumer of an offline precompute (atlas_offline.py) must do, with the same GET / status / readiness semantics as
-atlas.Store, so it can be validated on an immutable fixture before any operational trigger is even proposed.
+Draft PR 29, unreleased. On this branch the /api/rotation/atlas routes use this consumer through atlas_route.py,
+behind a default-off control and a trusted daily pin; the in-process producer is no longer reached. This module is
+what a consumer of an offline precompute (atlas_offline.py) must do, with the same GET / status / readiness
+semantics as atlas.Store.
 
 What it reads: only files under its own view root (CURRENT, views/<id>-<sha12>/meta.json and body.json).
 What it never does: compute, import the Atlas kernels, numpy, pandas or duckdb, read the warm-start archive or any

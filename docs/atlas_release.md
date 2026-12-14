@@ -66,13 +66,16 @@ Hold the release if any of these is true:
 
 ## 3. Rollback (reversible, smallest first)
 
-1. **Switch off the producer.** Set `"producer_enabled": false` in `config/atlas.json`. The route answers 503 "disabled" at once (the switch is read on every request, cached by file time), and on its next step the engine cancels a running build (it stops at its next pause point and its result is refused). No restart. An open tab shows the disabled reason and clears the map.
+From candidate 19 the routes read only the validated offline view (section 7); the in-process producer and its
+`producer_enabled` switch are no longer on this path.
+
+1. **Switch off the offline view.** `scripts\atlas_view_control.cmd disable`, or delete `config\atlas_view.local.json`. The routes answer 503 "disabled" at the next request (the control is checked by file time on every request) and `/api/version` says the same. No restart. An open tab drops the map on its next feed tick and shows the reason.
 2. **Hide the tab.** Set `ATLAS_ENABLED = false` in `src/market_pulse/web/static/legacy/js/core.js`. The tab disappears and `#atlas` falls back to Rotation. Needs an owner-run app restart and a browser reload.
-3. **Revert the code.** `git revert` the candidate commits on a branch. There are no database writes or migrations to undo, and the warm-start manifest lives under `data/` outside Git.
+3. **Revert the code.** Check out `9e655f3758635d6149e94ec6a697a8033e305e0b` (proof 18, the in-process producer path) or `git revert` the candidate 19 commit on a branch. There are no database writes or migrations to undo; the control, the views and the pins live outside Git. A browser left open on a server reverted to `main` (no `atlas` in `/api/version`) withdraws the map on its next feed tick and asks for a page refresh (section 7.5).
 
 ## 4. Rollback receipt
 
-Record: the time (IST), which level was used, the commit checked out, the value of `producer_enabled`, the `/api/rotation/atlas/status` reply after the change, and confirmation that the Rotation tab still loads.
+Record: the time (IST), which level was used, the commit checked out, `scripts\\atlas_view_control.cmd status` (booleans only), the `/api/rotation/atlas/status` reply after the change, and confirmation that the Rotation tab still loads.
 
 ## 5. Local rollout and rollback plan (guidance only; owner-run, nothing here is automated)
 
@@ -197,7 +200,9 @@ The candidate writes nothing to the database. The producer keeps immutable bytes
 
 Record the rollback receipt from section 4, plus `head_before.txt`, the patch sha256 and both build ids.
 
-## 6. Publication scheduling: what the PC must validate (unreleased candidate)
+## 6. Publication scheduling: what the PC must validate (superseded by section 7 on this branch)
+
+Kept as the record of proof 18 and earlier. From candidate 19 the engine runs no Atlas producer, so these checks apply only after a code rollback to `9e655f37`.
 
 What changed: `intelligence/atlas_publisher.py`. The engine step decides with the unchanged `atlas.Retry` policy and, when a build is due, reads only `atlas_warmstart.snapshot` (database tail, reference observations) on its own reader. That evidence is handed over whole. One daemon thread (`atlas-publish-N`) does the archive prefix, the private in-memory join, `compute` and the encoded body, as admission kind `atlas` (below `warm`, no total wait cap, at most 10 s per pause point). At most one build runs; a newer target cancels it at its next pause point and is the only one pending. The swap is one locked check: same target, same enabled period, same daily bundle, same warm-start file stamp, not shut down. `published_at` is taken at that swap and written into the body and the status together; `build_started_at`, `snapshot_ms`, `read_ms`, `compute_ms` and `encode_ms` sit beside it in the status.
 
@@ -217,4 +222,47 @@ Checks (record numbers, not pass or fail only):
 8. **Shutdown:** stop with `04 - STOP MARKET PULSE.cmd` during a build. The log shows the build discarded or no publication after the stop, and the stop is not delayed beyond its usual time.
 9. **Contention:** a running build still takes CPU between pause points (the pinned kernels have no inner pause points), so measure chart-open and request latency during a cold build against the same with the producer off. This is the remaining cost; it is not zero.
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
+
+## 7. Offline view mode (candidate 19; unreleased, held, default off)
+
+**Approval: none recorded. Not a partial live release.** Only the daily map and Discovery are backed by data; every other Evidence view stays visibly unavailable.
+
+### 7.1 What serves the routes
+
+`/api/rotation/atlas`, `/api/rotation/atlas/status` and the `atlas` part of `/api/version` are answered by `intelligence/atlas_route.py` from an offline view published by `atlas_offline.py` and checked by `atlas_view.Consumer`. The engine computes, schedules and warm-starts no Atlas map, on success or failure; it passes only the daily identity it already has (session and the generation of the daily put). There is no fallback: anything off, missing or wrong is a 503 with the reason.
+
+Three inputs, none derived from another:
+- the control `config\atlas_view.local.json` (git-ignored; absent means off), written only by `scripts\atlas_view_control.cmd enable|disable|status`;
+- the view root (an offline publication's `CURRENT` and `views/`), outside the repository;
+- the trusted daily pin, written only by the verifier (`atlas_offline_proof.py verify --publication-id N --pin-out FILE`) from inputs it recomputes itself: contract, producer, model version, source fingerprint, inputs digest, as-of target, evidence (receipt) quality, the exact publication id and the engineering label. Expected truth never comes from the view's own metadata.
+
+### 7.2 Binding to the daily data
+
+- At each daily publication the engine calls `daily_gate`: the prior view is withdrawn under the route's lock before the new daily bundle becomes visible.
+- A pin is admitted only if its file was written after that gate and its target session equals the daily session. Older pins, including any left from an earlier run, are never promoted. A pin with a file time in the future is refused.
+- So **a new pin is needed after every daily publication, including after every app restart** (the restart republishes the daily data).
+- Refused: disabled, no pin, pin older than the gate, wrong producer, model, source, inputs digest, target or evidence, wrong kind or label, publication id other than the pinned one, a publication below the highest already served (superseded), a later or earlier session, a future `published_at`, a corrupt, truncated or missing view, a control naming another view.
+
+### 7.3 Request cost
+
+`/api/version` and the status route read memory only (plus the control's file time). GET re-checks the view through the consumer: pointer and metadata (small), the body's stat, and the body read and hashed once per publication change, outside every lock, on the request thread. No new polling, connection, timer, thread or writer. The browser keeps one map request at most, bounded retries, and no redraw on an unchanged ready key.
+
+### 7.4 Native QA (engineering fixture; isolated; nothing operational)
+
+On the sealed 233-session proof copy and the verifier pins, from a separate clone of the branch (not the live checkout). `<private>` folders are outside the repository.
+
+1. Publish the view: `.\.venv\Scripts\python.exe -B scripts\atlas_offline_proof.py fixture --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view`. Note the printed publication id.
+2. Route check, one command: `.\.venv\Scripts\python.exe -B scripts\atlas_route_check.py --work <private>\route_qa -- --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view --publication-id <id>`. It runs `api.handle` and the packaged control with a control file in `--work` (never `config\`), simulates the engine's daily gate for the pin's session, has the verifier write pins before and after the gate, and prints PASS or FAIL for: default off; pre-gate pin never promoted; fresh pin admitted with GET, status and readiness agreeing on publication, sha256 and bytes; disable, re-enable and control deletion; a changed same-day daily withdrawn inside the gate and recovered by a new pin; the old producer never called. Exit 0 means all passed.
+3. Compare the served body with the independent anchors (section 1, step 5) as before.
+4. Tests: `tests/test_atlas_route.py` (including the DuckDB `EngineAndApi` class, which only runs on the PC), `tests/test_atlas_offline.py`, `node --test tests/atlas.test.mjs`.
+
+### 7.5 Browser after a server rollback
+
+`status()` is called only after a successful `/api/version` reply. A reply without a valid `atlas` object (no state, or a ready state naming no map), as from a server reverted to `main`, counts as `unavailable`: the shown map and any map request in flight are withdrawn at once, the tab says the server did not report the map's status and to refresh once the server is updated, and the next valid status recovers on its own. Entry before the first reply still fetches the map once.
+
+### 7.6 Missing operational mechanisms (not built; needed before any live use)
+
+- **No operational pin authority.** Only the engineering verifier writes pins, by hand, for a fixture copy. Nothing checks that the live daily data equals the fixture's inputs; the pin's target session is the only link to the live daily publication.
+- **No refresh authority.** Nothing writes a new view or pin when the daily data changes; the route only refuses until someone does. No scheduler, startup hook or writer was added, by design.
+- **External preparation and live activation are separate:** preparing a view and pin needs the verifier on an isolated copy; activation needs the owner's approval, the local control and a restart into this code, none recorded.
 
