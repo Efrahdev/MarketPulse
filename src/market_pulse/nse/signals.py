@@ -4,7 +4,8 @@ Fills: sig.stock_price_1d, sig.stock_volume_delivery_1d, sig.stock_oi_1d, sig.st
 sig.sector_1d, sig.market_1d, sig.market_tide_1d, sig.stock_setup_1d.
 (The five ingredients and phases are in engine.py; intraday tables in intraday.py.)
 
-Rules: analysis days only (the 8 Nov Muhurat session is left out); look-backs at most 60 sessions;
+Rules: analysis days only (the 8 Nov Muhurat session is left out); look-backs at most 60 sessions; prices and
+quantities are split- and bonus-adjusted from the corporate-action register (adjust.py);
 "normal" means the PREVIOUS N sessions (today is never part of its own yardstick); a missing value stays NULL.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from . import adjust
 from .common import cfg, log
 
 PRICE_COLS = ["ret_1d_pct", "ret_5d_pct", "ret_10d_pct", "ret_20d_pct", "ret_40d_pct", "ret_60d_pct", "sma_10",
@@ -64,6 +66,7 @@ def load_inputs(con) -> dict:
     part = con.execute("""
         SELECT trade_date, participant, long_contracts, short_contracts FROM clean.participant_position_1d
         WHERE measure = 'oi' AND instrument = 'future_index'""").df()
+    eod, fno = adjust.apply(eod, fno)  # splits and bonuses restated in today's share terms (nse/adjust.py)
     return {"days": days, "inst": inst, "eod": eod, "fno": fno, "idx": idx, "part": part}
 
 

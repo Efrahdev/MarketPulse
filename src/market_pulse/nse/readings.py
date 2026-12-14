@@ -1,6 +1,11 @@
 """Official NSE closes and dated futures OI for the retained dashboard views."""
 from collections import defaultdict
 
+from . import adjust
+
+PRICE_KEYS = ("open", "high", "low", "c", "prev_close", "vwap")
+QUANTITY_KEYS = ("v", "dq", "oi", "doi", "two_leg_oi")
+
 
 def has_eod(db):
     return db.execute("""SELECT 1 FROM information_schema.tables
@@ -43,8 +48,21 @@ def daily_readings(db, symbols, begin, end):
         ORDER BY trade_date, symbol
     """, [begin, end, symbols, symbols, begin, end]).fetchall()
     keys = ("open", "high", "low", "c", "prev_close", "vwap", "v", "dq", "dp", "oi", "doi", "near_expiry", "two_leg_oi")
+    # Splits and bonuses restated in today's share terms, from the corporate-action register (adjust.py); a stock's
+    # rows before an action that cannot be restated are left out.
+    splits, complex_ = adjust.share_count_events(), adjust.complex_dates()
     for symbol, day, *values in stock_rows:
-        cash[symbol][day.isoformat()] = {**dict(zip(keys, values)), "source": "NSE EOD"}
+        if symbol in complex_ and day < complex_[symbol]:
+            continue
+        row = dict(zip(keys, values))
+        if symbol in splits:
+            f = adjust.factor_on(splits[symbol], day)
+            if f != 1.0:
+                row.update({k: row[k] * f for k in PRICE_KEYS if row[k] is not None})
+                row.update({k: row[k] / f for k in QUANTITY_KEYS if row[k] is not None})
+            if any(day == ex_date for ex_date, _ in splits[symbol]):
+                row["doi"] = None  # the OI change on the ex-date may be against the old share count
+        cash[symbol][day.isoformat()] = {**row, "source": "NSE EOD"}
     benchmark = {"NIFTY 50": "NIFTY", "NIFTY BANK": "BANKNIFTY"}
     if set(symbols).intersection(benchmark.values()):
         for day, name, opening, high, low, close, change, volume in db.execute("""

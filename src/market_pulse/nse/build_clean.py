@@ -11,7 +11,7 @@ import json
 
 import pandas as pd
 
-from . import settings as S
+from . import adjust, settings as S
 from market_pulse.web.market_view import reference
 
 MAIN_SERIES = "('EQ','BE','BZ')"
@@ -249,5 +249,12 @@ def checks(con) -> list[str]:
             out.append(f"{d}: no index closes")
             con.execute("INSERT INTO meta.data_check (trade_date, check_name, severity, detail) VALUES (?, ?, 'error', ?)",
                         [d, "build_no_index", "no index rows"])
+    # A split or bonus the register does not know: the strategy would read it as a price crash (nse/adjust.py).
+    for symbol, d, previous, stored in adjust.unexplained(con):
+        detail = (f"{symbol}: NSE previous close {previous:g} vs stored close {stored:g}; add the corporate action to "
+                  f"{adjust.REGISTER.name} if it is a split or bonus")
+        out.append(f"{d}: {detail}")
+        con.execute("INSERT INTO meta.data_check (trade_date, check_name, severity, detail) VALUES (?, ?, 'warn', ?)",
+                    [d, "build_unregistered_adjustment", detail])
     return out
 
