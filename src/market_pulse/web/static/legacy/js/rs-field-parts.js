@@ -84,7 +84,7 @@ export function takeaway(V, D) {
   const noun = V.scope === 'stocks' ? 'drawn stocks' : 'sectors', a = D.q.ar;
   const lead = `${a.n} of ${D.L.points.length} ${noun} are ahead of the market with Atlas R above 0.`;
   if (!D.totalAr) return lead;
-  const names = D.top3.filter((r) => r.q.ar).map((r) => shortName(r.name));
+  const names = D.top3.filter((r) => r.q.ar).map((r) => r.name);   // full NSE names in the sentence
   const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
   const pct = Math.round(100 * D.top3Share);
   return V.scope === 'stocks' ? `${lead} ${pct}% of them sit in ${list}.` : `${lead} At stock level, ${pct}% of the ${D.totalAr} such stocks sit in ${list}.`;

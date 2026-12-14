@@ -110,10 +110,13 @@
     "Construction Materials": "CONM",
     "Consumer Durables": "CONSD",
     "Consumer Services": "CONSS",
+    "Diversified": "DIV",
     "Fast Moving Consumer Goods": "FMCG",
     "Financial Services": "FIN",
+    "Forest Materials": "FRST",
     "Healthcare": "HLTH",
     "Information Technology": "IT",
+    "Media, Entertainment & Publication": "MEDIA",
     "Metals & Mining": "METAL",
     "Oil, Gas & Consumable Fuels": "OIL",
     "Power": "POW",
@@ -121,6 +124,7 @@
     "Services": "SERV",
     "Telecommunication": "TELE",
     "Textiles": "TEX",
+    "Utilities": "UTIL",
     "Unmapped": "UNMP"
   }
 }

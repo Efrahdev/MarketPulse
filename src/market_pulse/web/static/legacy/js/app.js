@@ -13,6 +13,7 @@ import { alertBanner } from './strategy.js';
 import { renderSetup, focusSetupGroup } from './setup.js';
 import { renderRotation, relativeStrengthReadiness } from './rotation.js';
 import { renderAtlas, atlasReadiness } from './atlas.js';
+import { useSectorCodes } from './atlas-model.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
 import { openStockPage } from './core.js';
@@ -573,6 +574,7 @@ async function paintTodayFirst() {
   const day = RD();
   if (!day?.T) return false;
   state.meta.config = day.config;
+  useSectorCodes(day.config?.sector_codes);
   state.meta.days = [{ dataset: day.dataset, date: day.date, scans: day.T, eod: Boolean(day.scans[0].eod) }];
   render();
   return true;

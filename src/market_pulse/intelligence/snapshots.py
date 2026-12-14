@@ -23,6 +23,7 @@ import math
 import numpy as np
 
 from market_pulse.admission import ADMISSION
+from market_pulse.taxonomy import UNMAPPED
 
 from . import availability, modules, normalisation as nz, opportunities, rotation
 from .features import REGISTRY, percentile_rank
@@ -510,7 +511,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         }
 
         thematic_sectors = [
-            stock_group("sector", j)[2] or "Unclassified"
+            stock_group("sector", j)[2] or UNMAPPED
             for j in range(p.N)
         ]
 

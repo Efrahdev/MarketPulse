@@ -20,9 +20,10 @@ from functools import lru_cache
 import json
 
 from .settings import ROOT
+from ..taxonomy import UNMAPPED
 
 ADJUSTMENT_TOLERANCE = 0.02
-UNCLASSIFIED = "Unclassified"
+UNCLASSIFIED = UNMAPPED   # one label for "no classification" (market_pulse.taxonomy)
 
 
 @dataclass(frozen=True, slots=True)

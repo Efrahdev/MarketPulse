@@ -4,12 +4,15 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, SHORT, shortName, freezeDayKey, frozenCardHref } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
+import { model, ticks, quad, prettySector, Q, runs, trailSegments, placeLabels, shortName, useSectorCodes, freezeDayKey, frozenCardHref } from '../src/market_pulse/web/static/legacy/js/atlas-model.js';
 import { createFollower, statusKey, MAX_TRIES, validStatus, UNAVAILABLE } from '../src/market_pulse/web/static/legacy/js/atlas-poll.js';
 
 const here = p => new URL(p, import.meta.url);
 const read = p => readFileSync(here(p), 'utf8');
 const fixture = () => JSON.parse(read('./fixtures/atlas_synthetic_payload.json'));
+// The app hands the approved sector codes in once its config loads (core.js loadMeta); the tests do the same.
+const CODES = JSON.parse(read('../src/market_pulse/web/legacy_reference/config.json')).sector_codes;
+useSectorCodes(CODES);
 const STAGE = { 'positive|positive': 'lead', 'not_positive|positive': 'emer', 'positive|not_positive': 'frag', 'not_positive|not_positive': 'none' };
 
 test('rejects a payload of another contract', () => {
@@ -464,21 +467,28 @@ test('Discovery reads the gate states, not the sign of a score', () => {
   assert.ok(checked > 100);
 });
 
-const NSE_SECTORS = ['Automobile and Auto Components', 'Capital Goods', 'Chemicals', 'Construction', 'Construction Materials', 'Consumer Durables',
-  'Consumer Services', 'Diversified', 'Fast Moving Consumer Goods', 'Financial Services', 'Forest Materials', 'Healthcare', 'Information Technology',
-  'Media, Entertainment & Publication', 'Metals & Mining', 'Oil, Gas & Consumable Fuels', 'Power', 'Realty', 'Services', 'Telecommunication', 'Textiles', 'Utilities'];
+// Every NSE sector name, from the same file the server reads (config/nse_industries.csv: industry_code,sector,industry).
+const NSE_SECTORS = [...new Set(read('../config/nse_industries.csv').split(/\r?\n/).slice(1).filter(Boolean)
+  .map((line) => (line.match(/^[^,]*,("([^"]*)"|[^,]*)/) || [])[2] ?? line.split(',')[1]))].sort();
 
-test('sector display aliases are unique and short; ids and full names are kept', () => {
+test('sector short labels are the approved sector codes: one per NSE sector, unique; ids and full names are kept', () => {
+  assert.equal(NSE_SECTORS.length, 22);
+  for (const name of NSE_SECTORS) assert.ok(CODES[name], `no approved code for ${name}`);
   const shorts = NSE_SECTORS.map(shortName);
-  assert.equal(new Set(shorts).size, shorts.length);
-  for (const x of shorts) assert.ok(x.length <= 17, x);
+  assert.deepEqual(shorts, NSE_SECTORS.map((n) => CODES[n]));
+  assert.equal(new Set(Object.values(CODES)).size, Object.keys(CODES).length, 'a code never stands for two sectors');
+  for (const x of shorts) assert.ok(x.length <= 5, x);
   assert.equal(shortName('Fast Moving Consumer Goods'), 'FMCG'); assert.equal(shortName('Information Technology'), 'IT');
-  assert.equal(shortName('Automobile and Auto Components'), 'Auto'); assert.equal(shortName('Power'), 'Power');
+  assert.equal(shortName('Automobile and Auto Components'), 'AUTO'); assert.equal(shortName('Oil, Gas & Consumable Fuels'), 'OIL');
+  assert.equal(shortName('Unmapped'), 'UNMP'); assert.equal(shortName('Banks'), 'Banks');   // no code: shown in full
   const P = fixture(); P.sectors[0].name = 'Fast Moving Consumer Goods';
   const m = model(P);
   assert.equal(m.SECTORS[0].id, P.sectors[0].id); assert.equal(m.SECN[P.sectors[0].id], 'Fast Moving Consumer Goods'); assert.equal(m.SECS[P.sectors[0].id], 'FMCG');
-  assert.match(view, /title="\$\{esc\(s\.name\)\}">\$\{esc\(s\.short\)\}/);           // ladder: alias shown, full name in the title
+  assert.match(view, /title="\$\{esc\(s\.name\)\}">\$\{esc\(s\.short\)\}/);           // ladder: code shown, full name in the title
   assert.match(view, /<title>\$\{esc\(it\.name\)\}<\/title>/);                        // field label: full name in its title
+  // No tab keeps its own aliases: the app loads the codes into the one map, from the config every tab reads.
+  assert.match(read('../src/market_pulse/web/static/legacy/js/core.js'), /useSectorCodes\(state\.meta\.config\?\.sector_codes\)/);
+  assert.match(read('../src/market_pulse/web/static/legacy/js/app.js'), /useSectorCodes\(day\.config\?\.sector_codes\)/);
 });
 
 function crowd(seed, n, spread) {   // a dense cluster of sector points, some on top of each other

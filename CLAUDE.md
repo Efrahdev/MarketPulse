@@ -173,6 +173,7 @@ Ported legacy front end in `web/static/legacy/` (`index.html`, ~24 JS modules in
 - `web/shared_reads.py` shares identical replies and caps concurrent reads per lane (navigation, chart, price, dashboard, overview, scan, eod, setup). Each lane except navigation builds one reply at a time; a request waits up to 8 s for its lane (20 s when joining someone else's identical build) and then gets 503.
 - Old paste-a-scan actions (`/api/ingest`, `delete-snapshot`, `reset-all`, demo) return 409 on purpose.
 - Sector/industry: `config/stock_reference.csv` + `config/nse_industries.csv`; refresh with `scripts/refresh_nse_classifications.py`.
+- One name list (`src/market_pulse/taxonomy.py`): NSE's sector and industry names from `config/nse_industries.csv`; the approved short code of each NSE sector in `legacy_reference/config.json` `sector_codes` (all 22 sectors plus Unmapped = UNMP). Chips, chart labels (Atlas and Relative Strength included, via `useSectorCodes` in `core.js loadMeta`) and exports show the code; sentences and tooltips show the full NSE name. A stock with no classification is "Unmapped" everywhere; old stored rows that say "Unclassified" are read the same (`taxonomy.is_unmapped`). Never add a second alias table. `tests/test_taxonomy.py` checks all of this.
 - `web/static/dashboard.html/js/css` are not served by `server.py` (leftovers).
 
 ## Setup tab (editorial UI)

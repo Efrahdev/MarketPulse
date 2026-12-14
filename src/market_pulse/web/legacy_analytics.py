@@ -26,6 +26,8 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 
+from market_pulse.taxonomy import UNMAPPED
+
 
 LOC_NAMES = ["At/below PD low", "Above PD low", "Above PD VWAP", "Above PD high"]
 STOCK_CLASSES = ("stock", "unmapped")
@@ -473,12 +475,12 @@ def map_layout(instruments, cfg, present_sectors: dict) -> dict:
             counts[sector][ind]  # make sure every present group has a slot
     def sec_size(s):
         return sum(len(v) for v in counts[s].values())
-    sectors = sorted(counts, key=lambda s: (s == "Unmapped", -sec_size(s), s))
+    sectors = sorted(counts, key=lambda s: (s == UNMAPPED, -sec_size(s), s))
     out = []
     for s in sectors:
         inds = sorted(counts[s], key=lambda i: (-len(counts[s][i]), i))
         out.append({"sector": s, "map_n": sec_size(s),
-                    "split": sec_size(s) >= cfg["split_sector_min_names"] and s != "Unmapped",
+                    "split": sec_size(s) >= cfg["split_sector_min_names"] and s != UNMAPPED,
                     "industries": [{"industry": i, "map_n": len(counts[s][i])} for i in inds]})
     return {"sectors": out}
 
