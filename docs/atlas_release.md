@@ -95,7 +95,7 @@ Record: the time (IST), which level was used, the commit checked out, the value 
 ### 5.2 Prerequisites that this repository cannot satisfy by itself
 
 - The live checkout's `HEAD` equals the base above. Otherwise the patch may not apply: hold and report.
-- No dirty or untracked file in the live checkout collides with the patch's files (candidate 21: 31 files, 9 modified, 22 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
+- No dirty or untracked file in the live checkout collides with the patch's files (candidate 21: 32 files, 9 modified, 23 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
 - DuckDB-gated tests pass on the PC (they cannot run in the build environment).
 - Git for Windows, `curl` and PowerShell are present (all three are standard on Windows 10+). No package install.
 
@@ -219,11 +219,13 @@ Checks (record numbers, not pass or fail only):
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
 
 
-## 7. Candidate 21: latest completed EOD observation (14 Dec 2026; unreleased, no approval recorded)
+## 7. Candidate 22: latest completed EOD freeze only (14 Dec 2026; unreleased, no approval recorded)
 
 **Approval: none recorded.** Owner scope of 14 Dec 11:25 IST: ship the latest completed EOD observation only, with
 the genuine warm-up H40 and H20 need; no January–August population extension or alternate-population replay as a
-gate; no production database copy or stop; no historic UI range as a prerequisite.
+gate; no production database copy or stop; no historic UI range as a prerequisite. Release cross-check of 14 Dec
+11:51 IST: preflight the in-app candidate (not the hand-pinned one), expose exactly the latest completed EOD freeze,
+and treat 218 / 206 / 183 / 178 / 13 as the independent same-input Dec 11 reference.
 
 ### 7.1 Why the offline view of candidates 19 and 20 is not this release
 
@@ -231,56 +233,80 @@ Candidate 20 admits a map only with a pin a person writes from an immutable copy
 equals the live daily snapshot, and every daily publication and every restart needs a new pin. The nightly backup is
 taken at the market close, before that evening's NSE import, so it never holds the daily session while that session
 is live (the Dec 9 backup ends at Dec 8). Without a new production copy, which this scope forbids, no pin can match the
-live daily data. So candidate 20 can show only engineering fixtures, never the live latest EOD. It stays reachable as
-`440d5668aedfe8326936733654233b077990c539`.
+live daily data. It stays reachable as `440d5668aedfe8326936733654233b077990c539`.
 
-### 7.2 What candidate 21 is
+### 7.2 What candidate 22 is
 
-The proof 18 serving path (`9e655f37`) with candidate 20's browser fail-closed change, and one read-only check script:
-- After each daily publication the engine's `daily_gate` refuses the previous map before the new daily bundle is
+Candidate 21 (`07d0894d`: the proof 18 in-app path with candidate 20's browser fail-closed change) plus latest-only:
+- **Latest-only map.** `atlas_latest.prepare` publishes exactly one freeze, the latest completed EOD session
+  (`atlas.build` with `freezes=1`, `baseline=0`). The kernels still run over the whole input window, so H40 and H20
+  keep their genuine warm-up. The values at that freeze equal the last row of the ten-freeze map
+  (`tests/test_atlas_latest.py`). The axis ranges follow the same rule as before (99th percentile of the values
+  sent, padded), now over the one freeze sent.
+- **Browser.** A one-freeze map is read as latest-only (`atlas-model.js` `latestOnly`): the stepper holds one freeze,
+  replay is disabled, arrow keys stay on it, and every reading that needs an earlier freeze says it is unavailable:
+  trails, the 5-day drift, "since", crossings, the headline's stage changes, Evidence's last-ten-freezes strip, and
+  fresh union or fresh resilience (unknown, never "no"). The approved HTML, CSS and layout are otherwise unchanged.
+- **After each daily publication** the engine's `daily_gate` refuses the previous map before the new daily bundle is
   visible, then reads only the database tail on its own reader (the app's existing connection; no second handle),
   and one low-priority background thread (`atlas_publisher.py`, admission kind `atlas`) joins the frozen warm-start
   archive, runs the pinned kernels and encodes the body. The route serves it only while its target (session, daily
-  generation, warm-start stamp) is the current one. Same-generation or older results are refused; a re-published
-  daily with identical inputs is relabelled without recompute; changed inputs rebuild.
-- After a restart the first daily step builds a new map by itself; nothing is served until it is ready (503 pending).
-- Browser: a successful `/api/version` reply without a valid `atlas` status (a server rolled back to `main`) counts as
-  `unavailable`; the shown map and any request in flight are withdrawn and the tab asks for a refresh (candidate 20).
-- Roster: the current configuration (`membership_history.runtime_observation`), provenance **assumed** on every row.
-  History before the database's `history_start` is reconstructed from the archived official cash bhavcopy files.
-  The tab says "Daily map · reconstructed · no orders", every freeze "reconstructed, reference assumed"; nothing is
-  labelled as an as-observed historical roster. No fixture or synthetic data is reachable from the app.
-- Unchanged: Atlas math, pinned gates, `atlas.code_version()` (`23182527…`), legacy tabs, the EOD-in-Setup move, the
-  approved HTML and CSS, policy, ingest, data, schema, brokers, orders, risk. Removed from the branch: the offline
-  route, its control, its route check and their tests (`atlas_route.py`, `atlas_view_control.*`,
-  `atlas_route_check.py`, `test_atlas_route.py`). New: `scripts/atlas_latest_check.py` (one GET, counts only).
+  generation, warm-start stamp) is current. Same-generation or older results are refused; a re-published daily with
+  identical inputs is relabelled without recompute; changed inputs rebuild.
+- **After a restart** the first daily step builds a new map by itself; nothing is served until it is ready (503 pending).
+- **Browser fail-closed:** a successful `/api/version` reply without a valid `atlas` status (a server rolled back to
+  `main`) counts as `unavailable`; the shown map and any request in flight are withdrawn.
+- **Roster:** the current configuration (`config/universe.json` and the reference CSVs, via
+  `membership_history.runtime_observation`), provenance **assumed** on every row. History before the database's
+  `history_start` is reconstructed from the archived official cash bhavcopy files. The tab says "Daily map ·
+  reconstructed · no orders"; nothing is labelled as an as-observed historical roster. No fixture or synthetic data
+  is reachable from the app.
+- **Unchanged:** Atlas math, pinned gates, `atlas.code_version()` (`23182527…`), legacy tabs, the EOD-in-Setup move,
+  policy, ingest, data, schema, brokers, orders, risk.
+- **Check script** `scripts/atlas_latest_check.py`: `--base` (one GET of the running app), `--body` (a saved body) or
+  `--db FILE --through DATE` (an existing non-live database file such as a nightly backup, opened read-only, run
+  through the producer's own `atlas_warmstart.inputs` and `atlas_latest.prepare`; refuses the operating database
+  file; prints sha256 prefixes of the roster files it read).
 
-### 7.3 Operator steps (owner PC; after sections 1, 5.4–5.7)
+### 7.3 Qualification on Windows without touching production
 
-1. Preflight tests from section 1 steps 1–2 on a separate clone at the candidate SHA, plus
-   `python -m unittest tests.test_atlas_latest_check`. Every DuckDB class must run, not skip. Under this scope the
-   ten-date oracle comparison and browser freeze checks (section 1 steps 5 and 7) are receipts, not prerequisites.
-2. Warm-start manifest (section 1 step 3) in the live checkout, after the patch applies; it reads the ZIPs only.
-3. Start (section 5.8). Within about a minute `/api/rotation/atlas/status` shows `pending`, then `ready` for the
-   latest completed EOD session (Friday 11 Dec until the 14 Dec import has published).
-4. Reconcile once, read-only:
+Everything below runs in a **separate clone** at the candidate SHA. Nothing stops, copies or writes the live
+process, its database or its checkout. Paths in `<…>` are the owner's.
 
-       .venv\Scripts\python.exe -B scripts\atlas_latest_check.py --base http://127.0.0.1:8766 --expect session=2026-12-11,eligible=218,R=206,L=183,paired=178,sectors=13
+1. Tests in the clone (section 1 steps 1–2) plus
+   `python -m unittest tests.test_atlas_latest tests.test_atlas_latest_check tests.test_atlas_offline`. Every DuckDB
+   class must run, not skip: Route, EngineRetry, EngineOffTheLock (old map never beside new daily data; stop cancels
+   a running build). These exercise the in-app path on the synthetic fixture database, not market data.
+2. Roster parity: the clone's roster files must equal the live checkout's. Compare the `roster` line printed by step 3
+   with `certutil -hashfile <live>\config\universe.json SHA256` (and the three CSVs). A difference is an explicit
+   different input and must be resolved before step 3 counts.
+3. Same-input reconciliation, read-only, through the in-app code. `<backup>` is an existing routine nightly backup in
+   `<live>\data\backups` (no new copy; the tool refuses the operating file):
 
-   PASS, or a stated, explained difference, is required. Record the printed identity line.
-5. Stale refusal: after the next evening NSE import publishes, the status turns `pending` at once (the Dec 11 map is
-   not served beside Dec 14 data), then `ready` for the new session. Record both status replies.
-6. Restart: stop with `04`, start with `01`; the status is `pending` then `ready` with a new `published_at` and the same
-   `source_fingerprint` for the same session.
-7. Rollback drills, smallest first (section 3): `"producer_enabled": false` (503 disabled at once, no restart), then back
-   to `true`; record the replies.
+       .venv\Scripts\python.exe -B scripts\atlas_latest_check.py --db <backup> --through <session> --manifest <live>\data\atlas\warmstart_manifest.json --zips <live>\data\nse\daily\cash_bhavcopy --expect <reference>
+
+   - Available now: the Dec 9 backup ends at Dec 8. Expect the owner's earlier assumed-roster receipt
+     `session=2026-12-08,eligible=218,L=183,R=205,paired=177` (sectors not in that receipt; record it).
+   - Dec 11: the first routine backup holding the Dec 11 import is the one taken at Monday 14 Dec's close (before that
+     evening's import). Expect `session=2026-12-11,eligible=218,R=206,L=183,paired=178,sectors=13`.
+   PASS, or a difference traced to an explicit different input and verified, is required; the bar is not lowered.
+   The known candidate for such an input is the roster (the reference used a reconstructed historical roster; this
+   path uses the current configuration as assumed). Record the identity and roster lines.
+4. Latest-only browser view: needs a preview with real data, which needs a writable database in the clone. Copying a
+   backup into the clone is a production database copy under this scope, so this step waits for the owner's word
+   (section 7.4). With it: `scripts\start_preview.cmd --port 8767 --no-browser` in the clone, then
+   `atlas_browser_check.py --base http://127.0.0.1:8767` (one freeze, replay disabled, arrows stay) and
+   `atlas_latest_check.py --base http://127.0.0.1:8767 --expect …` (must equal step 3), restart the preview (status
+   pending then ready, same source fingerprint), then `"producer_enabled": false` in the clone's `config/atlas.json`
+   (503 disabled at once) and back.
+5. Same-generation stale refusal on market data needs a new daily publication into a database, so before rollout it is
+   covered only by the tests in step 1 (DailyGate, StaleAndSwitch, EngineOffTheLock). After an approved rollout, the
+   first evening import is the live drill: status `pending` at once, then `ready` for the new session.
 
 ### 7.4 Open acceptance decisions (owner; implementation does not settle these)
 
-- In-process producer (candidate 21) versus the offline view with a hand-made pin (candidate 20). Only 21 can show live
-  latest EOD under this scope; it brings back the background build (CPU once per daily publication, no tick waits).
-- Whether the nine earlier reconstructed freezes stay visible in the replay bar and Evidence (approved design keeps
-  them) or the release shows the latest freeze only.
-- Whether the Dec 11 reference (218 / 206 / 183 / 178 / 13) is the pass mark for this release, given it was computed
-  with a reconstructed roster on the sealed copy, and the live run uses the current configuration as assumed.
-- The section 6 PC checks (cold start, tick timing during a build, memory, contention) as release gates or as receipts.
+- Whether the Monday 14 Dec routine backup may be read (read-only, no copy) for the Dec 11 same-input check in step 3.
+- Whether a backup may be copied into the separate clone for the latest-only browser, restart and rollback drills in
+  step 4, or those drills wait for an approved rollout.
+- The axis range now follows the one freeze sent (same rule as before); keep, or pin it to the ten-freeze range.
+- The section 6 PC checks (cold start, tick timing during a build, memory, contention) as release gates or receipts.

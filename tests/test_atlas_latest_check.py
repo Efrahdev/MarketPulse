@@ -48,3 +48,51 @@ class LatestCheck(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FromDatabase(unittest.TestCase):
+    """--db: an existing non-live file, opened read-only, through the producer's own code (stubbed DuckDB here)."""
+
+    def test_reads_only_and_counts_the_latest_only_map(self):
+        import types
+        from market_pulse.intelligence import atlas_warmstart
+        opened, m = [], synthetic()
+
+        class Conn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        fake = types.ModuleType("duckdb")
+        fake.connect = lambda path, read_only=False: opened.append((path, read_only)) or Conn()
+        real_inputs, real_mod = atlas_warmstart.inputs, sys.modules.get("duckdb")
+        atlas_warmstart.inputs = lambda conn, through, **kw: (m, None)
+        sys.modules["duckdb"] = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                db = Path(d) / "market_pulse_20261214.duckdb"
+                db.write_bytes(b"")
+                P = json.loads(chk.from_db(db, m.sessions[-1]))
+                self.assertEqual(opened, [(str(db), True)])
+                self.assertEqual(len(P["freezes"]), 1)
+                full = json.loads(atlas.encode(atlas.build(m)))
+                self.assertEqual(chk.counts(P), chk.counts(full))
+                live = Path(d) / "database" / "market_pulse.duckdb"
+                live.parent.mkdir()
+                live.write_bytes(b"")
+                self.assertEqual(chk.main(["--db", str(live), "--through", "2026-12-11"]), 2)
+                self.assertEqual(chk.main(["--db", str(db)]), 2)                 # --through is required
+                self.assertEqual(len(opened), 1)                                   # refusals open nothing
+        finally:
+            atlas_warmstart.inputs = real_inputs
+            if real_mod is None:
+                sys.modules.pop("duckdb", None)
+            else:
+                sys.modules["duckdb"] = real_mod
+
+    def test_roster_hashes_name_the_files_the_producer_reads(self):
+        got = chk.roster_files()
+        self.assertEqual(set(got), set(chk.ROSTER))
+        self.assertTrue(all(len(v) == 16 for v in got.values()))

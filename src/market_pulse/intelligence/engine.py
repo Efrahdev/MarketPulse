@@ -293,9 +293,10 @@ class Engine:
         """The engine-thread part of a map build, on this step's own reader: the dated database inputs (bounded: the
         tail after the warm-start boundary, or the whole database inputs when no warm-start is configured). Returns
         the Work for the background thread, which holds no connection: archive prefix, private in-memory join,
-        canonical cells and encoded body (atlas.prepare). Off with config/atlas.json "producer_enabled": false.
-        Writes nothing. When the warm-start is configured but unavailable, nothing is published."""
-        from . import atlas, atlas_inputs, atlas_publisher, atlas_warmstart, membership_history
+        canonical cells and encoded body, cut to the latest completed freeze (atlas_latest.prepare). Off with
+        config/atlas.json "producer_enabled": false. Writes nothing. When the warm-start is configured but
+        unavailable, nothing is published."""
+        from . import atlas_inputs, atlas_latest, atlas_publisher, atlas_warmstart, membership_history
         store = self.atlas.store
         session = datetime.fromisoformat(target["session"]).date()
         bundle = self.daily_bundle
@@ -310,8 +311,8 @@ class Engine:
             extra["read_ms"] = round((clock_time.perf_counter() - t0) * 1000, 1)
             extra["warmstart"] = warm
             current = store.current
-            prepared = atlas.prepare(m, effective=atlas_inputs.effective_time, pause=pause,
-                                     current_key=current[0] if current is not None else None)
+            prepared = atlas_latest.prepare(m, effective=atlas_inputs.effective_time, pause=pause,
+                                            current_key=current[0] if current is not None else None)
             print(f"Atlas map for {session} ready to publish: {prepared.meta} {extra}", flush=True)
             return prepared
 

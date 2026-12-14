@@ -5,7 +5,8 @@ viewport (1217, 1920, 390, 360 wide) and theme (dark, light) it opens /#atlas th
 routes and unchanged content security policy, then checks:
   the tab shows either the published map or the server's stated reason (never a blank tab)
   when a map is served: the sector ladder lists every sector the API published, both axis titles are present,
-  no score is shown as a percentage, arrow keys move the freeze, Evidence opens and closes
+  no score is shown as a percentage, arrow keys move the freeze (latest-only map: one freeze, replay
+  disabled, arrows stay on it), Evidence opens and closes
   no console error, no CSP violation, no failed /static/ asset, no horizontal overflow
 It also times the cold open and a warm return to the tab (Rotation -> Atlas), and writes screenshots and a JSON
 receipt under runtime/performance/atlas/ (git-ignored).
@@ -87,12 +88,20 @@ def main():
                     check("Resilience (R, H40)" in page.inner_html(".atlas #field") and
                           "Relative strength (L, H20)" in page.inner_html(".atlas #field"), f"{tag}: both axis titles drawn")
                     check("%" not in page.inner_text(".atlas #field"), f"{tag}: no axis value shown as a percentage")
-                    before = page.inner_text(".atlas #fzd")
-                    page.locator(".atlas #field").click(position={"x": 5, "y": 5})
-                    page.keyboard.press("ArrowLeft")
-                    check(page.inner_text(".atlas #fzd") != before, f"{tag}: left arrow moves to the previous freeze")
-                    page.keyboard.press("ArrowRight")
-                    check(page.inner_text(".atlas #fzd") == before, f"{tag}: right arrow returns to the latest freeze")
+                    if len(payload["freezes"]) == 1:     # latest-only release: one freeze, nothing to step or replay
+                        latest = page.inner_text(".atlas #fzl")
+                        check(page.locator(".atlas #fzd button").count() == 1, f"{tag}: the stepper holds one freeze")
+                        check(page.locator(".atlas #fzPlay").is_disabled(), f"{tag}: replay is disabled")
+                        page.locator(".atlas #field").click(position={"x": 5, "y": 5})
+                        page.keyboard.press("ArrowLeft")
+                        check(page.inner_text(".atlas #fzl") == latest, f"{tag}: left arrow stays on the latest freeze")
+                    else:
+                        before = page.inner_text(".atlas #fzd")
+                        page.locator(".atlas #field").click(position={"x": 5, "y": 5})
+                        page.keyboard.press("ArrowLeft")
+                        check(page.inner_text(".atlas #fzd") != before, f"{tag}: left arrow moves to the previous freeze")
+                        page.keyboard.press("ArrowRight")
+                        check(page.inner_text(".atlas #fzd") == before, f"{tag}: right arrow returns to the latest freeze")
                     page.click(".atlas #tEv")
                     check(page.locator(".atlas #vEv").is_visible(), f"{tag}: Evidence opens")
                     page.click(".atlas #tRot")

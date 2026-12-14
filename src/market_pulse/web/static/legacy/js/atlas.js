@@ -56,7 +56,7 @@ const SHELL = `
    <div class="fleg" id="fleg"></div>
   </div>
   <aside class="side">
-   <section><div class="sh"><h2>Sectors by stage</h2><span class="s" id="ladS">last 10 freezes</span></div><div class="ribh" aria-hidden="true"><span></span><span id="ribd"></span><span style="text-align:right">5-day drift</span></div><div class="lad" id="ladder"></div></section>
+   <section><div class="sh"><h2>Sectors by stage</h2><span class="s" id="ladS">last 10 freezes</span></div><div class="ribh" aria-hidden="true"><span></span><span id="ribd"></span><span style="text-align:right" id="ribx">5-day drift</span></div><div class="lad" id="ladder"></div></section>
    <section id="pickSec"><div id="pick"></div></section>
    <section><div class="sh"><h2 id="crossT">Crossed this week</h2><span class="s" id="crossS"></span></div><div class="cx" id="cross"></div></section>
   </aside>
@@ -225,31 +225,35 @@ function drawField() {
 }
 
 // ---------------------------------------------------------------- side panels
-function ribbon(get, i) { let s = ''; for (let k = i - 9; k <= i; k++) { const q = k >= M.FW0 ? get(k) : undefined; s += `<i class="${q === undefined ? '' : q ? 'b-' + q : 'b-unk'}${k === i ? ' cur' : ''}" title="${k >= M.FW0 ? M.dl(k) + ': ' + (q ? Q[q] : 'not plotted') : 'before the published window'}"></i>`; } return `<div class="rib" aria-hidden="true">${s}</div>`; }
+function ribbon(get, i) { let s = ''; for (let k = i - 9; k <= i; k++) { const q = k >= M.FW0 ? get(k) : undefined; s += `<i class="${q === undefined ? '' : q ? 'b-' + q : 'b-unk'}${k === i ? ' cur' : ''}" title="${k >= M.FW0 ? M.dl(k) + ': ' + (q ? Q[q] : 'not plotted') : M.latestOnly ? 'Unavailable: ' + NA.earlier : 'before the published window'}"></i>`; } return `<div class="rib" aria-hidden="true">${s}</div>`; }
 function mixBar(mix, tot) { return tot ? ['lead', 'emer', 'frag', 'none', 'unk'].filter(q => mix[q]).map(q => `<i class="b-${q}" style="width:${mix[q] / tot * 100}%" title="${mix[q]} ${q === 'unk' ? 'unknown' : Q[q]}"></i>`).join('') : ''; }
 const cov = p => `L ${p.lk} · R ${p.rk} · paired ${p.pk} of ${p.elig}`;
+/** 'since 4 Dec', or unavailable when the map has no earlier freeze (latest-only). */
+const since = k => (k == null ? 'since: unavailable' : 'since ' + M.dl(k));
 const COVT = 'Eligible stocks with known relative strength (L), with supported resilience (R), and with both. Each median uses its own axis’s known stocks.';
 function renderLadder() {
-  const i = rot.i; $('#ribd').innerHTML = `<span>${M.dl(Math.max(M.FW0, i - 9))}</span><span>${M.dl(i)}</span>`;
+  const i = rot.i; $('#ribd').innerHTML = `<span>${M.latestOnly ? 'earlier: unavailable' : M.dl(Math.max(M.FW0, i - 9))}</span><span>${M.dl(i)}</span>`;
+  $('#ladS').textContent = M.latestOnly ? 'latest freeze only' : 'last 10 freezes'; $('#ribx').textContent = M.latestOnly ? '5-day drift: unavailable' : '5-day drift';
   const rows = M.SECTORS.map(s => ({ s, p: M.sp(s.id, i) })).filter(r => r.p)
     .sort((a, b) => (a.p.q ? QORD[a.p.q] : 9) - (b.p.q ? QORD[b.p.q] : 9) || ((b.p.L ?? 0) / dom().y + (b.p.R ?? 0) / dom().x) - ((a.p.L ?? 0) / dom().y + (a.p.R ?? 0) / dom().x));
   $('#ladder').innerHTML = rows.map(({ s, p }) => { const d = M.drift(p, M.sp(s.id, i - 5), M.P.ranges.sectors); const tot = p.elig;
     const stage = p.q ? `<small class="c-${p.q}">${Q[p.q]}</small>` : `<small class="c-none" title="${esc(M.secWhy(p))}">Not plotted</small>`;
-    return `<button class="lr ${rot.sec === s.id ? 'on' : ''} ${rot.hl === s.id ? 'ax-hov' : ''}" data-rsec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}" aria-label="${esc(s.name)}: ${p.q ? Q[p.q] + ' since ' + M.dl(M.secSince(s.id, i)) : 'not plotted, ' + esc(M.secWhy(p))}${d ? ', ' + d.txt : ''}. Show its stocks.">
+    return `<button class="lr ${rot.sec === s.id ? 'on' : ''} ${rot.hl === s.id ? 'ax-hov' : ''}" data-rsec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}" aria-label="${esc(s.name)}: ${p.q ? Q[p.q] + ' ' + since(M.secSince(s.id, i)) : 'not plotted, ' + esc(M.secWhy(p))}${d ? ', ' + d.txt : ''}. Show its stocks.">
      <span class="nm" title="${esc(s.name)}">${esc(s.short)}${stage}</span>${ribbon(k => M.sp(s.id, k)?.q ?? null, i)}<span class="dir">${d ? `<b>${d.g}</b>${d.txt}` : ''}</span>
      <span></span><span class="mb">${mixBar(p.mix, tot)}</span><span></span>
-     <span class="rb"><span>${p.q ? 'since ' + M.dl(M.secSince(s.id, i)) : esc(M.secWhy(p))}</span><span>${p.mix.lead} of ${tot} names in Leadership</span><span style="margin-left:auto" title="${COVT}">${cov(p)}</span></span></button>`; }).join('');
+     <span class="rb"><span>${p.q ? since(M.secSince(s.id, i)) : esc(M.secWhy(p))}</span><span>${p.mix.lead} of ${tot} names in Leadership</span><span style="margin-left:auto" title="${COVT}">${cov(p)}</span></span></button>`; }).join('');
 }
 function renderCross() {
   const i = rot.i, list = [];
   for (const sym of poolAt(i)) { const c = M.crossOf(sym, i); if (c) list.push({ sym, sec: M.secOf(sym, i), ...c }); }
   list.sort((u, v) => v.k - u.k || QORD[u.b] - QORD[v.b] || (u.sym < v.sym ? -1 : 1));
   $('#crossT').textContent = 'Crossed this week';
-  $('#crossS').textContent = `${M.dl(Math.max(M.FW0 + 1, i - WK + 1))} to ${M.dl(i)} · ${rot.sec ? M.SECN[rot.sec] : 'all sectors'}`;
+  $('#crossS').textContent = `${M.latestOnly ? M.dl(i) + ' only' : `${M.dl(Math.max(M.FW0 + 1, i - WK + 1))} to ${M.dl(i)}`} · ${rot.sec ? M.SECN[rot.sec] : 'all sectors'}`;
   $('#cross').innerHTML = list.length ? list.map(c => `<button class="cr ${rot.sym === c.sym ? 'on' : ''}" data-rsym="${esc(c.sym)}"><b>${esc(c.sym)}</b><span class="ar"><span class="stg c-${c.a}">${Q[c.a]}</span><span class="muted">→</span><span class="stg c-${c.b}">${Q[c.b]}</span></span><span class="tag">${M.dl(c.k)}${rot.sec ? '' : ' · ' + esc(M.SECN[c.sec] || '')}</span></button>`).join('') : `<p class="empty">${noCross(i)}</p>`;
 }
 /** An empty crossings list: no change seen, or too little comparable history to see one. */
 function noCross(i) {
+  if (M.latestOnly) return `Unavailable: ${NA.earlier}, so no stage change can be seen.`;
   const pool = poolAt(i), n = M.comparable(pool.map(sym => k => M.stk(sym, k)?.q), i), where = rot.sec ? ' in ' + esc(M.SECN[rot.sec]) : '';
   if (!n) return `Not enough comparable history${where}: no stock has a known stage on two consecutive freezes in the last ${WK}.`;
   return `No stock changed stage in the last ${WK} freezes${where}${n < pool.length ? ` among the ${n} of ${pool.length} with a known stage on consecutive freezes` : ''}.`;
@@ -258,13 +262,13 @@ function renderPick() {
   const el = $('#pick'), i = rot.i;
   if (!rot.sym) {
     if (rot.sec) { const p = M.sp(rot.sec, i); const d = M.drift(p, M.sp(rot.sec, i - 5), M.P.ranges.sectors);
-      el.innerHTML = `<div class="pk"><h3>${esc(M.SECN[rot.sec])} <small>${p.elig} eligible${p.inel ? ` · ${p.inel} ineligible` : ''}</small></h3><div class="sc2"><div><label>Stage</label><strong class="${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</strong></div><div><label>Resilience</label><strong>${f2(p.R)}</strong></div><div><label>Rel. strength</label><strong>${f2(p.L)}</strong></div></div><div class="ps">${p.q ? `<div><span>Since</span><span>${M.dl(M.secSince(rot.sec, i))}</span></div>` : `<div><span>Not plotted</span><span>${esc(M.secWhy(p))}</span></div>`}${d ? `<div><span>5-day drift</span><span>${d.g} ${d.txt}</span></div>` : ''}<div><span title="${COVT}">Coverage</span><span>${cov(p)}</span></div></div><p class="empty">Pick a stock on the map or in the list below.</p></div>`; return; }
+      el.innerHTML = `<div class="pk"><h3>${esc(M.SECN[rot.sec])} <small>${p.elig} eligible${p.inel ? ` · ${p.inel} ineligible` : ''}</small></h3><div class="sc2"><div><label>Stage</label><strong class="${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</strong></div><div><label>Resilience</label><strong>${f2(p.R)}</strong></div><div><label>Rel. strength</label><strong>${f2(p.L)}</strong></div></div><div class="ps">${p.q ? `<div><span>Since</span><span>${M.latestOnly ? na(NA.earlier) : M.dl(M.secSince(rot.sec, i))}</span></div>` : `<div><span>Not plotted</span><span>${esc(M.secWhy(p))}</span></div>`}${d ? `<div><span>5-day drift</span><span>${d.g} ${d.txt}</span></div>` : ''}<div><span title="${COVT}">Coverage</span><span>${cov(p)}</span></div></div><p class="empty">Pick a stock on the map or in the list below.</p></div>`; return; }
     el.innerHTML = `<p class="empty">Click a sector to see its stocks, or switch to all stocks.</p>`; return; }
   const sym = rot.sym, p = M.stk(sym, i), c = M.cell(sym, i), unk = !p || p.q == null, cat = c ? M.category(c[8]) : null;
   el.innerHTML = `<div class="pk"><h3>${esc(sym)} <small>${esc(M.SECN[M.secOf(sym, i)] || 'no sector')}${p ? '' : ' · not eligible'}</small></h3>
    <div class="sc2"><div><label>Stage</label><strong class="${unk ? '' : 'c-' + p.q}">${unk ? 'Not plotted' : Q[p.q]}</strong></div><div><label>Resilience</label><strong>${p && p.R != null ? f2(p.R) : '?'}</strong></div><div><label>Rel. strength</label><strong>${p && p.L != null ? f2(p.L) : '?'}</strong></div></div>
    ${ribbon(k => M.stk(sym, k)?.q ?? null, i)}
-   <div class="ps">${unk ? `<div><span>Not plotted</span><span>${esc(M.whyNot(sym, i) || '')}</span></div>` : `<div><span>Since</span><span>${M.dl(M.stkSince(sym, i))}</span></div>`}<div><span>Discovery</span><span>${cat ? esc(cat) : '<span class="muted">unknown</span>'}</span></div>
+   <div class="ps">${unk ? `<div><span>Not plotted</span><span>${esc(M.whyNot(sym, i) || '')}</span></div>` : `<div><span>Since</span><span>${M.latestOnly ? na(NA.earlier) : M.dl(M.stkSince(sym, i))}</span></div>`}<div><span>Discovery</span><span>${cat ? esc(cat) : '<span class="muted">unknown</span>'}</span></div>
    <div><span>Swing</span><span class="muted">No verified producer on main</span></div><div><span>Intraday</span><span class="muted">No verified producer on main</span></div></div>
    <button class="btn" data-open="${esc(sym)}">Open evidence <kbd style="background:none;border-color:currentColor;color:inherit;opacity:.7">O</kbd></button> ${cardButton(sym, i)}</div>`;
 }
@@ -282,9 +286,10 @@ function renderBar() {
   $('#crumb').innerHTML = rot.sec ? `<button data-back="1">All sectors</button> / <b style="color:var(--ink)">${esc(M.SECN[rot.sec])}</b> stocks` : rot.mode === 'stocks' ? 'Every eligible stock with both gates known' : 'Sector medians, ring shows members by stage';
   let d = ''; for (let k = M.I0; k <= M.IN; k++) d += `<button data-fz="${k}" aria-label="${M.dl(k, true)} freeze" aria-current="${k === i}" title="${M.dl(k)}"><i></i></button>`;
   $('#fzd').innerHTML = d; $('#fzl').textContent = M.dl(i, true);
-  $('#fzPrev').disabled = i <= M.I0; $('#fzNext').disabled = i >= M.IN; $('#fzPlay').textContent = rot.play ? '❚❚' : '▶'; $('#fzPlay').setAttribute('aria-label', rot.play ? 'Pause' : 'Replay the last ten freezes');
+  $('#fzPrev').disabled = i <= M.I0; $('#fzNext').disabled = i >= M.IN; $('#fzPlay').textContent = rot.play ? '❚❚' : '▶'; $('#fzPlay').setAttribute('aria-label', rot.play ? 'Pause' : M.latestOnly ? 'Replay unavailable: ' + NA.earlier : 'Replay the last ten freezes');
+  $('#fzPlay').disabled = M.latestOnly; $('#fzPlay').title = M.latestOnly ? 'Replay unavailable: ' + NA.earlier : '';
   const un = unplotted(), dot = q => `<svg viewBox="-7 -7 14 14"><circle r="5" style="fill:${COL[q]}"/></svg>`;
-  $('#fleg').innerHTML = (rot.mode === 'sectors' && !rot.sec ? `<span><svg viewBox="-7 -7 14 14"><circle r="5" fill="var(--ink2)"/><circle r="6.3" fill="none" stroke="var(--lead)" stroke-width="1.5"/></svg>Bubble: sector median · number: eligible names · ring: members by stage</span><span>Trail: last 10 freezes, faint to strong</span>` : `<span>${dot('lead')}${dot('emer')}${dot('frag')}${dot('none')} Stock stage (from the L and R gates)</span><span><svg viewBox="-8 -8 16 16"><circle r="3.5" fill="var(--ink2)"/><circle r="6.5" fill="none" stroke="var(--ink2)" stroke-width="1.3"/></svg>Crossed this week</span><span>Hover or pick a stock for its trail</span>`)
+  $('#fleg').innerHTML = (rot.mode === 'sectors' && !rot.sec ? `<span><svg viewBox="-7 -7 14 14"><circle r="5" fill="var(--ink2)"/><circle r="6.3" fill="none" stroke="var(--lead)" stroke-width="1.5"/></svg>Bubble: sector median · number: eligible names · ring: members by stage</span><span>${M.latestOnly ? 'Trail: unavailable (latest freeze only)' : 'Trail: last 10 freezes, faint to strong'}</span>` : `<span>${dot('lead')}${dot('emer')}${dot('frag')}${dot('none')} Stock stage (from the L and R gates)</span><span><svg viewBox="-8 -8 16 16"><circle r="3.5" fill="var(--ink2)"/><circle r="6.5" fill="none" stroke="var(--ink2)" stroke-width="1.3"/></svg>${M.latestOnly ? 'Crossed this week: unavailable' : 'Crossed this week'}</span><span>${M.latestOnly ? 'Trail: unavailable (latest freeze only)' : 'Hover or pick a stock for its trail'}</span>`)
     + `<span>Usual order of a rotation: Neither → Emerging → Leadership → Leader only (a reading guide, not a rule)</span>`
     + (un.length ? `<span>Not plotted: ${un.map(u => u.sec ? `<button class="btnl" data-rsec="${esc(u.sec)}">${esc(u.name)}</button> (${esc(u.why)})` : `<button class="btnl" data-rsym="${esc(u.sym)}">${esc(u.sym)}</button> (${esc(u.why)})`).join(', ')}</span>` : '');
 }
@@ -324,6 +329,7 @@ const NA = {
   records: 'no append-only record store on main',
   notes: 'no note store on main',
   price: 'prices are not part of the Atlas map contract',
+  earlier: 'this release shows only the latest completed EOD freeze',
 };
 const CONTRACT = [
   ['C1', 'Swing', 'Whether U and L (prior-5 high and low) include the discovery session.'],
@@ -388,7 +394,7 @@ function renderEv() {
   const i = rot.i;
   renderEvBar();
   $('#changed').className = 'changed';
-  $('#changed').innerHTML = `<div><div class="lbl">Last five freezes · as of the ${M.dl(i, true)} freeze</div><h1>${M.headline(i, q => Q[q])}</h1></div>
+  $('#changed').innerHTML = `<div><div class="lbl">${M.latestOnly ? 'Latest freeze only' : 'Last five freezes'} · as of the ${M.dl(i, true)} freeze</div><h1>${M.headline(i, q => Q[q])}</h1></div>
    <ul aria-label="Recent records"><li class="muted xs">Session records unavailable: ${esc(NA.records)}</li><li class="muted xs">Intraday sector breadth unavailable: ${esc(NA.intraday)}</li></ul>`;
   $('#secs').innerHTML = M.SECTORS.map(s => { const p = M.sp(s.id, i); if (!p || !p.elig) return '';
     return `<button class="sec ${rot.sec === s.id ? 'on' : ''}" data-esec="${esc(s.id)}" aria-pressed="${rot.sec === s.id}"><div class="hd"><span class="nm" title="${esc(s.name)}"><span aria-hidden="true">${esc(s.short)}</span><span class="vh">${esc(s.name)}</span></span><span class="q ${p.q ? 'c-' + p.q : ''}">${p.q ? Q[p.q] : 'Not plotted'}</span></div>
@@ -417,13 +423,13 @@ function paneDiscovery(sym, i) {
   const rState = x.R === '+' ? 'positive' : x.R === '-' ? 'not positive' : 'unknown';
   return `<div class="box ax-key"><h3>${esc(x.joint)} <span class="n muted">L${x.L} R${x.R}</span><span class="sp xs muted">${M.dl(i)} freeze${pub ? `, published ${esc(pub)}` : ''}</span></h3>
    <div class="checks">${ck(x.eligible ? (x.union ? 'pass' : x.L === '?' || x.R === '?' ? 'unknown' : 'fail') : 'fail', 'Legacy union', 'Eligible, L or R known positive')}
-   ${ck(!x.union ? 'fail' : x.freshUnion ? 'pass' : x.prev && (x.prev.L === '+' || x.prev.R === '+') ? 'fail' : 'unknown', 'Fresh union watch', x.prev ? `Previous L${x.prev.L} R${x.prev.R}` : 'No earlier freeze in the map')}
+   ${ck(!x.union ? 'fail' : x.freshUnion ? 'pass' : x.prev && (x.prev.L === '+' || x.prev.R === '+') ? 'fail' : 'unknown', 'Fresh union watch', x.prev ? `Previous L${x.prev.L} R${x.prev.R}` : M.latestOnly ? 'Unavailable: ' + NA.earlier : 'No earlier freeze in the map')}
    ${ck(yn(x.cohort, x.eligible && x.R === '?'), `R+ pre-open cohort for ${nextSession(i)}`, x.R === '?' ? 'Unknown R does not qualify' : '')}</div></div>
   <div class="box diag"><h3>Resilience-only reading <span class="sp xs muted" title="Proposed. Admits nothing: P03 thresholds are not frozen.">proposed · admits nothing</span> ${cn('C8')}</h3>
    <div class="checks">${ck('na', 'Class', 'Unavailable: P03 thresholds are not frozen')}
-   ${ck(x.freshRes ? 'pass' : x.resUnproven ? 'unknown' : 'fail', 'Fresh resilience', x.resUnproven ? 'Previous R unknown' : '')}</div>
+   ${ck(x.freshRes ? 'pass' : x.resUnproven ? 'unknown' : 'fail', 'Fresh resilience', x.resUnproven ? (M.latestOnly && !x.prev ? 'Unavailable: ' + NA.earlier : 'Previous R unknown') : '')}</div>
    ${x.freshRes && !x.freshUnion && x.union ? '<p>Fresh on resilience, persistent on the union (L was already positive).</p>' : ''}</div>
-  <div class="box"><h3>Last ten freezes</h3><div class="dots" style="grid-template-columns:22px repeat(${hist.length},1fr)"><b></b>${hist.map(k => `<b style="text-align:center">${M.dl(k).split(' ')[0]}</b>`).join('')}<b>L</b>${hist.map(k => dot(at(k).L)).join('')}<b>R</b>${hist.map(k => dot(at(k).R)).join('')}</div></div>
+  <div class="box"><h3>Last ten freezes${M.latestOnly ? ` <span class="sp">${na(NA.earlier)}</span>` : ''}</h3><div class="dots" style="grid-template-columns:22px repeat(${hist.length},1fr)"><b></b>${hist.map(k => `<b style="text-align:center">${M.dl(k).split(' ')[0]}</b>`).join('')}<b>L</b>${hist.map(k => dot(at(k).L)).join('')}<b>R</b>${hist.map(k => dot(at(k).R)).join('')}</div></div>
   <div class="box"><h3>Inputs at this freeze</h3><table class="mini"><tbody>
    <tr><td>Eligibility (Phase L1)</td><td>${x.eligible ? '<span class="st fresh">eligible</span>' : '<span class="st missing">not eligible</span>'}</td></tr>
    <tr><td>L · H20 robust peer-relative score</td><td>${x.Lv != null ? `<span class="n">${f2(x.Lv)}</span> · gate ${lState}` : `<span class="st missing">unknown</span>`}${x.lReason && x.L !== '+' ? ` <span class="xs muted">${esc(x.lReason)}</span>` : ''}</td></tr>
@@ -436,7 +442,7 @@ function paneSwing(sym, i) {
   const x = M.disc(sym, i);
   const kvs = ['U · prior-5 high', 'L · prior-5 low', 'D · median prior-20 range'].map(l => `<div><label>${l}</label><strong>${na(NA.swing, '—')}</strong></div>`).join('');
   return `<div class="box ax-key"><h3>Frozen union watch from the ${M.dl(i)} freeze <span class="sp xs muted">P02</span></h3>
-   <p>${x.freshUnion ? 'This stock is a fresh union watch at this freeze, so P02 would open a watch.' : `No fresh union watch: ${esc(x.joint)}${x.union ? ' · in union, not fresh' : ''}${x.freshRes ? ' · fresh resilience (admits nothing)' : ''}.`}</p>
+   <p>${x.union && !x.prev && M.latestOnly ? `Fresh union watch unknown: ${esc(NA.earlier)}.` : x.freshUnion ? 'This stock is a fresh union watch at this freeze, so P02 would open a watch.' : `No fresh union watch: ${esc(x.joint)}${x.union ? ' · in union, not fresh' : ''}${x.freshRes ? ' · fresh resilience (admits nothing)' : ''}.`}</p>
    <div class="kv">${kvs}</div><p>${cn('C1')}</p>
    <table class="mini"><thead><tr><th>#</th><th>Session</th><th class="r">Close</th><th>Close &gt; U</th><th>Close &lt; L</th></tr></thead><tbody><tr><td colspan="5">${naBox(NA.swing)}</td></tr></tbody></table></div>
   <div class="box"><h3>Delayed breakout <span class="sp">${na(NA.swing)}</span></h3>
@@ -511,7 +517,7 @@ function drill(id) { rot.sec = id; rot.hl = null; if (rot.sym && M.secOf(rot.sym
 function back() { rot.sec = null; rot.sym = null; rot.hl = null; rot.mode = 'sectors'; paint(); }
 function pickStock(sym) { if (!M.cell(sym, rot.i)) return; if (rot.mode === 'sectors' && !rot.sec) rot.sec = M.secOf(sym, rot.i); rot.sym = sym; paint(); }
 function stopPlay() { if (rot.play) { clearInterval(rot.play); rot.play = null; ROOT && renderBar(); } }
-function togglePlay() { if (rot.play) return stopPlay(); rot.i = rot.i >= M.IN ? M.I0 : rot.i; rot.play = setInterval(() => { if (!ROOT?.isConnected || rot.i >= M.IN) return stopPlay(); setI(rot.i + 1); }, matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 650); renderRot(); }
+function togglePlay() { if (rot.play) return stopPlay(); if (M.latestOnly) return; rot.i = rot.i >= M.IN ? M.I0 : rot.i; rot.play = setInterval(() => { if (!ROOT?.isConnected || rot.i >= M.IN) return stopPlay(); setI(rot.i + 1); }, matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 650); renderRot(); }
 function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); } paint(); }
 function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }

@@ -732,3 +732,51 @@ test('a refused map without an Atlas status fails closed as unavailable', async 
   await run;
   assert.deepEqual(h.log, ['not:unavailable']);
 });
+
+// ---------------------------------------------------------------- latest-only release (atlas_latest.py)
+/** The one-freeze map the server publishes in the latest-only release (tests/test_atlas_latest.py checks the server
+ *  output is exactly this cut of the ten-freeze map). */
+function latestOnly(P) {
+  const k = P.freezes.length - 1, cells = {};
+  for (const [s, seq] of Object.entries(P.cells)) if (seq[k][4]) cells[s] = [seq[k]];
+  const ids = new Set(Object.values(cells).map(seq => seq[0][4]));
+  return { ...P, baseline: 0, freezes: [P.freezes[k]], cells, sectors: P.sectors.filter(s => ids.has(s.id)),
+           stocks: P.stocks.filter(s => cells[s.sym]),
+           sector_points: Object.fromEntries(Object.entries(P.sector_points).filter(([g]) => ids.has(g)).map(([g, v]) => [g, [v[k]]])) };
+}
+
+test('latest-only: exactly one freeze, the latest, and no stepping', () => {
+  const F = model(fixture()), M = model(latestOnly(fixture()));
+  assert.equal(M.latestOnly, true); assert.equal(F.latestOnly, false);
+  assert.equal(M.N, 1); assert.equal(M.I0, 0); assert.equal(M.IN, 0);
+  assert.equal(M.dateOf(M.IN), F.dateOf(F.IN));
+  assert.deepEqual(M.totals(M.IN), F.totals(F.IN));
+  for (const s of M.SECTORS) assert.deepEqual(M.sp(s.id, 0), F.sp(s.id, F.IN));
+});
+
+test('latest-only: readings that need an earlier freeze are unavailable, never invented', () => {
+  const F = model(fixture()), M = model(latestOnly(fixture()));
+  for (const sym of M.SYMS) {
+    assert.equal(M.crossOf(sym, 0), null); assert.equal(M.stkSince(sym, 0), null);
+    const x = M.disc(sym, 0), y = F.disc(sym, F.IN);
+    assert.equal(x.prev, null); assert.equal(x.freshUnion, false); assert.equal(x.freshRes, false);
+    assert.deepEqual([x.L, x.R, x.eligible, x.union, x.cohort, x.joint], [y.L, y.R, y.eligible, y.union, y.cohort, y.joint]);
+  }
+  for (const s of M.SECTORS) { assert.equal(M.secSince(s.id, 0), null); assert.equal(M.drift(M.sp(s.id, 0), M.sp(s.id, -5), M.P.ranges.sectors), null); }
+  const h = M.headline(0);
+  assert.match(h, /^Latest freeze only, so stage changes over time are not shown/);
+  assert.doesNotMatch(h, /moved into|slipped to|turned|flipping|this week/);
+});
+
+test('latest-only: the view disables replay and shows time-dependent panels as unavailable', () => {
+  assert.match(view, /\$\('#fzPlay'\)\.disabled = M\.latestOnly/);
+  assert.match(view, /function togglePlay\(\) \{ if \(rot\.play\) return stopPlay\(\); if \(M\.latestOnly\) return;/);
+  assert.match(view, /earlier: 'this release shows only the latest completed EOD freeze'/);
+  assert.match(view, /if \(M\.latestOnly\) return `Unavailable: \$\{NA\.earlier\}, so no stage change can be seen\.`/);
+  assert.match(view, /Trail: unavailable \(latest freeze only\)/);
+  assert.match(view, /5-day drift: unavailable/);
+  assert.match(view, /Crossed this week: unavailable/);
+  assert.match(view, /Fresh union watch unknown: \$\{esc\(NA\.earlier\)\}/);
+  assert.match(view, /M\.latestOnly \? 'Latest freeze only' : 'Last five freezes'/);
+  assert.match(view, /function setI\(i\) \{ rot\.i = Math\.max\(M\.I0, Math\.min\(M\.IN, i\)\)/);   // arrows clamp to the one freeze
+});

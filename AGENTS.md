@@ -181,3 +181,16 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Roster for the view: current configuration, provenance assumed; history before history_start reconstructed from archived official cash files. Labelled reconstructed and assumed in the tab; no fixture data reachable.
 - Open owner decisions: in-process (21) versus offline pin (20); earlier freezes visible or latest only; the pass mark for the latest-date reconciliation; section 6 PC checks as gates or receipts. Operator steps: `docs/atlas_release.md` section 7.
 - Not verified here: DuckDB-gated engine tests and the live reconciliation (PC only). Rollback: `producer_enabled: false`, `ATLAS_ENABLED = false`, or the reverse patch; alternatives `440d5668` (offline pin) and `9e655f37`.
+
+### Claude candidate 22: latest completed EOD freeze only (14 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner cross-check, 11:51 IST): preflight the in-app candidate; expose exactly the latest completed EOD freeze by
+  disabling time-dependent controls or showing them unavailable; Dec 11 reference 218 / 206 / 183 / 178 / 13 is the
+  same-input bar, a difference only if traced to an explicit different input and verified; no production touch.
+- Change on candidate 21: `atlas_latest.py` publishes one freeze (`atlas.build(freezes=1, baseline=0)`); engine uses
+  it; `atlas-model.js` `latestOnly` and `atlas.js` show stepper, replay, trails, drift, since, crossings, headline
+  changes and fresh union/resilience as unavailable; `atlas_browser_check.py` expects one freeze and disabled replay;
+  `atlas_latest_check.py --db` reads an existing non-live backup read-only through the producer's code.
+- Unchanged: kernels, gates, `atlas.code_version()`, approved markup apart from unavailable wording, legacy tabs.
+- Not verified here (no DuckDB, no market data): DuckDB engine tests, the Dec 8 and Dec 11 reconciliations, the
+  latest-only browser check. Steps and open decisions: `docs/atlas_release.md` section 7.

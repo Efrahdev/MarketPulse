@@ -100,7 +100,10 @@ export function placeLabels(list, bounds, obstacles = []) {
 /** The model over one payload. Throws if the payload is not the expected contract. */
 export function model(P) {
   if (!P || P.contract !== 'MarketPulse.atlas/1') throw new Error('Unexpected Atlas payload contract');
-  const F = P.freezes, N = F.length, IN = N - 1, FW0 = 0, I0 = Math.max(FW0 + 1, IN - SHOWN + 1);
+  const F = P.freezes, N = F.length, IN = N - 1, FW0 = 0;
+  // A one-freeze map is the latest-only release: the latest completed EOD freeze and nothing earlier. Every reading
+  // that needs an earlier freeze (since, crossings, drift, trails, the headline's changes) is unavailable, not empty.
+  const latestOnly = N === 1, I0 = latestOnly ? IN : Math.max(FW0 + 1, IN - SHOWN + 1);
   const ST = P.states, C = P.cells;
   const SECTORS = P.sectors.map(s => { const name = prettySector(s.id, s.name); return { id: s.id, name, short: shortName(name) }; });
   const SECN = Object.fromEntries(SECTORS.map(s => [s.id, s.name]));
@@ -120,8 +123,8 @@ export function model(P) {
   const sp = (id, i) => SECP[id]?.[i] || null;
 
   const sinceOf = (get, i) => { const q = get(i); let j = i; while (j - 1 >= FW0 && get(j - 1) === q) j--; return j; };
-  const secSince = (id, i) => sinceOf(k => sp(id, k)?.q ?? null, i);
-  const stkSince = (sym, i) => sinceOf(k => stk(sym, k)?.q ?? null, i);
+  const secSince = (id, i) => (latestOnly ? null : sinceOf(k => sp(id, k)?.q ?? null, i));
+  const stkSince = (sym, i) => (latestOnly ? null : sinceOf(k => stk(sym, k)?.q ?? null, i));
   const crossOf = (sym, i) => {
     const b = stk(sym, i)?.q; if (!b) return null;
     for (let k = i; k > Math.max(FW0, i - WK); k--) {
@@ -167,6 +170,10 @@ export function model(P) {
 
   /** The sentence above the map: stage changes of plotted sectors over the last five freezes. */
   function headline(i, em = q => Q[q]) {
+    if (latestOnly) {
+      const ld = SECTORS.filter(s => sp(s.id, i)?.q === 'lead').map(s => s.name);
+      return `Latest freeze only, so stage changes over time are not shown${ld.length ? `; ${ld.join(' and ')} ${ld.length > 1 ? 'are' : 'is'} in ${em('lead')}` : ''}.`;
+    }
     const lo = Math.max(FW0 + 1, i - 4), parts = [];
     for (const s of SECTORS) {
       const ch = [];
@@ -227,7 +234,7 @@ export function model(P) {
              lReason: reason(c[6]), rReason: reason(c[7]), episodes: c[10], rDiag: c[9], Lv: c[0], Rv: c[1] };
   }
 
-  return { P, F, N, IN, FW0, I0, SECTORS, SECN, SECS, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf, disc,
+  return { P, F, N, IN, FW0, I0, latestOnly, SECTORS, SECN, SECS, SYMS, cell, elig, secOf, stk, sp, secSince, stkSince, crossOf, disc,
            dateOf, dl, effectiveLabel, range, drift, headline, comparable, whyNot, secWhy, reason, totals,
            category: c => (c == null ? null : P.categories[c]) };
 }
