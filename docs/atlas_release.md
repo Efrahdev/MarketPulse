@@ -95,7 +95,7 @@ Record: the time (IST), which level was used, the commit checked out, the value 
 ### 5.2 Prerequisites that this repository cannot satisfy by itself
 
 - The live checkout's `HEAD` equals the base above. Otherwise the patch may not apply: hold and report.
-- No dirty or untracked file in the live checkout collides with the patch's files (candidate 21: 32 files, 9 modified, 23 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
+- No dirty or untracked file in the live checkout collides with the patch's files (candidate 23: 32 files, 9 modified, 23 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
 - DuckDB-gated tests pass on the PC (they cannot run in the build environment).
 - Git for Windows, `curl` and PowerShell are present (all three are standard on Windows 10+). No package install.
 
@@ -219,13 +219,16 @@ Checks (record numbers, not pass or fail only):
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
 
 
-## 7. Candidate 22: latest completed EOD freeze only (14 Dec 2026; unreleased, no approval recorded)
+## 7. Candidate 23: latest completed EOD freeze only, target-date guarded (14 Dec 2026; unreleased, no approval recorded)
 
 **Approval: none recorded.** Owner scope of 14 Dec 11:25 IST: ship the latest completed EOD observation only, with
 the genuine warm-up H40 and H20 need; no January–August population extension or alternate-population replay as a
 gate; no production database copy or stop; no historic UI range as a prerequisite. Release cross-check of 14 Dec
 11:51 IST: preflight the in-app candidate (not the hand-pinned one), expose exactly the latest completed EOD freeze,
-and treat 218 / 206 / 183 / 178 / 13 as the independent same-input Dec 11 reference.
+and treat 218 / 206 / 183 / 178 / 13 as the independent same-input Dec 11 reference. Candidate 22 (`78f220c3`)
+passed the Dec 8 same-input reconciliation exactly on Windows (owner, 12:22 IST). Candidate 23 adds only the
+target-date guard of section 7.5 (owner, 12:22 IST: an empty or mismatched input tail, or a retarget whose ready map is
+for another date, must refuse publication).
 
 ### 7.1 Why the offline view of candidates 19 and 20 is not this release
 
@@ -276,7 +279,7 @@ process, its database or its checkout. Paths in `<…>` are the owner's.
 1. Tests in the clone (section 1 steps 1–2) plus
    `python -m unittest tests.test_atlas_latest tests.test_atlas_latest_check tests.test_atlas_offline`. Every DuckDB
    class must run, not skip: Route, EngineRetry, EngineOffTheLock (old map never beside new daily data; stop cancels
-   a running build). These exercise the in-app path on the synthetic fixture database, not market data.
+   a running build; inputs ending on another date are never served). These exercise the in-app path on the synthetic fixture database, not market data.
 2. Roster parity: the clone's roster files must equal the live checkout's. Compare the `roster` line printed by step 3
    with `certutil -hashfile <live>\config\universe.json SHA256` (and the three CSVs). A difference is an explicit
    different input and must be resolved before step 3 counts.
@@ -286,7 +289,9 @@ process, its database or its checkout. Paths in `<…>` are the owner's.
        .venv\Scripts\python.exe -B scripts\atlas_latest_check.py --db <backup> --through <session> --manifest <live>\data\atlas\warmstart_manifest.json --zips <live>\data\nse\daily\cash_bhavcopy --expect <reference>
 
    - Available now: the Dec 9 backup ends at Dec 8. Expect the owner's earlier assumed-roster receipt
-     `session=2026-12-08,eligible=218,L=183,R=205,paired=177` (sectors not in that receipt; record it).
+     `session=2026-12-08,eligible=218,L=183,R=205,paired=177` (sectors not in that receipt; record it). Candidate 22
+     passed exactly: 218, R205, L183, paired 177, 13 sectors, backup hash unchanged. With candidate 23 `--through` must
+     be the backup's last session: any other date is refused (section 7.5), never answered with another day's map.
    - Dec 11: the first routine backup holding the Dec 11 import is the one taken at Monday 14 Dec's close (before that
      evening's import). Expect `session=2026-12-11,eligible=218,R=206,L=183,paired=178,sectors=13`.
    PASS, or a difference traced to an explicit different input and verified, is required; the bar is not lowered.
@@ -294,7 +299,7 @@ process, its database or its checkout. Paths in `<…>` are the owner's.
    path uses the current configuration as assumed). Record the identity and roster lines.
 4. Latest-only browser view: needs a preview with real data, which needs a writable database in the clone. Copying a
    backup into the clone is a production database copy under this scope, so this step waits for the owner's word
-   (section 7.4). With it: `scripts\start_preview.cmd --port 8767 --no-browser` in the clone, then
+   (section 7.6). With it: `scripts\start_preview.cmd --port 8767 --no-browser` in the clone, then
    `atlas_browser_check.py --base http://127.0.0.1:8767` (one freeze, replay disabled, arrows stay) and
    `atlas_latest_check.py --base http://127.0.0.1:8767 --expect …` (must equal step 3), restart the preview (status
    pending then ready, same source fingerprint), then `"producer_enabled": false` in the clone's `config/atlas.json`
@@ -303,7 +308,27 @@ process, its database or its checkout. Paths in `<…>` are the owner's.
    covered only by the tests in step 1 (DailyGate, StaleAndSwitch, EngineOffTheLock). After an approved rollout, the
    first evening import is the live drill: status `pending` at once, then `ready` for the new session.
 
-### 7.4 Open acceptance decisions (owner; implementation does not settle these)
+### 7.5 Candidate 23: the map must end on the target session
+
+The gap (found by the owner in the Windows engine fixture, synthetic, not a production incident): a job targeted one
+session, its built map ended on another, and the Store served it, because `Store.matches` checks the target stamp and
+fingerprint but not the map's own last session; and the identical-key fast relabel could carry a ready map onto a
+target for a different session. Two narrow guards, both fail closed (no publication, status failed, 503, bounded retry):
+- **Inputs.** `atlas_latest.prepare(..., session=)` (the engine passes the target session) refuses with
+  `TargetMismatch` before the key test, so before any skip, when the finalized inputs are empty or their last session
+  is not the target session; after the build it also refuses when the one freeze is not that session.
+- **Publication.** `atlas_publisher.date_mismatch` runs in `Publisher._finish` before any `Store.put`/`retarget`: a
+  built map whose `last_session` differs from the target session is refused, and so is a relabel (`skip`) whose
+  current ready map's `last_session` differs. A relabel now happens only within the same session (a new daily
+  generation with identical inputs); a new session with identical inputs is refused, never relabelled.
+- Tests: `tests/test_atlas_latest.py` `InputsEndOnTheTarget` (match publishes; ending before or after, and empty,
+  refused; the identical-key skip cannot pass a wrong date); `tests/test_atlas_publisher.py` `TargetDate` (relabel
+  never crosses sessions; a built map for another session is refused; matching dates publish; the rule itself) and
+  the DuckDB `EngineOffTheLock` negative. Test fixtures now end on their target sessions (`synthetic(end=…)`), so
+  the earlier synthetic Nov 18 / Dec 4 mismatch is gone from the passing tests.
+- Unchanged: kernels, gates, `atlas.code_version()` (`23182527…`), the latest-only view, markup, legacy tabs.
+
+### 7.6 Open acceptance decisions (owner; implementation does not settle these)
 
 - Whether the Monday 14 Dec routine backup may be read (read-only, no copy) for the Dec 11 same-input check in step 3.
 - Whether a backup may be copied into the separate clone for the latest-only browser, restart and rollback drills in

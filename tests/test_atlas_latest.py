@@ -75,6 +75,42 @@ class LatestOnly(unittest.TestCase):
         src = (ROOT / "src/market_pulse/intelligence/engine.py").read_text(encoding="utf-8")
         self.assertIn("atlas_latest.prepare(", src)
         self.assertNotIn("atlas.prepare(", src)
+        self.assertIn("session=session)", src)          # the target session is passed to the input guard
+
+
+class InputsEndOnTheTarget(unittest.TestCase):
+    """Finalised inputs must be non-empty and end on the target session, before any compute or identical-key skip."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = synthetic(N=24, seed=4)
+        cls.last = cls.m.sessions[-1]
+
+    def test_matching_session_publishes(self):
+        p = atlas_latest.prepare(self.m, session=self.last)
+        self.assertEqual(p.meta["last_session"], str(self.last))
+        self.assertEqual(json.loads(p.body_at(AT))["freezes"][0]["session"], str(self.last))
+
+    def test_inputs_ending_before_the_target_are_refused(self):
+        with self.assertRaises(atlas_latest.TargetMismatch) as cm:
+            atlas_latest.prepare(self.m, session=self.last + timedelta(days=3))
+        self.assertIn(f"end on {self.last}", str(cm.exception))
+
+    def test_inputs_ending_after_the_target_are_refused(self):
+        with self.assertRaises(atlas_latest.TargetMismatch):
+            atlas_latest.prepare(self.m, session=self.m.sessions[-2])
+
+    def test_empty_inputs_are_refused(self):
+        from dataclasses import replace
+        with self.assertRaises(atlas_latest.TargetMismatch) as cm:
+            atlas_latest.prepare(replace(self.m, sessions=()), session=self.last)
+        self.assertIn("empty", str(cm.exception))
+
+    def test_the_identical_key_skip_cannot_pass_a_wrong_date(self):
+        key = (atlas.code_version(), self.m.fingerprint)
+        self.assertTrue(atlas_latest.prepare(self.m, current_key=key, session=self.last).skip)
+        with self.assertRaises(atlas_latest.TargetMismatch):
+            atlas_latest.prepare(self.m, current_key=key, session=self.last + timedelta(days=3))
 
 
 if __name__ == "__main__":

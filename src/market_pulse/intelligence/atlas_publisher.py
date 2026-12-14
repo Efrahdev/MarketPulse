@@ -31,6 +31,22 @@ import time
 CHANGED = "daily data or warm-start files changed"
 
 
+def date_mismatch(prepared, current, target):
+    """Why a finished build may not be published for `target` on date grounds, or None.
+
+    A new map must say it ends on the target session. A skip (same code and inputs) re-labels the map already
+    published, so that map must end on the target session too: a skip can never bless a map for another date."""
+    want = str(target.get("session")) if target else None
+    if prepared.skip:
+        meta = current[2] if current is not None else {}
+        have, what = meta.get("last_session"), "the published map"
+    else:
+        have, what = prepared.meta.get("last_session"), "the built map"
+    if not want or have != want:
+        return f"Not published: {what} is for {have}, not the target session {want}."
+    return None
+
+
 class Cancelled(Exception):
     """The build was cancelled at a pause point (newer target, switch off, or shutdown)."""
 
@@ -281,6 +297,10 @@ class Publisher:
                 cur = self.store.current
                 if cur is None or cur[0] != value.key:
                     reason = "published map changed"
+            if reason is None and kind == "ok":
+                mismatch = date_mismatch(value, self.store.current, job.target)
+                if mismatch is not None:                  # refused like a failed build: no map, bounded backoff
+                    kind, value = "error", mismatch
             if reason == CHANGED:
                 # Same target, but its inputs moved under the build (the daily bundle or the warm-start files
                 # changed without a new target yet). Never published; counted on the bounded backoff, so a

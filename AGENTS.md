@@ -194,3 +194,14 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Unchanged: kernels, gates, `atlas.code_version()`, approved markup apart from unavailable wording, legacy tabs.
 - Not verified here (no DuckDB, no market data): DuckDB engine tests, the Dec 8 and Dec 11 reconciliations, the
   latest-only browser check. Steps and open decisions: `docs/atlas_release.md` section 7.
+
+### Claude candidate 23: target-date guard (14 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, 12:22 IST, after candidate 22 passed the Dec 8 reconciliation exactly on Windows): refuse publication
+  when the finalized inputs are empty or do not end on the target session, and when an identical-key relabel would
+  carry a ready map for another date onto the target.
+- Change: `atlas_latest.check_inputs` / `prepare(session=)` (`TargetMismatch`, before the skip test); engine passes
+  the session; `atlas_publisher.date_mismatch` in `_finish` before put/retarget; `atlas_latest_check.py --db` passes
+  `--through` as the session. Tests: `InputsEndOnTheTarget`, `TargetDate`, DuckDB `EngineOffTheLock` negative;
+  fixtures end on their targets (`synthetic(end=)`).
+- Unchanged: kernels, gates, `atlas.code_version()`, view, markup, legacy tabs. DuckDB tests must run on the PC.

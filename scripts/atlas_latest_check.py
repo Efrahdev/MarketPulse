@@ -115,7 +115,7 @@ def from_db(path, through, manifest=None, zips=None):
     assumed = membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
     with duckdb.connect(str(path), read_only=True) as conn:
         m, _ = atlas_warmstart.inputs(conn, through, assumed=assumed, cfg=cfg)
-    prepared = atlas_latest.prepare(m, effective=atlas_inputs.effective_time)
+    prepared = atlas_latest.prepare(m, effective=atlas_inputs.effective_time, session=through)
     return prepared.body_at(datetime.now(timezone.utc))
 
 

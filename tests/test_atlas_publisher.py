@@ -22,7 +22,9 @@ from market_pulse.admission import Admission  # noqa: E402
 from market_pulse.intelligence import atlas, atlas_publisher as ap  # noqa: E402
 from test_atlas import IST, Switch, synthetic, target  # noqa: E402
 
-M1, M2, M3 = synthetic(N=24, seed=1), synthetic(N=24, seed=2), synthetic(N=24, seed=3)
+# Each panel ends on the session of the target it is built for (the publisher refuses any other date).
+M1, M2, M3 = (synthetic(N=24, seed=1, end=date(2026, 12, 10)), synthetic(N=24, seed=2, end=date(2026, 12, 11)),
+              synthetic(N=24, seed=3, end=date(2026, 12, 12)))
 
 
 class Clock:
@@ -294,8 +296,7 @@ class FailureAndRetry(Base):
         self.assertNotIn("retry", self.store.status)
 
     def test_same_inputs_for_new_daily_data_are_relabelled_without_compute(self):
-        self.inputs["2026-12-11"] = M1
-        t1, t2 = target("2026-12-10", 1), target("2026-12-11", 2)
+        t1, t2 = target("2026-12-10", 1), target("2026-12-10", 2)   # same session re-published, same inputs
         self.pub.due(t1)
         self.step()
         self.spawn.run()
@@ -306,6 +307,62 @@ class FailureAndRetry(Base):
         self.assertEqual(self.pub.last, "skipped")
         self.assertEqual(self.store.serve(), (200, body))
         self.assertTrue(self.store.matches(t2))
+
+
+class TargetDate(Base):
+    """The served map always ends on its target's session: a build or a relabel for another date is refused."""
+
+    def test_identical_inputs_never_relabel_the_map_for_another_session(self):
+        self.inputs["2026-12-11"] = M1                       # same key as the Dec 10 map, but the target is Dec 11
+        t1, t2 = target("2026-12-10", 1), target("2026-12-11", 2)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        self.assertEqual(self.store.serve()[0], 200)
+        self.pub.due(t2)
+        self.step()
+        self.spawn.run()
+        self.assertEqual(self.pub.last, "failed")
+        code, body = self.store.serve()
+        self.assertEqual(code, 503)
+        self.assertFalse(self.store.matches(t2))
+        st = self.store.status
+        self.assertEqual(st["state"], "stale")
+        self.assertIn("is for 2026-12-10, not the target session 2026-12-11", st["detail"])
+        self.assertEqual(self.store.current[2]["target"], t1)   # the Dec 10 map stays only as a dated record
+        self.assertEqual(self.pub.retry.attempts, 1)            # on the bounded backoff, like a failed build
+
+    def test_a_built_map_for_another_session_is_refused(self):
+        self.inputs["2026-12-11"] = M1                       # inputs end on Dec 10; nothing published yet
+        t2 = target("2026-12-11", 1)
+        self.pub.due(t2)
+        self.step()
+        self.spawn.run()
+        self.assertEqual(self.pub.last, "failed")
+        self.assertIsNone(self.store.current)
+        self.assertEqual(self.store.serve()[0], 503)
+        self.assertEqual(self.store.status["state"], "failed")
+        self.assertIn("the built map is for 2026-12-10", self.store.status["detail"])
+
+    def test_matching_dates_publish_and_relabel(self):
+        t1 = target("2026-12-11", 1)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        self.assertEqual(self.pub.last, "published")
+        self.assertEqual(self.store.serve()[0], 200)
+        self.assertEqual(self.store.status["last_session"], "2026-12-11")
+
+    def test_date_rule(self):
+        built = atlas.prepare(M1)
+        skip = atlas.Prepared(built.key, None, {"skipped": True}, skip=True)
+        cur = (built.key, b"{}", {**built.meta})
+        self.assertIsNone(ap.date_mismatch(built, None, target("2026-12-10", 1)))
+        self.assertIsNotNone(ap.date_mismatch(built, None, target("2026-12-11", 1)))
+        self.assertIsNone(ap.date_mismatch(skip, cur, target("2026-12-10", 2)))
+        self.assertIsNotNone(ap.date_mismatch(skip, cur, target("2026-12-11", 2)))
+        self.assertIsNotNone(ap.date_mismatch(skip, None, target("2026-12-10", 2)))   # nothing to relabel
+        self.assertIsNotNone(ap.date_mismatch(built, None, None))
 
 
 class Shutdown(Base):
@@ -631,6 +688,7 @@ class EngineOffTheLock(unittest.TestCase):
         self.release, self.inside = threading.Event(), threading.Event()
         self.real = (atlas_warmstart.snapshot, atlas_warmstart.inputs_from)
         self.reads = []
+        self.end = None                                      # a test may make the inputs end on another date
 
         def snapshot(conn, session, **kw):
             self.reads.append(("snapshot", session, threading.current_thread().name))
@@ -641,7 +699,7 @@ class EngineOffTheLock(unittest.TestCase):
             self.inside.set()
             self.release.wait(30)
             kw["pause"]()
-            return synthetic(N=24, seed=5), None
+            return synthetic(N=24, seed=5, end=self.end or ev), None     # ends on the target session
 
         atlas_warmstart.snapshot, atlas_warmstart.inputs_from = snapshot, inputs_from
         self.published = api.Published()
@@ -676,6 +734,17 @@ class EngineOffTheLock(unittest.TestCase):
         st = self.store.status
         self.assertEqual(json.loads(self.store.serve()[1])["published_at"], st["published_at"])
         self.assertIn("snapshot_ms", st)
+
+    def test_inputs_ending_on_another_date_are_never_served(self):
+        self.end = date(2026, 11, 18)                        # the target is the fixture's latest session
+        self.release.set()
+        done = self.eng.step()
+        self.assertTrue(done["daily"].startswith("published"), done)
+        self.eng.atlas.active.thread.join(30)
+        self.assertEqual(self.eng.atlas.last, "failed")
+        self.assertEqual(self.store.serve()[0], 503)
+        self.assertIsNone(self.store.current)
+        self.assertIn("end on 2026-11-18, not on the target session", self.store.status["detail"])
 
     def test_new_daily_data_is_never_exposed_beside_the_old_map(self):
         """Seed map A; publish daily B with a probe at the bundle put and in the post-publication warm."""

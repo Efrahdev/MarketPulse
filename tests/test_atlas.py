@@ -31,10 +31,18 @@ def blob(path: Path) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def synthetic(T=230, N=48, seed=7):
-    """A deterministic panel: 4 sectors x 2 industries, a market factor, sector factors and idiosyncratic noise."""
+def synthetic(T=230, N=48, seed=7, end=None):
+    """A deterministic panel: 4 sectors x 2 industries, a market factor, sector factors and idiosyncratic noise.
+    end: the last session (weekdays before it); by default the panel runs on weekdays from 1 Jan 2026."""
     rng = np.random.default_rng(seed)
     days, d = [], date(2026, 1, 1)
+    if end is not None:
+        days, d = [end], end - timedelta(days=1)
+        while len(days) < T:
+            if d.weekday() < 5:
+                days.append(d)
+            d -= timedelta(days=1)
+        days.reverse()
     while len(days) < T:
         if d.weekday() < 5:
             days.append(d)
@@ -453,7 +461,7 @@ class EngineRetry(unittest.TestCase):
         def fake_inputs_from(ev, **kw):
             if len(reads) == 1:
                 raise RuntimeError("transient read failure")
-            return synthetic(N=24, seed=5), None
+            return synthetic(N=24, seed=5, end=ev), None          # ends on the target session
 
         def spawn(job, body):
             builds.append(body)

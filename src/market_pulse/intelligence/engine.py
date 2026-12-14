@@ -312,7 +312,8 @@ class Engine:
             extra["warmstart"] = warm
             current = store.current
             prepared = atlas_latest.prepare(m, effective=atlas_inputs.effective_time, pause=pause,
-                                            current_key=current[0] if current is not None else None)
+                                            current_key=current[0] if current is not None else None,
+                                            session=session)
             print(f"Atlas map for {session} ready to publish: {prepared.meta} {extra}", flush=True)
             return prepared
 
