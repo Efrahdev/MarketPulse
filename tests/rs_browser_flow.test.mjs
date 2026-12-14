@@ -203,8 +203,8 @@ daySel.addEventListener('change', async (ev) => {
   finally { if (state.requestedDay === key) state.requestedDay = null; if (pickingDay === key) pickingDay = null; }
 });
 const by = (cls) => main.all().find((n) => n.classList.contains(cls));
-const shown = () => { const p = by('rs-plot'); return !!p && !p.hidden; };
-const dots = () => main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rs-dot')).length;
+const shown = () => { const p = by('rsx-a-stage'); return !!p && !p.hidden && !!by('rsx-plot'); };   // Field hides the chart stage on refusal
+const dots = () => main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rsx-dot')).length;
 const pick = async (date) => { daySel.value = 'live|' + date; daySel.dispatchEvent(new Event('change', { bubbles: true })); await flush(); };
 const land = async (date) => { loads[date].ok(); await flush(); };
 async function start(day = '2026-12-14') {
@@ -243,7 +243,7 @@ test('the shell mirrors app.js: a new view each render inside a guard, then into
 test('Windows Chrome 704c969: Enter in the focused search field finds the stock once, with no NotFoundError', async () => {
   await start();
   R.rvState().sc = 'stocks'; render(); await flush();
-  const field = by('rs-search');
+  const field = by('rsx-a-search-input');
   field.focus(); field.value = 'HDFCBANK';
   const before = renders;
   field.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Enter' }));
@@ -252,14 +252,14 @@ test('Windows Chrome 704c969: Enter in the focused search field finds the stock 
   assert.ok(!/could not be drawn/.test(main.textContent));
   assert.equal(renders - before, 1, 'one redraw: the change Chrome fires for the same text neither searches again nor redraws inside the redraw');
   assert.equal(R.rvState().sym, 'HDFCBANK');
-  assert.match(by('rs-card-head').textContent, /^HDFCBANK/, 'its card is open');
-  assert.equal(main.all().filter((n) => n.classList.contains('rs-on')).length, 1, 'exactly one point focused');
-  assert.ok(by('rs-chart') ? by('rs-chart').isConnected : main.querySelector('.rs-plot').isConnected, 'the chart stays in the page');
+  assert.match(by('rsx-a-insp-name').textContent, /^HDFCBANK/, 'its card is open');
+  assert.equal(main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rsx-on')).length, 1, 'exactly one point focused');
+  assert.ok(by('rsx-a') ? by('rsx-a').isConnected : main.querySelector('.rsx-plot').isConnected, 'the chart stays in the page');
 });
 test('a redraw asked for while the tab is being drawn runs once, after it', async () => {
   await start();
   R.rvState().sc = 'stocks'; render(); await flush();
-  const field = by('rs-search');
+  const field = by('rsx-a-search-input');
   field.focus(); field.value = 'HDF';                                // a partial name: the change finds matches
   const before = renders;
   render();                                                          // the page redraws around the edited field
@@ -277,10 +277,10 @@ test('Windows Chrome 704c969: a picked older day withdraws the chart at once, re
   await pick('2026-12-10');
   assert.ok(!shown(), 'withdrawn as soon as the day is picked, before the day has loaded');
   assert.equal(dots(), 0);
-  assert.match(by('rs-state').textContent, /published only for the latest completed session, 2026-12-11.*2026-12-10/);
+  assert.match(by('rsx-gate').textContent, /published only for the latest completed session, 2026-12-11.*2026-12-10/);
   await land('2026-12-10');
   assert.ok(!shown());
-  assert.ok(by('rs-jump'), 'Show is offered');
+  assert.ok(by('rsx-jump'), 'Show is offered');
   assert.match(loc.hash, /day=live\|2026-12-10/, 'the address carries the loaded day');
   assert.equal(R.rvState().clk, clk, 'the Leadership migration clock is unchanged');
   assert.deepEqual(errors, []);
@@ -288,7 +288,7 @@ test('Windows Chrome 704c969: a picked older day withdraws the chart at once, re
 test('Windows Chrome 704c969: Show moves the picker and draws the freeze with no extra click; the address and clock follow', async () => {
   await start();
   await pick('2026-12-10'); await land('2026-12-10');
-  const clk = R.rvState().clk, button = by('rs-jump');
+  const clk = R.rvState().clk, button = by('rsx-jump');
   button.focus();
   button.dispatchEvent(new Event('click', { bubbles: true }));
   await flush();
@@ -332,33 +332,33 @@ test('Windows Chrome 704c969: no "null" text, on the freeze day, on a newer day,
 // focusing the chart and the key presses (an answer arriving) sent the keys to the page body. Keys here go to whatever
 // holds focus, as in a browser.
 const key = (k) => { const t = doc.activeElement || doc.body; t.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: k })); };
-const count = (cls) => main.all().filter((n) => n.classList.contains(cls)).length;
+const count = (cls) => main.all().filter((n) => n.tagName === 'circle' && n.classList.contains(cls)).length;   // points and rings are circles; a focused fact row also carries rsx-on
 test('Windows Chrome 5e587fe: the focused chart keeps focus across redraws, so ArrowRight then Enter focus one point', async () => {
   await start();
   Object.assign(R.rvState(), { sc: 'stocks', sel: 'sector:banks', sym: null }); render(); await flush();   // Explore group
-  const svg = by('rs-svg');
+  const svg = by('rsx-svg');
   svg.focus();
   render(); await flush();                                           // a background redraw before the keys
   assert.equal(doc.activeElement, svg, 'the chart still holds keyboard focus after a redraw');
   key('ArrowRight');
-  assert.equal(count('rs-active'), 1, 'the arrow rings one point');
+  assert.equal(count('rsx-active'), 1, 'the arrow rings one point');
   key('Enter'); await flush();
   assert.deepEqual(errors.map((e) => e.message), []);
-  assert.equal(count('rs-on'), 1, 'Enter focuses exactly one point');
+  assert.equal(count('rsx-on'), 1, 'Enter focuses exactly one point');
   assert.ok(R.rvState().sym, 'its card opens');
-  assert.equal(doc.activeElement, by('rs-svg'), 'focus stays on the chart after the redraw Enter asks for');
+  assert.equal(doc.activeElement, by('rsx-svg'), 'focus stays on the chart after the redraw Enter asks for');
   const was = R.rvState().sym;
   key('ArrowRight'); key('Enter'); await flush();
-  assert.equal(count('rs-on'), 1, 'arrows keep working after Enter');
+  assert.equal(count('rsx-on'), 1, 'arrows keep working after Enter');
   assert.notEqual(R.rvState().sym, was, 'the next point is focused');
 });
 test('focus is put back only inside the chart, and never taken from a control focused meanwhile', async () => {
   await start();
   R.rvState().sc = 'stocks'; render(); await flush();
-  const field = by('rs-search');
+  const field = by('rsx-a-search-input');
   field.focus(); field.value = 'HDFCBANK';
   key('Enter'); await flush();
-  assert.equal(doc.activeElement, by('rs-search'), 'the search field keeps focus after its search redraws the tab');
+  assert.equal(doc.activeElement, by('rsx-a-search-input'), 'the search field keeps focus after its search redraws the tab');
   assert.equal(R.rvState().sym, 'HDFCBANK');
   daySel.focus(); render(); await flush();
   assert.equal(doc.activeElement, daySel, 'a control outside the chart keeps focus');
@@ -369,7 +369,7 @@ test('focus is put back only inside the chart, and never taken from a control fo
 // ---------------------------------------------------------------- 5. rapid switching with the day answers held back
 test('rapid date switching with every day answer held, then released newest request first: no old coordinates survive or return', async () => {
   await start();
-  const pos = () => Object.fromEntries(main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rs-dot')).map((c) => [c.attrs['data-key'], c.style.transform]));
+  const pos = () => Object.fromEntries(main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rsx-dot')).map((c) => [c.attrs['data-key'], c.style.transform]));
   const base = pos();
   assert.ok(Object.keys(base).length > 0);
   pending.length = 0;
@@ -391,4 +391,68 @@ test('rapid date switching with every day answer held, then released newest requ
   assert.equal(state.dayKey, 'live|2026-12-14', 'the stale answers did not replace the loaded day');
   assert.deepEqual(errors.map((e) => e.message), []);
   assert.equal(seen.length, 8);
+});
+
+// ---------------------------------------------------------------- 6. the Field presentation (14 Dec 2026), on the same shell
+// Field replaces only how the chart is drawn. These pin what the visual review approved: the takeaway before the
+// provenance, the chart's session and the dashboard day as two separate dates, the refusal in place of the chart, the
+// search shortcut only while the chart is on the page, and the Leadership migration card beside it as shipped.
+const field = () => by('rsx-a');
+const dates = () => main.all().filter((n) => n.tagName === 'time' && n.classList.contains('rsx-prov-date')).map((n) => n.attrs.datetime);
+test('Field: the plain-language takeaway comes before the provenance, and the two clocks stay separate', async () => {
+  await start('2026-12-14');
+  const kids = field().children.map((n) => n.className);
+  assert.ok(kids.indexOf('rsx-a-take') >= 0 && kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta'), 'takeaway first: ' + kids.join(' > '));
+  assert.match(by('rsx-a-take').textContent, /ahead of the market with Atlas R above 0/);
+  assert.deepEqual(dates(), ['2026-12-11', '2026-12-14'], 'chart session, then dashboard day');
+  assert.match(by('rsx-prov-lead').textContent, /no Atlas freeze yet/);
+  assert.match(by('rsx-prov-btn').textContent, /Chart data.*completed session.*snapshot/);
+  await start('2026-12-11');
+  assert.deepEqual(dates(), ['2026-12-11', '2026-12-11']);
+  assert.equal(by('rsx-prov-lead'), undefined, 'the same day needs no note');
+});
+test('Field: a refused day shows the gate in place of the chart, with search off and Show offered', async () => {
+  await start();
+  await pick('2026-12-10'); await land('2026-12-10');
+  assert.ok(by('rsx-gate-refused'), 'refused, not loading');
+  assert.ok(by('rsx-a-stage').hidden && dots() === 0, 'nothing drawn');
+  assert.match(by('rsx-gate-title').textContent, /^No reading for /);
+  assert.equal(by('rsx-a-search-input').disabled, true);
+  assert.equal(by('rsx-a-take').textContent, '', 'no takeaway without a reading');
+  assert.ok(by('rsx-jump'));
+});
+test('Field: "/" focuses the search only while the chart is on the page and no field holds focus', async () => {
+  await start();
+  doc.activeElement = null; key('/');
+  assert.equal(doc.activeElement, by('rsx-a-search-input'));
+  daySel.focus(); key('/');
+  assert.equal(doc.activeElement, daySel, 'a focused select keeps the key');
+  const input = by('rsx-a-search-input');
+  main.replaceChildren(); doc.activeElement = null; key('/');
+  assert.equal(doc.activeElement, null, 'another tab keeps the key');
+  assert.equal(input.isConnected, false);
+});
+test('Field: horizon and scope buttons keep their names and handlers, and a focused stock offers its card', async () => {
+  await start();
+  const button = (name) => main.all().find((n) => n.tagName === 'button' && (n.attrs['aria-label'] === name || n.textContent === name));
+  for (const name of ['Sectors', 'Stocks', '5 sessions', '20 sessions']) assert.ok(button(name), name);
+  button('5 sessions').dispatchEvent(new Event('click', { bubbles: true })); await flush();
+  assert.equal(R.rvState().hz, 5);
+  assert.equal(button('5 sessions').attrs['aria-pressed'], 'true');
+  button('Stocks').dispatchEvent(new Event('click', { bubbles: true })); await flush();
+  assert.equal(R.rvState().sc, 'stocks');
+  const f = by('rsx-a-search-input'); f.focus(); f.value = 'HDFCBANK'; key('Enter'); await flush();
+  assert.equal(R.rvState().sym, 'HDFCBANK');
+  assert.ok(button('Open stock card'), 'the inspector offers the stock card');
+  key('Escape'); await flush();
+  assert.deepEqual(errors, []);
+});
+test('Field: the host classes are set and Leadership migration sits beside the chart as shipped; no sample data', async () => {
+  await start();
+  const view = main.children[0];
+  for (const c of ['pz', 'rsx-host', 'rsx-host-a', 'rsx-rail-shipped']) assert.ok(view.classList.contains(c), c);
+  const ws = by('orb-workspace');
+  assert.ok(ws && ws.children[0] === field() && ws.children[1].classList.contains('orb-rail'), 'chart, then the shipped card');
+  assert.match(ws.children[1].textContent, /Leadership migration/);
+  assert.ok(!/fixture|sample data|seeded/i.test(main.textContent));
 });

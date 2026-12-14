@@ -56,8 +56,8 @@ from rs_check import FAILS, candidate_commit, check, pct, python_join, refuse_pr
 VIEWPORTS = ((1440, 900), (1217, 900), (390, 844), (360, 780))
 THEMES = ("dark", "light")
 OTHER_TABS = ("pulse", "atlas", "sectors", "stocks", "setup")
-READY = ".rs-panel .rs-dot, .rs-panel .rs-refused"
-DRAWN = ".rs-panel .rs-dot"
+READY = ".rsx-a .rsx-dot, .rsx-a .rsx-gate-refused"
+DRAWN = ".rsx-a .rsx-dot"
 RAIL_READY = ".orb-rail .orb-sector"
 
 
@@ -71,7 +71,7 @@ def get_json(url):
 
 def dots(page):
     """key -> (x, y) of every drawn dot, from its transform."""
-    return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.rs-panel .rs-dot')].map(c => {
+    return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.rsx-a .rsx-dot')].map(c => {
         const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(c.style.transform) || [];
         return [c.dataset.key, [+m[1], +m[2]]]; }))""")
 
@@ -83,14 +83,21 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 def shown_date(page, iso):
     """The provenance date as displayed: its <time datetime> must be the ISO session and its text must read as that
     day (weekday, day, month, year), whatever punctuation the browser's en-GB format adds (e.g. 'Tue, 8 Dec 2026')."""
-    t = page.locator(".rs-panel .rs-prov time")
+    t = page.locator(".rsx-a .rsx-prov-btn time")   # Field: the chart-data clock (the dashboard day is a second, separate date)
     if t.count() != 1:
-        return False, "no <time> in the provenance"
+        return False, "no chart-data <time> in the provenance"
     attr, text = t.get_attribute("datetime"), t.inner_text().strip()
     d = date.fromisoformat(iso)
     words = [str(int(w)) if w.isdigit() else w for w in re.findall(r"[A-Za-z]+|\d+", text)]
     ok = attr == iso and words == [WEEKDAYS[d.weekday()], str(d.day), MONTHS[d.month - 1], str(d.year)]
     return ok, f"datetime={attr!r} shown={text!r}"
+
+
+def focused(page):
+    """The name of the focused point in Field's inspector, or '' when nothing is focused (the inspector then lists the
+    furthest-ahead names, so its whole text is not a test of focus)."""
+    n = page.locator(".rsx-a .rsx-a-insp-name")
+    return n.inner_text().strip() if n.count() else ""
 
 
 def settle(page, ms=700):
@@ -105,8 +112,8 @@ def rail_rows(page):
 
 def labels_ok(page):
     """Phone labels: drawn, inside the plot, no two overlapping."""
-    return page.evaluate("""() => { const svg = document.querySelector('.rs-panel .rs-svg'); if (!svg) return {n: 0};
-        const box = svg.getBoundingClientRect(), ls = [...svg.querySelectorAll('.rs-lab')].filter(t => t.textContent.trim())
+    return page.evaluate("""() => { const svg = document.querySelector('.rsx-a .rsx-svg'); if (!svg) return {n: 0};
+        const box = svg.getBoundingClientRect(), ls = [...svg.querySelectorAll('.rsx-lab')].filter(t => t.textContent.trim())
             .map(t => t.getBoundingClientRect());
         const inside = ls.every(r => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
         let overlap = 0; for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) {
@@ -248,35 +255,48 @@ def main():
                 page.locator(DRAWN).first.wait_for(timeout=60000)
                 # the dashboard's own day loads after the first paint: wait until the chart is ready on that day
                 # (search enabled), so later steps never race a re-render. The default day is the newest stored day.
-                page.wait_for_function("() => { const s = document.querySelector('.rs-panel .rs-search'); return s && !s.disabled; }", timeout=60000)
+                page.wait_for_function("() => { const s = document.querySelector('.rsx-a .rsx-a-search-input'); return s && !s.disabled; }", timeout=60000)
                 run = {"view": tag, "cold_ms": round((time.perf_counter() - t0) * 1000),
                        "dashboard_day": page.evaluate("() => document.getElementById('daySel')?.value || null")}
                 nav = page.evaluate("[...document.querySelectorAll('nav a')].map(a => a.textContent.trim())")
                 check(nav.count("Relative Strength") >= 1 and "Rotation" not in nav, f"{tag}: nav says Relative Strength, not Rotation ({nav})")
                 check(page.locator(".orb-rail").count() == 1, f"{tag}: one Leadership migration card")
+                # Field (14 Dec 2026 review in native Chrome): the chart follows the dashboard theme, and its title is never cut
+                look = page.evaluate("""() => { const f = document.querySelector('.rsx-a'), lum = (c) => { const m = (c.match(/[\\d.]+/g) || []).map(Number);
+                        if (m.length < 3 || m[3] === 0) return null; const [r, g, b] = m.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+                        return .2126 * r + .7152 * g + .0722 * b; };
+                    let bg = null; for (let n = f; n && bg === null; n = n.parentElement) bg = lum(getComputedStyle(n).backgroundColor);
+                    const t = f.querySelector('h2'), kids = [...f.children].map(n => n.className);
+                    return {bg, ink: lum(getComputedStyle(f).color), title: t.innerText, cut: t.scrollWidth > t.clientWidth + 1,
+                            take_first: kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta')}; }""")
+                dark = theme == "dark"
+                check(look["bg"] is not None and (look["bg"] < 0.2 if dark else look["bg"] > 0.6) and (look["ink"] > look["bg"]) == dark,
+                      f"{tag}: the Field chart is drawn in the {theme} theme {look}")
+                check("return vs the market" in look["title"] and not look["cut"], f"{tag}: the chart title is shown whole ({look['title']!r})")
+                check(look["take_first"], f"{tag}: the plain-language takeaway comes before the provenance")
                 if phone:
-                    below = page.evaluate("""() => { const a = document.querySelector('.rs-panel').getBoundingClientRect(),
+                    below = page.evaluate("""() => { const a = document.querySelector('.rsx-a').getBoundingClientRect(),
                         b = document.querySelector('.orb-rail').getBoundingClientRect(); return b.top >= a.bottom - 1; }""")
                     check(below, f"{tag}: the card stacks below the chart")
                 drawn = set(dots(page))
                 check(drawn == want["sectors:20"], f"{tag}: sector dots are exactly the {len(want['sectors:20'])} identities of the API join "
                       f"(missing {sorted(want['sectors:20'] - drawn)[:5]}, extra {sorted(drawn - want['sectors:20'])[:5]})")
-                prov = page.inner_text(".rs-panel .rs-prov")
+                prov = page.inner_text(".rsx-a .rsx-prov")
                 ok, said = shown_date(page, fz)
                 check(f"daily snapshot {snap}" in prov and ok, f"{tag}: provenance shows {fz} and daily snapshot {snap} ({said}; {prov[:140]!r})")
                 day = (run["dashboard_day"] or "|").split("|")[1]
                 if day and day != fz:
-                    check(page.locator(".rs-panel .rs-lead").count() == 1, f"{tag}: the dashboard day {day} differs from the freeze {fz} and the chart says so")
-                html = page.inner_html(".rs-panel .rs-plot")
+                    check(page.locator(".rsx-a .rsx-prov-lead").count() == 1, f"{tag}: the dashboard day {day} differs from the freeze {fz} and the chart says so")
+                html = page.inner_html(".rsx-a .rsx-plot")
                 check("Relative log return" in html and "Atlas R, H40" in html, f"{tag}: both axis titles drawn (relative log return; Atlas R, H40)")
-                check(page.locator(".rs-panel .rs-zero").count() >= 2, f"{tag}: both zero lines drawn")
+                check(page.locator(".rsx-a .rsx-zero").count() >= 2, f"{tag}: both zero lines drawn")
                 if phone:
                     lab = labels_ok(page)
                     check(lab["n"] > 0 and lab["inside"] and lab["overlap"] == 0, f"{tag}: phone labels drawn inside the plot without overlap {lab}")
                 if not phone:
                     # hover, chart to rail: a sector dot lights its rail row
                     gid = plotted_sectors[0]
-                    dot = page.locator(f".rs-panel .rs-dot[data-key='sector:{gid}']")
+                    dot = page.locator(f".rsx-a .rsx-dot[data-key='sector:{gid}']")
                     dot.hover(force=True)
                     settle(page, 200)
                     lit = page.evaluate("() => [...document.querySelectorAll('.orb-rail .orb-sector.orb-hover')].map(b => b.dataset.railGroup)")
@@ -289,44 +309,44 @@ def main():
                     rid = row.get_attribute("data-rail-group")
                     row.hover()
                     settle(page, 200)
-                    lit = page.evaluate("() => [...document.querySelectorAll('.rs-panel .rs-dot.orb-hover')].map(c => c.dataset.group)")
+                    lit = page.evaluate("() => [...document.querySelectorAll('.rsx-a .rsx-dot.orb-hover')].map(c => c.dataset.group)")
                     check(lit == ([rid] if rid in expect["sectors:20"]["points"] else []), f"{tag}: hovering the {rid} rail row lights its chart dot ({lit})")
                     page.mouse.move(0, 0)
                 before = dots(page)
-                page.locator(".rs-panel").get_by_role("button", name="5 sessions", exact=True).click()
+                page.locator(".rsx-a").get_by_role("button", name="5 sessions", exact=True).click()
                 settle(page)
                 after = dots(page)
                 check(set(after) == want["sectors:5"] and all(abs(before[k][1] - after[k][1]) < 0.01 for k in before if k in after),
                       f"{tag}: 5 sessions moves dots across only, same identities as the join")
                 check("hz=5" in page.url, f"{tag}: the address carries hz=5")
-                page.locator(".rs-panel").get_by_role("button", name="Stocks", exact=True).click()
+                page.locator(".rsx-a").get_by_role("button", name="Stocks", exact=True).click()
                 settle(page)
                 drawn = set(dots(page))
                 check(drawn == want["stocks:5"], f"{tag}: stock dots are exactly the {len(want['stocks:5'])} identities of the join "
                       f"(missing {sorted(want['stocks:5'] - drawn)[:5]}, extra {sorted(drawn - want['stocks:5'])[:5]})")
-                page.fill(".rs-panel .rs-search", some_stock)
-                page.press(".rs-panel .rs-search", "Enter")
+                page.fill(".rsx-a .rsx-a-search-input", some_stock)
+                page.press(".rsx-a .rsx-a-search-input", "Enter")
                 try:
-                    page.wait_for_function("""s => { const i = document.querySelector('.rs-panel .rs-inspect .rs-card-head strong');
-                        return i && i.textContent === s && document.querySelectorAll('.rs-panel .rs-on').length === 1; }""",
+                    page.wait_for_function("""s => { const i = document.querySelector('.rsx-a .rsx-a-insp-name');
+                        return i && i.textContent === s && document.querySelectorAll('.rsx-a circle.rsx-on').length === 1; }""",
                                            arg=some_stock, timeout=5000)
                 except Exception:  # noqa: BLE001 - reported by the checks below
                     pass
-                check(some_stock in page.inner_text(".rs-panel .rs-inspect"), f"{tag}: search focuses {some_stock} and shows its inspector")
-                check(page.locator(".rs-panel .rs-on").count() == 1, f"{tag}: exactly one dot is focused")
+                check(some_stock in page.inner_text(".rsx-a .rsx-a-insp"), f"{tag}: search focuses {some_stock} and shows its inspector")
+                check(page.locator(".rsx-a circle.rsx-on").count() == 1, f"{tag}: exactly one dot is focused")
                 check("could not be drawn" not in page.inner_text("main") and not any("NotFoundError" in e for e in errors),
                       f"{tag}: Enter leaves the tab drawn, with no NotFoundError (Windows Chrome, 704c969)")
                 # Open stock card: a NEW tab on that stock's page; this tab stays
                 here = page.url
                 with ctx.expect_page(timeout=15000) as new:
-                    page.locator(".rs-panel").get_by_role("button", name="Open stock card", exact=True).click()
+                    page.locator(".rsx-a").get_by_role("button", name="Open stock card", exact=True).click()
                 tab = new.value
                 tab.wait_for_load_state("domcontentloaded")
                 check(re.search(r"#stock\?.*sym=" + re.escape(some_stock), tab.url) is not None and page.url == here,
                       f"{tag}: Open stock card opens {some_stock}'s page in a new tab ({tab.url.split('/')[-1]}) and this tab stays")
                 tab.close()
                 # rail: select a sector whose members exclude the focused stock, drivers, Explore group
-                page.locator(".rs-panel").get_by_role("button", name="Sectors", exact=True).click()
+                page.locator(".rsx-a").get_by_role("button", name="Sectors", exact=True).click()
                 settle(page, 300)
                 own = "sector:" + slug_rule()(stocks[some_stock]["sector"] or "")
                 other = next((g for g in plotted_sectors if g != own
@@ -343,22 +363,22 @@ def main():
                 check("sc=stocks" in frag and ("g=" + gid.replace(":", "%3A") in frag or "g=" + gid in frag),
                       f"{tag}: Explore group goes to the chart's Stocks with {gid} in focus ({frag})")
                 check("sym=" + some_stock not in frag, f"{tag}: Explore group cleared {some_stock}, which is outside {gid}")
-                check(page.locator(".rs-panel .rs-in").count() > 0 or "not on this chart" in page.inner_text(".rs-panel").lower(),
+                check(page.locator(".rsx-a .rsx-in").count() > 0 or "not on this chart" in page.inner_text(".rsx-a").lower(),
                       f"{tag}: the group's constituents are highlighted")
                 # keyboard: focus must survive redraws (an answer arriving between focusing and the keys); Windows
                 # Chrome on 5e587fe lost it, so the keys went to the page and no dot was focused (7 of 8 views)
-                page.locator(".rs-panel .rs-svg").focus()
+                page.locator(".rsx-a .rsx-svg").focus()
                 settle(page, 500)
-                on_svg = "() => !!document.activeElement && document.activeElement.classList.contains('rs-svg')"
+                on_svg = "() => !!document.activeElement && document.activeElement.classList.contains('rsx-svg')"
                 kb = {"focused_before_keys": page.evaluate(on_svg)}
                 page.keyboard.press("ArrowRight")
                 page.keyboard.press("Enter")
                 try:
-                    page.wait_for_function("() => document.querySelectorAll('.rs-panel .rs-on').length === 1", timeout=3000)
+                    page.wait_for_function("() => document.querySelectorAll('.rsx-a circle.rsx-on').length === 1", timeout=3000)
                 except Exception:  # noqa: BLE001 - reported by the check below
                     pass
                 settle(page, 300)
-                kb.update(on=page.locator(".rs-panel .rs-on").count(), focused_after=page.evaluate(on_svg),
+                kb.update(on=page.locator(".rsx-a circle.rsx-on").count(), focused_after=page.evaluate(on_svg),
                           active=page.evaluate("() => { const a = document.activeElement; return a ? a.tagName + '.' + (a.getAttribute('class') || '') : null; }"))
                 run["keyboard"] = kb
                 check(kb["focused_before_keys"], f"{tag}: the chart keeps keyboard focus across a redraw ({kb['active']})")
@@ -369,7 +389,7 @@ def main():
                     if box:
                         page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                         settle(page, 300)
-                        check(page.inner_text(".rs-panel .rs-inspect").strip() != "", f"{tag}: a tap opens the inspector")
+                        check(page.locator(".rsx-a .rsx-a-insp-name").count() == 1, f"{tag}: a tap opens the inspector")
                 overflow = page.evaluate("document.scrollingElement.scrollWidth - window.innerWidth")
                 check(overflow <= 1, f"{tag}: no horizontal overflow ({overflow}px)")
                 # the dashboard date (Windows Chrome, 704c969): a stored day before the freeze withdraws the chart as soon as
@@ -384,24 +404,24 @@ def main():
                     t1 = time.perf_counter()
                     page.select_option("#daySel", older)
                     try:
-                        page.wait_for_function("""() => { const p = document.querySelector('.rs-panel .rs-plot');
-                            return p && p.hidden && !!document.querySelector('.rs-panel .rs-refused'); }""", timeout=5000)
+                        page.wait_for_function("""() => { const p = document.querySelector('.rsx-a .rsx-a-stage');
+                            return p && p.hidden && !!document.querySelector('.rsx-a .rsx-gate-refused'); }""", timeout=5000)
                     except Exception:  # noqa: BLE001 - reported by the check below
                         pass
                     run["withdraw_ms"] = round((time.perf_counter() - t1) * 1000)
-                    check(page.locator(".rs-panel .rs-refused").count() == 1 and run["withdraw_ms"] < 2000,
+                    check(page.locator(".rsx-a .rsx-gate-refused").count() == 1 and run["withdraw_ms"] < 2000,
                           f"{tag}: picking {older} withdraws the chart at once ({run['withdraw_ms']} ms)")
                     try:
                         page.wait_for_function("k => decodeURIComponent(location.hash).includes('day=' + k)", arg=older, timeout=60000)
                     except Exception:  # noqa: BLE001
                         pass
-                    check(("day=" + older) in unquote(page.url) and page.locator(".rs-panel .rs-jump").count() == 1,
+                    check(("day=" + older) in unquote(page.url) and page.locator(".rsx-a .rsx-jump").count() == 1,
                           f"{tag}: once {older} has loaded the address carries it and Show is offered")
                     t1 = time.perf_counter()
-                    page.locator(".rs-panel .rs-jump").click()
+                    page.locator(".rsx-a .rsx-jump").click()
                     try:
-                        page.wait_for_function("""() => { const p = document.querySelector('.rs-panel .rs-plot');
-                            return p && !p.hidden && document.querySelectorAll('.rs-panel .rs-dot').length > 0; }""", timeout=5000)
+                        page.wait_for_function("""() => { const p = document.querySelector('.rsx-a .rsx-a-stage');
+                            return p && !p.hidden && document.querySelectorAll('.rsx-a .rsx-dot').length > 0; }""", timeout=5000)
                     except Exception:  # noqa: BLE001
                         pass
                     run["show_ms"] = round((time.perf_counter() - t1) * 1000)
@@ -415,13 +435,13 @@ def main():
                     check(clock() == clk0, f"{tag}: the Leadership migration clock is unchanged ({clk0} -> {clock()})")
                 else:
                     run["date_check"] = "skipped: no stored day before the freeze"
-                words = page.inner_text(".rs-panel")
+                words = page.inner_text(".rsx-a")
                 check(re.search(r"\bnull\b", words) is None, f"{tag}: no 'null' in the chart's text")
                 page.goto(args.base + "/#rotation?sc=sectors", wait_until="domcontentloaded")
                 page.locator(DRAWN).first.wait_for(timeout=60000)
                 settle(page)
                 page.screenshot(path=str(out / f"rs-{tag}.png"), full_page=True)
-                page.locator(".rs-panel").get_by_role("button", name="Stocks", exact=True).click()
+                page.locator(".rsx-a").get_by_role("button", name="Stocks", exact=True).click()
                 settle(page)
                 page.screenshot(path=str(out / f"rs-{tag}-stocks.png"), full_page=True)
                 csp = page.evaluate("window.__csp || []")
@@ -469,7 +489,7 @@ def main():
         seen = watch(page)
         page.goto(args.base + "/#rotation", wait_until="domcontentloaded")
         page.locator(DRAWN).first.wait_for(timeout=60000)
-        page.wait_for_function("() => { const s = document.querySelector('.rs-panel .rs-search'); return s && !s.disabled; }", timeout=60000)
+        page.wait_for_function("() => { const s = document.querySelector('.rsx-a .rsx-a-search-input'); return s && !s.disabled; }", timeout=60000)
         settle(page, 1000)
         base = dots(page)
         days = page.evaluate("() => [...document.querySelectorAll('#daySel option')].map(o => o.value)")
@@ -493,7 +513,7 @@ def main():
             page.evaluate("""a => { const M = window.__rsMon = {frames: 0, early: 0, moved: 0, samples: []};
                 const tick = () => { M.frames++;
                     const d = (document.getElementById('daySel')?.value || '').split('|')[1] || '';
-                    const ds = [...document.querySelectorAll('.rs-panel .rs-dot')];
+                    const ds = [...document.querySelectorAll('.rsx-a .rsx-dot')];
                     if (d && d < a.fz && ds.length) { M.early++; if (M.samples.length < 8) M.samples.push({day: d, dots: ds.length}); }
                     for (const c of ds) { const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(c.style.transform), b = a.base[c.dataset.key];
                         if (!m || !b || Math.abs(+m[1] - b[0]) > 0.5 || Math.abs(+m[2] - b[1]) > 0.5) {
@@ -502,10 +522,10 @@ def main():
                 requestAnimationFrame(tick); }""", {"fz": fz, "base": base})
 
             def state_now():
-                return page.evaluate("""() => { const p = document.querySelector('.rs-panel .rs-plot');
+                return page.evaluate("""() => { const p = document.querySelector('.rsx-a .rsx-a-stage');
                     return {picker: document.getElementById('daySel').value, hidden: !p || p.hidden,
-                            refused: document.querySelectorAll('.rs-panel .rs-refused').length,
-                            dots: document.querySelectorAll('.rs-panel .rs-dot').length, hash: decodeURIComponent(location.hash)}; }""")
+                            refused: document.querySelectorAll('.rsx-a .rsx-gate-refused').length,
+                            dots: document.querySelectorAll('.rsx-a .rsx-dot').length, hash: decodeURIComponent(location.hash)}; }""")
 
             def same_as_base():
                 now = dots(page)
@@ -517,7 +537,7 @@ def main():
                     ok = st["picker"] == key and st["dots"] == 0 and st["refused"] >= 1
                 else:
                     try:
-                        page.wait_for_function("() => document.querySelectorAll('.rs-panel .rs-dot').length > 0", timeout=2000)
+                        page.wait_for_function("() => document.querySelectorAll('.rsx-a .rsx-dot').length > 0", timeout=2000)
                     except Exception:  # noqa: BLE001 - reported below
                         pass
                     st = state_now()
@@ -559,22 +579,22 @@ def main():
         receipt["scenarios"] = {}
 
         def scenario(name, pattern, handler, expect, kind):
-            """kind 'refused': a refusal (.rs-refused) that says why; kind 'waiting': the legitimate waiting state
-            (.rs-muted, no refusal), e.g. Rotation still preparing. Either way nothing is drawn, then it recovers."""
+            """kind 'refused': a refusal (.rsx-gate-refused) that says why; kind 'waiting': the legitimate waiting state
+            (.rsx-gate-loading, no refusal), e.g. Rotation still preparing. Either way nothing is drawn, then it recovers."""
             ctx2 = context(1440, 900, "light")
             pg = ctx2.new_page()
             pg.route(pattern, handler)
             pg.goto(args.base + "/#rotation", wait_until="domcontentloaded")
             try:
-                pg.wait_for_function("""re => document.querySelectorAll('.rs-panel .rs-dot').length > 0
-                    || new RegExp(re, 'i').test(document.querySelector('.rs-panel .rs-state')?.innerText || '')""", arg=expect, timeout=60000)
+                pg.wait_for_function("""re => document.querySelectorAll('.rsx-a .rsx-dot').length > 0
+                    || new RegExp(re, 'i').test(document.querySelector('.rsx-a .rsx-gate')?.innerText || '')""", arg=expect, timeout=60000)
             except Exception:  # noqa: BLE001 - reported by the check below
                 pass
             settle(pg, 1500)
-            text = pg.inner_text(".rs-panel .rs-state") if pg.locator(".rs-panel .rs-state").count() else ""
-            refused = pg.locator(".rs-panel .rs-refused").count()
+            text = pg.inner_text(".rsx-a .rsx-gate") if pg.locator(".rsx-a .rsx-gate").count() else ""
+            refused = pg.locator(".rsx-a .rsx-gate-refused").count()
             receipt["scenarios"][name] = {"text": text.strip()[:300], "refused": refused, "dots": pg.locator(DRAWN).count()}
-            shape = refused >= 1 if kind == "refused" else refused == 0 and pg.locator(".rs-panel .rs-state .rs-muted").count() >= 1
+            shape = refused >= 1 if kind == "refused" else refused == 0 and pg.locator(".rsx-a .rsx-gate-loading").count() >= 1
             check(pg.locator(DRAWN).count() == 0 and shape and re.search(expect, text, re.IGNORECASE) is not None,
                   f"{name}: nothing drawn, it says why ({kind}: {text.strip()[:120]!r})")
             pg.unroute(pattern)
@@ -608,7 +628,7 @@ def main():
         pg = ctx2.new_page()
         pg.route("**/api/rotation/atlas/status", late)
         pg.goto(args.base + "/#rotation", wait_until="domcontentloaded")
-        pg.locator(".rs-panel .rs-state, " + DRAWN).first.wait_for(timeout=60000)
+        pg.locator(".rsx-a .rsx-gate, " + DRAWN).first.wait_for(timeout=60000)
         check(pg.locator(DRAWN).count() == 0, "late: while the status is delayed nothing is drawn")
         pg.locator(DRAWN).first.wait_for(timeout=30000)
         check(set(dots(pg)) == want["sectors:20"], "late: the delayed reply is checked like any other, then drawn")
@@ -620,24 +640,24 @@ def main():
         for path in ("/#scan", "/rotation?view=explorer", "/rotation?view=radar&clock=daily"):
             page.goto(args.base + path, wait_until="domcontentloaded")
             page.locator(DRAWN).first.wait_for(timeout=60000)
-            check(page.locator(".rs-panel").count() == 1 and page.locator(".orb-rail").count() == 1, f"{path} lands on Relative Strength ({page.url.split('/')[-1]})")
+            check(page.locator(".rsx-a").count() == 1 and page.locator(".orb-rail").count() == 1, f"{path} lands on Relative Strength ({page.url.split('/')[-1]})")
         page.goto(args.base + f"/#rotation?v=candidates&sym={some_stock}", wait_until="domcontentloaded")
         page.locator(DRAWN).first.wait_for(timeout=60000)
         settle(page, 300)
-        check(some_stock in page.inner_text(".rs-panel .rs-inspect"), f"#rotation?v=candidates&sym={some_stock} lands on that stock in focus")
+        check(some_stock == focused(page), f"#rotation?v=candidates&sym={some_stock} lands on that stock in focus")
         hop = lambda frag: (page.evaluate("f => { location.hash = f; }", frag), settle(page, 500))
         state = lambda: page.evaluate("() => location.hash")
         hop(f"rotation?sc=stocks&g={plotted_sectors[0]}&sym={some_stock}&hz=5")
-        a = (state(), page.inner_text(".rs-panel .rs-inspect"))
+        a = (state(), focused(page))
         hop(f"rotation?sc=sectors&g={plotted_sectors[-1]}")
-        check(page.locator(".rs-panel .rs-on").count() <= 1 and some_stock not in page.inner_text(".rs-panel .rs-inspect"), "Forward to an address without a stock shows no stock")
+        check(page.locator(".rsx-a circle.rsx-on").count() <= 1 and some_stock != focused(page), "Forward to an address without a stock shows no stock")
         page.go_back()
         settle(page, 600)
-        check(state() == a[0] and some_stock in page.inner_text(".rs-panel .rs-inspect"), f"Back restores {a[0]} with {some_stock} in focus")
+        check(state() == a[0] and some_stock == focused(page), f"Back restores {a[0]} with {some_stock} in focus")
         check(page.get_by_role("button", name="5 sessions", exact=True).get_attribute("aria-pressed") == "true", "Back restores 5 sessions")
         page.go_forward()
         settle(page, 600)
-        check(some_stock not in page.inner_text(".rs-panel .rs-inspect")
+        check(some_stock != focused(page)
               and page.get_by_role("button", name="20 sessions", exact=True).get_attribute("aria-pressed") == "true",
               "Forward again clears the stock and returns the horizon to 20 sessions")
         ctx.close()
@@ -647,7 +667,7 @@ def main():
         page = ctx.new_page()
         page.goto(args.base + "/#rotation", wait_until="domcontentloaded")
         page.locator(DRAWN).first.wait_for(timeout=60000)
-        dur = page.evaluate("getComputedStyle(document.querySelector('.rs-panel .rs-dot')).transitionDuration")
+        dur = page.evaluate("getComputedStyle(document.querySelector('.rsx-a .rsx-dot')).transitionDuration")
         check(dur in ("0s", ""), f"reduced motion: dots do not animate ({dur})")
         ctx.close()
 

@@ -1,7 +1,8 @@
 // Relative Strength (internally still "rotation": the tab id, #rotation, /rotation, #scan and every /api/rotation/*
 // reply are unchanged). Since 14 Dec 2026 (Arhaan, Relative Strength workspace) the tab is one 2D chart beside the
 // Leadership migration card:
-//   the chart (rs-chart.js, numbers from rs-model.js): X = return against the tracked-universe equal-weight market
+//   the chart (drawn by rs-field.js, the approved "Field" presentation of 14 Dec, with rs-chart.js helpers; numbers
+//     from rs-model.js): X = return against the tracked-universe equal-weight market
 //     over 5 or 20 sessions, Y = Atlas R (supported H40 expected-loss episode resilience), Sectors or Stocks, both
 //     axes from the one latest completed Atlas EOD freeze; it fails closed and says why when the two published
 //     replies do not reconcile;
@@ -21,7 +22,7 @@ import { rotationQuery } from './stockfilters.js';
 import { createFollower } from './atlas-poll.js';
 import { build, gate, members, sectorId } from './rs-model.js';
 import { createEvidence } from './rs-evidence.js';
-import { createChart } from './rs-chart.js';
+import { createField } from './rs-field.js';
 
 // ---------------------------------------------------------------- style sheets that failed to load
 // When the server is busy (start-up work holding the process), a burst of page requests can be refused and a style
@@ -303,10 +304,15 @@ const rsRender = () => { if (state.tab === 'rotation') redraw(); };
  *  scans). app.js puts the picker back on the loaded day if the pick fails. Null for today, as pickedDate(). The
  *  Leadership migration card keeps following the loaded day through pickedDate(), as before. */
 function chartDate() {
+  const date = dashboardDay();
+  return !date || (state.meta && date >= state.meta.today_ist) ? null : date;
+}
+/** The day the dashboard's picker shows (today included), for display beside the chart's own session: the two dates
+ *  are shown apart and never merged (Field, 14 Dec). The chart itself reads chartDate(). */
+function dashboardDay() {
   const sel = typeof document !== 'undefined' ? document.getElementById('daySel') : null;
   const shown = sel && typeof sel.value === 'string' && sel.value.includes('|') ? sel.value : state.dayKey || '';
-  const date = shown.split('|')[1] || null;
-  return !date || (state.meta && date >= state.meta.today_ist) ? null : date;
+  return shown.split('|')[1] || null;
 }
 // A day picked on the dashboard redraws the chart straight away (after app.js has noted the pick and before its
 // load), and the address takes the new day once it has loaded.
@@ -351,12 +357,14 @@ function refocus(k) {
 }
 function drawTab(el) {
   listen();
-  el.classList.add('pz');
+  // Field (rs-field.js, rotation-field.css): the tab follows the dashboard's dark or light theme; the Leadership
+  // migration card keeps its shipped look (rsx-rail-shipped)
+  el.classList.add('pz', 'rsx-host', 'rsx-host-a', 'rsx-rail-shipped');
   const page = h('div', { class: 'pz-page' }), demo = h('div', { class: 'panel pz-demo' });
   page.append(demo);
   el.append(page);
   const entering = !RS.chart || !RS.chart.root.isConnected;
-  if (!RS.chart) RS.chart = createChart();
+  if (!RS.chart) RS.chart = createField({ openStock: (sym, V) => V.openStock(sym), dashboardDay });
   const rail = railBlock();
   demo.append(h('div', { class: 'row orb-brand' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Relative Strength' }))),
     h('div', { class: 'two orb-workspace' }, RS.chart.root, rail.node));
