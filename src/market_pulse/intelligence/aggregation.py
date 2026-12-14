@@ -233,8 +233,8 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
     with np.errstate(invalid="ignore", divide="ignore"):
         base = lag(np.where(reporting > 0, _reduce(oi, m), np.nan), 5)
         out["oi_change_5"] = window_sum(daily_change, 5) / base
-    out["long_buildup_share"], _ = share(feats.quadrant == 1.0, eligible & ~np.isnan(feats.quadrant))
-    out["short_buildup_share"], _ = share(feats.quadrant == -1.0, eligible & ~np.isnan(feats.quadrant))
+    out["price_up_oi_up_share"], _ = share(feats.quadrant == 1.0, eligible & ~np.isnan(feats.quadrant))
+    out["price_down_oi_up_share"], _ = share(feats.quadrant == -1.0, eligible & ~np.isnan(feats.quadrant))
     temporal = groups.matrix.ndim == 3
 
     parent = (

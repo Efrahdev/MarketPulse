@@ -163,7 +163,7 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "dry_up_days": (f[f"_dry_{side}"] * g["dry_up_points_per_day"]).clip(0, 100),
             "algo_low_impact": (low_impact_share.astype(float) * 100).where(trail_side.notna()),
         }
-        bu = "long_buildup_days_20" if L else "short_buildup_days_20"
+        bu = "price_up_oi_up_days_20" if L else "price_down_oi_up_days_20"
         # The app's one RS (market_pulse/relative_strength.py): against the equal-weight F&O market and against peers.
         rs = (blended_pct(f, "rs_market_20", c).fillna(50) + blended_pct(f, "rs_peer_20", c).fillna(50)) / 2
         rs = rs.where(f["rs_market_20"].notna())
@@ -209,7 +209,7 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
                       np.where(broke & (f["rvol_20"] >= g["breakout_partial_rvol"]), 50, 0))
         ds = np.where((f["deliv_rvol_20"] >= c["signals"]["delivery_spike_ratio"]) & agree, 100,
                       np.where((f["deliv_rvol_20"] >= c["signals"]["delivery_spike_partial_ratio"]) & agree, 60, 0))
-        want_bu = "long_buildup" if L else "short_buildup"
+        want_bu = "price_up_oi_up" if L else "price_down_oi_up"
         oiw = np.where(f["buildup"] == want_bu, np.where(f["oi_chg_1d_pct"] >= g["oi_rising_strong_pct"], 100, 60), 0)
         l90_today = np.where(l90_side.isna(), np.nan, np.where((l90_side == side) & (l90_q == True), 100,  # noqa: E712
                                                                np.where(l90_side == side, l90_score, 0)))
@@ -226,7 +226,7 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         }
         out[side] = {"energy": energy, "absorption": absorption, "sponsorship": sponsorship, "fuel": fuel,
                      "ignition": ignition}
-        f[f"_first_{side}"] = f["first_long_buildup" if L else "first_short_buildup"].fillna(False)
+        f[f"_first_{side}"] = f["first_price_up_oi_up" if L else "first_price_down_oi_up"].fillna(False)
         f[f"_trail_block_{side}"] = (trail_conf == True) & (trail_side.notna()) & (trail_side != side)  # noqa: E712
     return out
 
@@ -270,9 +270,9 @@ def phases(f: pd.DataFrame, c: dict) -> pd.DataFrame:
         g["base_days"] = run.groupby((run != run.shift()).cumsum()).cumsum() * run
         r20, d20 = g["rvol_20"], g["deliv_rvol_20"]
         g["ign_up"] = (g["close"] > g["prior_high_20d"]) & (r20 >= ph["ignition_rvol"]) & (
-            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "long_buildup"))
+            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "price_up_oi_up"))
         g["ign_dn"] = (g["close"] < g["prior_low_20d"]) & (r20 >= ph["ignition_rvol"]) & (
-            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "short_buildup"))
+            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "price_down_oi_up"))
         k = ph["shakeout_reclaim_days"]
         below = (g["close"] < g["prior_low_20d"]) & (d20 < 1)
         above = (g["close"] > g["prior_high_20d"]) & (d20 < 1)
@@ -306,7 +306,7 @@ def phases(f: pd.DataFrame, c: dict) -> pd.DataFrame:
         g["distribution"] = ((g["dist_to_high_60d_pct"] <= ph["distribution_near_high_pct"])
                              & (g["evr_rank_60d"] >= ph["distribution_evr_rank"])
                              & (g["close_location"].rolling(5, min_periods=3).mean() < ph["distribution_weak_close"])
-                             & (g["short_buildup_days_20"] >= g["long_buildup_days_20"]) & (rs5 < 0))
+                             & (g["price_down_oi_up_days_20"] >= g["price_up_oi_up_days_20"]) & (rs5 < 0))
         return g
     f = per_symbol(f, per)
     f["phase"] = np.select(

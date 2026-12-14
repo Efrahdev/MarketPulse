@@ -30,7 +30,7 @@ from .features import REGISTRY, percentile_rank
 from .scoring import STOCK_SCORED
 from .settings import model, version
 
-PRICE_OI = {1.0: "long_buildup", -1.0: "short_buildup", 0.5: "short_covering", -0.5: "long_unwinding", 0.0: "neutral"}
+PRICE_OI = {1.0: "price_up_oi_up", -1.0: "price_down_oi_up", 0.5: "price_up_oi_down", -0.5: "price_down_oi_down", 0.0: "neutral"}
 DELIVERY = {0.0: "normal", 1.0: "abnormal_outperforming", 2.0: "abnormal_underperforming", 3.0: "abnormal_flat"}
 
 
@@ -351,8 +351,8 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
                 "activity": {"turnover_share_pct": pct(vals["turnover_share"][t, g], 3),
                              "turnover_migration": gv("turnover_migration", 4),
                              "oi_change_5_pct": pct(vals["oi_change_5"][t, g]),
-                             "long_buildup_share_pct": pct(vals["long_buildup_share"][t, g], 1),
-                             "short_buildup_share_pct": pct(vals["short_buildup_share"][t, g], 1),
+                             "price_up_oi_up_share_pct": pct(vals["price_up_oi_up_share"][t, g], 1),
+                             "price_down_oi_up_share_pct": pct(vals["price_down_oi_up_share"][t, g], 1),
                              "turnover_rs_cr": num(vals["total_turnover"][t, g] / 1e7, 1),
                              "delivered_value_rs_cr_estimate": num(vals["delivered_value"][t, g] / 1e7, 1),
                              "futures_oi_notional_rs_cr": num(vals["oi_notional"][t, g] / 1e7, 1)},
