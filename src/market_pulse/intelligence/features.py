@@ -21,6 +21,8 @@ import numpy as np
 
 from market_pulse.connectors.kite.history import monthly_expiry
 
+from market_pulse.relative_strength import line as rs_line, relative
+
 from .settings import model
 
 
@@ -254,8 +256,9 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
     with np.errstate(invalid="ignore", divide="ignore"):
         lr = np.log1p(panel.ret)
         market_lr = np.log1p(bench.market)
-        rel = lr - market_lr[:, None]
-        peer_rel = lr - np.log1p(bench.peer)
+    # The one relative-strength kernel (market_pulse/relative_strength.py), shared with the Short-term strategy.
+    rel = relative(panel.ret, bench.market)
+    peer_rel = relative(panel.ret, bench.peer)
     for h in (5, 20, 60):
         v[f"rs_market_{h}"] = window_sum(rel, h)
     for h in (5, 20):
@@ -267,7 +270,7 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
     v["acceleration"] = v["rs_market_5"] - v["rs_market_20"] * 5.0 / 20.0
     beat = np.where(np.isnan(rel), np.nan, (rel > 0).astype(float))
     v["persistence_20"] = window_sum(beat, 20) / 20.0
-    line = np.cumsum(np.where(np.isnan(rel), 0.0, rel), axis=0)
+    line = rs_line(rel)
     line_ok = window_sum(np.where(np.isnan(rel), np.nan, 0.0), 21) == 0  # 21 complete returns
     previous_high = window_reduce(line, 20, np.max, include_current=False)
     v["rel_breakout_20"] = np.where(line_ok, (line > previous_high).astype(float), np.nan)

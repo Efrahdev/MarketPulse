@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS sig.stock_setup_1d (
     base_today BOOLEAN, base_days INTEGER,             -- consecutive base sessions ending today
     swing_high_10d DOUBLE, swing_low_10d DOUBLE,       -- prior 10 sessions
     evr_rank_60d DOUBLE,
-    green_day_failure_60d DOUBLE,                      -- share of strong Nifty up days the stock lagged
+    green_day_failure_60d DOUBLE,                      -- share of strong market up days the stock lagged the equal-weight F&O market
     deliv_pct_falling BOOLEAN,                         -- 5-day delivery % below the 15 days before
     fut_turnover_avg_cr DOUBLE, fut_turnover_rank DOUBLE,
     long_added_20d DOUBLE, short_added_20d DOUBLE,     -- OI added on long / short build-up days (shares)

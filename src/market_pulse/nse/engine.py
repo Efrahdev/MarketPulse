@@ -164,8 +164,9 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "algo_low_impact": (low_impact_share.astype(float) * 100).where(trail_side.notna()),
         }
         bu = "long_buildup_days_20" if L else "short_buildup_days_20"
-        rs = (blended_pct(f, "rs_vs_nifty_chg_20d", c).fillna(50) + blended_pct(f, "rs_vs_sector_chg_20d", c).fillna(50)) / 2
-        rs = rs.where(f["rs_vs_nifty_chg_20d"].notna())
+        # The app's one RS (market_pulse/relative_strength.py): against the equal-weight F&O market and against peers.
+        rs = (blended_pct(f, "rs_market_20", c).fillna(50) + blended_pct(f, "rs_peer_20", c).fillna(50)) / 2
+        rs = rs.where(f["rs_market_20"].notna())
         roll = blended_pct(f, "rollover_vs_usual", c)
         prem = f["basis_rank_60d"] if L else 100 - f["basis_rank_60d"]
         l90_tend = f.groupby("symbol", group_keys=False)[["symbol"]].apply(
@@ -301,7 +302,7 @@ def phases(f: pd.DataFrame, c: dict) -> pd.DataFrame:
         n = ph["markup_ignition_lookback"]
         g["markup"] = (g["close"] > g["sma_20"]) & sma_up & hl & (g["ign_up"].astype(float).rolling(n, min_periods=1).max() > 0)
         g["markdown"] = (g["close"] < g["sma_20"]) & ~sma_up & lh & (g["ign_dn"].astype(float).rolling(n, min_periods=1).max() > 0)
-        rs5 = g["rs_vs_nifty"] - g["rs_vs_nifty"].shift(5)
+        rs5 = g["rs_market_5"]  # 5-session RS against the equal-weight F&O market
         g["distribution"] = ((g["dist_to_high_60d_pct"] <= ph["distribution_near_high_pct"])
                              & (g["evr_rank_60d"] >= ph["distribution_evr_rank"])
                              & (g["close_location"].rolling(5, min_periods=3).mean() < ph["distribution_weak_close"])
