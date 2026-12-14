@@ -165,3 +165,11 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Removed tests: `EngineRetry` (test_atlas.py) and `EngineOffTheLock` (test_atlas_publisher.py), which tested the bypassed producer; replaced by `test_atlas_route.EngineAndApi` (DuckDB, PC only).
 - Gaps: no operational pin or refresh authority; a new pin after every daily publication and restart; the GET reads the body once per change on the request thread; DuckDB engine and api tests unverified in the build environment.
 
+### Claude candidate 20: pin bound to the exact daily source and gate; prompt and in-flight withdrawal (14 Dec 2026; unreleased, held, default off)
+- Owner native QA of 244b9c26 found three defects: (A) after a new same-day gate, rewriting the old pin's identical bytes re-admitted it, because admission used only the session and the file time; (B) a changed pin kept serving until the next refresh; (C) a GET paused after its view check still returned 200 after a disable.
+- A: `daily_gate` draws a 128-bit receipt. The engine passes the daily snapshot's own fingerprint and model. A pin needs a `daily` part (session, generation, receipt, source fingerprint, model) equal to the gate, plus a mandatory body sha256 and the exact publication id. File times play no part. The verifier recomputes the Rotation daily identity read-only (`compute.run(load_inputs(..., "daily"))`, `snapshots.fingerprint`); `verify --pin-out` now needs `--sha256 --daily-generation --gate-receipt`. The receipt is anti-replay only; live data stays blocked without an operational verifier.
+- B: GET, status and readiness recheck the control and the pin's stat signature (two stats, no lock, no body read) and refuse at once on a change, removal, disable or repoint.
+- C: `_check_and_commit` rechecks control, pin and gate after the view check and before committing; `serve` checks again before returning bytes. An overtaken read commits nothing.
+- Tests: `test_atlas_route` rewritten for receipts (ReplayAndSource, PromptWithdrawal, HeldReads incl. a real-thread pause); the mtime and future-file-time tests removed. `atlas_route_check.py` now has nine steps and needs `--db` and `--sha256`.
+- Residual: a same-size in-place pin rewrite within timestamp granularity, keeping the inode, is not seen by the stat check. Rollback: `244b9c26` or `9e655f37`, or the control's `disable`.
+

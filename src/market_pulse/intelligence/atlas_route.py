@@ -13,31 +13,38 @@ Three separate inputs, none derived from another:
   2. The view root: the immutable views and CURRENT pointer an offline publication left (atlas_offline.py).
   3. The trusted daily pin: a small JSON file written by the engineering verifier (scripts/atlas_offline_proof.py
      verify --pin-out) from inputs it recomputed itself. It names the contract, producer, model version, source
-     fingerprint, inputs digest, as-of target, evidence (receipt) quality and the exact publication id. The expected
-     truth comes only from this pin, never from the view's own metadata.
+     fingerprint, inputs digest, as-of target, evidence (receipt) quality, the exact publication id and sha256, and
+     the daily data it is for: the session, the Rotation daily source fingerprint and model version (recomputed by
+     the verifier from the same immutable copy), plus the daily generation and gate receipt it was written against.
+     The expected truth comes only from this pin, never from the view's own metadata, CURRENT or file times.
 
-Binding to the daily data (the only thing the engine passes is the identity it already has):
+Binding to the daily data (the engine passes only the identity it already has: session, generation, the daily
+snapshot's input fingerprint and model version):
   - daily_gate(identity, expose) runs on the engine thread when a daily publication is about to be exposed. Under
-    the lock it withdraws the current admission (the prior view is unavailable from that instant), records the
-    gate time, and only then calls expose(). A newer or a changed same-day daily therefore never sits beside the
-    prior view.
-  - A pin is admitted only if its file was written after the current daily gate (its mtime is later than the gate
-    time) and its target session is the daily session. A pin from before the gate, including any pin left over from
-    an earlier run of the app, is never promoted: the verifier has to write a new one. A future or older target
-    session, a pin that changes or disappears, or a different view root withdraws the view.
-  - Admission and refresh happen only in refresh(), on the engine thread after its step (outside the step lock).
+    the lock it withdraws the current admission (the prior view is unavailable from that instant), draws a fresh
+    random gate receipt, and only then calls expose(). A newer or a changed same-day daily therefore never sits
+    beside the prior view.
+  - A pin is admitted only if its daily part equals the current gate exactly: session, generation, receipt, daily
+    source fingerprint and model version. A pin written for an earlier gate (a copied or rewritten old pin) names an
+    old receipt; a pin for an older or rebuilt source names another fingerprint. Both are refused, whatever their
+    file times. The receipt is anti-replay only, not truth: it is shown in the status for the verifier's operator.
+  - There is no operational verifier: only engineering fixtures write pins, so on live data the map stays refused.
+  - Admission happens only in refresh(), on the engine thread after its step (outside the step lock). Every read
+    (GET, status, /api/version) also stats the control and the pin: a pin that changed or vanished since it was
+    admitted withdraws the map at once, before any refresh.
 
-Request cost: /api/version and the status route read memory only (plus the control file's stat, as atlas.Store
-did). GET /api/rotation/atlas re-checks the view through the consumer: the pointer and metadata (small) and a stat
-of the body; the body is read and hashed once per publication change, outside every lock. Nothing here writes,
+Request cost: /api/version and the status route read memory plus two stats (control, pin). GET re-checks the view
+through the consumer: the pointer and metadata (small) and a stat of the body; the body is read and hashed once per
+publication change, outside every lock. Before a GET returns or commits, the control, the pin and the admission are
+checked again, so a read that a disable, repoint, pin change or daily gate overtook is refused. Nothing here writes,
 opens a database, starts a thread or a timer, or polls.
 """
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from pathlib import Path
@@ -50,6 +57,8 @@ PIN_KIND = "MarketPulse.atlas-daily-pin/1"
 MAX_PIN = 64 << 10
 MAX_CONTROL = 16 << 10
 FUTURE_SKEW = timedelta(minutes=2)
+# The daily identity a pin must match exactly. The engine supplies all but the receipt; the gate draws the receipt.
+DAILY_KEYS = ("session", "daily_generation", "receipt", "source_fingerprint", "model_version")
 _tokens = count(1)
 
 
@@ -84,8 +93,20 @@ def check_pin(pin) -> dict:
         raise ValueError("The pin's target has no as-of session")
     if not isinstance(pin["evidence"], dict):
         raise ValueError("The pin's evidence quality is not an object")
-    if "sha256" in pin and not (isinstance(pin["sha256"], str) and len(pin["sha256"]) == 64):
-        raise ValueError("The pin's sha256 is malformed")
+    sha = pin.get("sha256")
+    if not (isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha)):
+        raise ValueError("The pin lacks the exact publication sha256")
+    daily = pin.get("daily")
+    if not isinstance(daily, dict):
+        raise ValueError("The pin does not name the daily data it is for")
+    for k in DAILY_KEYS:
+        if k == "daily_generation":
+            if not (isinstance(daily.get(k), int) and not isinstance(daily.get(k), bool) and daily[k] > 0):
+                raise ValueError("The pin's daily generation is not a positive integer")
+        elif not (isinstance(daily.get(k), str) and daily[k]):
+            raise ValueError(f"The pin's daily part lacks {k}")
+    if daily["session"] != tgt["as_of_session"]:
+        raise ValueError("The pin's daily session is not its map's as-of session")
     return json.loads(canonical(pin))                    # a private deep copy
 
 
@@ -113,7 +134,7 @@ class Admission:
 
 class OfflineAtlas:
     """The Atlas routes' one source on this branch. State is one immutable tuple swapped under a short lock:
-    (identity, gate_ns, admission, result, pin_note, highest, last_good). `result` is (token, status) of the last
+    (identity, unused, admission, result, pin_note, highest, last_good). `identity` carries the gate receipt. `result` is (token, status) of the last
     check of `admission`; `pin_note` is why no pin is admitted; `highest` the highest publication id ever served."""
 
     def __init__(self, control: Path = CONTROL, clock=lambda: datetime.now(timezone.utc)):
@@ -137,41 +158,38 @@ class OfflineAtlas:
     # ---- engine side ------------------------------------------------------------------------------------
     def daily_gate(self, identity: dict, expose):
         """Withdraw the current view, then expose the new daily data (engine thread, before the bundle is visible).
-        `identity`: {"session": ISO date, "daily_generation": int} the engine already knows."""
-        identity = json.loads(canonical(identity))
+        `identity`: {"session", "daily_generation", "source_fingerprint", "model_version"}, all already known to the
+        engine (the daily snapshot's own input fingerprint and model). The gate adds a fresh random receipt."""
+        identity = {**json.loads(canonical(identity)), "receipt": secrets.token_hex(16)}
         with self._lock:
             _, _, _, _, _, highest, last_good = self._state
-            self._state = (identity, time.time_ns(), None, None, None, highest, last_good)
+            self._state = (identity, None, None, None, None, highest, last_good)
             expose()
 
     def refresh(self):
-        """Engine thread only, after the step and outside its lock: admit a pin written after the current daily
+        """Engine thread only, after the step and outside its lock: admit a pin whose daily part equals the current
         gate, withdraw a changed or missing one, and check the admitted view (reads the body once per change)."""
         enabled, root, pin_path = self.control_state()
         snap = self._state
-        identity, gate_ns, adm = snap[0], snap[1], snap[2]
+        identity, adm = snap[0], snap[2]
         if not enabled or identity is None:
             return
         sig = _stat(pin_path)
         if adm is None or adm.pin_sig != sig or adm.root != root or adm.pin_path != pin_path:
-            adm, note = self._admit(identity, gate_ns, root, pin_path, sig)
+            adm, note = self._admit(identity, root, pin_path, sig)
             with self._lock:
                 cur = self._state
-                if cur[0] != identity or cur[1] != gate_ns:
+                if cur[0] is not identity:
                     return                                     # a daily gate ran meanwhile: nothing admitted
                 self._state = (cur[0], cur[1], adm, None, note, cur[5], cur[6])
             if adm is None:
                 return
         self._check_and_commit(adm)
 
-    def _admit(self, identity, gate_ns, root, pin_path, sig):
+    def _admit(self, identity, root, pin_path, sig):
         if sig is None:
-            return None, ("waiting", f"No engineering pin has been supplied for the daily data of {identity['session']}.")
-        if sig[1] > time.time_ns() + FUTURE_SKEW // timedelta(microseconds=1) * 1000:
-            return None, ("failed", "The pin's file time is in the future; it is not admitted.")
-        if sig[1] <= gate_ns:
-            return None, ("stale", f"The pin was written before the daily data of {identity['session']} was published; "
-                                   "the verifier has to write a new pin. An earlier pin is never promoted.")
+            return None, ("waiting", f"No engineering pin has been supplied for the daily data of {identity['session']} "
+                                     f"(gate receipt {identity['receipt']}, generation {identity['daily_generation']}).")
         try:
             with open(pin_path, "rb") as f:
                 raw = f.read(MAX_PIN + 1)
@@ -182,22 +200,35 @@ class OfflineAtlas:
             return None, ("failed", f"The pin could not be used ({exc if isinstance(exc, ValueError) else type(exc).__name__}).")
         if _stat(pin_path) != sig:
             return None, ("pending", "The pin changed while it was read; it is read again on the next check.")
+        bad = self._daily_refusal(pin, identity)
+        if bad:
+            return None, bad
         return Admission(identity, root, pin_path, sig, pin), None
 
     # ---- checks ---------------------------------------------------------------------------------------------
-    def _session_refusal(self, adm, identity):
-        pinned, daily = adm.pin["target"]["as_of_session"], identity["session"]
-        if pinned > daily:
-            return {"state": "stale", "detail": f"The pin names a later session ({pinned}) than the daily data ({daily})."}
-        if pinned < daily:
-            return {"state": "stale", "detail": f"The pin is for {pinned}; the daily data is now {daily}. A new pin is needed."}
+    @staticmethod
+    def _daily_refusal(pin, identity):
+        """The pin's daily part against the current gate, exactly; (state, detail) or None."""
+        d = pin["daily"]
+        if d["session"] > identity["session"]:
+            return ("stale", f"The pin names a later session ({d['session']}) than the daily data ({identity['session']}).")
+        if d["session"] < identity["session"]:
+            return ("stale", f"The pin is for {d['session']}; the daily data is now {identity['session']}. A new pin is needed.")
+        if d["source_fingerprint"] != identity.get("source_fingerprint") or d["model_version"] != identity.get("model_version"):
+            return ("stale", "The pin was computed from other daily data than the data now published "
+                             f"(pin {d['source_fingerprint'][:12]}, daily {str(identity.get('source_fingerprint'))[:12]}). "
+                             "A new pin is needed.")
+        if d["receipt"] != identity["receipt"] or d["daily_generation"] != identity["daily_generation"]:
+            return ("stale", "The pin was written for an earlier daily publication; it is never reused. The verifier "
+                             f"has to write a new pin for gate receipt {identity['receipt']}, generation "
+                             f"{identity['daily_generation']}.")
         return None
 
     def _check(self, adm, highest):
         """(code, body, status) of the admitted view, read through the consumer. No lock held."""
-        bad = self._session_refusal(adm, adm.identity)
+        bad = self._daily_refusal(adm.pin, adm.identity)
         if bad:
-            return 503, None, bad
+            return 503, None, {"state": bad[0], "detail": bad[1]}
         code, body, st = adm.consumer._reply()
         if code != 200:
             return 503, None, {"state": st["state"], "detail": st["detail"]}
@@ -214,17 +245,39 @@ class OfflineAtlas:
             future = True
         if future:
             return 503, None, {"state": "failed", "detail": "The view's publication time is missing or in the future."}
-        status = {**st, "detail": f"Offline map, publication {pid}, for {adm.identity['session']}. {adm.pin['label']}",
+        idn = adm.identity
+        status = {**st, "detail": f"Offline map, publication {pid}, for {idn['session']}. {adm.pin['label']}",
                   "label": adm.pin["label"], "target": st.get("target"),
-                  "daily": {"session": adm.identity["session"], "daily_generation": adm.identity.get("daily_generation")}}
+                  "daily": {"session": idn["session"], "daily_generation": idn["daily_generation"],
+                            "receipt": idn["receipt"]}}
         return 200, body, status
 
+    def _overtaken(self, adm):
+        """Why `adm` may no longer be used: the control is off or names another view or pin, the pin changed or
+        vanished, or a gate withdrew it. Two stats and a memory read, no lock; None when it still holds."""
+        enabled, root, pin_path = self.control_state()
+        if not enabled:
+            return {"state": "disabled", "detail": "The offline Atlas view is switched off."}
+        if adm.root != root or adm.pin_path != pin_path:
+            return {"state": "pending", "detail": "The control names another view or pin; it is checked on the next refresh."}
+        if _stat(adm.pin_path) != adm.pin_sig:
+            return {"state": "pending", "detail": "The pin changed or was removed; the map is withdrawn until the new "
+                                                  "pin is checked."}
+        if self._state[2] is not adm:
+            return {"state": "stale", "detail": "The daily data changed while the map was read."}
+        return None
+
     def _check_and_commit(self, adm):
+        """Check `adm`, then commit and return the result only if nothing overtook it meanwhile: (code, body, status).
+        An overtaken read commits nothing and is refused (503)."""
         code, body, status = self._check(adm, self._state[5])
+        bad = self._overtaken(adm)
+        if bad:
+            return 503, None, bad
         with self._lock:
             cur = self._state
             if cur[2] is not adm:
-                return None                                    # withdrawn meanwhile: the result is dropped
+                return 503, None, {"state": "stale", "detail": "The daily data changed while the map was read."}
             highest, last_good = cur[5], cur[6]
             if code == 200:
                 highest = max(highest, status["publication_id"])
@@ -243,9 +296,16 @@ class OfflineAtlas:
             return {"state": "waiting", "detail": "Waiting for the daily publication."}
         if adm is None:
             if note:
-                return {"state": note[0], "detail": note[1]}
-            return {"state": "pending", "detail": f"Checking the engineering pin for the daily data of {identity['session']}."}
-        return self._session_refusal(adm, identity)
+                return {"state": note[0], "detail": note[1], "daily": self._gate_view(identity)}
+            return {"state": "pending", "detail": f"Checking the engineering pin for the daily data of {identity['session']}.",
+                    "daily": self._gate_view(identity)}
+        return None
+
+    @staticmethod
+    def _gate_view(identity):
+        """What the verifier's operator needs from the current gate (anti-replay only, never truth)."""
+        return {"session": identity["session"], "daily_generation": identity["daily_generation"],
+                "receipt": identity["receipt"]}
 
     @staticmethod
     def _with_last_good(st, snap):
@@ -253,36 +313,36 @@ class OfflineAtlas:
 
     def serve(self):
         """(http status, body) for GET /api/rotation/atlas: the validated bytes of the pinned publication, else 503."""
-        enabled, root, pin_path = self.control_state()
+        enabled, _, _ = self.control_state()
         snap = self._state
         bad = self._refusal(snap, enabled)
-        adm = snap[2]
-        if bad is None and (adm.root != root or adm.pin_path != pin_path):
-            bad = {"state": "pending", "detail": "The control names another view or pin; it is checked on the next refresh."}
         if bad is None:
-            out = self._check_and_commit(adm)
-            if out is None or self._state[2] is not adm:       # a daily gate withdrew it while it was read
-                bad = {"state": "stale", "detail": "The daily data changed while the map was read."}
-            elif out[0] == 200:
-                return 200, out[1]
-            else:
-                bad = out[2]
+            adm = snap[2]
+            bad = self._overtaken(adm)
+            if bad is None:
+                code, body, st = self._check_and_commit(adm)
+                if code == 200:
+                    bad = self._overtaken(adm)                  # once more, just before the bytes leave
+                    if bad is None:
+                        return 200, body
+                else:
+                    bad = st
         st = self._with_last_good(bad, self._state)
         return 503, {"error": "The Atlas map is not current.", "atlas": st}
 
     def effective_status(self):
-        """Memory only (plus the control's stat): the refusal, or the last check of the admitted view."""
-        enabled, root, pin_path = self.control_state()
+        """Memory plus two stats: the refusal, or the last check of the admitted view while it still holds."""
+        enabled, _, _ = self.control_state()
         snap = self._state
         bad = self._refusal(snap, enabled)
         if bad is None:
             adm, result = snap[2], snap[3]
-            if adm.root != root or adm.pin_path != pin_path:
-                bad = {"state": "pending", "detail": "The control names another view or pin; it is checked on the next refresh."}
-            elif result is None or result[0] != adm.token:
-                bad = {"state": "pending", "detail": "Checking the pinned view."}
-            else:
-                return self._with_last_good(json.loads(result[1]), snap)
+            bad = self._overtaken(adm)
+            if bad is None:
+                if result is None or result[0] != adm.token:
+                    bad = {"state": "pending", "detail": "Checking the pinned view."}
+                else:
+                    return self._with_last_good(json.loads(result[1]), snap)
         return self._with_last_good(bad, snap)
 
     def readiness(self):

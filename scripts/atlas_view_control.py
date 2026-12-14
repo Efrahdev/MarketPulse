@@ -53,8 +53,8 @@ def main(argv=None, control=None):
             print("REFUSED: the view and the pin stay outside the repository")
             return 2
         write(control, {"enabled": True, "view_root": str(root), "pin": str(pin)})
-        print("enabled: the Atlas routes now read the offline view (they refuse until a pin newer than the "
-              "current daily publication is admitted)")
+        print("enabled: the Atlas routes now read the offline view (they refuse until a verifier pin for the "
+              "current daily gate receipt and source is admitted)")
         return 0
     if args.cmd == "disable":
         write(control, {"enabled": False})

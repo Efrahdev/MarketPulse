@@ -211,6 +211,7 @@ class Engine:
         now = self.clock()
         published = 0
         latest_snap = None
+        daily_fp = None
         quality.store(conn, result.coverage, result.issues)
         universe.store(conn, result.inputs.panel, result.eligible, result.reason,
                        sessions=None if not stored else set(sessions[-5:]))
@@ -220,6 +221,8 @@ class Engine:
             )
             last = t == len(sessions) - 1
             fp = snapshots.fingerprint(result, t)
+            if last:
+                daily_fp = fp                  # the newest daily snapshot's input fingerprint (Atlas pin binding)
             if stored.get(day) == fp and not last:
                 continue
             if stored.get(day) == fp and last:
@@ -245,7 +248,8 @@ class Engine:
         self.daily_result = result
         self.daily_bundle = api.Bundle(latest_snap, result, journal, report, self.candidate_history(conn, sessions))
         # The prior Atlas view is withdrawn before this bundle is visible (the gate exposes it under its own lock).
-        self.atlas.daily_gate(self.atlas_identity(session, self.published.generation + 1),
+        self.atlas.daily_gate(self.atlas_identity(session, self.published.generation + 1, daily_fp,
+                                                  result.model_version),
                               lambda: self.published.put(self.daily_bundle))
         self.warm(self.daily_bundle, range(max(1, len(sessions) - 5), len(sessions)))
         for day in sessions[-3:]:
@@ -258,10 +262,12 @@ class Engine:
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
         return f"published {published}"
 
-    def atlas_identity(self, session, generation):
-        """The daily identity the Atlas view is bound to: the session and the generation of the daily put that is
-        about to happen (the engine thread is the only writer). Nothing is read for it."""
-        return {"session": session.isoformat(), "daily_generation": generation}
+    def atlas_identity(self, session, generation, source_fingerprint, model_version):
+        """The daily identity the Atlas view is bound to, all already known here: the session, the generation of the
+        daily put that is about to happen (the engine thread is the only writer), and the newest daily snapshot's
+        input fingerprint and model version. Nothing is read or computed for it."""
+        return {"session": session.isoformat(), "daily_generation": generation,
+                "source_fingerprint": source_fingerprint, "model_version": model_version}
 
     def atlas_refresh(self):
         """Admit or withdraw the engineering pin and check the offline view (atlas_route). Never fails the engine."""

@@ -223,36 +223,40 @@ Checks (record numbers, not pass or fail only):
 9. **Contention:** a running build still takes CPU between pause points (the pinned kernels have no inner pause points), so measure chart-open and request latency during a cold build against the same with the producer off. This is the remaining cost; it is not zero.
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
 
-## 7. Offline view mode (candidate 19; unreleased, held, default off)
+## 7. Offline view mode (candidates 19 and 20; unreleased, held, default off)
 
 **Approval: none recorded. Not a partial live release.** Only the daily map and Discovery are backed by data; every other Evidence view stays visibly unavailable.
 
 ### 7.1 What serves the routes
 
-`/api/rotation/atlas`, `/api/rotation/atlas/status` and the `atlas` part of `/api/version` are answered by `intelligence/atlas_route.py` from an offline view published by `atlas_offline.py` and checked by `atlas_view.Consumer`. The engine computes, schedules and warm-starts no Atlas map, on success or failure; it passes only the daily identity it already has (session and the generation of the daily put). There is no fallback: anything off, missing or wrong is a 503 with the reason.
+`/api/rotation/atlas`, `/api/rotation/atlas/status` and the `atlas` part of `/api/version` are answered by `intelligence/atlas_route.py` from an offline view published by `atlas_offline.py` and checked by `atlas_view.Consumer`. The engine computes, schedules and warm-starts no Atlas map, on success or failure; it passes only the daily identity it already has: session, the generation of the daily put, and the daily snapshot's own input fingerprint and model version. There is no fallback: anything off, missing or wrong is a 503 with the reason.
 
 Three inputs, none derived from another:
 - the control `config\atlas_view.local.json` (git-ignored; absent means off), written only by `scripts\atlas_view_control.cmd enable|disable|status`;
 - the view root (an offline publication's `CURRENT` and `views/`), outside the repository;
-- the trusted daily pin, written only by the verifier (`atlas_offline_proof.py verify --publication-id N --pin-out FILE`) from inputs it recomputes itself: contract, producer, model version, source fingerprint, inputs digest, as-of target, evidence (receipt) quality, the exact publication id and the engineering label. Expected truth never comes from the view's own metadata.
+- the trusted daily pin, written only by the verifier (`atlas_offline_proof.py verify ... --publication-id N --sha256 S --daily-generation G --gate-receipt R --pin-out FILE`). The verifier recomputes from the copy itself: contract, producer, model version, source fingerprint, inputs digest, as-of target, evidence (receipt) quality, and the Rotation daily identity (the engine's own `compute.run(load_inputs(...,"daily"))` and `snapshots.fingerprint`, read-only). The exact publication id and body sha256 come from the fixture run's output, never from `CURRENT` or the view's metadata. G and R come from the route's status (anti-replay only, see 7.2).
 
-### 7.2 Binding to the daily data
+### 7.2 Binding to the daily data (candidate 20)
 
-- At each daily publication the engine calls `daily_gate`: the prior view is withdrawn under the route's lock before the new daily bundle becomes visible.
-- A pin is admitted only if its file was written after that gate and its target session equals the daily session. Older pins, including any left from an earlier run, are never promoted. A pin with a file time in the future is refused.
-- So **a new pin is needed after every daily publication, including after every app restart** (the restart republishes the daily data).
-- Refused: disabled, no pin, pin older than the gate, wrong producer, model, source, inputs digest, target or evidence, wrong kind or label, publication id other than the pinned one, a publication below the highest already served (superseded), a later or earlier session, a future `published_at`, a corrupt, truncated or missing view, a control naming another view.
+- At each daily publication the engine calls `daily_gate`: under the route's lock the prior view is withdrawn and a fresh random gate receipt (128 bits) is drawn, before the new daily bundle becomes visible. The status shows `daily: {session, daily_generation, receipt}` so the verifier's operator can pass G and R.
+- A pin is admitted only when its `daily` part equals the current gate exactly: session, generation, receipt, Rotation daily source fingerprint and model version. File times play no part.
+- So a pin copied or rewritten byte for byte after a newer gate is refused (its receipt is the old gate's); a pin carrying the new receipt but computed from other or older daily data is refused (fingerprint or model differ); the body sha256 and publication id must match exactly. **A new pin is needed after every daily publication, including after every app restart.**
+- The receipt is anti-replay only, not truth: anyone who can read the status can copy it. Truth is the recomputed fingerprint and the exact sha256 and id. That is why live data stays blocked (7.6).
+- After admission, every GET, status and `/api/version` read re-checks the control (enabled, same view root and pin path) and the pin's stat signature (size, mtime, ctime, inode, device). A changed or removed pin, a disable or a repoint refuses at once, without waiting for the engine's refresh.
+- A GET already past its view check rechecks control, pin and gate before committing its result, and once more before returning the bytes. An overtaken read commits nothing and returns 503.
+- Refused: disabled, no pin, a pin for another gate, receipt, generation, source or model, wrong producer, model, source, inputs digest, target or evidence, wrong kind or label, publication id or sha256 other than the pinned one, a publication below the highest already served (superseded), a later or earlier session, a future `published_at`, a corrupt, truncated or missing view, a control naming another view, a pin changed or removed since admission.
+- Residual: the pin's change check is a stat signature. A same-size rewrite in place within the filesystem's timestamp granularity, keeping the inode, is not seen until the next refresh after another change. NTFS and ext4 record 100 ns or finer; the tests give each write a unique time.
 
 ### 7.3 Request cost
 
-`/api/version` and the status route read memory only (plus the control's file time). GET re-checks the view through the consumer: pointer and metadata (small), the body's stat, and the body read and hashed once per publication change, outside every lock, on the request thread. No new polling, connection, timer, thread or writer. The browser keeps one map request at most, bounded retries, and no redraw on an unchanged ready key.
+`/api/version` and the status route read memory plus two stats (control, pin). No file is opened and no body is hashed per poll, and no I/O runs under the route's lock. GET re-checks the view through the consumer: pointer and metadata (small), the body's stat, and the body read and hashed once per publication change, outside every lock, on the request thread. No new polling, connection, timer, thread or writer. The browser keeps one map request at most, bounded retries, and no redraw on an unchanged ready key.
 
 ### 7.4 Native QA (engineering fixture; isolated; nothing operational)
 
-On the sealed 233-session proof copy and the verifier pins, from a separate clone of the branch (not the live checkout). `<private>` folders are outside the repository.
+On the sealed 233-session proof copy, from a separate clone of the branch (not the live checkout). `<private>` folders are outside the repository. Pins from candidate 19 are invalid (no daily part); write new ones.
 
-1. Publish the view: `.\.venv\Scripts\python.exe -B scripts\atlas_offline_proof.py fixture --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view`. Note the printed publication id.
-2. Route check, one command: `.\.venv\Scripts\python.exe -B scripts\atlas_route_check.py --work <private>\route_qa -- --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view --publication-id <id>`. It runs `api.handle` and the packaged control with a control file in `--work` (never `config\`), simulates the engine's daily gate for the pin's session, has the verifier write pins before and after the gate, and prints PASS or FAIL for: default off; pre-gate pin never promoted; fresh pin admitted with GET, status and readiness agreeing on publication, sha256 and bytes; disable, re-enable and control deletion; a changed same-day daily withdrawn inside the gate and recovered by a new pin; the old producer never called. Exit 0 means all passed.
+1. Publish the view: `.\.venv\Scripts\python.exe -B scripts\atlas_offline_proof.py fixture --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view`. Note the printed `publication_id` and `sha256`.
+2. Route check, one command: `.\.venv\Scripts\python.exe -B scripts\atlas_route_check.py --work <private>\route_qa -- --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view --publication-id <id> --sha256 <sha256>`. It runs `api.handle` and the packaged control with a control file in `--work` (never `config\`), simulates the engine's daily gate with the Rotation daily identity recomputed read-only on the same copy, has the verifier write pins from the receipt in the status, and prints PASS or FAIL for nine steps: default off; a pin for no gate refused; a pin for the gate admitted with GET, status and readiness agreeing on publication, sha256 and bytes; disable, re-enable and control deletion; a changed same-day daily withdrawn inside the gate, the old pin refused even when rewritten byte for byte, a pin for other daily data refused; recovery by a new pin; a changed or removed pin refused at once with no refresh; a held GET overtaken by a disable refused, and recovery; the old producer never called. Exit 0 means all passed. If the read-only Rotation daily recomputation fails on the copy, the verifier prints FAILED and writes no pin, so the map stays refused.
 3. Compare the served body with the independent anchors (section 1, step 5) as before.
 4. Tests: `tests/test_atlas_route.py` (including the DuckDB `EngineAndApi` class, which only runs on the PC), `tests/test_atlas_offline.py`, `node --test tests/atlas.test.mjs`.
 
@@ -262,7 +266,6 @@ On the sealed 233-session proof copy and the verifier pins, from a separate clon
 
 ### 7.6 Missing operational mechanisms (not built; needed before any live use)
 
-- **No operational pin authority.** Only the engineering verifier writes pins, by hand, for a fixture copy. Nothing checks that the live daily data equals the fixture's inputs; the pin's target session is the only link to the live daily publication.
+- **No operational pin authority, so live data stays blocked.** Only the engineering verifier writes pins, by hand, for a fixture copy. On live data the gate's source fingerprint is the live daily snapshot's; a pin computed from the fixture copy names another fingerprint and is refused. No independent production verifier exists to recompute the live daily identity, so the map cannot be admitted on live data, by design.
 - **No refresh authority.** Nothing writes a new view or pin when the daily data changes; the route only refuses until someone does. No scheduler, startup hook or writer was added, by design.
 - **External preparation and live activation are separate:** preparing a view and pin needs the verifier on an isolated copy; activation needs the owner's approval, the local control and a restart into this code, none recorded.
-
