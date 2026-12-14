@@ -95,7 +95,7 @@ Record: the time (IST), which level was used, the commit checked out, the value 
 ### 5.2 Prerequisites that this repository cannot satisfy by itself
 
 - The live checkout's `HEAD` equals the base above. Otherwise the patch may not apply: hold and report.
-- No dirty or untracked file in the live checkout collides with the patch's files (candidate 23: 32 files, 9 modified, 23 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
+- No dirty or untracked file in the live checkout collides with the patch's files (candidate 24: 32 files, 9 modified, 23 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
 - DuckDB-gated tests pass on the PC (they cannot run in the build environment).
 - Git for Windows, `curl` and PowerShell are present (all three are standard on Windows 10+). No package install.
 
@@ -219,7 +219,7 @@ Checks (record numbers, not pass or fail only):
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
 
 
-## 7. Candidate 23: latest completed EOD freeze only, target-date guarded (14 Dec 2026; unreleased, no approval recorded)
+## 7. Candidate 24: latest completed EOD freeze only, target-date guarded, started at the daily publication (14 Dec 2026; no approval recorded)
 
 **Approval: none recorded.** Owner scope of 14 Dec 11:25 IST: ship the latest completed EOD observation only, with
 the genuine warm-up H40 and H20 need; no January–August population extension or alternate-population replay as a
@@ -299,7 +299,7 @@ process, its database or its checkout. Paths in `<…>` are the owner's.
    path uses the current configuration as assumed). Record the identity and roster lines.
 4. Latest-only browser view: needs a preview with real data, which needs a writable database in the clone. Copying a
    backup into the clone is a production database copy under this scope, so this step waits for the owner's word
-   (section 7.6). With it: `scripts\start_preview.cmd --port 8767 --no-browser` in the clone, then
+   (section 7.7). With it: `scripts\start_preview.cmd --port 8767 --no-browser` in the clone, then
    `atlas_browser_check.py --base http://127.0.0.1:8767` (one freeze, replay disabled, arrows stay) and
    `atlas_latest_check.py --base http://127.0.0.1:8767 --expect …` (must equal step 3), restart the preview (status
    pending then ready, same source fingerprint), then `"producer_enabled": false` in the clone's `config/atlas.json`
@@ -328,7 +328,43 @@ target for a different session. Two narrow guards, both fail closed (no publicat
   the earlier synthetic Nov 18 / Dec 4 mismatch is gone from the passing tests.
 - Unchanged: kernels, gates, `atlas.code_version()` (`23182527…`), the latest-only view, markup, legacy tabs.
 
-### 7.6 Open acceptance decisions (owner; implementation does not settle these)
+### 7.6 Candidate 24: the map starts at the daily publication, with readiness and progress
+
+The observation (owner, 14 Dec 12:34–12:36 IST, market-hours cutover of candidate 23, then rolled back): status stayed
+pending for Dec 11 for about 104 s, with no Atlas build line and no `admission, atlas` wait in the log. The code path:
+on a cold start the first engine step runs setup, the daily calculation and the daily gate (which sets the map
+pending), then, still inside `daily`, the workspace warm-up, the intraday prune and the volume-profile pre-read
+(`warm_profile`: 20 sessions of minute buckets), then the intraday refresh; only after all of them did `_step` reach
+`atlas_step`. So the build could not start until that post-publication work finished; with charts, pre-builds and
+strategy requests competing for the one Python process, it did not finish inside the window.
+
+The change, nothing else:
+- `Engine.daily` calls `atlas_now(conn)` right after the daily gate, before the warm-up, the pre-read and the intraday
+  refresh. It is the same Atlas share as before (`atlas_step`: the database tail on this step's own connection, then
+  the build on its own lowest-priority thread). The end of `_step` runs it only when the daily step did not (unchanged
+  daily data: retries and switch changes), so it runs once per step.
+- Readiness and progress: while the map for the current target is not ready, the status (GET
+  `/api/rotation/atlas/status`, and the map route's 503 body) carries `progress` = phase (`queued` at the daily gate,
+  `reading` during the database part, `building` once the thread has started, `failed`), `at`, `queued_at`,
+  `target_session`, and the job number and database-read time; the pending detail says the same in words. A ready map
+  carries none. Each phase is logged once: `Atlas map for <session>: <phase> at <time> (queued <time>…)`.
+- Tests: `Progress` (phases to ready; failure keeps its reason; a ready map or another target is never annotated;
+  same target keeps its queue time; switched off is not annotated); `test_atlas_latest` order check (gate, then
+  start, then warm-up and pre-read; intraday after; once per step); DuckDB `EngineOffTheLock`
+  `test_cold_start_schedules_the_map_before_the_slow_pre_warm_and_intraday` (the pre-warm is held; the build must
+  start on the background thread, its database read on the stepping thread, before the pre-warm is released).
+- Unchanged: kernels, gates, `atlas.code_version()`, the target and serving rules, admission order (the build stays
+  below every other kind), no new writer, connection, thread kind, poll or route.
+
+Readiness bounds (what this candidate guarantees, and what only a PC run can measure):
+- Start: in the same engine step as the daily publication, after it and before any post-publication work. On a cold
+  start that is the 8 s start-up wait, then setup, the daily calculation and the database-tail read; none of these
+  wait for the pre-read, the warm-up or the intraday refresh. The log line `building at …` with `snapshot_ms` dates it.
+- Finish: not bounded by this change. The build is lowest priority (admission `atlas`: up to 10 s per pause point,
+  no total cap), so under market-hours load it finishes later than when idle. `queued_at`, the `building` time and the
+  published map's `published_at` measure it on the PC.
+
+### 7.7 Open acceptance decisions (owner; implementation does not settle these)
 
 - Whether the Monday 14 Dec routine backup may be read (read-only, no copy) for the Dec 11 same-input check in step 3.
 - Whether a backup may be copied into the separate clone for the latest-only browser, restart and rollback drills in

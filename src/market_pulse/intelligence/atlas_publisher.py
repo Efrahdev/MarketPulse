@@ -30,6 +30,15 @@ import time
 
 CHANGED = "daily data or warm-start files changed"
 
+# Readiness phases written into the store's status under "progress" (GET /api/rotation/atlas/status, and the 503
+# body of the map route) while the map for the current target is not ready. Plain words in "detail" while pending.
+PHASES = {
+    "queued": "Waiting for the engine to read the database inputs for the map of {session}.",
+    "reading": "Reading the database inputs for the map of {session}.",
+    "building": "Building the map for {session} in the background (lowest priority, so it takes longer while "
+                "the dashboard is busy).",
+}
+
 
 def date_mismatch(prepared, current, target):
     """Why a finished build may not be published for `target` on date grounds, or None.
@@ -133,10 +142,36 @@ class Publisher:
 
     def _due_locked(self, target):
         self.held = None
+        new = target != self.retry.target
         self.retry.due(target)
         a = self.active
         if a is not None and a.target != self.retry.target:
             a.cancel.set()
+        if new:
+            self._progress("queued", target)
+
+    def _progress(self, phase, target, **fields):
+        """Say where the map for `target` stands, in the store's status (under self.lock). Only while that target
+        is the store's and its map is not ready; never touches a served map. Logged once per phase."""
+        store = self.store
+        try:
+            st = store.status
+            if store.target != target or st.get("state") in ("ready", "disabled"):
+                return
+            now = self.clock()
+            prev = st.get("progress") or {}
+            queued = prev.get("queued_at") if prev.get("target_session") == target.get("session") else None
+            progress = {"phase": phase, "at": now.isoformat(), "target_session": target.get("session"),
+                        "queued_at": queued or now.isoformat(), **fields}
+            note = {"progress": progress}
+            if st.get("state") == "pending" and phase in PHASES:
+                note["detail"] = PHASES[phase].format(session=target.get("session"))
+            store.note(**note)
+            extra = "".join(f", {k} {v}" for k, v in fields.items())
+            print(f"Atlas map for {target.get('session')}: {phase} at {now.isoformat(timespec='seconds')}"
+                  f" (queued {progress['queued_at'][11:19]}{extra}).", flush=True)
+        except Exception:                             # progress is a report: it never stops a build
+            pass
 
     def daily_gate(self, make_target, expose):
         """Expose new daily data with the old map already refused, and no map commit in between.
@@ -204,6 +239,7 @@ class Publisher:
                 return self.retry.last
             target, epoch = self.retry.target, self.epoch
             self.preparing = True
+            self._progress("reading", target)
         try:
             work = prepare(target)                    # live-database part, on the engine's own reader
         except Exception as exc:                      # the database part failed: same backoff as before
@@ -214,6 +250,7 @@ class Publisher:
                     return self.retry.last
                 detail = f"{type(exc).__name__}: {exc}"
                 self.store.fail(detail)
+                self._progress("failed", target)
                 print(f"Atlas map for {target.get('session')}: database part failed ({detail}).", flush=True)
                 return self.retry.record(None, now, target)
         with self.lock:
@@ -230,9 +267,11 @@ class Publisher:
                 self.active = None
                 detail = f"Could not start the map build ({type(exc).__name__}: {exc})"
                 self.store.fail(detail)
+                self._progress("failed", target)
                 print(f"Atlas map for {target.get('session')}: {detail}.", flush=True)
                 return self.retry.record(None, now, target)
             self.retry.last = "started"
+            self._progress("building", target, job=job.number, snapshot_ms=work.extra.get("snapshot_ms"))
             return self.retry.last
 
     def shutdown(self, timeout: float = 0.0):
@@ -308,6 +347,7 @@ class Publisher:
                 self.discarded += 1
                 self.last_reason = reason
                 self.store.fail(f"Not published: the {reason} during the build.")
+                self._progress("failed", job.target, job=job.number)
                 self.retry.record(None, self.monotonic(), job.target)
             elif reason is not None:
                 self.discarded += 1
@@ -316,6 +356,7 @@ class Publisher:
                 wake = not self.closed and self.retry.target is not None
             elif kind == "error":
                 self.store.fail(value)
+                self._progress("failed", job.target, job=job.number)
                 self.retry.record(None, self.monotonic(), job.target)
             else:
                 from . import atlas

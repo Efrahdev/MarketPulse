@@ -205,3 +205,14 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
   `--through` as the session. Tests: `InputsEndOnTheTarget`, `TargetDate`, DuckDB `EngineOffTheLock` negative;
   fixtures end on their targets (`synthetic(end=)`).
 - Unchanged: kernels, gates, `atlas.code_version()`, view, markup, legacy tabs. DuckDB tests must run on the PC.
+
+### Claude candidate 24: map build starts at the daily publication (14 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, 12:43 IST, after a market-hours cutover of candidate 23 stayed pending for Dec 11 for about 104 s with no
+  build or atlas admission line, then rolled back): schedule the latest map independently of the long pre-warm, add
+  readiness and progress, and a cold test with a delayed pre-warm; same connection, background compute, no writer.
+- Cause in code: `atlas_step` ran only at the end of `_step`, after `daily`'s warm-up and `warm_profile` and after
+  `intraday`. Change: `Engine.atlas_now` right after the daily gate (once per step); `atlas_publisher` writes
+  `progress` (queued, reading, building, failed) into the not-ready status and logs each phase.
+- Tests: `Progress`, the engine order check in `test_atlas_latest`, DuckDB cold test in `EngineOffTheLock`.
+- Unchanged: kernels, gates, `atlas.code_version()`, serving rules, admission order. Finish time is not bounded.

@@ -365,6 +365,77 @@ class TargetDate(Base):
         self.assertIsNotNone(ap.date_mismatch(built, None, None))
 
 
+class Progress(Base):
+    """Readiness and progress while the map for the current target is not ready (candidate 24): queued at the
+    daily publication, reading on the engine thread, building on the background thread, gone once ready."""
+
+    def progress(self):
+        return self.store.effective_status().get("progress") or {}
+
+    def test_phases_from_the_daily_publication_to_ready(self):
+        t1 = target("2026-12-11", 1)
+        self.pub.due(t1)
+        p = self.progress()
+        self.assertEqual((p["phase"], p["target_session"]), ("queued", "2026-12-11"))
+        self.assertEqual(p["queued_at"], self.clock.now().isoformat())
+        self.assertIn("Waiting for the engine", self.store.effective_status()["detail"])
+        seen = []
+
+        def prepare(tgt):
+            seen.append(self.progress()["phase"])             # what a status poll sees during the database read
+            return self.prepare(tgt)
+        self.clock.advance(12)
+        self.assertEqual(self.pub.step(prepare, self.clock.mono), "started")
+        self.assertEqual(seen, ["reading"])
+        p = self.progress()
+        self.assertEqual((p["phase"], p["job"], p["snapshot_ms"]), ("building", 1, 1.0))
+        self.assertEqual(p["queued_at"], (self.clock.now() - timedelta(seconds=12)).isoformat())
+        self.assertEqual(self.store.serve()[0], 503)
+        self.assertIn("Building the map for 2026-12-11", self.store.serve()[1]["atlas"]["detail"])
+        self.spawn.run()
+        self.assertEqual(self.pub.last, "published")
+        self.assertNotIn("progress", self.store.status)       # a ready map carries no progress
+        self.assertEqual(self.store.serve()[0], 200)
+
+    def test_failure_and_retry_are_reported_without_hiding_the_reason(self):
+        self.inputs["2026-12-11"] = M1                        # ends on Dec 10: refused for a Dec 11 target
+        t1 = target("2026-12-11", 1)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        st = self.store.effective_status()
+        self.assertEqual((st["state"], st["progress"]["phase"]), ("failed", "failed"))
+        self.assertIn("not the target session", st["detail"])
+        self.assertIn("Attempt 1 failed", st["retry"])
+
+    def test_a_ready_map_and_another_target_are_never_annotated(self):
+        t1, t2 = target("2026-12-10", 1), target("2026-12-11", 2)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        before = dict(self.store.status)
+        with self.pub.lock:
+            self.pub._progress("building", t1)                # the map for t1 is ready: untouched
+            self.pub._progress("building", t2)                # not the store's target: untouched
+        self.assertEqual(self.store.status, before)
+        self.assertEqual(self.store.serve()[0], 200)
+
+    def test_the_same_target_again_keeps_its_queue_time(self):
+        t1 = target("2026-12-11", 1)
+        self.pub.due(t1)
+        first = self.progress()["queued_at"]
+        self.clock.advance(30)
+        self.pub.due(dict(t1))
+        self.assertEqual(self.progress()["queued_at"], first)
+
+    def test_switched_off_is_not_annotated(self):
+        self.switch.write('{"producer_enabled": false}')
+        t1 = target("2026-12-11", 1)
+        self.pub.due(t1)
+        self.assertEqual(self.step(), "disabled")
+        self.assertNotIn("progress", self.store.effective_status())
+
+
 class Shutdown(Base):
     def test_shutdown_cancels_and_refuses_anything_later(self):
         t1 = target("2026-12-10", 1)
@@ -734,6 +805,42 @@ class EngineOffTheLock(unittest.TestCase):
         st = self.store.status
         self.assertEqual(json.loads(self.store.serve()[1])["published_at"], st["published_at"])
         self.assertIn("snapshot_ms", st)
+
+    def test_cold_start_schedules_the_map_before_the_slow_pre_warm_and_intraday(self):
+        """Cold start (candidate 24): the map build starts right after the daily publication, while the legacy
+        volume-profile pre-warm and the intraday refresh are still held, on the step's own connection."""
+        gate, order, eng = threading.Event(), [], self.eng
+        real_profile, real_intraday = eng.warm_profile, eng.intraday
+
+        def slow_profile(*a, **kw):                          # the lengthy pre-warm, held until the build has begun
+            order.append(("profile", self.inside.is_set()))
+            gate.wait(30)
+            return real_profile(*a, **kw)
+
+        def slow_intraday(conn):
+            order.append(("intraday", self.inside.is_set()))
+            return real_intraday(conn)
+        eng.warm_profile, eng.intraday = slow_profile, slow_intraday
+        stepper = threading.Thread(target=lambda: order.append(("done", eng.step())), name="cold-step")
+        stepper.start()
+        self.assertTrue(self.inside.wait(10), "the map build did not start while the pre-warm was held")
+        self.assertEqual(order[0][0], "profile")
+        self.assertEqual(self.reads[0][0], "snapshot")
+        self.assertEqual(self.reads[0][2], "cold-step")                    # same connection, the step's own thread
+        self.assertTrue(self.reads[1][2].startswith("atlas-publish-"))     # compute on the background thread
+        st = self.store.effective_status()
+        self.assertEqual((st["state"], st["progress"]["phase"]), ("pending", "building"))
+        gate.set()
+        stepper.join(30)
+        self.assertFalse(stepper.is_alive())
+        self.assertTrue(order[-1][1]["daily"].startswith("published"), order)
+        self.assertEqual(eng.atlas.last, "started")          # the end of the step does not run the Atlas share again
+        self.assertEqual(self.eng.atlas.jobs, 1)
+        self.release.set()
+        self.eng.atlas.active.thread.join(30)
+        self.assertEqual(self.eng.atlas.last, "published")
+        self.assertEqual(self.store.serve()[0], 200)
+        self.assertNotIn("progress", self.store.status)
 
     def test_inputs_ending_on_another_date_are_never_served(self):
         self.end = date(2026, 11, 18)                        # the target is the fixture's latest session

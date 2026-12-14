@@ -77,6 +77,27 @@ class LatestOnly(unittest.TestCase):
         self.assertNotIn("atlas.prepare(", src)
         self.assertIn("session=session)", src)          # the target session is passed to the input guard
 
+    def test_the_engine_starts_the_map_before_the_slow_post_publication_work(self):
+        """Candidate 24 (no DuckDB here; the DuckDB cold test is EngineOffTheLock): in Engine.daily the map's
+        Atlas share runs right after the daily gate, before the workspace warm-up, the volume-profile pre-warm and
+        (in _step) the intraday refresh; the end of the step runs it only when the daily step did not."""
+        import ast
+        src = (ROOT / "src/market_pulse/intelligence/engine.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        engine = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Engine")
+        body = {f.name: ast.get_source_segment(src, f) for f in engine.body if isinstance(f, ast.FunctionDef)}
+        daily = body["daily"]
+        gate, start = daily.index("self.atlas.daily_gate("), daily.index("self.atlas_now(conn)")
+        self.assertLess(gate, start)
+        self.assertLess(start, daily.index("self.warm(self.daily_bundle"))
+        self.assertLess(start, daily.index("self.warm_profile("))
+        step = body["_step"]
+        self.assertLess(step.index("self.atlas_stepped = False"), step.index("self.daily(conn)"))
+        self.assertLess(step.index("self.daily(conn)"), step.index("self.intraday(conn)"))
+        self.assertLess(step.index("self.intraday(conn)"), step.index("if not self.atlas_stepped:"))
+        self.assertEqual(step.count("self.atlas_step("), 0)       # only through atlas_now, once per step
+        self.assertIn("self.atlas_stepped = True", body["atlas_now"])
+
 
 class InputsEndOnTheTarget(unittest.TestCase):
     """Finalised inputs must be non-empty and end on the target session, before any compute or identical-key skip."""

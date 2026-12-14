@@ -55,6 +55,7 @@ class Engine:
         self.daily_bundle = None
         self.intraday_key = None
         self.setup_key = None
+        self.atlas_stepped = False     # this step already ran its Atlas share (right after a daily publication)
         self.failures = 0
         self.runs = 0
         self.last_success = None
@@ -119,14 +120,13 @@ class Engine:
                 with self.db.cursor() as conn:
                     self.setup(conn)
                     ADMISSION.pause()
-                    done["daily"] = self.daily(conn)
+                    self.atlas_stepped = False
+                    done["daily"] = self.daily(conn)    # a new daily publication starts the map build at once
                     ADMISSION.pause()
                     done["intraday"] = self.intraday(conn)
                     ADMISSION.pause()
-                    try:
-                        self.atlas_step(conn)   # outcome in self.atlas.last; retried on its own, not with the daily key
-                    except Exception as exc:    # an Atlas-only error never fails the Rotation step
-                        print(f"Atlas step failed ({type(exc).__name__}: {exc}); Rotation continues.", flush=True)
+                    if not self.atlas_stepped:          # unchanged daily data: retries and switch changes only
+                        self.atlas_now(conn)
             self.last_success = self.clock()
         except Exception as exc:
             self.failures += 1
@@ -255,6 +255,10 @@ class Engine:
         # The previous Atlas map is refused before this bundle is visible, with no map commit in between.
         self.atlas.daily_gate(lambda: self.atlas_target(session, self.published.generation + 1),
                               lambda: self.published.put(self.daily_bundle))
+        # Start the map build now, on this step's own connection (database tail only; the build runs on its own
+        # low-priority thread), before the workspace warm-up, the volume-profile pre-read and the intraday refresh,
+        # which on a cold start in market hours can take longer than a minute. Candidate 24.
+        self.atlas_now(conn)
         self.warm(self.daily_bundle, range(max(1, len(sessions) - 5), len(sessions)))
         for day in sessions[-3:]:
             snapshots.prune_intraday(conn, day, model()["intraday"]["retain_every_slots"])
@@ -265,6 +269,15 @@ class Engine:
                                   at=now.isoformat())
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
         return f"published {published}"
+
+    def atlas_now(self, conn):
+        """Run this step's Atlas share once (outcome in self.atlas.last; retried on its own, not with the daily
+        key). An Atlas-only error never fails the Rotation step."""
+        self.atlas_stepped = True
+        try:
+            self.atlas_step(conn)
+        except Exception as exc:
+            print(f"Atlas step failed ({type(exc).__name__}: {exc}); Rotation continues.", flush=True)
 
     def atlas_target(self, session, generation=None):
         """What the map must match: the daily publication (session, generation) and the warm-start files' stamp.
