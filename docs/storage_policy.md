@@ -1,21 +1,17 @@
 # Storage, backup and archive policy
 
-Status on 3 December 2026
-One-minute OHLCV and OI storage is approved.
-An external archive destination will be selected later.
-The retention details below are proposed operating defaults. Automatic data eviction is disabled.
+Status on 14 December 2026
+One-minute OHLCV and OI storage is approved and **permanent** (owner's decision, 14 Dec 2026, tracker item 22).
+Nothing evicts one-minute history from the laptop. An external archive destination will be selected later, for backup only.
 
 ## Active data
 
-Keep a rolling window of one monthly stock-futures expiry cycle of one-minute history.
-Interpret one cycle as the trading-session count between the two latest completed monthly stock-futures expiries, applied as a rolling window ending on the latest session.
-Read the actual expiry calendar and trading sessions. Different futures contracts preserve their own identities.
-This interpretation keeps a useful window across rollover instead of emptying history immediately after an expiry.
-Before finalising this rule, validate it with the user and check every indicator's lookback.
+Keep every Kite one-minute candle (price, volume and open interest) for every instrument, forever, in `market.bars_1m`.
+Different futures contracts keep their own identities. Both sources of a minute (WebSocket and Kite history) stay stored, and readers apply the source rule.
+Every coarser view (3, 15 and 75 minutes, daily) is derived from the one-minute rows on read or kept in memory; none is a second stored copy that could drift.
+Keep the daily history, NSE supplementary facts and the user journal as well.
 
-Keep the daily history, NSE supplementary facts, user journal and approved three/five/fifteen/thirty/seventy-five-minute aggregates needed by the dashboard.
-Retain enough historical intraday aggregates and warm-up state for RVOL and OI averages. Older lookbacks must continue to work after minute data leaves the laptop.
-Fetch and restore archive partitions for investigations that need older minute-level evidence.
+The earlier proposal (a rolling window of one monthly expiry cycle) is withdrawn: the minutes are the raw material for backtests and cannot be fetched again from Kite beyond its history limits.
 
 ## Daily procedure
 
@@ -33,16 +29,17 @@ Use partition files grouped by exchange, trading date and dataset, with instrume
 Use versioned partitions for corrections and update the manifest atomically. An old partition is superseded explicitly.
 Avoid one tiny file per symbol and minute.
 
-## External transfer and local eviction
+## External transfer
 
 External destination is presently unconfigured.
 After the user selects it, upload a finished archive, verify the destination checksum and perform a read-back/restore check.
-Only then mark the corresponding local source range eligible for eviction under the approved rolling-window policy.
-If the destination is unavailable or verification fails, keep the local data and report pending storage.
+A verified external copy is a backup. It never makes local one-minute rows eligible for deletion.
+If the destination is unavailable or verification fails, report pending storage.
 Account for local backups and staged Parquet copies when calculating total space.
-A synced local folder only frees laptop space after its provider confirms the data is safely remote and its local copy is evicted.
 
 ## Returning disk space
+
+Only relevant if a later decision ever deletes rows; one-minute market history is not deleted.
 
 Deleting records can leave reusable blocks inside a DuckDB file. A checkpoint can reclaim some space, depending on database version and layout.
 Measure actual file size after retention. When filesystem reclamation is needed, create a compact database containing the retained records, verify it, close connections and replace the operating file during a maintenance window.

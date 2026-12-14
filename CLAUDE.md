@@ -61,12 +61,12 @@ A local NSE analytics app for one Windows 11 laptop (i5-1335U, 16 GB RAM, NVMe S
 | `strategy` | End-of-day strategy results (`nse/strategy_schema.sql`) |
 | `intel` | Rotation engine: reference history, snapshots (never changed), signal journal, live shortlist |
 
-- **One-minute OHLCV + OI is the durable base.** Every coarser interval is derived from it on read.
+- **One-minute OHLCV + OI is the durable base, kept forever** (owner, 14 Dec 2026; `config/storage_policy.json` `minute_retention: permanent`). Nothing deletes `market.bars_1m`, and no coarser interval is stored as a second copy: every 3, 15, 75-minute or daily view is derived from it (`tests/test_minute_retention.py`).
 - **Source rule** (above `PREFERRED_CANDLES` in `connectors/kite/history.py`, and the `candles_1m` view): Kite history beats the WebSocket minute, then the newest `last_observed_at`. Rows are never changed or deleted.
 - **Change counters** (`revisions.py`): writers bump after COMMIT; readers freeze them before reading, so a reply is never labelled newer than its data.
 - **Corporate actions**: one register, `config/quant_corporate_actions_2026_research.json` (`intelligence/corporate_actions.REGISTER`). `nse/adjust.py` restates daily rows before a split or bonus into today's share terms (prices × factor, quantities ÷ factor, ex-date OI change empty); a complex action drops earlier rows. The nightly check lists any unexplained previous-close jump above 2%: add that event to the register. Stored `clean` rows stay raw.
 - **Sector and industry names**: one list, `taxonomy.py` (NSE names from `config/nse_industries.csv`; short codes in `web/legacy_reference/config.json` `sector_codes`). Chips and chart labels show the code, sentences the full name. No classification = "Unmapped" everywhere. Never add a second alias table.
-- **Backup** (`storage/backup.py`): after collection ends, CHECKPOINT → copy to `data/backups/market_pulse_YYYYMMDD.duckdb` → verify → keep the newest 2. Eviction is off.
+- **Backup** (`storage/backup.py`): after collection ends, CHECKPOINT → copy to `data/backups/market_pulse_YYYYMMDD.duckdb` → verify → keep the newest 2. There is no eviction.
 
 ## Signals
 
