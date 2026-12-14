@@ -1,6 +1,6 @@
 """The Market Pulse short-term strategy engine (STRATEGY_SPEC.md), on end-of-day data.
 
-Stages: gate (tide, vetoes) -> setup (phase, playbook, levels) -> evidence (five ingredients, conviction)
+Stages: gate (tide, vetoes) -> setup (phase, playbook, levels) -> evidence (four ingredients, conviction)
 -> odds and payoff (past cases, shrinkage, R:R, expected value) -> decision, size and the three buckets.
 Every number comes from strategy_config.json. A reading with no data is NULL and its weight is shared out.
 """
@@ -17,6 +17,10 @@ from .common import cfg, log
 from .signals import own_rank, per_symbol
 
 SIDES = ("long", "short")
+# Fuel (the "trapped" side's cost basis, days to cover, crowding), the trapped-short squeeze, Algo Trail and the Last 90
+# lens were removed on 15 Dec 2026 (tracker 19): the data cannot identify who is trapped or which flow is an algorithm,
+# and nothing wrote the two intraday tables, so those readings were always empty.
+INGREDIENTS = ("energy", "absorption", "sponsorship", "ignition")
 
 
 # ----------------------------------------------------------------------------- percentiles
@@ -52,14 +56,6 @@ def wmean(parts: dict, weights: dict) -> tuple[pd.Series, pd.Series]:
 
 
 # ----------------------------------------------------------------------------- readings and ingredients
-def intraday_inputs(con) -> tuple[pd.DataFrame, pd.DataFrame]:
-    at = con.execute("SELECT * FROM sig.stock_algo_trail_1d").df()
-    l90 = con.execute("SELECT trade_date, symbol, side, score, qualifies FROM sig.stock_last90_1d "
-                      "WHERE scan_time = (SELECT max(scan_time) FROM sig.stock_last90_1d x "
-                      "WHERE x.trade_date = sig.stock_last90_1d.trade_date AND x.symbol = sig.stock_last90_1d.symbol)").df()
-    return at, l90
-
-
 def steady_inputs(con) -> pd.DataFrame:
     """Module 3: the day's steady build-up per stock (sig.stock_steady_buildup_1d), empty before the first run."""
     try:
@@ -86,7 +82,7 @@ def attach_steady(f: pd.DataFrame, sb: pd.DataFrame | None) -> pd.DataFrame:
     return f
 
 
-def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: pd.DataFrame | None = None) -> dict:
+def readings(f: pd.DataFrame, c: dict, sb: pd.DataFrame | None = None) -> dict:
     """All readings 0-100 for both sides. Returns {side: {ingredient: {reading: Series}}}."""
     g = c["ingredients"]
     s = c["signals"]
@@ -106,32 +102,6 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         "inside_days_weeks": (inside10 * g["inside_day_points"] + f["inside_week"].astype(float) * g["inside_week_points"]).clip(0, 100),
         "iv_rank": pd.Series(np.nan, index=f.index),   # NSE's file has no implied volatility yet
     }
-    # intraday lookups (empty until the 15-minute history is loaded)
-    # one vectorised lookup per column (was one Python lookup per row: about 45 s per run)
-    def keyed(df):
-        if df is None or not len(df):
-            return None
-        d = df.copy()
-        d["trade_date"] = pd.to_datetime(d["trade_date"]).astype("datetime64[ns]")
-        return d.drop_duplicates(["trade_date", "symbol"], keep="last").set_index(["trade_date", "symbol"])
-    key = pd.MultiIndex.from_arrays([pd.to_datetime(f["trade_date"]).astype("datetime64[ns]"), f["symbol"]])
-    at_i, l90_i = keyed(at), keyed(l90)
-
-    def at_val(col):
-        if at_i is None or col not in at_i.columns:
-            return pd.Series(np.nan, index=f.index)
-        return pd.Series(at_i[col].reindex(key).values, index=f.index)
-
-    def as_float(s):  # True/False/NA/None -> 1.0/0.0/NaN
-        return s.map(lambda v: np.nan if v is None or v is pd.NA or (isinstance(v, float) and np.isnan(v)) else float(v))
-
-    trail_side, trail_conf = at_val("trail_side"), at_val("trail_confirmed")
-    trail_score = as_float(at_val("trail_score"))
-    trail_side = trail_side.map(lambda v: v if isinstance(v, str) else np.nan)
-    low_impact_share = as_float(at_val("low_impact"))
-    l90_side, l90_q, l90_score = (pd.Series(l90_i[x].reindex(key).values, index=f.index).astype(object) if l90_i is not None
-                                  else pd.Series(np.nan, index=f.index) for x in ("side", "qualifies", "score"))
-    l90_score = pd.to_numeric(l90_score, errors="coerce")
     # Module 3, steady build-up (one row per stock per day; NaN where there were no 15-minute scans that day)
     if "sb_side" not in f.columns:
         f_sb = attach_steady(f[["trade_date", "symbol"]].copy(), sb)
@@ -161,7 +131,6 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "delivery_weighted_close": blended_pct(f, f"_dwcl_{side}", c),
             "effort_vs_result": blended_pct(f, f"_evr_{side}", c),
             "dry_up_days": (f[f"_dry_{side}"] * g["dry_up_points_per_day"]).clip(0, 100),
-            "algo_low_impact": (low_impact_share.astype(float) * 100).where(trail_side.notna()),
         }
         bu = "price_up_oi_up_days_20" if L else "price_down_oi_up_days_20"
         # The app's one RS (market_pulse/relative_strength.py): against the equal-weight F&O market and against peers.
@@ -169,9 +138,6 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         rs = rs.where(f["rs_market_20"].notna())
         roll = blended_pct(f, "rollover_vs_usual", c)
         prem = f["basis_rank_60d"] if L else 100 - f["basis_rank_60d"]
-        l90_tend = f.groupby("symbol", group_keys=False)[["symbol"]].apply(
-            lambda x: ((l90_side.loc[x.index] == side) & (l90_q.loc[x.index] == True)).astype(float)  # noqa: E712
-            .where(l90_side.loc[x.index].notna()).rolling(10, min_periods=1).mean() * 100)
         sb_same = (f["sb_side"] == side)
         sb_today = f["sb_score"].where(sb_same, 0).where(have_sb)
         strong_same = (f["sb_strong"] & sb_same).astype(float).where(have_sb)
@@ -179,30 +145,12 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         sponsorship = {
             "steady_buildup": sb_today,
             "steady_tendency": sb_tend,
-            "algo_trail": trail_score.where(trail_side == side, 0).where(trail_side.notna()),
-            "last90_tendency": l90_tend,
             "buildup_persistence": blended_pct(f, bu, c),
             "relative_strength": rs if L else 100 - rs,
             "red_day_resilience": blended_pct(f, "red_day_resilience_60d" if L else "green_day_failure_60d", c),
             "rollover_premium": pd.concat([roll, prem], axis=1).mean(axis=1, skipna=True),
             "oi_carried_to_close": pd.Series(np.nan, index=f.index),  # from the 15-minute scans, later
         }
-        trap = (f["short_trap_atr"] if L else f["long_trap_atr"])
-        held = (f["short_held_share"] if L else f["long_held_share"])
-        dtc = (f["short_dtc"] if L else f["long_dtc"])
-        f[f"_trapv_{side}"] = trap.clip(lower=0) * held
-        trapped = (trap > 0) & (held > 0)
-        wall = f["top_call_oi_strike"] if L else f["top_put_oi_strike"]
-        near_wall = ((wall - f["close"]) if L else (f["close"] - wall)).between(0, g["option_wall_atr"] * f["atr_14"])
-        wall_move = (f["call_wall_change"] > 0) if L else (f["put_floor_change"] < 0)
-        f[f"_dtc_{side}"] = dtc.where(trapped)
-        fuel = {
-            "trapped_opposite": blended_pct(f, f"_trapv_{side}", c).where(f[f"_trapv_{side}"] > 0, 0).where(trap.notna()),
-            "days_to_cover": blended_pct(f, f"_dtc_{side}", c).where(trapped, 0).where(trap.notna()),
-            "crowding_when_trapped": f["mwpl_used_pct"].clip(0, 100).where(trapped, 0).where(f["mwpl_used_pct"].notna()),
-            "option_wall_giving_way": (near_wall.astype(float) * 50 + (near_wall & wall_move).astype(float) * 50).where(wall.notna()),
-        }
-        f[f"crowded_in_profit_{side}"] = (trap < 0) & (f["mwpl_used_pct"] >= 60)
         edge = f["prior_high_20d"] if L else f["prior_low_20d"]
         broke = (f["close"] > edge) if L else (f["close"] < edge)
         bo = np.where(broke & (f["rvol_20"] >= g["breakout_rvol"]), 100,
@@ -211,8 +159,6 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
                       np.where((f["deliv_rvol_20"] >= c["signals"]["delivery_spike_partial_ratio"]) & agree, 60, 0))
         want_bu = "price_up_oi_up" if L else "price_down_oi_up"
         oiw = np.where(f["buildup"] == want_bu, np.where(f["oi_chg_1d_pct"] >= g["oi_rising_strong_pct"], 100, 60), 0)
-        l90_today = np.where(l90_side.isna(), np.nan, np.where((l90_side == side) & (l90_q == True), 100,  # noqa: E712
-                                                               np.where(l90_side == side, l90_score, 0)))
         wb = ((f["call_wall_change"] > 0) if L else (f["put_floor_change"] < 0)).astype(float) * 100
         ignition = {
             "steady_buildup_today": pd.Series(np.where(f["sb_strong"] & sb_same, 100.0,
@@ -221,13 +167,10 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "breakout_on_rvol": pd.Series(bo, index=f.index, dtype=float).where(edge.notna()),
             "delivery_spike": pd.Series(ds, index=f.index, dtype=float).where(f["deliv_rvol_20"].notna()),
             "oi_rising_with_price": pd.Series(oiw, index=f.index, dtype=float).where(f["buildup"].notna() | f["oi_chg_1d_pct"].notna()),
-            "last90_same_side": pd.Series(l90_today, index=f.index, dtype=float),
             "call_wall_bought_back": wb.where((f["call_wall_change"] if L else f["put_floor_change"]).notna()),
         }
-        out[side] = {"energy": energy, "absorption": absorption, "sponsorship": sponsorship, "fuel": fuel,
-                     "ignition": ignition}
+        out[side] = {"energy": energy, "absorption": absorption, "sponsorship": sponsorship, "ignition": ignition}
         f[f"_first_{side}"] = f["first_price_up_oi_up" if L else "first_price_down_oi_up"].fillna(False)
-        f[f"_trail_block_{side}"] = (trail_conf == True) & (trail_side.notna()) & (trail_side != side)  # noqa: E712
     return out
 
 
@@ -382,34 +325,7 @@ def playbook_rows(f: pd.DataFrame, c: dict, only_date=None) -> pd.DataFrame:
                     rows.append(_row(r, side, "shakeout_reclaim", "setup", None, None, None, sr["time_stop_sessions"],
                                      trigger=f"close back {'above' if L else 'below'} {lvl:,.2f} within "
                                              f"{c['phases']['shakeout_reclaim_days']} sessions, with OI steady"))
-                # 3. trapped squeeze (long = trapped shorts; short = trapped longs)
-                sq = pb["trapped_short_squeeze"]
-                trap, held, dtcr = ((r["short_trap_atr"], r["short_held_share"], r["short_dtc_rank"]) if L else
-                                    (r["long_trap_atr"], r["long_held_share"], r["long_dtc_rank"]))
-                ptrap = None
-                if p is not None:
-                    ptrap = ((p["short_trap_atr"], p["short_held_share"], p["short_dtc_rank"]) if L else
-                             (p["long_trap_atr"], p["long_held_share"], p["long_dtc_rank"]))
-
-                def sq_ok(t):
-                    return t is not None and all(pd.notna(x) for x in t) and t[0] >= sq["min_atr_in_profit"] \
-                        and t[1] >= sq["min_oi_still_open"] and t[2] >= sq["dtc_top_rank"]
-                swing = r["swing_high_10d"] if L else r["swing_low_10d"]
-                if sq_ok(ptrap) and pd.notna(swing):
-                    trig = ((r["close"] > swing) if L else (r["close"] < swing)) and r["rvol_20"] >= sq["trigger_rvol"] \
-                        and pd.notna(r["oi_chg_1d_pct"]) and r["oi_chg_1d_pct"] < 0
-                    if trig:
-                        stop = r["low"] if L else r["high"]
-                        t1 = r["close"] + sgn * sq["target_atr_low"] * atr
-                        hi3 = r["close"] + sgn * sq["target_atr_high"] * atr
-                        prior = r["high_60d"] if L else r["low_60d"]
-                        t2 = prior if pd.notna(prior) and (prior - t1) * sgn > 0 and (hi3 - prior) * sgn >= 0 else hi3
-                        rows.append(_row(r, side, "trapped_short_squeeze", "triggered", stop, t1, t2, sq["time_stop_sessions"]))
-                if sq_ok((trap, held, dtcr)) and pd.notna(swing):
-                    rows.append(_row(r, side, "trapped_short_squeeze", "setup", None, None, None, sq["time_stop_sessions"],
-                                     trigger=f"close {'above' if L else 'below'} {swing:,.2f} on {sq['trigger_rvol']}x volume "
-                                             f"while OI starts falling (the trapped {'shorts' if L else 'longs'} covering)"))
-                # 4. markup pullback
+                # 3. markup pullback (the trapped-short squeeze was removed on 15 Dec 2026, tracker 19)
                 mp = pb["markup_pullback"]
                 lb = mp["dip_lookback"]
                 if i >= lb + 1:
@@ -506,8 +422,6 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
             reasons.append("conflict: strong absorption but relative strength collapsing, wait")
         if not L and r["absorption_short"] >= j["conflict_absorption_min"] and pd.notna(rs_pct) and rs_pct >= 100 - j["conflict_rs_max_pct"]:
             reasons.append("conflict: strong distribution but relative strength rising, wait")
-        if bool(r.get(f"_trail_block_{side}", False)):
-            reasons.append("block rule: a confirmed Algo Trail on the other side")
         wk = r.get("weekly_category")
         if isinstance(wk, str):
             against = wk in (("Bearish", "Strong bearish") if L else ("Bullish", "Strong bullish"))
@@ -515,8 +429,6 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
                 reasons.append(f"the weekly picture is against this side ({wk})")
             elif against:
                 notes.append(f"the weekly picture is {wk}: this trade goes against last week")
-        if bool(r.get(f"crowded_in_profit_{side}", False)):
-            notes.append("crowded and in profit on the other side: that crowd is a risk, not fuel")
         if bool(r.get("arbitrage_day", False)):
             notes.append("arbitrage discount applied to today's delivery (flat price, rising OI, rich premium)")
         t = ti.loc[k["trade_date"]] if k["trade_date"] in ti.index else None
@@ -525,7 +437,7 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
         out.append({"veto": "; ".join(reasons) or None, "notes": "; ".join(notes) or None, "tide": tide_s,
                     "side_threshold": thr, "conviction": r[f"conviction_rank_{side}"],
                     "conviction_raw": r[f"conviction_raw_{side}"],
-                    **{ing: r[f"{ing}_{side}"] for ing in ("energy", "absorption", "sponsorship", "fuel", "ignition")},
+                    **{ing: r[f"{ing}_{side}"] for ing in INGREDIENTS},
                     "phase": r["phase"], "sector": r.get("tv_sector"), "lot_size": r.get("lot_size")})
     res = pd.concat([cands.reset_index(drop=True), pd.DataFrame(out)], axis=1)
     for col in ("veto", "notes", "trigger_text"):  # keep "nothing" as None, never NaN
@@ -717,10 +629,10 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
 
 
 NAMES = {"coiled_breakout": "Coiled breakout", "shakeout_reclaim": "Shakeout reclaim",
-         "trapped_short_squeeze": "Trapped-short squeeze", "markup_pullback": "Markup pullback",
+         "markup_pullback": "Markup pullback",
          "steady_buildup": "Steady long build-up"}
 MIRROR = {"coiled_breakout": "Coiled breakdown", "shakeout_reclaim": "Upthrust failure",
-          "trapped_short_squeeze": "Trapped-long squeeze", "markup_pullback": "Markdown rally",
+          "markup_pullback": "Markdown rally",
           "steady_buildup": "Steady short build-up"}
 
 
@@ -739,7 +651,7 @@ def why_chain(k: dict, R: dict | None) -> dict:
             parts.append(f"{k['tide'].replace('_', '-')} tide and score {k['score_band']}: "
                          f"{k.get('bucket_wins', 0)} wins in {k['cases']} cases, {delta * 100:+.0f}")
             parts.append(f"giving {k['p']:.0%} (range {k['p_low']:.0%}-{k['p_high']:.0%})")
-    ev = [f"{ing.title()} {k[ing]:.0f}" for ing in ("energy", "absorption", "sponsorship", "fuel", "ignition")
+    ev = [f"{ing.title()} {k[ing]:.0f}" for ing in INGREDIENTS
           if pd.notna(k.get(ing))]
     return {"odds": "; ".join(parts) or "no past cases yet", "evidence": ", ".join(ev), "notes": k.get("notes"),
             "readings": R}

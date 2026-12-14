@@ -506,7 +506,7 @@ function render() {
   const d = D(), holdY = window.scrollY, later = [];
   const existingLedger = state.tab === 'stocks' && d?.T ? $('main').querySelector('.view-stocks') : null;
   // All retained dashboard tabs show the shared scan chronometer. Retired whole-session views remain unchanged.
-  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'last90' || state.tab === 'atlas');  // Atlas has its own freeze stepper
+  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'atlas');  // Atlas has its own freeze stepper
   const el = existingLedger || h('div', { class: 'view view-' + state.tab });
   try {
     if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);

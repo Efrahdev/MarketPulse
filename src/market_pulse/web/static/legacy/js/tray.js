@@ -41,7 +41,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
     parts.push(h('div', { class: 'mpt-reads' }, ...Object.entries(w.readings).map(([k, v]) => dbar(k.replace('_', '-'), v))));
     parts.push(h('div', { class: 'eyebrow', text: 'Day by day' }));
     parts.push(h('div', { class: 'mpt-tw' }, h('table', { class: 'mq-table mpt-t' },
-      h('thead', {}, h('tr', {}, ...[['Day'], ['Close'], ['%', 'Change on the day'], ['VWAP', 'Close against the day’s VWAP'], ['20d', 'Close against the 20-day average'], ['Delivery', 'Delivery % and against its 20-day normal'], ['OI %', 'Futures OI change'], ['Futures', 'Build-up type'], ['Steady', 'Steady OI build-up: side and score (★ = strong)'], ['L90', 'Last 90: side and score']].map(([t, ti]) => h('th', { text: t, title: ti || '' })))),
+      h('thead', {}, h('tr', {}, ...[['Day'], ['Close'], ['%', 'Change on the day'], ['VWAP', 'Close against the day’s VWAP'], ['20d', 'Close against the 20-day average'], ['Delivery', 'Delivery % and against its 20-day normal'], ['OI %', 'Futures OI change'], ['Futures', 'Build-up type'], ['Steady', 'Steady OI build-up: side and score (★ = strong)']].map(([t, ti]) => h('th', { text: t, title: ti || '' })))),
       h('tbody', {}, ...w.days.slice().reverse().map((r) => {
         const b = BUILD[r.buildup] || null;
         return h('tr', {},
@@ -51,8 +51,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
           h('td', { title: 'Delivery % (and against its 20-day normal)', text: r.delivery_pct === null ? '–' : `${n(r.delivery_pct, 0)}% · ${n(r.deliv_vs_normal, 1)}x` }),
           h('td', { text: sg(r.oi_chg_pct, 1) }),
           h('td', {}, b ? h('span', { class: b[1], title: b[2], text: b[0] }) : '–'),
-          h('td', {}, r.steady ? h('span', { class: r.steady.strong ? (r.steady.side === 'long' ? 'up' : 'down') : 'muted', text: r.steady.side ? `${r.steady.side === 'long' ? 'L' : 'S'} ${n(r.steady.score)}${r.steady.strong ? '★' : ''}` : '–' }) : '–'),
-          h('td', {}, r.last90 && r.last90.side ? h('span', { class: r.last90.qualifies ? (r.last90.side === 'long' ? 'up' : 'down') : 'muted', text: `${r.last90.side === 'long' ? 'L' : 'S'} ${n(r.last90.score)}` }) : '–'));
+          h('td', {}, r.steady ? h('span', { class: r.steady.strong ? (r.steady.side === 'long' ? 'up' : 'down') : 'muted', text: r.steady.side ? `${r.steady.side === 'long' ? 'L' : 'S'} ${n(r.steady.score)}${r.steady.strong ? '★' : ''}` : '–' }) : '–'));
       })))));
   }
   // today so far

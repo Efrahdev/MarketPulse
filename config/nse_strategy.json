@@ -69,7 +69,7 @@
     "_results": "NSE results dates are not downloaded yet. Fill results_calendar.csv (symbol,result_date) by hand; until then every card says 'check the results date'."
   },
   "ingredients": {
-    "_help": "Weights inside each ingredient. A missing reading's weight is shared among the others. The conviction score blends the five ingredients with these starting weights (to be re-earned monthly).",
+    "_help": "Weights inside each ingredient. A missing reading's weight is shared among the others. The conviction score blends the four ingredients with these starting weights (to be re-earned monthly).",
     "energy": {
       "atr_rank": 40,
       "range_in_atr": 30,
@@ -80,12 +80,9 @@
       "excess_delivery": 30,
       "delivery_weighted_close": 25,
       "effort_vs_result": 20,
-      "dry_up_days": 15,
-      "algo_low_impact": 10
+      "dry_up_days": 15
     },
     "sponsorship": {
-      "algo_trail": 25,
-      "last90_tendency": 20,
       "buildup_persistence": 15,
       "relative_strength": 15,
       "red_day_resilience": 10,
@@ -94,17 +91,10 @@
       "steady_buildup": 30,
       "steady_tendency": 10
     },
-    "fuel": {
-      "trapped_opposite": 40,
-      "days_to_cover": 25,
-      "crowding_when_trapped": 20,
-      "option_wall_giving_way": 15
-    },
     "ignition": {
       "breakout_on_rvol": 30,
       "delivery_spike": 20,
       "oi_rising_with_price": 20,
-      "last90_same_side": 20,
       "call_wall_bought_back": 10,
       "steady_buildup_today": 25
     },
@@ -112,7 +102,6 @@
       "energy": 1,
       "absorption": 1,
       "sponsorship": 1,
-      "fuel": 1,
       "ignition": 1
     },
     "inside_days_window": 10,
@@ -123,7 +112,6 @@
     "breakout_rvol": 2.0,
     "breakout_partial_rvol": 1.5,
     "oi_rising_strong_pct": 2.0,
-    "option_wall_atr": 1.0,
     "first_bonus_points": 5,
     "_first": "Firsts matter: the first long (short) build-up after 10 sessions without one adds this many points to Ignition. Starting value; the spec gives no number.",
     "_steady": "Added 29 Nov 2026 (Arhaan): steady ΔOI build-up through the day with a decent OV ratio is a STRONG signal. Sponsorship: today's steady build-up score on this side (30) and the share of the last 5 sessions with a strong one on this side (10). Ignition: a strong steady build-up today (25)."
@@ -161,15 +149,6 @@
       "stop_atr_buffer": 0.25,
       "time_stop_sessions": 10,
       "_time": "The spec gives no time limit for this playbook; 10 sessions is a starting value."
-    },
-    "trapped_short_squeeze": {
-      "min_atr_in_profit": 1.0,
-      "min_oi_still_open": 0.8,
-      "dtc_top_rank": 80,
-      "trigger_rvol": 1.5,
-      "target_atr_low": 2.0,
-      "target_atr_high": 3.0,
-      "time_stop_sessions": 10
     },
     "markup_pullback": {
       "dip_tolerance_pct": 1.0,
@@ -217,66 +196,8 @@
     "total_open_risk_cap_pct": 5.0,
     "max_per_sector": 2
   },
-  "last90": {
-    "_help": "Module 1. Candle times are capture times (candle END), India time. The 15:15 scan holds five of the six late candles.",
-    "window_start": "14:00",
-    "decision_scan": "15:15",
-    "live_from": "14:15",
-    "live_to": "15:30",
-    "weights": {
-      "late_build": 25,
-      "persistence": 20,
-      "evenness": 10,
-      "close_strength": 20,
-      "direction": 15,
-      "holding": 10
-    },
-    "late_build_min_units": 3,
-    "late_build_top_rank": 80,
-    "late_normal_sessions": 20,
-    "persistence_min_candles": 3,
-    "evenness_max_share": 0.5,
-    "close_top_share": 0.25,
-    "giveback_max_share": 0.5,
-    "context_same_side": 10,
-    "context_against": -15,
-    "qualify_score": 70,
-    "qualify_score_friday_preholiday": 80,
-    "stop_atr_buffer": 0.1,
-    "max_stop_atr": 0.8,
-    "target_atr": 0.8,
-    "time_exit": "10:30",
-    "known_holidays": [
-      "2026-11-24"
-    ],
-    "_holidays": "Used to spot pre-holiday days. Add NSE's 2026 and 2027 trading holidays here (from the NSE circular); only 24 Nov 2026 is verified so far.",
-    "veto_in_roll_window": true
-  },
-  "algo_trail": {
-    "slice_min_pct": 100,
-    "slice_max_pct": 200,
-    "algo_day_min_slice_share": 0.3,
-    "algo_day_max_spikes": 2,
-    "algo_day_min_net_units": 2,
-    "low_impact_calm_share": 0.3,
-    "low_impact_days": 20,
-    "side_min_share": 0.6,
-    "confirm_min_days": 4,
-    "confirm_window": 10,
-    "confirm_same_side_share": 0.75,
-    "size_top_rank": 80,
-    "size_window": 60,
-    "weights": {
-      "trail_days": 30,
-      "side_consistency": 20,
-      "low_impact": 20,
-      "evenness": 15,
-      "size": 15
-    }
-  },
   "alerts": {
     "windows_popup": true,
-    "evidence_flip_opposite_last90": true,
     "evidence_flip_conviction": 80
   },
   "steady_buildup": {
@@ -331,5 +252,6 @@
       "steady_buildup",
       "markup_pullback"
     ]
-  }
+  },
+  "_removed_15_dec_2026": "Tracker 19: the Fuel ingredient (trapped side, days to cover, crowding when trapped, option wall giving way), the trapped-short squeeze playbook, Algo Trail and the Last 90 lens were removed: the data cannot identify who is trapped or which flow is an algorithm, and the two intraday tables were never written."
 }

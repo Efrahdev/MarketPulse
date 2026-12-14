@@ -176,27 +176,8 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
         g["oi_rank_60d"] = own_rank(oi)
         px = g["near_close"].fillna(g["close"])
         lb, sb = g["buildup"] == "price_up_oi_up", g["buildup"] == "price_down_oi_up"
-        la = doi.where(lb, 0).rolling(20, min_periods=3).sum()
-        sa = doi.where(sb, 0).rolling(20, min_periods=3).sum()
-        g["long_cost_basis"] = (px * doi).where(lb, 0).rolling(20, min_periods=3).sum() / la.replace(0, np.nan)
-        g["short_cost_basis"] = (px * doi).where(sb, 0).rolling(20, min_periods=3).sum() / sa.replace(0, np.nan)
-        g["long_added_20d"], g["short_added_20d"] = la, sa
-        start_oi = oi - doi.rolling(20, min_periods=3).sum()
-        grew = (oi - start_oi)
-        g["long_held_share"] = (grew / la.replace(0, np.nan)).clip(0, 1)
-        g["short_held_share"] = (grew / sa.replace(0, np.nan)).clip(0, 1)
-        atr = g["atr_14"]
-        g["short_trap_atr"] = (px - g["short_cost_basis"]) / atr           # shorts lose as price rises above
-        g["long_trap_atr"] = (g["long_cost_basis"] - px) / atr             # longs lose as price falls below
-        g["shorts_trapped"] = g["short_trap_atr"] > 0
-        g["longs_trapped"] = g["long_trap_atr"] > 0
-        fv = g["fut_volume_shares"].astype(float).shift(1).rolling(20, min_periods=5).mean()
-        g["short_dtc"] = (sa * g["short_held_share"]) / fv
-        g["long_dtc"] = (la * g["long_held_share"]) / fv
-        g["days_to_cover"] = np.where(g["short_trap_atr"].fillna(-1) > 0, g["short_dtc"],
-                                      np.where(g["long_trap_atr"].fillna(-1) > 0, g["long_dtc"], np.nan))
-        g["short_dtc_rank"] = own_rank(g["short_dtc"])
-        g["long_dtc_rank"] = own_rank(g["long_dtc"])
+        # The trapped-side cost basis, held share and days to cover were removed on 15 Dec 2026 (tracker 19): which side
+        # opened a contract, and at what price it is still held, cannot be identified from daily OI and price.
         g["holding_intensity_10"] = (doi.rolling(10, min_periods=5).sum()
                                      / g["fut_volume_shares"].astype(float).rolling(10, min_periods=5).sum())
         g["basis_rank_60d"] = own_rank(g["near_basis_pct"])

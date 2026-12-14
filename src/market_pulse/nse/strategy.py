@@ -13,7 +13,7 @@ from . import engine as E
 from . import signals, weekly
 from .common import S, cfg, log
 
-SCORE_COLS = ["energy", "absorption", "sponsorship", "fuel", "ignition"]
+SCORE_COLS = list(E.INGREDIENTS)   # Fuel was removed on 15 Dec 2026 (tracker 19)
 
 
 def jsonable(x):
@@ -63,16 +63,9 @@ def run(con) -> int:
         # Keep cash history for warm-up and use daily eligibility for decisions.
         keep = set(f.loc[f.is_fno, "symbol"])
         f = f[f.symbol.isin(keep)].sort_values(["symbol", "trade_date"]).reset_index(drop=True)
-        # pass 1: end-of-day only; it gives Last 90 and Algo Trail their daily context (yesterday's scores)
-        f0 = f.copy()
-        R = E.readings(f, c, pd.DataFrame(), pd.DataFrame())
-        f = E.score(f, c, R)
-        at, l90 = E.intraday_inputs(con)
         sb = E.steady_inputs(con)
-        if len(at) or len(l90) or len(sb):  # pass 2: with the intraday evidence
-            f = f0
-            R = E.readings(f, c, at, l90, sb)
-            f = E.score(f, c, R)
+        R = E.readings(f, c, sb)
+        f = E.score(f, c, R)
         f = E.phases(f, c)
         # the weekly picture (rolling 5 sessions): a score and one of five categories per stock per day
         wkf = weekly.build(f, c, sb)
@@ -97,8 +90,7 @@ def run(con) -> int:
             part["readings"] = None
             for i in today_idx:  # full reading detail for the latest day only (keeps the table small)
                 part.at[i, "readings"] = json.dumps(readings_for(R, side, i))
-            part["missing"] = "iv_rank, oi_carried_to_close" + ("" if len(at) else ", algo_trail, algo_low_impact") + (
-                "" if len(l90) else ", last90_tendency, last90_same_side")
+            part["missing"] = "iv_rank, oi_carried_to_close"
             side_rows.append(part[f.eligible])
         signals.write(con, "sig.stock_side_score_1d", pd.concat(side_rows))
         best_long = f["conviction_long"].fillna(-1) >= f["conviction_short"].fillna(-1)
@@ -170,7 +162,8 @@ def run(con) -> int:
             cdf = cdf.drop_duplicates(["run_id", "symbol", "side", "playbook"])
             con.register("_c", cdf.drop(columns=["_card"]))
             con.execute("INSERT INTO strategy.candidate SELECT run_id, as_of, symbol, side, playbook, stage, bucket, phase, "
-                        "tide, conviction, side_threshold, energy, absorption, sponsorship, fuel, ignition, trigger_text, "
+                        "tide, conviction, side_threshold, energy, absorption, sponsorship, CAST(NULL AS DOUBLE), ignition, "
+                        "trigger_text, "
                         "reject_reason, why FROM _c")
             con.unregister("_c")
         if len(plans):
@@ -192,17 +185,17 @@ def run(con) -> int:
         con.execute("ROLLBACK")
         raise
 
-    export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_id, c)
-    write_weekly_cards(con, f, wkf, sb, l90, at, as_of, c)
+    export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c)
+    write_weekly_cards(con, f, wkf, sb, as_of, c)
     S.log_pipeline("run_strategy", "ok", f"run {run_id} as of {as_of} in {time.time() - t0:.0f}s")
     log(f"done in {time.time() - t0:.0f}s")
     return 0
 
 
-def write_weekly_cards(con, f, wkf, sb, l90, at, as_of, c) -> None:
+def write_weekly_cards(con, f, wkf, sb, as_of, c) -> None:
     """6_pipeline\\state\\weekly_cards.json: the stock tray's card for every scored F&O stock (the weekly picture)."""
     tvmap = dict(con.execute("SELECT symbol, tv_symbol FROM ref.instrument WHERE tv_symbol IS NOT NULL").fetchall())
-    cards = weekly.cards(f, wkf, sb, l90, at, as_of, c, tvmap)
+    cards = weekly.cards(f, wkf, sb, as_of, c, tvmap)
     counts = {}
     for x in cards.values():
         counts[x["category"]] = counts.get(x["category"], 0) + 1
@@ -215,7 +208,7 @@ def write_weekly_cards(con, f, wkf, sb, l90, at, as_of, c) -> None:
 
 def card(k: dict, c: dict) -> dict:
     keep = ["symbol", "side", "playbook", "stage", "phase", "tide", "conviction", "side_threshold", "energy", "absorption",
-            "sponsorship", "fuel", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
+            "sponsorship", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
             "p_low", "p_high", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
             "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why"]
     out = {x: k.get(x) for x in keep}
@@ -223,7 +216,7 @@ def card(k: dict, c: dict) -> dict:
     return jsonable(out)
 
 
-def export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_id, c) -> None:
+def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> None:
     state = S.path("pipeline_state")
     state.mkdir(parents=True, exist_ok=True)
     cards = [r["_card"] for r in cdf.to_dict("records")] if len(cdf) else []
@@ -236,7 +229,7 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_i
     gaps = [
         "Implied volatility (IV rank) is not in NSE's files yet: its weight is shared out.",
         "Results dates are not downloaded: fill 5_scripts\\strategy\\results_calendar.csv, or check each card's results date yourself.",
-        "Intraday lenses (Algo Trail, Last 90 tendency, OI carried to the close) start once the 15-minute history is loaded.",
+        "OI carried to the close is not read yet: its weight is shared out.",
         f"Odds come from {n_days} sessions of history only: every probability is provisional until each playbook has "
         f"{c['odds']['min_cases_for_proven']} finished cases.",
         "Entries in past cases are the next session's open; the cards' entry is today's close as a reference.",
@@ -250,17 +243,16 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_i
         "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
         "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},
         "data_gaps": gaps,
-        "intraday_loaded": bool(len(at) or len(l90)),
     }
     S.write_json(state / "strategy_latest.json", jsonable(snap))
 
-    # daily context for Last 90 and the alerts: one row per scored F&O stock, as of the latest day
+    # daily context for the alerts: one row per scored F&O stock, as of the latest day
     last = f[(f.trade_date == as_of) & f.is_fno]
     exp = {r[0] for r in con.execute("SELECT expiry_date FROM ref.fo_expiry WHERE underlying_type='stock'").fetchall()}
     tide_today = t.iloc[-1].to_dict() if len(t) else {}
     tvmap = dict(con.execute("SELECT symbol, tv_symbol FROM ref.instrument WHERE tv_symbol IS NOT NULL").fetchall())
     ctx = {"as_of": as_of, "tide": jsonable(tide_today), "stock_expiry_dates": sorted(str(x) for x in exp),
-           "known_holidays": sorted(set(c["last90"]["known_holidays"]) | {d.isoformat() for d in market_calendar.HOLIDAYS}), "stocks": {}, "tv_to_nse": {}}
+           "known_holidays": sorted(d.isoformat() for d in market_calendar.HOLIDAYS), "stocks": {}, "tv_to_nse": {}}
     for _, r in last.iterrows():
         ctx["tv_to_nse"][tvmap.get(r["symbol"], r["symbol"])] = r["symbol"]
         ctx["stocks"][r["symbol"]] = jsonable({
@@ -273,7 +265,6 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, at, l90, as_of, run_i
             "phase": r["phase"], "direction": r["direction"], "in_ban_next": bool(r.get("in_ban_next") or False),
             "fut_turnover_avg_cr": r.get("fut_turnover_avg_cr"),
             "cooked": bool(r["rvol_20"] > c["vetoes"]["cooked_volume_ratio"] and (r["deliv_rvol_20"] or 9) < 1),
-            "trail_block": "long" if bool(r.get("_trail_block_long")) else ("short" if bool(r.get("_trail_block_short")) else None),
         })
     S.write_json(state / "daily_context.json", jsonable(ctx))
     log(f"snapshots written: act={len(act)} watch={len(watch)} rejected={len(rejected)} open={len(open_rev)}")
