@@ -404,7 +404,7 @@ test('Field: the plain-language takeaway comes before the provenance, and the tw
   await start('2026-12-14');
   const kids = field().children.map((n) => n.className);
   assert.ok(kids.indexOf('rsx-a-take') >= 0 && kids.indexOf('rsx-a-take') < kids.indexOf('rsx-a-meta'), 'takeaway first: ' + kids.join(' > '));
-  assert.equal(by('rsx-a-take').textContent, 'Banks leads and Oil & Gas lags the equal-weight market over 20 sessions. The one sector ahead of the market also has Atlas R above 0.');
+  assert.equal(by('rsx-a-take').textContent, 'Banks leads and Oil, Gas & Consumable Fuels lags the equal-weight market over 20 sessions. The one sector ahead of the market also has Atlas R above 0.');
   assert.deepEqual(dates(), ['2026-12-11', '2026-12-14'], 'chart session, then dashboard day');
   assert.match(by('rsx-prov-lead').textContent, /no Atlas freeze yet/);
   assert.match(by('rsx-prov-btn').textContent, /Chart data.*completed session.*snapshot/);

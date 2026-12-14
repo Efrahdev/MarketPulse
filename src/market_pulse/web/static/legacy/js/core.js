@@ -4,6 +4,7 @@
 import { h, s, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, pct, minutes, hhmm, tip, hover, icon, ICON, LOCC, clamp } from './util.js';
 import { windowDay } from './window.js';
 import { openTab } from './links.js';
+import { useSectorCodes } from './atlas-model.js';
 
 export const store = {
   get(k, d) { try { const x = localStorage.getItem('sp3.' + k); return x === null ? d : JSON.parse(x); } catch { return d; } },
@@ -120,6 +121,7 @@ export async function api(path, body) {
 export async function loadMeta() {
   state.meta = await api('/api/meta');
   state.version = state.meta.version;
+  useSectorCodes(state.meta.config?.sector_codes);   // one set of sector codes on every tab and chart
   // The universe toggle is gone from the header: the app always reads the F&O map.
   state.scope = 'fo';
 }

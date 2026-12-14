@@ -21,17 +21,12 @@ from market_pulse.nse.common import cfg as strategy_settings
 from market_pulse.nse.intraday import steady_buildup
 from market_pulse.nse.readings import daily_readings
 from market_pulse.revisions import REVISIONS
+from market_pulse.taxonomy import UNMAPPED, nse_industries
 
 ROOT = history.collector.ROOT
 INDEX = {"NIFTY": "NIFTY 50", "BANKNIFTY": "NIFTY BANK"}
 INTERVAL = 15
-UNCLASSIFIED = "Unclassified"
-
-
-@lru_cache(maxsize=1)
-def nse_industries():
-    with (ROOT / "config/nse_industries.csv").open(newline="", encoding="utf-8-sig") as file:
-        return {row["industry_code"]: (row["sector"], row["industry"]) for row in csv.DictReader(file)}
+UNCLASSIFIED = UNMAPPED   # one label for "no classification" (market_pulse.taxonomy)
 
 
 def reference():

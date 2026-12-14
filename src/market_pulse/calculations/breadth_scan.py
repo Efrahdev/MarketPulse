@@ -1,6 +1,7 @@
 """Expiry-cycle Scan score and rollups ported from the legacy breadth calculation."""
 import math
 import statistics
+from market_pulse.taxonomy import is_unmapped
 
 DEFAULTS = {
     "weights": {"fresh": 25, "dq": 20, "dp": 15, "trend": 20, "noi": 20},
@@ -306,7 +307,7 @@ def rank_scan(*, cfg, day, dates, expiry, expiries, roll, base, eod, latest, can
     by_sec: dict = {}
     by_ind: dict = {}
     for m in stocks:
-        if m["sector"] == "Unclassified":
+        if is_unmapped(m["sector"]):
             continue
         by_sec.setdefault(m["sector"], []).append(m)
         by_ind.setdefault((m["sector"], m["industry"]), []).append(m)

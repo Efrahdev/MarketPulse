@@ -47,7 +47,7 @@ export function deriveDesk(V, cache) {
 export function takeaway(V, D) {
   const G = D.G, hz = V.horizon, noun = V.scope === 'stocks' ? (V.group ? `${V.groupLabel} stocks` : 'stocks') : 'sectors';
   if (!G.total) return `No ${noun} have a ${hz}-session relative strength on this reading.`;
-  const nm = (p) => (p.kind === 'sector' ? shortName(p.name) : p.id);
+  const nm = (p) => (p.kind === 'sector' ? p.name : p.id);   // sentences use the full NSE name; chips use the code
   const lead = G.lead.filter((p) => p.X > 0).slice(0, 2).map(nm), lag = G.lag.filter((p) => p.X < 0).slice(0, 2).map(nm);
   const parts = [];
   if (lead.length && lag.length) parts.push(`${joinNames(lead)} lead${lead.length > 1 ? '' : 's'} and ${joinNames(lag)} lag${lag.length > 1 ? '' : 's'} the equal-weight market over ${hz} sessions.`);

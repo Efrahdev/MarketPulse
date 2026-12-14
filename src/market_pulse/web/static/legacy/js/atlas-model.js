@@ -27,14 +27,11 @@ export function prettySector(id, name) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Display aliases for long NSE sector names. IDs and the payload are unchanged; the full name stays in tooltips and
- *  accessible text. Each alias is unique, so a short label never stands for two sectors. */
-export const SHORT = {
-  'Automobile and Auto Components': 'Auto', 'Fast Moving Consumer Goods': 'FMCG', 'Information Technology': 'IT',
-  'Financial Services': 'Financials', 'Oil, Gas & Consumable Fuels': 'Oil & Gas', 'Metals & Mining': 'Metals',
-  'Media, Entertainment & Publication': 'Media', 'Consumer Durables': 'Durables', 'Consumer Services': 'Consumer Svcs',
-  'Construction Materials': 'Constr. Materials', 'Telecommunication': 'Telecom',
-};
+/** Short labels for NSE sector names: the approved sector codes (config "sector_codes", the same codes every other tab
+ *  shows), handed in once the app config is loaded. IDs and the payload are unchanged; the full NSE name stays in
+ *  tooltips, accessible text and sentences. A name without a code is shown in full. */
+export let SHORT = {};
+export function useSectorCodes(codes) { SHORT = { ...(codes || {}) }; }
 export const shortName = name => SHORT[name] || name;
 
 /**

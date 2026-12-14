@@ -11,7 +11,7 @@ from types import MappingProxyType
 import numpy as np
 
 from .benchmarks import slug
-from .reference import UNCLASSIFIED
+from ..taxonomy import is_unmapped
 from .reference_timeline import Timeline
 
 LEVELS = (
@@ -46,11 +46,7 @@ class TemporalGroups:
 
 
 def known(value):
-    return (
-        isinstance(value, str)
-        and bool(value.strip())
-        and value.strip().casefold() != UNCLASSIFIED.casefold()
-    )
+    return not is_unmapped(value)
 
 
 def build(timeline: Timeline):
