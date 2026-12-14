@@ -17,7 +17,9 @@ What one publication does:
      The publication id is monotonic: one more than any id already used, including views left by a failed run.
 A failure before the swap leaves CURRENT as it was, so a reader keeps the previous view or none. The same inputs,
 producer and target as the current view publish nothing ("unchanged"), so equal clocks never make two different
-publications from the same evidence.
+publications from the same evidence. "Unchanged" is decided by validating the current view in full with the
+detached consumer (pointer, metadata, bytes, digest, producer, model, source, inputs, target, evidence), never by
+its metadata alone: a truncated, missing, malformed or foreign current view is replaced by a new, higher publication.
 """
 from __future__ import annotations
 
@@ -31,7 +33,8 @@ from pathlib import Path
 import numpy as np
 
 from . import atlas
-from .atlas_view import POINTER, VIEW_DIR, VIEW_NAME
+from . import atlas_view
+from .atlas_view import POINTER, VIEW_DIR, VIEW_NAME, canonical  # noqa: F401  (canonical: one shared encoding)
 
 PRODUCER = "MarketPulse.atlas-offline/1"
 LOCK = ".publish.lock"
@@ -43,10 +46,6 @@ class Failed(RuntimeError):
 
 class Superseded(Failed):
     """The target or the pointer changed while this publication was being made; nothing was swapped in."""
-
-
-def canonical(obj) -> bytes:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str).encode()
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -178,16 +177,6 @@ def _cleanup(root: Path):
         pass
 
 
-def _current_meta(root: Path, ptr):
-    if not ptr or not isinstance(ptr.get("view"), str) or not VIEW_NAME.match(ptr["view"]):
-        return None
-    try:
-        meta = json.loads((Path(root) / VIEW_DIR / ptr["view"] / "meta.json").read_bytes().decode("utf-8"))
-        return meta if isinstance(meta, dict) else None
-    except (OSError, ValueError, UnicodeDecodeError):
-        return None
-
-
 def publish(m: atlas.MathInputs, *, root, pins: dict, evidence: dict, target: dict, current_target,
             clock=lambda: datetime.now(timezone.utc), effective=None, fault=None) -> dict:
     """Compute, validate and atomically publish one immutable view. Returns the outcome; raises Failed on any error
@@ -215,13 +204,23 @@ def publish(m: atlas.MathInputs, *, root, pins: dict, evidence: dict, target: di
 
 def _publish(m, root, pins, evidence, target, current_target, clock, effective, fault):
     _cleanup(root)
+    # One normalised copy of the bound values: exactly what meta.json and the body will carry (and the digest of
+    # the pins is the same as before normalising, because canonical() is idempotent).
+    pins, evidence, target = (json.loads(canonical(v)) for v in (pins, evidence, target))
     digest = inputs_digest(pins)
     code = atlas.code_version()
     prev = read_pointer(root)
-    meta_prev = _current_meta(root, prev)
-    if (meta_prev and meta_prev.get("model_version") == code and meta_prev.get("inputs_digest") == digest
-            and meta_prev.get("target") == target):
-        return {"outcome": "unchanged", **{k: prev.get(k) for k in ("publication_id", "view", "sha256", "bytes")}}
+    previous = None
+    if prev is not None or (root / POINTER).exists():
+        # "Unchanged" only if the current view passes the detached consumer in full under this run's own pins.
+        check = atlas_view.Consumer(root, {"contract": atlas.CONTRACT, "producer": PRODUCER, "model_version": code,
+                                           "source_fingerprint": m.fingerprint, "inputs_digest": digest,
+                                           "target": target, "evidence": evidence})
+        status = check.effective_status()
+        if status["state"] == "ready" and prev is not None and status["publication_id"] == prev.get("publication_id"):
+            return {"outcome": "unchanged",
+                    **{k: prev.get(k) for k in ("publication_id", "view", "sha256", "bytes")}}
+        previous = {"state": status["state"], "detail": status["detail"]}
 
     prepared = atlas.prepare(m, effective=effective)            # the canonical kernels and gates
     pid = _used_ids(root) + 1
@@ -267,4 +266,5 @@ def _publish(m, root, pins, evidence, target, current_target, clock, effective, 
     os.replace(root / (POINTER + ".tmp"), root / POINTER)
     _fsync_dir(root)
     return {"outcome": "published", **ptr, "published_at": at.isoformat(), "target": target,
-            "inputs_digest": digest, "model_version": code, "source_fingerprint": m.fingerprint}
+            "inputs_digest": digest, "model_version": code, "source_fingerprint": m.fingerprint,
+            "previous": previous}

@@ -19,7 +19,7 @@ Inventory and specifications only (14 December 2026, branch `integration/forward
 | Calendar | `ref.trading_day` (`use_in_analysis`, session type) | NSE pipeline | Same | Present |
 | Corporate actions (contiguous basis) | `config/quant_corporate_actions_2026_research.json` register; `intel.price_adjustment` | Quant research / intelligence | File read; engine reader | Register is research-scoped; not an approved operational adjustment policy for P02 |
 | L / R gate states (known, positive) per freeze | Atlas payload (`atlas.py`, pinned gates, `atlas_warmstart.py`) | Atlas | `/api/rotation/atlas` (live in-process) or the offline view proof (`atlas_view.py`, fixture only) | Daily, retrospective. Ten freezes; no dated decision store |
-| Cash one-minute bars with volume | `market.bars_1m`, `instrument_id` `NSE:<symbol>` (Kite websocket; `closed`, `quality`) | Kite collector (`connectors/kite/collector.py`, `history.py`) | Engine / bar store reader only | Only the symbols in `config/universe.json` (the F&O list), with a rolling retention of one expiry cycle. Not the broad eligible universe P04 needs for peers and controls |
+| Cash one-minute bars with volume | `market.bars_1m`, `instrument_id` `NSE:<symbol>` (Kite websocket; `closed`, `quality`) | Kite collector (`connectors/kite/collector.py`, `history.py`) | Engine / bar store reader only | Configured for the 220 stocks in `config/universe.json`, kept for one expiry cycle. The sealed historical P04 roster used the same 220 names as the frozen panel and config, not a larger universe. Configured membership is not measured coverage: actual eligible identity per date, minute-prefix coverage and receipt coverage still need measuring |
 | Prior turnover for P04 baskets | `clean.stock_eod_1d.turnover_rs`, series EQ | NSE pipeline | Engine reader | Present for the database window |
 | Observation journal | None. `intel.candidate_event` is the Rotation shortlist journal and is not this journal | — | — | Missing (section 5) |
 
@@ -89,11 +89,20 @@ Exact locations are in the private receipt.
 **Opening range**
 - From 09:15 to 09:29.
 
-**Decisions**
-- Taken on completed five-minute bars from 09:35 to 14:45.
-- Plain: the stock's simple open-to-clock return.
-- Aligned (peer-confirmed): stock > same-sector peer mean > other-sector mean, with a tolerance of 1e-12.
-- A mirrored short is a diagnostic only.
+**Decision clocks**
+- Completed five-minute bars, at clocks 09:35 to 14:45.
+- At clock 09:35 a decision uses bars through 09:34 only (the 09:30–09:34 bar), and so on for each clock. A clock never reads its own minute or later.
+
+**Entry condition**
+- Plain: entry on the first completed five-minute close strictly above the opening-range high.
+- Diagnostic short (mirror): the first completed five-minute close strictly below the opening-range low.
+- Aligned (peer-confirmed): the same strict close test, and both strength spreads strictly greater than 1e-12.
+  - Strength is the simple open-to-clock return.
+  - The two spreads are stock minus the same-sector peer mean, and that peer mean minus the other-sector mean.
+  - The exact mirrored spread signs for an aligned short are in the sealed engine and are not restated here.
+- One first hit per policy and side. Later hits on the same day are ignored.
+- Equality never triggers: a close equal to the range high (or low, for the short) is no entry, and a spread equal to 1e-12 is not aligned.
+- A fully observed day with no hit through 14:45 is an observed cash outcome ("no entry"), not missing evidence. Only missing or invalid bars make a result incomplete.
 
 **C4: exit by recross**
 - Taken at the first completed five-minute close after entry that is strictly below the opening-range high (for the diagnostic short, strictly above the low).
@@ -121,7 +130,7 @@ Exact locations are in the private receipt.
 | C2 | Same watch opens d+1, closes d+5 | None | Owner approval; a policy id for the comparator |
 | C3 | Strict close below L invalidates; strict above U triggers; else expiry after the fifth later close; entry window [U, U+D]; exit rules as in section 2 | None | Owner approval; separate ids for the written next-session clock and the archived discovery-close clock |
 | C4 | Strictly below the 09:15–09:29 high (short: above the low); equality is not a recross; last check 14:50, forced 14:55 | None | Owner approval; five-minute bars built from closed one-minute cash bars need a written boundary rule (IST, completed bars only) |
-| C5 | Target plus all 25 basket names uninterrupted through the decision, then the target only; no replacement, shrinking or imputation | None | Minute coverage: `market.bars_1m` covers only the F&O list, not the broad eligible universe the baskets draw from; retention is one expiry cycle |
+| C5 | Target plus all 25 basket names uninterrupted through the decision, then the target only; no replacement, shrinking or imputation | None | Configured membership is the same 220 names as the sealed roster, not a larger universe. Still to measure: actual eligible identity on each date, minute-prefix coverage from 09:15 through each decision for the target and all 25 names, and receipt coverage. Retention is one expiry cycle |
 | C6 | "plain" and "aligned" names exist | None | No approved unique comparator policy id. Unresolved |
 | C7 | Exact +1 positive-volume minute open; missing or zero volume = unknown; +3 a separate sensitivity | None | Owner approval; the `closed` and `quality` flags of `market.bars_1m` must be qualified as "valid closed" |
 | C8 | P03 resilience-only thresholds | None | Unresolved in the sealed record: no thresholds exist. The resilience-only reading admits nothing |
@@ -137,12 +146,16 @@ The Evidence view still shows C1 to C8 as open questions. That stays until appro
 - States covered, for every candidate, whatever its outcome:
   - watch formed, invalidated, triggered, expired;
   - rejected (entry window), entered, exited;
+  - observed no hit (fully observed through the last clock, no entry), stated explicitly;
   - unknown (missing mark);
   - incomplete (missing evidence).
+- "Observed no hit", "unknown" and "incomplete" are three different states and are never merged.
 - Fields:
   - policy id and clock id (separate ids for P02's two clocks; P04 plain, aligned and diagnostic short each separate);
-  - symbol, session and decision time;
-  - the time the evidence was first available, and the time it was recorded;
+  - a stable instrument id (not only the symbol, which can change), the session and the decision clock;
+  - a stable event id and decision id, the same on every replay of the same evidence;
+  - the evidence cutoff (the last bar time the decision used) and the publication watermark it read (the daily publication id and source fingerprint);
+  - for each bar used, its completion time and its receipt time, and the time the record was written;
   - input fingerprints (daily freeze source fingerprint and model version; minute evidence digest);
   - levels (U, L, D or the opening range) and basket membership (the 25 names, as frozen pre-open);
   - the reference mark and its minute (or the reason it is unknown);
@@ -179,6 +192,13 @@ The Evidence view still shows C1 to C8 as open questions. That stays until appro
   - target excluded;
   - 09:15–09:29 range;
   - completed five-minute bars only;
+  - entry: a close equal to the range high is no entry; strictly above is an entry at that clock;
+  - short mirror: a close equal to the range low is no entry;
+  - aligned: a spread exactly 1e-12 is not aligned; both spreads must be strictly above it;
+  - one first hit per policy and side: a second qualifying clock is ignored;
+  - clock 09:35 reads bars through 09:34 only;
+  - a fully observed day with no hit through 14:45 is "observed no hit", not missing;
+  - one missing prefix minute makes the day incomplete, not "observed no hit";
   - equality at the range high is not a recross;
   - 14:50 last check and 14:55 forced decision;
   - +1 minute with zero volume becomes unknown, with no substitution;
@@ -187,6 +207,9 @@ The Evidence view still shows C1 to C8 as open questions. That stays until appro
   - 1e-12 tolerance at the aligned comparison.
 - **Journal:**
   - every state writes one record;
+  - "observed no hit", "unknown" and "incomplete" are distinct records;
+  - event and decision ids are stable across replays;
+  - receipt time and completion time are kept per bar, and the cutoff is never later than the decision clock;
   - corrections supersede and never rewrite;
   - availability time is never later than decision time for a dated observation;
   - retrospective labels hold.

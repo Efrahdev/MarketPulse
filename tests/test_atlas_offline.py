@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -35,8 +36,9 @@ def pins_of(m):
 
 def expected(m):
     """Independent expected pins: recomputed from the inputs and the code, never read from a view."""
-    return {"contract": atlas.CONTRACT, "model_version": atlas.code_version(), "source_fingerprint": m.fingerprint,
-            "inputs_digest": off.inputs_digest(pins_of(m)), "target": off.target_of(m)}
+    return {"contract": atlas.CONTRACT, "producer": off.PRODUCER, "model_version": atlas.code_version(),
+            "source_fingerprint": m.fingerprint, "inputs_digest": off.inputs_digest(pins_of(m)),
+            "target": off.target_of(m), "evidence": off.evidence_quality(m, None)}
 
 
 class Base(unittest.TestCase):
@@ -234,7 +236,7 @@ class Refusals(Base):
         self.refused(self.consumer(M1), "failed", "body is malformed")
 
     def test_wrong_model(self):
-        self.refused(atlas_view.Consumer(self.root, {**expected(M1), "model_version": "0" * 64}), "failed", "producer version")
+        self.refused(atlas_view.Consumer(self.root, {**expected(M1), "model_version": "0" * 64}), "failed", "model version")
 
     def test_wrong_source(self):
         self.refused(atlas_view.Consumer(self.root, {**expected(M1), "source_fingerprint": M2.fingerprint}), "failed", "another source")
@@ -282,6 +284,239 @@ class Refusals(Base):
         self.assertEqual(c.serve()[0], 200)
 
 
+def clone_view(root, src_ptr, pid):
+    """A second, fully valid view of the same evidence under a new id (for races between valid publications)."""
+    src = Path(root) / "views" / src_ptr["view"]
+    P = json.loads((src / "body.json").read_bytes())
+    P["publication"]["id"] = pid
+    body = atlas.encode(P)
+    sha = off.sha256_bytes(body)
+    meta = json.loads((src / "meta.json").read_bytes())
+    meta.update({"publication_id": pid, "bytes": len(body), "sha256": sha})
+    name = f"{pid}-{sha[:12]}"
+    d = Path(root) / "views" / name
+    d.mkdir()
+    (d / "body.json").write_bytes(body)
+    (d / "meta.json").write_bytes(off.canonical(meta))
+    return off.canonical({"publication_id": pid, "view": name, "sha256": sha, "bytes": len(body)})
+
+
+class Races(Base):
+    """Deterministic barriers between a validation that has returned and its commit."""
+
+    def gate_first_validation(self, c):
+        """Wrap c._validate: the first call returns its result, then waits until the test releases it."""
+        returned, release, real, calls = threading.Event(), threading.Event(), c._validate, []
+
+        def gated(*a):
+            entry = real(*a)
+            calls.append(entry["pid"])
+            if len(calls) == 1:
+                returned.set()
+                self.assertTrue(release.wait(10))
+            return entry
+        c._validate = gated
+        return returned, release, calls
+
+    def late(self, c):
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("reply", c._reply()))
+        t.start()
+        return t, out
+
+    def test_expect_between_validation_and_commit_never_serves_or_caches_the_old_view(self):
+        self.publish(M1)
+        c = self.consumer(M1)
+        returned, release, _ = self.gate_first_validation(c)
+        t, out = self.late(c)
+        self.assertTrue(returned.wait(10))               # A validated, not yet committed; CURRENT still names A
+        c.expect({**expected(M1), "target": {**off.target_of(M1), "as_of_session": "2099-01-01"}})
+        release.set()
+        t.join(10)
+        code, body, st = out["reply"]
+        self.assertEqual((code, st["state"]), (503, "stale"))      # judged again under the new pins
+        r = c.readiness()
+        self.assertEqual((r["state"], r["publication_id"]), ("stale", None))
+        self.assertIsNone(c._state[3])                    # nothing of A was cached for the new epoch
+
+    def test_a_late_old_validation_cannot_reinstall_or_downgrade_a_newer_one(self):
+        self.publish(M1)
+        ptr1 = (self.root / "CURRENT").read_bytes()
+        ptr2 = clone_view(self.root, off.read_pointer(self.root), 2)
+        c = self.consumer(M1)
+        returned, release, _ = self.gate_first_validation(c)
+        t, out = self.late(c)
+        self.assertTrue(returned.wait(10))               # publication 1 validated, commit pending
+        (self.root / "CURRENT").write_bytes(ptr2)
+        self.assertEqual(c.readiness()["publication_id"], 2)       # publication 2 validated and committed
+        release.set()
+        t.join(10)
+        code, _, st = out["reply"]
+        self.assertEqual((code, st["state"]), (503, "stale"))
+        self.assertIn("superseded by publication 2", st["detail"])
+        r = c.readiness()
+        self.assertEqual((r["state"], r["publication_id"]), ("ready", 2))
+        (self.root / "CURRENT").write_bytes(ptr1)          # and a pointer rolled back is refused, not served
+        self.assertEqual(c.serve()[0], 503)
+
+    def test_statuses_and_expected_pins_are_private_copies(self):
+        self.publish(M1)
+        exp = expected(M1)
+        c = atlas_view.Consumer(self.root, exp)
+        exp["target"]["as_of_session"] = "2099-01-01"      # the caller's dict changes after construction
+        exp["evidence"]["label"] = "changed"
+        st = c.effective_status()
+        self.assertEqual(st["state"], "ready")
+        st["target"]["as_of_session"] = "tampered"
+        st["evidence"]["label"] = "tampered"
+        st["state"] = "tampered"
+        again = c.effective_status()
+        self.assertEqual((again["state"], again["target"]["as_of_session"], again["evidence"]["label"]),
+                         ("ready", off.target_of(M1)["as_of_session"], "retrospective"))
+        self.assertEqual(c.readiness()["last_session"], off.target_of(M1)["as_of_session"])
+        code, body = c.serve()
+        self.assertIsInstance(body, bytes)
+
+
+class MetadataRefusals(Base):
+    """Warm and fresh consumers give the same answer for every metadata change; nothing in meta is ignored."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish(M1)
+        self.view = self.root / "views" / off.read_pointer(self.root)["view"]
+        self.meta = json.loads((self.view / "meta.json").read_bytes())
+
+    def answer(self, c):
+        code, body = c.serve()
+        return code, (body["atlas"]["state"], body["atlas"]["detail"]) if code == 503 else len(body)
+
+    def test_warm_and_fresh_agree_on_every_metadata_change(self):
+        cases = {
+            "conflicting target": ({"target": {**self.meta["target"], "as_of_session": "2099-01-01"}}, "as-of target"),
+            "producer": ({"producer": "someone-else/9"}, "producer"),
+            "last session": ({"last_session": "2001-01-01"}, "last session"),
+            "evidence": ({"evidence": {**self.meta["evidence"], "reconstructed": True}}, "evidence"),
+            "pins": ({"pins": {**self.meta["pins"], "warmstart": {"x": 1}}}, "pins do not hash"),
+            "target not an object": ({"target": 5}, "malformed"),
+            "boolean id": ({"publication_id": True}, "malformed"),
+            "evidence not an object": ({"evidence": ["x"]}, "malformed"),
+            "digest not hex": ({"inputs_digest": "nothex"}, "malformed"),
+        }
+        original = (self.view / "meta.json").read_bytes()
+        for what, (over, why) in cases.items():
+            with self.subTest(what):
+                (self.view / "meta.json").write_bytes(original)
+                warm = self.consumer(M1)
+                self.assertEqual(warm.serve()[0], 200)
+                (self.view / "meta.json").write_bytes(off.canonical({**self.meta, **over}))
+                w, f = self.answer(warm), self.answer(self.consumer(M1))
+                self.assertEqual(w, f)
+                self.assertEqual((w[0], w[1][0]), (503, "failed"))
+                self.assertIn(why, w[1][1])
+                self.assertIsNone(warm.readiness()["publication_id"])
+                (self.view / "meta.json").write_bytes(original)
+                self.assertEqual(warm.serve()[0], 200)    # and recovers once the metadata is right again
+
+    def test_missing_metadata_is_refused_warm_and_fresh(self):
+        warm = self.consumer(M1)
+        self.assertEqual(warm.serve()[0], 200)
+        (self.view / "meta.json").unlink()
+        w, f = self.answer(warm), self.answer(self.consumer(M1))
+        self.assertEqual(w, f)
+        self.assertEqual(w[1][0], "failed")
+        self.assertIn("missing", w[1][1])
+
+    def write_consistent(self, body_pub=None, meta_over=None, pid=2):
+        P = json.loads((self.view / "body.json").read_bytes())
+        P["publication"].update({"id": pid, **(body_pub or {})})
+        body = atlas.encode(P)
+        sha = off.sha256_bytes(body)
+        meta = {**self.meta, "publication_id": pid, "bytes": len(body), "sha256": sha, **(meta_over or {})}
+        name = f"{pid}-{sha[:12]}"
+        (self.root / "views" / name).mkdir()
+        (self.root / "views" / name / "body.json").write_bytes(body)
+        (self.root / "views" / name / "meta.json").write_bytes(off.canonical(meta))
+        (self.root / "CURRENT").write_bytes(off.canonical({"publication_id": pid, "view": name, "sha256": sha,
+                                                           "bytes": len(body)}))
+
+    def test_a_consistent_view_from_another_producer_is_refused(self):
+        self.write_consistent({"producer": "other/1"}, {"producer": "other/1"})
+        self.assertEqual(self.answer(self.consumer(M1)), (503, ("failed", "The view was made by another producer")))
+
+    def test_a_consistent_view_with_other_evidence_is_refused(self):
+        ev = {**self.meta["evidence"], "label": "something else"}
+        self.write_consistent({"evidence": ev}, {"evidence": ev})
+        code, (state, detail) = self.answer(self.consumer(M1))
+        self.assertEqual((code, state), (503, "failed"))
+        self.assertIn("evidence quality", detail)
+
+    def test_a_body_read_error_is_a_refusal_not_an_exception(self):
+        body_path = str(self.view / "body.json")
+        real = open
+
+        def failing(path, *a, **k):
+            if str(path) == body_path:
+                raise PermissionError("denied")
+            return real(path, *a, **k)
+        with mock.patch("builtins.open", failing):
+            code, (state, detail) = self.answer(self.consumer(M1))
+        self.assertEqual((code, state), (503, "failed"))
+        self.assertIn("could not be read", detail)
+
+
+class UnchangedNeedsAValidView(Base):
+    """The producer's "unchanged" shortcut validates the current view in full; otherwise it republishes higher."""
+
+    def corruptions(self):
+        def view():
+            return self.root / "views" / off.read_pointer(self.root)["view"]
+
+        def truncate():
+            b = (view() / "body.json").read_bytes()
+            (view() / "body.json").write_bytes(b[:-7])
+
+        def wrong_producer():
+            meta = json.loads((view() / "meta.json").read_bytes())
+            (view() / "meta.json").write_bytes(off.canonical({**meta, "producer": "other/1"}))
+        return {"truncated body": truncate,
+                "missing body": lambda: (view() / "body.json").unlink(),
+                "invalid metadata": lambda: (view() / "meta.json").write_bytes(b"{nope"),
+                "wrong producer": wrong_producer,
+                "garbage pointer": lambda: (self.root / "CURRENT").write_bytes(b"garbage")}
+
+    def test_bad_current_view_is_replaced_by_a_higher_publication(self):
+        for what, corrupt in self.corruptions().items():
+            with self.subTest(what):
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.publish(M1)
+                corrupt()
+                self.assertEqual(self.consumer(M1).serve()[0], 503)
+                out = self.publish(M1, at=AT + timedelta(minutes=5))
+                self.assertEqual((out["outcome"], out["publication_id"]), ("published", 2))
+                self.assertNotEqual(out["previous"]["state"], "ready")
+                r = self.consumer(M1).readiness()
+                self.assertEqual((r["state"], r["publication_id"]), ("ready", 2))
+                self.assertEqual(self.publish(M1)["outcome"], "unchanged")   # and is unchanged once valid
+
+    def test_failed_final_swap_over_a_bad_view_then_recovery(self):
+        self.publish(M1)
+        view = self.root / "views" / off.read_pointer(self.root)["view"]
+        (view / "body.json").write_bytes((view / "body.json").read_bytes()[:-3])
+
+        def boom(s):
+            if s == "replace_pointer":
+                raise OSError("fault at the final swap")
+        with self.assertRaises(off.Failed):
+            self.publish(M1, fault=boom)
+        self.assertEqual(off.read_pointer(self.root)["publication_id"], 1)
+        code, body = self.consumer(M1).serve()
+        self.assertEqual((code, body["atlas"]["state"]), (503, "failed"))     # the bad view is never served
+        out = self.publish(M1)
+        self.assertEqual((out["outcome"], out["publication_id"]), ("published", 3))   # 2 was left orphaned
+        self.assertEqual(self.consumer(M1).readiness()["publication_id"], 3)
+
+
 class ReadOnlyConsumer(Base):
     """Inside the consumer: no Atlas kernel, no database, no archive, no file outside the view root, even on failure."""
 
@@ -302,6 +537,7 @@ class ReadOnlyConsumer(Base):
                                                                           "read_tail", "compose_from", "inputs")]
         patches += [mock.patch.object(atlas_inputs, "from_database", trap)]
         exp1, exp2 = expected(M1), expected(M2)
+        threads = threading.active_count()
         for p in patches:
             p.start()
         try:
@@ -317,6 +553,7 @@ class ReadOnlyConsumer(Base):
             for p in patches:
                 p.stop()
         trap.assert_not_called()
+        self.assertEqual(threading.active_count(), threads)
         base = str(Path(self.tmp.name).resolve())
         self.assertTrue(opened)
         for path in opened:
@@ -326,8 +563,8 @@ class ReadOnlyConsumer(Base):
     def test_the_consumer_module_imports_no_kernel_numpy_pandas_or_database(self):
         code = ("import sys; sys.path.insert(0, 'src'); import market_pulse.intelligence.atlas_view; "
                 "bad = [m for m in ('numpy', 'pandas', 'duckdb', 'zipfile', 'market_pulse.intelligence.atlas', "
-                "'market_pulse.intelligence.atlas_warmstart', 'market_pulse.intelligence.atlas_inputs', "
-                "'threading') if m in sys.modules]; print(bad)")
+                "'market_pulse.intelligence.atlas_warmstart', 'market_pulse.intelligence.atlas_inputs') "
+                "if m in sys.modules]; print(bad)")
         out = subprocess.run([sys.executable, "-I", "-c", code], cwd=ROOT, capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout.strip(), "[]")
         src = (ROOT / "src/market_pulse/intelligence/atlas_view.py").read_text(encoding="utf-8")

@@ -109,10 +109,11 @@ def fixture_inputs(args):
     return m, pins, off.evidence_quality(m, report), off.target_of(m), stamp
 
 
-def expected_pins(m, pins, target):
+def expected_pins(m, pins, target, evidence):
     from market_pulse.intelligence import atlas, atlas_offline as off
-    return {"contract": atlas.CONTRACT, "model_version": atlas.code_version(), "source_fingerprint": m.fingerprint,
-            "inputs_digest": off.inputs_digest(pins), "target": target}
+    return {"contract": atlas.CONTRACT, "producer": off.PRODUCER, "model_version": atlas.code_version(),
+            "source_fingerprint": m.fingerprint, "inputs_digest": off.inputs_digest(pins), "target": target,
+            "evidence": evidence}
 
 
 def report_consumer(out, expected, extra_fp=None):
@@ -169,8 +170,8 @@ def main(argv=None):
             return 1
         print("publish", json.dumps(out, sort_keys=True))
         fresh = synthetic_inputs()                      # expected pins from a new panel, not from the view
-        p2, _, t2 = synthetic_evidence(fresh)
-        return report_consumer(args.out, expected_pins(fresh, p2, t2))
+        p2, e2, t2 = synthetic_evidence(fresh)
+        return report_consumer(args.out, expected_pins(fresh, p2, t2, e2))
 
     try:
         m, pins, evidence, target, stamp = fixture_inputs(args)
@@ -188,7 +189,7 @@ def main(argv=None):
             return 1
         print("publish", json.dumps(out, sort_keys=True))
         return 0
-    return report_consumer(args.out, expected_pins(m, pins, target), args.expect_source_fingerprint)
+    return report_consumer(args.out, expected_pins(m, pins, target, evidence), args.expect_source_fingerprint)
 
 
 if __name__ == "__main__":
