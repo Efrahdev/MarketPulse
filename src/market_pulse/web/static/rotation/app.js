@@ -341,11 +341,11 @@ async function research(main) {
   const levels = Object.entries(r.levels).map(([lvl, d]) => {
     const models = Object.entries(d.models).filter(([, v]) => !v.status);
     const hs = Object.keys(models[0]?.[1] || {});
-    const rowsHtml = models.map(([name, v]) => `<tr><td class="l"><b>${esc(name)}</b></td>${hs.map((h) => `<td class="${cls(v[h].mean_ic_independent)}">${fmt(v[h].mean_ic_independent, 3)}</td><td>${v[h].t_stat_independent ?? '–'}</td><td class="${cls(v[h].net_of_cost_pct)}">${signed(v[h].net_of_cost_pct)}</td><td class="muted">${v[h].independent_dates}</td>`).join('')}</tr>`).join('');
+    const rowsHtml = models.map(([name, v]) => `<tr><td class="l"><b>${esc(name)}</b></td>${hs.map((h) => `<td class="${cls(v[h].mean_ic_independent)}">${fmt(v[h].mean_ic_independent, 3)}</td><td>${v[h].t_stat_independent ?? '–'}</td><td class="${cls(v[h].top_minus_bottom_tercile_pct)}">${signed(v[h].top_minus_bottom_tercile_pct)}</td><td class="muted">${v[h].independent_dates}</td>`).join('')}</tr>`).join('');
     const gated = Object.entries(d.models).filter(([, v]) => v.status).map(([n, v]) => `<span class="code">${esc(n)}: ${esc(v.status)} – ${esc(v.reason)}</span>`).join('');
     const sg = d.signals;
     return `<div class="card"><h2>${esc(lvl)} models</h2><div class="scroll"><table><thead><tr><th class="l">Model</th>${hs.map((h) => `<th colspan="4">${esc(h.slice(1))} sessions ahead</th>`).join('')}</tr>
-      <tr><th></th>${hs.map(() => '<th>IC</th><th>t</th><th>Top−bottom net</th><th>Indep.</th>').join('')}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
+      <tr><th></th>${hs.map(() => '<th>IC</th><th>t</th><th>Top−bottom</th><th>Indep.</th>').join('')}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
       <p class="note">${gated}</p><h3>Signals</h3><p class="note">${sg.signals.length} episodes · precision ${sg.precision ?? '–'} (${sg.judged} judged) · recall ${sg.recall ?? '–'} of ${sg.events} leadership events.</p></div>`;
   }).join('');
   main.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Read this first</h2><p>${esc(r.caution)}</p>

@@ -4,6 +4,7 @@ This file keeps the history, measurements and reasons behind Market Pulse Zerodh
 
 ## 15 December 2026
 
+- Tracker 21: trading costs left the app. The Short-term strategy's expected value no longer subtracts `costs_pct_roundtrip`, and rotation research no longer reports a spread net of `round_trip_cost_pct`; both settings are gone. `backtest/costs.py` holds the one Zerodha cost function (brokerage, STT, NSE transaction charge, SEBI fee, stamp duty, GST, DP) with dated rate eras in `config/zerodha_costs.json` (the 2026-04-01 era read from zerodha.com/charges on 14 Dec 2026, futures STT 0.05% on the sell side after Budget 2026), and the tax rules (STCG 20%, LTCG 12.5% above ₹1.25 lakh, business income at the slab rate, 4% cess).
 - Tracker 12: `CLAUDE.md` cut from 84 KB to about 13 KB (rules and current architecture); the former file is kept below.
 - Tracker 14: the Relative Strength chart's two axes now come from one Atlas run. Before, X was the Rotation engine's RS (its turnover-filtered universe) and Y was Atlas R (the Atlas roster and returns), so a stock could sit on the chart with X and Y from different universes. The Atlas producer now publishes `x5`/`x20` per stock (the one RS kernel on its own returns and eligibility) and per sector (the median over the same eligible members as R). Stocks only in the Rotation workspace now show no RS on that tab.
 

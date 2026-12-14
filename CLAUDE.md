@@ -27,7 +27,7 @@ A local NSE analytics app for one Windows 11 laptop (i5-1335U, 16 GB RAM, NVMe S
 - Report measured results, not claims. Nothing is "ready" until the end-to-end checks pass.
 - Pages show only data, labels, headings and status lines. Any text that explains goes behind a small (i) info icon (`mpInfo` in `web/static/perf.js`).
 - Every stock name on the dashboard gets the tiny chart mark (`mpChartMark` in `perf.js`); clicking the name still opens the stock card.
-- Trading costs (brokerage, taxes) belong in the backtest module only, not in the app.
+- Trading costs (brokerage, taxes) belong in the backtest module only, not in the app: signals, odds and expected values are gross. One Zerodha cost function and the tax rules: `backtest/costs.py`, rates in dated eras in `config/zerodha_costs.json` (check zerodha.com/charges before trusting an era marked unverified). Nothing outside `backtest/` imports it.
 - No backtests and no multi-year backfill until the owner chooses a data vendor.
 
 ## Git and releases
