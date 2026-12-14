@@ -9,12 +9,6 @@ the running server, no schedule, no config change. Output goes to a folder you n
               read-only: publish one view. The manifest must hash to --manifest-sha256 or nothing is read.
   verify      recompute the expected pins from the same immutable inputs in a new process (input reads only, no
               kernels) and check the published view through the detached Consumer (GET / status / readiness).
-              With --pin-out FILE it also writes the trusted daily pin the app's Atlas route needs (atlas_route.py).
-              It needs, from the operator: --publication-id N and --sha256 S as the fixture run printed them (never
-              read from CURRENT), and --daily-generation G and --gate-receipt R from the app's current Atlas status
-              (anti-replay: a pin is valid for that one daily publication only). It recomputes itself, from the same
-              immutable copy, the daily session and the Rotation daily source fingerprint and model version that
-              the app's engine must have published; a pin for other daily data is refused by the app.
 
 Exit codes: 0 ok, 1 refused or failed, 2 bad arguments or a guard tripped.
 
@@ -24,9 +18,7 @@ Example (PC, project root; <private> folders are outside the repository):
       --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view
   .\\.venv\\Scripts\\python.exe -B scripts\\atlas_offline_proof.py verify --db <immutable copy>.duckdb ^
       --through 2026-12-11 --assume-current-reference ^
-      --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view ^
-      --publication-id <id printed by fixture> --sha256 <sha256 printed by fixture> ^
-      --daily-generation <from the Atlas status> --gate-receipt <from the Atlas status> --pin-out <private>\\atlas_pin.json
+      --manifest-sha256 54e30bba5decc4f18ab9d4ea6c14b256aac04815de4ea0e48f37ba76b757ae78 --out <private>\\atlas_view
   then compare the served body with the independent anchors (tolerance 5e-7 on the 6-digit wire):
   .\\.venv\\Scripts\\python.exe -B scripts\\atlas_oracle_compare.py --evidence <private>\\atlas_sector_evidence.json ^
       --receipt <private>\\verification_receipt.json --payload <private>\\atlas_view\\views\\<id>-<sha12>\\body.json
@@ -68,29 +60,6 @@ def synthetic_inputs(T=230, N=48, seed=7):
     return atlas.from_arrays(days, [f"S{j:02d}" for j in range(N)], ret, eligible,
                              np.broadcast_to(sec_idx, (T, N)), sectors, np.broadcast_to(ind_idx, (T, N)), industries,
                              ["assumed"] * T, {s: s.split(":")[1].upper() for s in sectors}, source="synthetic")
-
-
-def synthetic_daily_identity(m):
-    """Engineering stand-in for the Rotation daily identity of the synthetic panel (no Rotation data exists for it)."""
-    import hashlib
-    from market_pulse.intelligence import atlas_offline as off
-    return {"session": off.target_of(m)["as_of_session"],
-            "source_fingerprint": hashlib.sha256(("synthetic-daily|" + m.fingerprint).encode()).hexdigest()[:24],
-            "model_version": "synthetic-daily/1"}
-
-
-def rotation_daily_identity(db, session):
-    """The Rotation daily identity of `session` recomputed from the immutable copy, read-only, with the engine's own
-    functions: the newest daily snapshot's input fingerprint and the model version (Engine.daily passes the same)."""
-    import duckdb
-    from market_pulse.intelligence import compute, snapshots
-    with duckdb.connect(str(Path(db).resolve()), read_only=True) as conn:
-        result = compute.run(compute.load_inputs(conn, session, "daily"))
-    sessions = result.inputs.panel.sessions
-    if not sessions or sessions[-1] != session:
-        raise ValueError(f"the copy's newest daily session is {sessions[-1] if sessions else None}, not {session}")
-    return {"session": session.isoformat(), "source_fingerprint": snapshots.fingerprint(result, len(sessions) - 1),
-            "model_version": result.model_version}
 
 
 def synthetic_evidence(m):
@@ -147,33 +116,6 @@ def expected_pins(m, pins, target, evidence):
             "evidence": evidence}
 
 
-def write_pin(path, expected, publication_id, sha256, daily):
-    """The trusted daily pin: recomputed expected pins and daily identity, plus the publication id and sha256 the
-    producer reported and the gate the operator read from the app's status. Atomic."""
-    from market_pulse.intelligence import atlas_route
-    pin = {"kind": atlas_route.PIN_KIND, **expected, "publication_id": publication_id, "sha256": sha256,
-           "daily": daily,
-           "label": "Engineering fixture pin: retrospective, reference assumed where provenance says so; "
-                    "not dated observations and not an operational pin.",
-           "written_at": datetime.now(timezone.utc).isoformat()}
-    atlas_route.check_pin(pin)
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(pin, sort_keys=True, indent=1), encoding="utf-8")
-    import os
-    os.replace(tmp, path)
-    print("pin written:", path.name, "publication", publication_id, "for gate", daily["receipt"])
-
-
-def gate_args(args):
-    """The operator's gate values (anti-replay) for --pin-out; None when missing or malformed."""
-    g, r = getattr(args, "daily_generation", None), getattr(args, "gate_receipt", None)
-    if not (isinstance(g, int) and g > 0 and isinstance(r, str) and len(r) == 32
-            and all(c in "0123456789abcdef" for c in r)):
-        return None
-    return {"daily_generation": g, "receipt": r}
-
-
 def report_consumer(out, expected, extra_fp=None):
     from market_pulse.intelligence import atlas_view
     if extra_fp and extra_fp != expected["source_fingerprint"]:
@@ -201,9 +143,6 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("synthetic")
     s.add_argument("--out", required=True)
-    s.add_argument("--pin-out", help="also write a pin for the synthetic view (engineering smoke tests only)")
-    s.add_argument("--daily-generation", type=int, help="for --pin-out: the daily generation in the Atlas status")
-    s.add_argument("--gate-receipt", help="for --pin-out: the gate receipt in the Atlas status")
     for name in ("fixture", "verify"):
         f = sub.add_parser(name)
         f.add_argument("--db", required=True)
@@ -213,22 +152,7 @@ def main(argv=None):
         f.add_argument("--out", required=True)
         if name == "verify":
             f.add_argument("--expect-source-fingerprint", help="an independent fingerprint to require as well")
-            f.add_argument("--publication-id", type=int, help="the id the fixture run printed (for --pin-out)")
-            f.add_argument("--sha256", help="for --pin-out: the body sha256 the fixture run printed (required)")
-            f.add_argument("--pin-out", help="write the trusted daily pin here (outside the repository)")
-            f.add_argument("--daily-generation", type=int, help="for --pin-out: the daily generation in the Atlas status")
-            f.add_argument("--gate-receipt", help="for --pin-out: the gate receipt in the Atlas status")
     args = ap.parse_args(argv)
-    pin_out = getattr(args, "pin_out", None)
-    if pin_out and (ROOT == Path(pin_out).resolve().parent or ROOT in Path(pin_out).resolve().parents):
-        print("REFUSED: --pin-out is inside the repository; pins stay outside it")
-        return 2
-    if pin_out and gate_args(args) is None:
-        print("REFUSED: --pin-out needs --daily-generation and --gate-receipt (32 hex) from the app's Atlas status")
-        return 2
-    if pin_out and args.cmd == "verify" and not (args.publication_id and args.sha256 and len(args.sha256) == 64):
-        print("REFUSED: --pin-out needs --publication-id and --sha256 exactly as the fixture run printed them")
-        return 2
     bad = guard_paths(args)
     if bad:
         print("REFUSED:", bad)
@@ -247,12 +171,7 @@ def main(argv=None):
         print("publish", json.dumps(out, sort_keys=True))
         fresh = synthetic_inputs()                      # expected pins from a new panel, not from the view
         p2, e2, t2 = synthetic_evidence(fresh)
-        exp = expected_pins(fresh, p2, t2, e2)
-        rc = report_consumer(args.out, exp)
-        if rc == 0 and args.pin_out:
-            daily = {**synthetic_daily_identity(fresh), **gate_args(args)}
-            write_pin(args.pin_out, exp, out["publication_id"], out["sha256"], daily)
-        return rc
+        return report_consumer(args.out, expected_pins(fresh, p2, t2, e2))
 
     try:
         m, pins, evidence, target, stamp = fixture_inputs(args)
@@ -270,28 +189,7 @@ def main(argv=None):
             return 1
         print("publish", json.dumps(out, sort_keys=True))
         return 0
-    exp = expected_pins(m, pins, target, evidence)
-    if args.pin_out:
-        exp = {**exp, "min_publication_id": args.publication_id, "sha256": args.sha256}
-    rc = report_consumer(args.out, exp, args.expect_source_fingerprint)
-    if rc != 0 or not args.pin_out:
-        return rc
-    from market_pulse.intelligence import atlas_view
-    got = atlas_view.Consumer(args.out, exp).readiness()
-    if got["publication_id"] != args.publication_id:
-        print(f"REFUSED: the view serves publication {got['publication_id']}, not {args.publication_id}; no pin written")
-        return 1
-    try:
-        daily = {**rotation_daily_identity(args.db, date.fromisoformat(args.through)), **gate_args(args)}
-    except Exception as exc:                            # no daily identity: no pin (the app keeps the map refused)
-        print("FAILED: the Rotation daily identity could not be recomputed:", type(exc).__name__, exc)
-        return 1
-    if daily["session"] != target["as_of_session"]:
-        print(f"REFUSED: the daily session {daily['session']} is not the map's as-of session; no pin written")
-        return 1
-    clean = {k: v for k, v in exp.items() if k not in ("min_publication_id", "sha256")}
-    write_pin(args.pin_out, clean, args.publication_id, args.sha256, daily)
-    return 0
+    return report_consumer(args.out, expected_pins(m, pins, target, evidence), args.expect_source_fingerprint)
 
 
 if __name__ == "__main__":

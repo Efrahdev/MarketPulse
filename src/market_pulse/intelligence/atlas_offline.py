@@ -1,7 +1,7 @@
 """Forward Atlas offline precompute into an immutable view: FIXTURE-ONLY engineering proof (draft PR 29).
 
 Nothing in the app imports or schedules this module: no startup hook, timer, launcher, config switch or route.
-The app only reads what it publishes (atlas_route.py, behind a default-off control). This module is
+The live map is still computed in-process (engine.py -> atlas_publisher.Publisher -> atlas.Store). This module is
 run by hand through scripts/atlas_offline_proof.py on a synthetic panel or on an immutable fixture copy, never on
 the operating database. Any operational trigger would be a separate change with its own approval.
 

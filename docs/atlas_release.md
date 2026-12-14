@@ -66,16 +66,13 @@ Hold the release if any of these is true:
 
 ## 3. Rollback (reversible, smallest first)
 
-From candidate 19 the routes read only the validated offline view (section 7); the in-process producer and its
-`producer_enabled` switch are no longer on this path.
-
-1. **Switch off the offline view.** `scripts\atlas_view_control.cmd disable`, or delete `config\atlas_view.local.json`. The routes answer 503 "disabled" at the next request (the control is checked by file time on every request) and `/api/version` says the same. No restart. An open tab drops the map on its next feed tick and shows the reason.
+1. **Switch off the producer.** Set `"producer_enabled": false` in `config/atlas.json`. The route answers 503 "disabled" at once (the switch is read on every request, cached by file time), and on its next step the engine cancels a running build (it stops at its next pause point and its result is refused). No restart. An open tab shows the disabled reason and clears the map.
 2. **Hide the tab.** Set `ATLAS_ENABLED = false` in `src/market_pulse/web/static/legacy/js/core.js`. The tab disappears and `#atlas` falls back to Rotation. Needs an owner-run app restart and a browser reload.
-3. **Revert the code.** Check out `9e655f3758635d6149e94ec6a697a8033e305e0b` (proof 18, the in-process producer path) or `git revert` the candidate 19 commit on a branch. There are no database writes or migrations to undo; the control, the views and the pins live outside Git. A browser left open on a server reverted to `main` (no `atlas` in `/api/version`) withdraws the map on its next feed tick and asks for a page refresh (section 7.5).
+3. **Revert the code.** `git revert` the candidate commits on a branch. There are no database writes or migrations to undo, and the warm-start manifest lives under `data/` outside Git.
 
 ## 4. Rollback receipt
 
-Record: the time (IST), which level was used, the commit checked out, `scripts\\atlas_view_control.cmd status` (booleans only), the `/api/rotation/atlas/status` reply after the change, and confirmation that the Rotation tab still loads.
+Record: the time (IST), which level was used, the commit checked out, the value of `producer_enabled`, the `/api/rotation/atlas/status` reply after the change, and confirmation that the Rotation tab still loads.
 
 ## 5. Local rollout and rollback plan (guidance only; owner-run, nothing here is automated)
 
@@ -98,7 +95,7 @@ Record: the time (IST), which level was used, the commit checked out, `scripts\\
 ### 5.2 Prerequisites that this repository cannot satisfy by itself
 
 - The live checkout's `HEAD` equals the base above. Otherwise the patch may not apply: hold and report.
-- No dirty or untracked file in the live checkout collides with the patch's 25 files (8 modified, 17 new) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
+- No dirty or untracked file in the live checkout collides with the patch's files (candidate 21: 31 files, 9 modified, 22 new; recount with `git diff --name-status %BASE% %CAND% -- src config scripts`) under `src`, `config` and `scripts`. Docs and tests are deliberately left out of the patch, because `CLAUDE.md` and `AGENTS.md` are likely dirty there.
 - DuckDB-gated tests pass on the PC (they cannot run in the build environment).
 - Git for Windows, `curl` and PowerShell are present (all three are standard on Windows 10+). No package install.
 
@@ -200,9 +197,7 @@ The candidate writes nothing to the database. The producer keeps immutable bytes
 
 Record the rollback receipt from section 4, plus `head_before.txt`, the patch sha256 and both build ids.
 
-## 6. Publication scheduling: what the PC must validate (superseded by section 7 on this branch)
-
-Kept as the record of proof 18 and earlier. From candidate 19 the engine runs no Atlas producer, so these checks apply only after a code rollback to `9e655f37`.
+## 6. Publication scheduling: what the PC must validate (unreleased candidate)
 
 What changed: `intelligence/atlas_publisher.py`. The engine step decides with the unchanged `atlas.Retry` policy and, when a build is due, reads only `atlas_warmstart.snapshot` (database tail, reference observations) on its own reader. That evidence is handed over whole. One daemon thread (`atlas-publish-N`) does the archive prefix, the private in-memory join, `compute` and the encoded body, as admission kind `atlas` (below `warm`, no total wait cap, at most 10 s per pause point). At most one build runs; a newer target cancels it at its next pause point and is the only one pending. The swap is one locked check: same target, same enabled period, same daily bundle, same warm-start file stamp, not shut down. `published_at` is taken at that swap and written into the body and the status together; `build_started_at`, `snapshot_ms`, `read_ms`, `compute_ms` and `encode_ms` sit beside it in the status.
 
@@ -223,49 +218,69 @@ Checks (record numbers, not pass or fail only):
 9. **Contention:** a running build still takes CPU between pause points (the pinned kernels have no inner pause points), so measure chart-open and request latency during a cold build against the same with the producer off. This is the remaining cost; it is not zero.
 10. **Memory:** peak process memory during a cold build against the previous candidate. The tail frame now lives until the build ends.
 
-## 7. Offline view mode (candidates 19 and 20; unreleased, held, default off)
 
-**Approval: none recorded. Not a partial live release.** Only the daily map and Discovery are backed by data; every other Evidence view stays visibly unavailable.
+## 7. Candidate 21: latest completed EOD observation (14 Dec 2026; unreleased, no approval recorded)
 
-### 7.1 What serves the routes
+**Approval: none recorded.** Owner scope of 14 Dec 11:25 IST: ship the latest completed EOD observation only, with
+the genuine warm-up H40 and H20 need; no January–August population extension or alternate-population replay as a
+gate; no production database copy or stop; no historic UI range as a prerequisite.
 
-`/api/rotation/atlas`, `/api/rotation/atlas/status` and the `atlas` part of `/api/version` are answered by `intelligence/atlas_route.py` from an offline view published by `atlas_offline.py` and checked by `atlas_view.Consumer`. The engine computes, schedules and warm-starts no Atlas map, on success or failure; it passes only the daily identity it already has: session, the generation of the daily put, and the daily snapshot's own input fingerprint and model version. There is no fallback: anything off, missing or wrong is a 503 with the reason.
+### 7.1 Why the offline view of candidates 19 and 20 is not this release
 
-Three inputs, none derived from another:
-- the control `config\atlas_view.local.json` (git-ignored; absent means off), written only by `scripts\atlas_view_control.cmd enable|disable|status`;
-- the view root (an offline publication's `CURRENT` and `views/`), outside the repository;
-- the trusted daily pin, written only by the verifier (`atlas_offline_proof.py verify ... --publication-id N --sha256 S --daily-generation G --gate-receipt R --pin-out FILE`). The verifier recomputes from the copy itself: contract, producer, model version, source fingerprint, inputs digest, as-of target, evidence (receipt) quality, and the Rotation daily identity (the engine's own `compute.run(load_inputs(...,"daily"))` and `snapshots.fingerprint`, read-only). The exact publication id and body sha256 come from the fixture run's output, never from `CURRENT` or the view's metadata. G and R come from the route's status (anti-replay only, see 7.2).
+Candidate 20 admits a map only with a pin a person writes from an immutable copy whose Rotation daily fingerprint
+equals the live daily snapshot, and every daily publication and every restart needs a new pin. The nightly backup is
+taken at the market close, before that evening's NSE import, so it never holds the daily session while that session
+is live (the Dec 9 backup ends at Dec 8). Without a new production copy, which this scope forbids, no pin can match the
+live daily data. So candidate 20 can show only engineering fixtures, never the live latest EOD. It stays reachable as
+`440d5668aedfe8326936733654233b077990c539`.
 
-### 7.2 Binding to the daily data (candidate 20)
+### 7.2 What candidate 21 is
 
-- At each daily publication the engine calls `daily_gate`: under the route's lock the prior view is withdrawn and a fresh random gate receipt (128 bits) is drawn, before the new daily bundle becomes visible. The status shows `daily: {session, daily_generation, receipt}` so the verifier's operator can pass G and R.
-- A pin is admitted only when its `daily` part equals the current gate exactly: session, generation, receipt, Rotation daily source fingerprint and model version. File times play no part.
-- So a pin copied or rewritten byte for byte after a newer gate is refused (its receipt is the old gate's); a pin carrying the new receipt but computed from other or older daily data is refused (fingerprint or model differ); the body sha256 and publication id must match exactly. **A new pin is needed after every daily publication, including after every app restart.**
-- The receipt is anti-replay only, not truth: anyone who can read the status can copy it. Truth is the recomputed fingerprint and the exact sha256 and id. That is why live data stays blocked (7.6).
-- After admission, every GET, status and `/api/version` read re-checks the control (enabled, same view root and pin path) and the pin's stat signature (size, mtime, ctime, inode, device). A changed or removed pin, a disable or a repoint refuses at once, without waiting for the engine's refresh.
-- A GET already past its view check rechecks control, pin and gate before committing its result, and once more before returning the bytes. An overtaken read commits nothing and returns 503.
-- Refused: disabled, no pin, a pin for another gate, receipt, generation, source or model, wrong producer, model, source, inputs digest, target or evidence, wrong kind or label, publication id or sha256 other than the pinned one, a publication below the highest already served (superseded), a later or earlier session, a future `published_at`, a corrupt, truncated or missing view, a control naming another view, a pin changed or removed since admission.
-- Residual: the pin's change check is a stat signature. A same-size rewrite in place within the filesystem's timestamp granularity, keeping the inode, is not seen until the next refresh after another change. NTFS and ext4 record 100 ns or finer; the tests give each write a unique time.
+The proof 18 serving path (`9e655f37`) with candidate 20's browser fail-closed change, and one read-only check script:
+- After each daily publication the engine's `daily_gate` refuses the previous map before the new daily bundle is
+  visible, then reads only the database tail on its own reader (the app's existing connection; no second handle),
+  and one low-priority background thread (`atlas_publisher.py`, admission kind `atlas`) joins the frozen warm-start
+  archive, runs the pinned kernels and encodes the body. The route serves it only while its target (session, daily
+  generation, warm-start stamp) is the current one. Same-generation or older results are refused; a re-published
+  daily with identical inputs is relabelled without recompute; changed inputs rebuild.
+- After a restart the first daily step builds a new map by itself; nothing is served until it is ready (503 pending).
+- Browser: a successful `/api/version` reply without a valid `atlas` status (a server rolled back to `main`) counts as
+  `unavailable`; the shown map and any request in flight are withdrawn and the tab asks for a refresh (candidate 20).
+- Roster: the current configuration (`membership_history.runtime_observation`), provenance **assumed** on every row.
+  History before the database's `history_start` is reconstructed from the archived official cash bhavcopy files.
+  The tab says "Daily map · reconstructed · no orders", every freeze "reconstructed, reference assumed"; nothing is
+  labelled as an as-observed historical roster. No fixture or synthetic data is reachable from the app.
+- Unchanged: Atlas math, pinned gates, `atlas.code_version()` (`23182527…`), legacy tabs, the EOD-in-Setup move, the
+  approved HTML and CSS, policy, ingest, data, schema, brokers, orders, risk. Removed from the branch: the offline
+  route, its control, its route check and their tests (`atlas_route.py`, `atlas_view_control.*`,
+  `atlas_route_check.py`, `test_atlas_route.py`). New: `scripts/atlas_latest_check.py` (one GET, counts only).
 
-### 7.3 Request cost
+### 7.3 Operator steps (owner PC; after sections 1, 5.4–5.7)
 
-`/api/version` and the status route read memory plus two stats (control, pin). No file is opened and no body is hashed per poll, and no I/O runs under the route's lock. GET re-checks the view through the consumer: pointer and metadata (small), the body's stat, and the body read and hashed once per publication change, outside every lock, on the request thread. No new polling, connection, timer, thread or writer. The browser keeps one map request at most, bounded retries, and no redraw on an unchanged ready key.
+1. Preflight tests from section 1 steps 1–2 on a separate clone at the candidate SHA, plus
+   `python -m unittest tests.test_atlas_latest_check`. Every DuckDB class must run, not skip. Under this scope the
+   ten-date oracle comparison and browser freeze checks (section 1 steps 5 and 7) are receipts, not prerequisites.
+2. Warm-start manifest (section 1 step 3) in the live checkout, after the patch applies; it reads the ZIPs only.
+3. Start (section 5.8). Within about a minute `/api/rotation/atlas/status` shows `pending`, then `ready` for the
+   latest completed EOD session (Friday 11 Dec until the 14 Dec import has published).
+4. Reconcile once, read-only:
 
-### 7.4 Native QA (engineering fixture; isolated; nothing operational)
+       .venv\Scripts\python.exe -B scripts\atlas_latest_check.py --base http://127.0.0.1:8766 --expect session=2026-12-11,eligible=218,R=206,L=183,paired=178,sectors=13
 
-On the sealed 233-session proof copy, from a separate clone of the branch (not the live checkout). `<private>` folders are outside the repository. Pins from candidate 19 are invalid (no daily part); write new ones.
+   PASS, or a stated, explained difference, is required. Record the printed identity line.
+5. Stale refusal: after the next evening NSE import publishes, the status turns `pending` at once (the Dec 11 map is
+   not served beside Dec 14 data), then `ready` for the new session. Record both status replies.
+6. Restart: stop with `04`, start with `01`; the status is `pending` then `ready` with a new `published_at` and the same
+   `source_fingerprint` for the same session.
+7. Rollback drills, smallest first (section 3): `"producer_enabled": false` (503 disabled at once, no restart), then back
+   to `true`; record the replies.
 
-1. Publish the view: `.\.venv\Scripts\python.exe -B scripts\atlas_offline_proof.py fixture --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view`. Note the printed `publication_id` and `sha256`.
-2. Route check, one command: `.\.venv\Scripts\python.exe -B scripts\atlas_route_check.py --work <private>\route_qa -- --db <immutable copy>.duckdb --through 2026-12-11 --assume-current-reference --manifest-sha256 <pinned> --out <private>\atlas_view --publication-id <id> --sha256 <sha256>`. It runs `api.handle` and the packaged control with a control file in `--work` (never `config\`), simulates the engine's daily gate with the Rotation daily identity recomputed read-only on the same copy, has the verifier write pins from the receipt in the status, and prints PASS or FAIL for nine steps: default off; a pin for no gate refused; a pin for the gate admitted with GET, status and readiness agreeing on publication, sha256 and bytes; disable, re-enable and control deletion; a changed same-day daily withdrawn inside the gate, the old pin refused even when rewritten byte for byte, a pin for other daily data refused; recovery by a new pin; a changed or removed pin refused at once with no refresh; a held GET overtaken by a disable refused, and recovery; the old producer never called. Exit 0 means all passed. If the read-only Rotation daily recomputation fails on the copy, the verifier prints FAILED and writes no pin, so the map stays refused.
-3. Compare the served body with the independent anchors (section 1, step 5) as before.
-4. Tests: `tests/test_atlas_route.py` (including the DuckDB `EngineAndApi` class, which only runs on the PC), `tests/test_atlas_offline.py`, `node --test tests/atlas.test.mjs`.
+### 7.4 Open acceptance decisions (owner; implementation does not settle these)
 
-### 7.5 Browser after a server rollback
-
-`status()` is called only after a successful `/api/version` reply. A reply without a valid `atlas` object (no state, or a ready state naming no map), as from a server reverted to `main`, counts as `unavailable`: the shown map and any map request in flight are withdrawn at once, the tab says the server did not report the map's status and to refresh once the server is updated, and the next valid status recovers on its own. Entry before the first reply still fetches the map once.
-
-### 7.6 Missing operational mechanisms (not built; needed before any live use)
-
-- **No operational pin authority, so live data stays blocked.** Only the engineering verifier writes pins, by hand, for a fixture copy. On live data the gate's source fingerprint is the live daily snapshot's; a pin computed from the fixture copy names another fingerprint and is refused. No independent production verifier exists to recompute the live daily identity, so the map cannot be admitted on live data, by design.
-- **No refresh authority.** Nothing writes a new view or pin when the daily data changes; the route only refuses until someone does. No scheduler, startup hook or writer was added, by design.
-- **External preparation and live activation are separate:** preparing a view and pin needs the verifier on an isolated copy; activation needs the owner's approval, the local control and a restart into this code, none recorded.
+- In-process producer (candidate 21) versus the offline view with a hand-made pin (candidate 20). Only 21 can show live
+  latest EOD under this scope; it brings back the background build (CPU once per daily publication, no tick waits).
+- Whether the nine earlier reconstructed freezes stay visible in the replay bar and Evidence (approved design keeps
+  them) or the release shows the latest freeze only.
+- Whether the Dec 11 reference (218 / 206 / 183 / 178 / 13) is the pass mark for this release, given it was computed
+  with a reconstructed roster on the sealed copy, and the live run uses the current configuration as assumed.
+- The section 6 PC checks (cold start, tick timing during a build, memory, contention) as release gates or as receipts.

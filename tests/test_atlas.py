@@ -413,23 +413,88 @@ except ImportError:
 
 @unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
 class Route(unittest.TestCase):
-    """api.atlas_reply now answers from atlas_route (the validated offline view, default off); never atlas.Store."""
-
-    def test_route_is_the_offline_view_and_off_by_default(self):
+    def test_route_reads_only_the_published_bytes(self):
         import tempfile
-        from market_pulse.intelligence import api, atlas_route
+        from market_pulse.intelligence import api
         with tempfile.TemporaryDirectory() as d:
-            route = atlas_route.OfflineAtlas(Path(d) / "atlas_view.local.json")
-            code, body = api.atlas_reply(["atlas"], route)
-            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (503, "disabled"))
-            code, body = api.atlas_reply(["atlas", "status"], route)
-            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (200, "disabled"))
-            self.assertEqual(api.atlas_reply(["atlas", "nope"], route)[0], 404)
+            store = atlas.Store(Switch(d).path)
+            code, body = api.atlas_reply(["atlas"], store)
+            self.assertEqual(code, 503)
+            t = target("2026-12-10", 1)
+            store.expect(t)
+            store.put(("v", "f"), b'{"contract":"x"}', {"model_version": "v", "source_fingerprint": "f"}, t)
+            self.assertEqual(api.atlas_reply(["atlas"], store), (200, b'{"contract":"x"}'))
+            code, body = api.atlas_reply(["atlas", "status"], store)
+            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (200, "ready"))
+            self.assertEqual(api.atlas_reply(["atlas", "nope"], store)[0], 404)
+            store.expect(target("2026-12-11", 2))
+            store.fail("boom")
+            code, body = api.atlas_reply(["atlas"], store)
+            self.assertEqual((code, json.loads(body)["atlas"]["state"]), (503, "stale"))
 
 
-# The in-process producer's engine tests (EngineRetry here, EngineOffTheLock in test_atlas_publisher.py) were removed
-# with that path: the engine no longer computes, schedules or warm-starts an Atlas map. test_atlas_route.EngineAndApi
-# checks the engine's daily gate with the old producer forbidden.
+@unittest.skipUnless(HAVE_DB, "needs the app's DuckDB package")
+class EngineRetry(unittest.TestCase):
+    """The real engine on the synthetic NSE fixture: a transient producer failure is retried on its own backoff,
+    without rebuilding the daily publication, and an unchanged published map is never read or computed again.
+    The build runs off the step (atlas_publisher); here it is run by hand right after each step that starts it."""
+
+    def test_failure_once_then_success_on_the_same_daily_key(self):
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tests"))
+        import rotation_fixture as fixture
+        from market_pulse.intelligence import api, atlas_warmstart, engine
+        reads, builds = [], []
+
+        def fake_snapshot(conn, session, **kw):
+            reads.append(session)
+            return session
+
+        def fake_inputs_from(ev, **kw):
+            if len(reads) == 1:
+                raise RuntimeError("transient read failure")
+            return synthetic(N=24, seed=5), None
+
+        def spawn(job, body):
+            builds.append(body)
+
+        real = (atlas_warmstart.snapshot, atlas_warmstart.inputs_from)
+        atlas_warmstart.snapshot, atlas_warmstart.inputs_from = fake_snapshot, fake_inputs_from
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                store = atlas.Store(Switch(d).path)
+                published = api.Published()
+                eng = engine.Engine(fixture.database(), published=published,
+                                    clock=lambda: fixture.at(date(2026, 12, 7), 8, 0),
+                                    row_reader=fixture.intraday_reader(), atlas_store=store, atlas_spawn=spawn)
+                clock = {"t": 0.0}
+                eng.monotonic = lambda: clock["t"]
+                done = eng.step()
+                self.assertTrue(done["daily"].startswith("published"), done)
+                self.assertEqual(eng.atlas.last, "started")
+                builds.pop()()
+                self.assertEqual(eng.atlas.last, "failed")
+                self.assertEqual(store.serve()[0], 503)
+                generation = published.generation
+                clock["t"] = 30
+                self.assertEqual(eng.step()["daily"], "unchanged")
+                self.assertEqual(eng.atlas.last, "waiting")
+                clock["t"] = 61
+                self.assertEqual(eng.step()["daily"], "unchanged")   # the daily publication is not rebuilt
+                self.assertEqual(eng.atlas.last, "started")
+                builds.pop()()
+                self.assertEqual(eng.atlas.last, "published")
+                self.assertEqual(store.serve()[0], 200)
+                self.assertEqual(store.status["target"]["session"], fixture.END.isoformat())
+                for t in (62, 600, 5000):
+                    clock["t"] = t
+                    eng.step()
+                    self.assertEqual(eng.atlas.last, "current")
+                self.assertEqual(len(reads), 2)                       # no read or compute on unchanged success
+                self.assertEqual(builds, [])
+                self.assertEqual(published.generation, generation)
+        finally:
+            atlas_warmstart.snapshot, atlas_warmstart.inputs_from = real
 
 
 C05 = os.environ.get("MP_C05_DIR")
