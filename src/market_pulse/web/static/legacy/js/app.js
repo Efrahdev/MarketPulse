@@ -11,7 +11,7 @@ import { renderStocks, renderStockPage } from './stocks.js';
 import { display, fmtDay } from './data.js';
 import { alertBanner } from './strategy.js';
 import { renderSetup, focusSetupGroup } from './setup.js';
-import { renderRotation } from './rotation.js';
+import { renderRotation, relativeStrengthReadiness } from './rotation.js';
 import { renderAtlas, atlasReadiness } from './atlas.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
@@ -182,7 +182,7 @@ function renderSubbar() {
   const live = $('liveBtn'), asof = $('asof'), slider = $('scanSlider');
   // Rotation and EOD have their own analytical clocks; the common scan rail is a reference there.
   const reference = state.tab === 'rotation';
-  const refLabel = reference ? h('div', { class: 'ri-ref', title: 'Rotation uses its own model clock and selected trading date; scan selection does not replay its results.', text: 'Scan reference only' }) : null;
+  const refLabel = reference ? h('div', { class: 'ri-ref', title: 'Relative Strength uses its own clocks and selected trading date; scan selection does not replay its results.', text: 'Scan reference only' }) : null;
   slider.hidden = !d?.T;
   sessionPill(d);
   if (!d || !d.T) {
@@ -541,7 +541,7 @@ async function refresh(force) {
   }
   try {
     const r = await api('/api/version');
-    atlasReadiness(r.atlas);   // the Atlas map's in-memory readiness rides on this tick; acted on only while its tab is visible
+    atlasReadiness(r.atlas); relativeStrengthReadiness(r.atlas);   // the Atlas map's readiness rides on this tick, for the Atlas tab and the Relative Strength R axis; each acts only while its own tab is visible
     if (!force && r.version === renderedVersion) {
       if (refreshFailedAt) { refreshFailedAt = null; renderNotices(); }
       return;

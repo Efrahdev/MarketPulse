@@ -12,7 +12,8 @@
 //     sec=Finance&ind=Banks&pat=&ty=      the Stocks list with these filters
 //     vf=pdh&n=55                         the Stocks list filtered by a Pulse vital-sign figure (n = the figure)
 //     sel=Finance&ind=Banks               the Sectors tab on this sector (industry unfolded)
-//     v=candidates&lvl=industry&g=sector:healthcare&clk=daily&sym=BHEL   Rotation: view, level, group, clock, stock
+//     sc=stocks&hz=5&lvl=industry&g=sector:healthcare&clk=daily&sym=BHEL   Relative Strength (#rotation): chart scope,
+//         horizon, card level, shared group, card clock, stock (old v=radar|explorer|candidates links still land)
 //
 // Scans are named by their capture time, not their position, so a scan added later for an earlier candle cannot
 // shift the link onto a different candle.
