@@ -149,7 +149,7 @@ CREATE TABLE IF NOT EXISTS intel.snapshot_entity (
     participation DOUBLE,
     entry_quality DOUBLE,
     risk          DOUBLE,
-    confidence    DOUBLE,
+    data_coverage DOUBLE,                                 -- was confidence (renamed 15 Dec 2026)
     opportunity   DOUBLE,
     state         VARCHAR,
     payload       VARCHAR NOT NULL,                       -- JSON: raw values, scores, percentiles, explanation
@@ -209,5 +209,14 @@ CREATE TABLE IF NOT EXISTS intel.engine_run (
 """
 
 
+RENAMED = (("snapshot_entity", "confidence", "data_coverage"),)   # (table, old, new) in schema intel
+
+
 def ensure(db):
     db.execute(DDL)
+    for table, old, new in RENAMED:            # an existing database keeps its rows; repeatable
+        have = {r[0] for r in db.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='intel' AND table_name=?",
+            [table]).fetchall()}
+        if old in have and new not in have:
+            db.execute(f"ALTER TABLE intel.{table} RENAME COLUMN {old} TO {new}")

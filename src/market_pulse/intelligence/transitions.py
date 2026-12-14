@@ -11,7 +11,7 @@ Live shortlist of D: starts as the pre-market list and is updated at every intra
     threshold minus a few points), so 65.1 then 64.9 does not flip it in and out.
   - removal: after failing the relaxed test for `remove_minutes` (fading or extended counts as failing: an
     intraday deterioration is provisional until it persists); at once on a hard failure (not eligible, F&O ban,
-    invalid data or confidence below the floor).
+    invalid data or data coverage below the floor).
   - status: existing (from pre-market) or new; strengthening / deteriorating when momentum moved by at least
     the configured points against its reading at entry (pre-market reading for existing ones); removed.
 Every change is journalled (intel.candidate_event). The state is stored (intel.live_shortlist) so a restart
@@ -27,7 +27,7 @@ import json
 
 from . import selection
 
-HARD = ("not_eligible", "not_confidence")
+HARD = ("not_eligible", "not_data_coverage")
 
 
 def relaxed(cfg):
@@ -38,7 +38,7 @@ def relaxed(cfg):
     s["common"]["min_entry_quality"] -= m["entry_quality"]
     s["common"]["max_risk"] += m["risk"]
     s["common"]["min_participation"] -= m["participation"]
-    s["common"]["min_confidence"] -= m["confidence"]
+    s["common"]["min_data_coverage"] -= m["data_coverage"]
     s["emerging"]["min_momentum"] -= m["momentum"]
     s["leadership"]["min_momentum"] -= m["momentum"]
     return out

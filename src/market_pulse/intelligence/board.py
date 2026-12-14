@@ -77,7 +77,7 @@ def _group_rows(result, level, t, cfg):
             "M": at(sc["momentum"], t), "M_pre": at(sc["momentum"], pre),
             "E": at(sc["emergence"], t), "E_pre": at(sc["emergence"], pre),
             "P": at(sc["participation"], t), "P_pre": at(sc["participation"], pre),
-            "C": at(sc["confidence"], t),
+            "D": at(sc["data_coverage"], t),
             "state": confirmed[t][g], "candidate": candidate[t][g],
             "state_pre": None if pre is None else confirmed[pre][g],
             "thin": bool(sc["thin"][t, g]),
@@ -145,7 +145,7 @@ def workspace(result, t, extras=None, cfg=None, selected=None, selected_pre=None
     stocks_index = {r["symbol"]: {k: r[k] for k in ("bucket", "label", "momentum", "group_id", "sector", "industry",
                                                      "bucket_pre", "label_pre", "momentum_pre", "group_emergence",
                                                      "group_name", "group_state", "rs20_pct", "rs5_pct",
-                                                     "participation", "entry_quality", "risk", "confidence", "setups")}
+                                                     "participation", "entry_quality", "risk", "data_coverage", "setups")}
                     for r in now["rows"]}
     # Actual stock trajectories for the current shortlist only, with the same
     # RS20 and acceleration features used by selection. Null gaps are retained.
@@ -230,7 +230,7 @@ def stock(result, t, symbol, extras=None, cfg=None, selected=None):
                    "M_change_today": _f(ss["momentum"][t, j] - ss["momentum"][t - 1, j]) if t >= 1 else None,
                    "M_change_5": _f(ss["momentum"][t, j] - ss["momentum"][k5, j]) if k5 >= 0 else None,
                    "P": _f(ss["participation"][t, j]), "Q": _f(ss["entry_quality"][t, j]), "R": _f(ss["risk"][t, j]),
-                   "C": _f(ss["confidence"][t, j])},
+                   "D": _f(ss["data_coverage"][t, j])},
         "momentum_history": hist,
         "relative": {"today_pct": pct(np.expm1(rel_today)) if not np.isnan(rel_today) else None,
                      "rs5_pct": pct(fv["rs_market_5"][t, j]), "rs20_pct": pct(fv["rs_market_20"][t, j]),

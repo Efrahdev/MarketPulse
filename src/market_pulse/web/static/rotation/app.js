@@ -273,12 +273,12 @@ async function explorer(main) {
     rows.push({ ...sec, _child: false });
     if (state.open.has(sec.id)) for (const ind of (byParent[sec.id] || []).sort((a, b) => (b.scores?.momentum ?? -1) - (a.scores?.momentum ?? -1))) rows.push({ ...ind, _child: true });
   }
-  const head = ['Group', 'State', 'Momentum', 'Emergence', 'Particip.', 'Conf.', 'Breadth', 'Δ 5d', 'RS 5d', 'RS 20d', 'RS 60d', 'N eff', 'Evidence'];
+  const head = ['Group', 'State', 'Momentum', 'Emergence', 'Particip.', 'Coverage', 'Breadth', 'Δ 5d', 'RS 5d', 'RS 20d', 'RS 60d', 'N eff', 'Evidence'];
   main.innerHTML = `<div class="card"><h2>Sector → industry → stock</h2><div class="scroll"><table><thead><tr>${head.map((h, i) => `<th class="${i < 2 || i === 12 ? 'l' : ''}">${h}</th>`).join('')}</tr></thead><tbody>
     ${rows.map((r) => `<tr class="${r._child ? 'child' : ''} ${r.thin ? 'thin' : ''}" data-open="${esc(r.id)}">
       <td class="l">${r._child ? '' : `<button type="button" class="ghost" data-toggle="${esc(r.id)}" aria-label="Show industries" style="padding:0 6px;margin-right:6px">${state.open.has(r.id) ? '−' : '+'}</button>`}${esc(r.name)} <span class="muted">${r.members ?? ''}</span>${r.thin ? ' <span class="muted">thin</span>' : ''}</td>
       <td class="l">${badge(r.state)}</td><td>${scoreBar(r.scores?.momentum)}</td><td>${scoreBar(r.scores?.emergence)}</td>
-      <td>${fmt(r.scores?.participation)}</td><td>${fmt(r.scores?.confidence, 0)}</td><td>${fmt(r.breadth_pct, 0, '%')}</td>
+      <td>${fmt(r.scores?.participation)}</td><td>${fmt(r.scores?.data_coverage, 0)}</td><td>${fmt(r.breadth_pct, 0, '%')}</td>
       <td class="${cls(r.breadth_change_pp)}">${signed(r.breadth_change_pp, 0, '')}</td><td class="${cls(r.rs_5_pct)}">${signed(r.rs_5_pct)}</td>
       <td class="${cls(r.rs_20_pct)}">${signed(r.rs_20_pct)}</td><td class="${cls(r.rs_60_pct)}">${signed(r.rs_60_pct)}</td><td>${fmt(r.n_eff, 1)}</td>
       <td class="l" style="white-space:normal;min-width:260px">${codes(r.reason_codes.filter((c) => c !== 'RELATIVE_STRENGTH_POSITIVE' && c !== 'RELATIVE_STRENGTH_NEGATIVE'))}${codes(r.divergence)}</td></tr>`).join('')}

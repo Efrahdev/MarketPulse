@@ -280,7 +280,7 @@ class Bundle:
     def opportunities(self):
         stocks = [e for e in self.snap.entities if e["type"] == "stock"]
         return {"stocks": [_stock_row(e) for e in stocks],
-                "gates": "valid and eligible -> not in ban -> risk < 80 -> confidence >= 50 -> a setup qualifies"}
+                "gates": "valid and eligible -> not in ban -> risk < 80 -> data coverage >= 50 -> a setup qualifies"}
 
     def health_brief(self):
         d = self.snap.summary["data"]
