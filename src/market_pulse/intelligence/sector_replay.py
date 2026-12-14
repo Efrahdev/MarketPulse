@@ -216,7 +216,7 @@ def report(inputs, validated, settings=None, params=None):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--db',required=True,type=Path)
+    ap.add_argument('--db',type=Path,default=None,help='a nightly backup or copy (default: the newest verified backup; never the live database)')
     ap.add_argument('--through',required=True,type=date.fromisoformat)
     ap.add_argument('--output',required=True,type=Path)
     ap.add_argument('--assume-current-reference',action='store_true')
@@ -229,7 +229,8 @@ def main():
     import duckdb
     from . import compute, membership_history, validated_returns
     assumed=membership_history.runtime_observation(lambda: datetime.now(timezone.utc)) if args.assume_current_reference else None
-    with duckdb.connect(str(args.db),read_only=True) as conn:
+    from market_pulse.storage import research
+    with research.connect(args.db) as conn:
         inputs=compute.load_inputs(conn,args.through,reference_mode='temporal',assumed_reference=assumed)
         from .corporate_actions import Registry
         register=Registry.load(args.corporate_actions) if args.corporate_actions else None
