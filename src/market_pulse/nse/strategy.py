@@ -122,8 +122,10 @@ def run(con) -> int:
                                     ignore_index=True)
         if len(historical_odds):
             con.register("_o", historical_odds)
-            con.execute("INSERT INTO strategy.odds SELECT as_of, playbook, side, tide, score_band, cases, wins, timeouts, "
-                        "playbook_cases, playbook_rate, p, p_low, p_high, provisional FROM _o")
+            con.execute("INSERT INTO strategy.odds (as_of, playbook, side, tide, score_band, cases, wins, timeouts, "
+                        "playbook_cases, playbook_rate, p, p_low, p_high, provisional, independent, independent_wins) "
+                        "SELECT as_of, playbook, side, tide, score_band, cases, wins, timeouts, playbook_cases, "
+                        "playbook_rate, p, p_low, p_high, provisional, independent, independent_wins FROM _o")
             con.unregister("_o")
         log(f"past cases: {len(outc)} ({(outc.result == 'win').sum() if len(outc) else 0} wins, "
             f"{(outc.result == 'open').sum() if len(outc) else 0} still open)")
@@ -148,10 +150,10 @@ def run(con) -> int:
                 ridx = f.index[(f.trade_date == as_of) & (f.symbol == kd["symbol"])]
                 why = E.why_chain(kd, readings_for(R, kd["side"], ridx[0]) if len(ridx) else None)
                 kd["why"] = why
-                bucket = ("act" if kd.get("decision") == "act" else "none") if stage is None else (
-                    "none" if kd.get("veto") else "watch")
+                bucket = ({"act": "act", "frozen": "watch"}.get(kd.get("decision"), "none") if stage is None else
+                          ("none" if kd.get("veto") else "watch"))
                 cand.append({"run_id": run_id, "as_of": as_of, "symbol": kd["symbol"], "side": kd["side"],
-                             "playbook": kd["playbook"], "stage": stage or ("triggered" if bucket == "act" else "rejected"),
+                             "playbook": kd["playbook"], "stage": stage or ("triggered" if kd.get("decision") in ("act", "frozen") else "rejected"),
                              "bucket": bucket, "phase": kd.get("phase"), "tide": kd.get("tide"),
                              "conviction": kd.get("conviction"), "side_threshold": kd.get("side_threshold"),
                              **{x: kd.get(x) for x in SCORE_COLS}, "trigger_text": kd.get("trigger_text"),
@@ -209,7 +211,7 @@ def write_weekly_cards(con, f, wkf, sb, as_of, c) -> None:
 def card(k: dict, c: dict) -> dict:
     keep = ["symbol", "side", "playbook", "stage", "phase", "tide", "conviction", "side_threshold", "energy", "absorption",
             "sponsorship", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
-            "p_low", "p_high", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
+            "p_low", "p_high", "break_even", "independent", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
             "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why"]
     out = {x: k.get(x) for x in keep}
     out["playbook_name"] = E.playbook_name(k.get("playbook"), k.get("side"))
@@ -221,8 +223,9 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
     state.mkdir(parents=True, exist_ok=True)
     cards = [r["_card"] for r in cdf.to_dict("records")] if len(cdf) else []
     act = [card(k, c) for k in cards if k.get("decision") == "act"]
-    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") != "act"]
-    watch = [card(k, c) for k in cards if k.get("stage") == "setup" and not k.get("veto")]
+    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") not in ("act", "frozen")]
+    # a plan that passed every test while "act" is frozen (tracker 17) leads the watch list
+    watch = [card(k, c) for k in cards if (k.get("stage") == "setup" and not k.get("veto")) or k.get("decision") == "frozen"]
     watch.sort(key=lambda x: -(x.get("conviction") or 0))
     t = tide.sort_values("trade_date").tail(10)
     n_days = f.trade_date.nunique()
@@ -230,8 +233,10 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
         "Implied volatility (IV rank) is not in NSE's files yet: its weight is shared out.",
         "Results dates are not downloaded: fill 5_scripts\\strategy\\results_calendar.csv, or check each card's results date yourself.",
         "OI carried to the close is not read yet: its weight is shared out.",
-        f"Odds come from {n_days} sessions of history only: every probability is provisional until each playbook has "
-        f"{c['odds']['min_cases_for_proven']} finished cases.",
+        f"Odds come from {n_days} sessions of history only, counted as independent cases (overlapping trades once), "
+        f"on a prior at break-even: no playbook can act below {c['odds']['min_independent_cases']} independent cases.",
+        "Act is frozen until a backtest on real data shows evidence for a playbook: plans that pass every test stay on "
+        "the watch list." if c["odds"].get("act_frozen", True) else None,
         "Entries in past cases are the next session's open; the cards' entry is today's close as a reference.",
     ]
     snap = {
@@ -242,7 +247,8 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
         "open_trades": jsonable(open_rev),
         "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
         "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},
-        "data_gaps": gaps,
+        "data_gaps": [g for g in gaps if g],
+        "act_frozen": bool(c["odds"].get("act_frozen", True)),
     }
     S.write_json(state / "strategy_latest.json", jsonable(snap))
 

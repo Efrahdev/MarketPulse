@@ -78,7 +78,7 @@ export function swingCard(k, bucket) {
       : h('div', {},
         h('div', { class: 'mq-plan' }, kv('Entry', `${n(k.entry, 2)} (reference: tonight's close)`), kv('Stop', n(k.stop, 2)), kv('Target 1', n(k.target1, 2)),
           k.target2 ? kv('Target 2', n(k.target2, 2)) : null, kv('Time stop', `${k.time_stop_sessions} sessions`), kv('R:R', n(k.rr, 2)),
-          kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, ${k.cases} cases in bucket, ${k.playbook_cases} in playbook)` : 'no history'),
+          kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, break-even ${pct(k.break_even)}, ${k.playbook_cases} independent past cases)` : 'no history'),
           kv('Expected value', k.ev_r !== null && k.ev_r !== undefined ? `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R` : '–'),
           kv('Size', k.lots ? `${k.lots} lot${k.lots === 1 ? '' : 's'} (risk ₹${n(k.risk_rupees)})` : 'set capital')),
         h('div', { class: 'mq-plan-r' }, takeButton({ symbol: k.symbol, side: k.side, playbook: k.playbook, entry: k.entry, stop: k.stop, target: k.target1, lots: k.lots, time_exit: `${k.time_stop_sessions} sessions` }))),

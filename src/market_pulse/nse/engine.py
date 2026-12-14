@@ -15,6 +15,7 @@ import pandas as pd
 
 from .common import cfg, log
 from .signals import own_rank, per_symbol
+from .. import stats
 
 SIDES = ("long", "short")
 # Fuel (the "trapped" side's cost basis, days to cover, crowding), the trapped-short squeeze, Algo Trail and the Last 90
@@ -508,50 +509,80 @@ def play_forward(trig: pd.DataFrame, f: pd.DataFrame, c: dict) -> pd.DataFrame:
     return pd.DataFrame(res)
 
 
+def independent(g: pd.DataFrame) -> tuple[int, float]:
+    """(independent cases, wins counted once per case) for finished past trades. Trades whose holding windows
+    overlap in time (signal date to exit date, any stock) ride one market move, so together they are one case,
+    and it counts as a win in proportion to its wins. Tracker 16."""
+    if not len(g):
+        return 0, 0.0
+    d = g.sort_values("signal_date")
+    starts = pd.to_datetime(d["signal_date"]).to_numpy()
+    ends = pd.to_datetime(d["exit_date"]).fillna(pd.to_datetime(d["signal_date"])).to_numpy()
+    won = (d["result"] == "win").to_numpy()
+    n, wins, end, cw, cn = 0, 0.0, None, 0, 0
+    for s, e, w in zip(starts, ends, won):
+        if end is not None and s > end:
+            n, wins, cw, cn = n + 1, wins + cw / cn, 0, 0
+            end = None
+        end = e if end is None else max(end, e)
+        cw, cn = cw + int(w), cn + 1
+    return n + 1, wins + cw / cn
+
+
 def odds_table(outc: pd.DataFrame, as_of, c: dict) -> pd.DataFrame:
+    """Past win rates per playbook and side (tide "all") and per tide and score band, from finished trades only.
+    `independent` / `independent_wins` count overlapping trades once (see `independent`); p is the Jeffreys
+    posterior mean and p_low / p_high its equal-tailed interval (level `odds.interval`), with no prior: the
+    break-even prior is added per trade in `lookup_odds`, because it depends on the trade's reward to risk."""
     o = c["odds"]
-    k, z = o["prior_strength"], o["range_z_80"]
+    level = o["interval"]
     done = outc[outc.result.isin(["win", "loss", "timeout"])] if len(outc) else outc
     if len(done) and "exit_date" in done:
         done = done[pd.to_datetime(done["exit_date"]) <= pd.Timestamp(as_of)]
-    rows = []
+    cols = ["as_of", "playbook", "side", "tide", "score_band", "cases", "wins", "timeouts", "playbook_cases",
+            "playbook_rate", "p", "p_low", "p_high", "provisional", "independent", "independent_wins"]
     if not len(done):
-        return pd.DataFrame(columns=["as_of", "playbook", "side", "tide", "score_band", "cases", "wins", "timeouts",
-                                     "playbook_cases", "playbook_rate", "p", "p_low", "p_high", "provisional"])
+        return pd.DataFrame(columns=cols)
+    rows = []
+
+    def row(tide, band, b, n_pb, rate_pb):
+        n_i, w_i = independent(b)
+        lo, hi = stats.jeffreys_interval(w_i, n_i, level)
+        return {"as_of": as_of, "playbook": pbk, "side": side, "tide": tide, "score_band": band, "cases": len(b),
+                "wins": int((b.result == "win").sum()), "timeouts": int((b.result == "timeout").sum()),
+                "playbook_cases": n_pb, "playbook_rate": rate_pb, "p": (w_i + 0.5) / (n_i + 1), "p_low": lo,
+                "p_high": hi, "provisional": n_pb < o["min_independent_cases"], "independent": n_i,
+                "independent_wins": w_i}
     for (pbk, side), g in done.groupby(["playbook", "side"]):
-        n_all, w_all = len(g), int((g.result == "win").sum())
-        rate = w_all / n_all
+        n_pb, w_pb = independent(g)
+        rate_pb = (w_pb + 0.5) / (n_pb + 1)
         for (tide, band), b in g.groupby(["tide", "score_band"]):
-            n, w = len(b), int((b.result == "win").sum())
-            p = (w + k * rate) / (n + k)
-            half = z * math.sqrt(max(p * (1 - p), 1e-9) / (n + k))
-            rows.append({"as_of": as_of, "playbook": pbk, "side": side, "tide": tide, "score_band": band, "cases": n,
-                         "wins": w, "timeouts": int((b.result == "timeout").sum()), "playbook_cases": n_all,
-                         "playbook_rate": rate, "p": p, "p_low": max(0.0, p - half), "p_high": min(1.0, p + half),
-                         "provisional": n_all < o["min_cases_for_proven"]})
-        rows.append({"as_of": as_of, "playbook": pbk, "side": side, "tide": "all", "score_band": "all", "cases": n_all,
-                     "wins": w_all, "timeouts": int((g.result == "timeout").sum()), "playbook_cases": n_all,
-                     "playbook_rate": rate, "p": rate,
-                     "p_low": max(0.0, rate - z * math.sqrt(max(rate * (1 - rate), 1e-9) / max(n_all, 1))),
-                     "p_high": min(1.0, rate + z * math.sqrt(max(rate * (1 - rate), 1e-9) / max(n_all, 1))),
-                     "provisional": n_all < o["min_cases_for_proven"]})
-    return pd.DataFrame(rows)
+            rows.append(row(tide, band, b, n_pb, rate_pb))
+        rows.append(row("all", "all", g, n_pb, rate_pb))
+    return pd.DataFrame(rows, columns=cols)
 
 
-def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, c: dict) -> dict:
-    k, z = c["odds"]["prior_strength"], c["odds"]["range_z_80"]
-    base = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == "all")]
+def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, rr, c: dict) -> dict:
+    """The win probability for one trade: the playbook's independent past cases on top of a prior centred on the
+    trade's break-even win rate 1 / (1 + R:R), worth `odds.prior_strength` cases. With few cases the answer stays
+    near break-even (no edge assumed); only evidence moves it. The bucket (tide, score band) is shown, not used:
+    slicing a few dozen cases into buckets finds patterns in noise."""
+    o = c["odds"]
+    be = 1 / (1 + rr) if rr is not None and rr > 0 else 0.5
+    base = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == "all")] if len(odds) else odds
+    b = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == tide) & (odds.score_band == band)] \
+        if len(odds) else odds
+    nb, wb = (int(b.cases.iloc[0]), int(b.wins.iloc[0])) if len(b) else (0, 0)
     if not len(base):
-        return {"p": None, "p_low": None, "p_high": None, "cases": 0, "playbook_cases": 0, "playbook_rate": None,
-                "provisional": True, "bucket_cases": 0, "bucket_wins": 0}
-    rate, n_all = float(base.p.iloc[0]), int(base.cases.iloc[0])
-    b = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == tide) & (odds.score_band == band)]
-    n, w = (int(b.cases.iloc[0]), int(b.wins.iloc[0])) if len(b) else (0, 0)
-    p = (w + k * rate) / (n + k)
-    half = z * math.sqrt(max(p * (1 - p), 1e-9) / (n + k))
-    return {"p": p, "p_low": max(0.0, p - half), "p_high": min(1.0, p + half), "cases": n, "bucket_cases": n,
-            "bucket_wins": w, "playbook_cases": n_all, "playbook_rate": rate,
-            "provisional": n_all < c["odds"]["min_cases_for_proven"]}
+        return {"p": None, "p_low": None, "p_high": None, "break_even": be, "independent": 0, "playbook_cases": 0,
+                "playbook_rate": None, "provisional": True, "bucket_cases": nb, "bucket_wins": wb}
+    n, w = int(base.independent.iloc[0]), float(base.independent_wins.iloc[0])
+    k = o["prior_strength"]
+    a, bb = w + 0.5 + k * be, n - w + 0.5 + k * (1 - be)
+    tail = (1 - o["interval"]) / 2
+    return {"p": a / (a + bb), "p_low": stats.beta_ppf(tail, a, bb), "p_high": stats.beta_ppf(1 - tail, a, bb),
+            "break_even": be, "independent": n, "playbook_cases": n, "playbook_rate": float(base.playbook_rate.iloc[0]),
+            "provisional": n < o["min_independent_cases"], "bucket_cases": nb, "bucket_wins": wb}
 
 
 # ----------------------------------------------------------------------------- decision and size
@@ -565,8 +596,8 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         risk = (entry - stop) if L else (stop - entry)
         reward = (t1 - entry) if L else (entry - t1)
         band = band_of(k["conviction"], o["score_bands"])
-        od = lookup_odds(odds, k["playbook"], k["side"], k["tide"], band, c)
         rr = reward / risk if risk and risk > 0 else None
+        od = lookup_odds(odds, k["playbook"], k["side"], k["tide"], band, rr, c)
         ev = passes = None
         why_reject = []
         if k["veto"]:
@@ -577,14 +608,18 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
             why_reject.append("the target is not beyond the entry, or the stop is on the wrong side")
         if od["p"] is None:
             why_reject.append("no past cases of this playbook yet: odds unknown")
+        elif od["independent"] < o["min_independent_cases"]:
+            why_reject.append(f"only {od['independent']} independent past cases of this playbook: "
+                              f"acting needs {o['min_independent_cases']}")
         if rr and rr > 0 and od["p"] is not None:
             ev = od["p"] * rr - (1 - od["p"])           # gross: costs belong to the backtest (backtest/costs.py)
-            passes = ev >= o["min_expected_value_r"] and od["p_low"] > 1 / (1 + rr)
+            passes = ev >= o["min_expected_value_r"] and od["p_low"] > od["break_even"]
             if not passes:
                 why_reject.append(f"expected value {ev:+.2f}R or the low end of the range ({od['p_low']:.0%}) "
-                                  f"does not beat {1 / (1 + rr):.0%}")
+                                  f"does not beat break-even {od['break_even']:.0%}")
         rows.append({**k.to_dict(), "score_band": band, "risk_per_share": risk if risk and risk > 0 else None, "rr": rr,
-                     **{x: od[x] for x in ("p", "p_low", "p_high", "playbook_rate", "provisional")},
+                     **{x: od[x] for x in ("p", "p_low", "p_high", "playbook_rate", "provisional", "break_even",
+                                           "independent")},
                      "cases": od["bucket_cases"], "bucket_wins": od["bucket_wins"], "playbook_cases": od["playbook_cases"],
                      "ev_r": ev, "passes": bool(passes) and not why_reject, "reject_reason": "; ".join(why_reject) or None})
     d = pd.DataFrame(rows)
@@ -625,7 +660,17 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         used_risk += risk_r
         per_sector[k["sector"]] = per_sector.get(k["sector"], 0) + 1
         d.at[i, "lots"], d.at[i, "risk_rupees"], d.at[i, "decision"] = lots, risk_r, "act"
+    if o.get("act_frozen", True):
+        # Tracker 17: no "act" until a backtest on real data shows evidence for the playbook (backtest/evidence.py).
+        # A plan that would have been acted on stays on the watch list, without a size.
+        frozen = d["decision"] == "act"
+        d.loc[frozen, "decision"] = "frozen"
+        d.loc[frozen, ["lots", "risk_rupees"]] = None
+        d.loc[frozen, "reject_reason"] = FROZEN
     return d
+
+
+FROZEN = "act is frozen until a backtest shows evidence for this playbook; kept on the watch list"
 
 
 NAMES = {"coiled_breakout": "Coiled breakout", "shakeout_reclaim": "Shakeout reclaim",
@@ -644,13 +689,14 @@ def why_chain(k: dict, R: dict | None) -> dict:
     """The 'why' chain: base rate -> this bucket -> probability, plus the evidence and the notes."""
     parts = []
     if k.get("playbook_rate") is not None:
-        parts.append(f"base rate {k['playbook_rate']:.0%} ({playbook_name(k['playbook'], k['side'])}, "
-                     f"{k['playbook_cases']} past cases)")
+        parts.append(f"{playbook_name(k['playbook'], k['side'])}: {k['playbook_rate']:.0%} wins over "
+                     f"{k['playbook_cases']} independent past cases")
         if k.get("p") is not None:
-            delta = k["p"] - k["playbook_rate"]
+            be = k.get("break_even")
+            parts.append(f"with a prior at break-even{'' if be is None else f' ({be:.0%})'}: {k['p']:.0%} "
+                         f"(range {k['p_low']:.0%}-{k['p_high']:.0%})")
             parts.append(f"{k['tide'].replace('_', '-')} tide and score {k['score_band']}: "
-                         f"{k.get('bucket_wins', 0)} wins in {k['cases']} cases, {delta * 100:+.0f}")
-            parts.append(f"giving {k['p']:.0%} (range {k['p_low']:.0%}-{k['p_high']:.0%})")
+                         f"{k.get('bucket_wins', 0)} wins in {k['cases']} trades (shown, not used)")
     ev = [f"{ing.title()} {k[ing]:.0f}" for ing in INGREDIENTS
           if pd.notna(k.get(ing))]
     return {"odds": "; ".join(parts) or "no past cases yet", "evidence": ", ".join(ev), "notes": k.get("notes"),

@@ -170,7 +170,8 @@
   },
   "odds": {
     "prior_strength": 20,
-    "range_z_80": 1.2816,
+    "_prior": "Tracker 16 (15 Dec 2026): every trade's win probability starts at its break-even rate 1 / (1 + R:R), worth this many cases, and only the playbook's independent past cases move it (Jeffreys: Beta(wins + 1/2 + k x break-even, losses + 1/2 + k x (1 - break-even))). With no edge in the data the expected value stays near zero.",
+    "interval": 0.8,
     "score_bands": [
       0,
       60,
@@ -178,10 +179,13 @@
       80,
       101
     ],
-    "min_cases_for_proven": 30,
+    "min_independent_cases": 30,
+    "_independent": "Trades whose holding windows overlap in time ride one market move and count as one case. No playbook can act below this many independent cases.",
     "min_expected_value_r": 0.25,
     "same_day_stop_and_target": "loss",
-    "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice)."
+    "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice).",
+    "act_frozen": true,
+    "_act_frozen": "Tracker 17 (15 Dec 2026): no act decision until a backtest on real data (backtest/evidence.py, after the data vendor is chosen) shows evidence for the playbook. Plans that pass every test are kept on the watch list, without a size."
   },
   "sizing": {
     "capital_rupees": 200000.0,

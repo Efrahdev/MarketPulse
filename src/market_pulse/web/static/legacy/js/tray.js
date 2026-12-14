@@ -83,7 +83,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
     parts.push(h('div', { class: 'eyebrow mpt-gap', text: 'Strategy signals today' }));
     parts.push(h('ul', { class: 'mpt-why' }, ...d.signals.map((k) => h('li', {},
       h('b', { text: `${k.playbook_name} (${k.side})` }), ` · conviction rank ${n(k.conviction)} · `,
-      h('span', { class: 'muted', text: k.decision === 'act' ? 'ACT' : k.reject_reason || k.trigger_text || '' })))));
+      h('span', { class: 'muted', text: k.decision === 'act' ? 'ACT' : k.decision === 'frozen' ? 'Watch (act frozen)' : k.reject_reason || k.trigger_text || '' })))));
   }
   parts.push(h('div', { class: 'mpt-foot' },
     h('span', { class: 'muted small', text: 'Weekly picture: rebuilt every night from the last 5 sessions. Provisional. “Full page” at the top opens the stock’s own page.' })));

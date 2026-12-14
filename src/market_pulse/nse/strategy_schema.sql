@@ -99,8 +99,11 @@ CREATE TABLE IF NOT EXISTS strategy.odds (
     as_of DATE NOT NULL, playbook VARCHAR NOT NULL, side VARCHAR NOT NULL, tide VARCHAR NOT NULL,
     score_band VARCHAR NOT NULL, cases INTEGER, wins INTEGER, timeouts INTEGER,
     playbook_cases INTEGER, playbook_rate DOUBLE, p DOUBLE, p_low DOUBLE, p_high DOUBLE, provisional BOOLEAN,
+    independent INTEGER, independent_wins DOUBLE,      -- overlapping trades counted once (tracker 16)
     PRIMARY KEY (as_of, playbook, side, tide, score_band)
 );
+ALTER TABLE strategy.odds ADD COLUMN IF NOT EXISTS independent INTEGER;
+ALTER TABLE strategy.odds ADD COLUMN IF NOT EXISTS independent_wins DOUBLE;
 
 -- Trades you marked as taken in Market Pulse (copied from the app's journal on every run).
 CREATE TABLE IF NOT EXISTS strategy.open_trade (
