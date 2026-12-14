@@ -488,16 +488,13 @@ CREATE TABLE IF NOT EXISTS sig.stock_volume_delivery_1d (   -- absorption, accum
     PRIMARY KEY (trade_date, symbol)
 );
 
-CREATE TABLE IF NOT EXISTS sig.stock_oi_1d (          -- sponsorship and fuel from futures and options
+CREATE TABLE IF NOT EXISTS sig.stock_oi_1d (          -- sponsorship from futures and options
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
     buildup VARCHAR,                                   -- price_up_oi_up | price_down_oi_up | price_up_oi_down | price_down_oi_down
     price_up_oi_up_days_20 INTEGER, price_down_oi_up_days_20 INTEGER,
     price_up_oi_down_days_20 INTEGER, price_down_oi_down_days_20 INTEGER,
     oi_chg_1d_pct DOUBLE, oi_chg_5d_pct DOUBLE, oi_chg_20d_pct DOUBLE,
     oi_rank_60d DOUBLE,                                -- 100 = the highest OI in 60 days
-    long_cost_basis DOUBLE, short_cost_basis DOUBLE,   -- average price where new longs / shorts came in
-    shorts_trapped BOOLEAN, longs_trapped BOOLEAN,
-    days_to_cover DOUBLE,                              -- trapped OI / normal daily futures volume
     holding_intensity_10 DOUBLE,                       -- OI change / futures volume over 10 days
     basis_rank_60d DOUBLE,
     next_month_oi_share_pct DOUBLE,
@@ -527,12 +524,11 @@ ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_market_60 DOUBLE;
 ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_peer_20 DOUBLE;
 ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS corr_peer_20d DOUBLE;
 
-CREATE TABLE IF NOT EXISTS sig.stock_scorecard_1d (   -- the five ingredients and the phase
+CREATE TABLE IF NOT EXISTS sig.stock_scorecard_1d (   -- the four ingredients and the phase
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
     energy_score DOUBLE,                               -- 0 to 100: the spring is coiled
     absorption_score DOUBLE,                           -- supply being soaked up
     sponsorship_score DOUBLE,                          -- strong hands building
-    fuel_score DOUBLE,                                 -- the wrong side trapped
     ignition_score DOUBLE,                             -- the trigger
     direction VARCHAR,                                 -- up | down | none
     phase VARCHAR,                                     -- base | shakeout | ignition | markup | distribution | markdown
@@ -609,7 +605,7 @@ SELECT e.trade_date, e.symbol, i.company, i.tv_sector, i.tv_industry, i.is_fno,
        v.rvol_20, v.deliv_rvol_20, v.accum_dist_score,
        o.buildup, o.mwpl_used_pct, o.pcr_oi,
        r.rs_market_20, r.rs_peer_20, r.red_day_resilience_60d,
-       s.energy_score, s.absorption_score, s.sponsorship_score, s.fuel_score, s.ignition_score, s.phase
+       s.energy_score, s.absorption_score, s.sponsorship_score, s.ignition_score, s.phase
 FROM clean.stock_eod_1d e
 LEFT JOIN ref.instrument i USING (symbol)
 LEFT JOIN sig.stock_price_1d p USING (trade_date, symbol)
@@ -630,3 +626,12 @@ ALTER TABLE sig.sector_1d DROP COLUMN IF EXISTS rs_vs_nifty;
 INSERT INTO meta.schema_version (version, note)
 SELECT 1, 'first master schema: meta, ref, raw, clean, sig, feed'
 WHERE NOT EXISTS (SELECT 1 FROM meta.schema_version WHERE version = 1);
+
+-- Tracker 19 (15 Dec 2026): the trapped-side cost basis and the Fuel ingredient are gone (the data cannot identify
+-- who is trapped). Both tables are rebuilt every night; the view above no longer reads these columns.
+ALTER TABLE sig.stock_oi_1d DROP COLUMN IF EXISTS long_cost_basis;
+ALTER TABLE sig.stock_oi_1d DROP COLUMN IF EXISTS short_cost_basis;
+ALTER TABLE sig.stock_oi_1d DROP COLUMN IF EXISTS shorts_trapped;
+ALTER TABLE sig.stock_oi_1d DROP COLUMN IF EXISTS longs_trapped;
+ALTER TABLE sig.stock_oi_1d DROP COLUMN IF EXISTS days_to_cover;
+ALTER TABLE sig.stock_scorecard_1d DROP COLUMN IF EXISTS fuel_score;

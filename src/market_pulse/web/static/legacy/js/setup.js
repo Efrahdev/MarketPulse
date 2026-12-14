@@ -114,6 +114,6 @@ function poll() {
     const s = await api('/api/pipeline/status').catch(() => null);
     if (s && cache.setup && cache.setup.data) { cache.setup.data.pipeline = s; hooks.render(); }
     if (s && s.running) poll();
-    else { refresh('setup'); refresh('strategy'); refresh('last90'); }
+    else { refresh('setup'); refresh('strategy'); }
   }, 1500);
 }

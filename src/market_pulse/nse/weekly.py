@@ -81,8 +81,7 @@ def build(f: pd.DataFrame, c: dict, sb: pd.DataFrame | None = None) -> pd.DataFr
     return out[["trade_date", "symbol", "weekly_score", "weekly_category"] + [f"w_{k}" for k in keys]]
 
 
-def cards(f: pd.DataFrame, wkf: pd.DataFrame, sb: pd.DataFrame | None, l90: pd.DataFrame | None,
-          at: pd.DataFrame | None, as_of, c: dict, tvmap: dict) -> dict:
+def cards(f: pd.DataFrame, wkf: pd.DataFrame, sb: pd.DataFrame | None, as_of, c: dict, tvmap: dict) -> dict:
     """The tray cards: for each stock, its category and score as of `as_of`, why, and its last 5 sessions."""
     n = c["weekly"]["sessions"]
     f = f.copy()
@@ -90,7 +89,7 @@ def cards(f: pd.DataFrame, wkf: pd.DataFrame, sb: pd.DataFrame | None, l90: pd.D
     wkf = wkf.copy()
     wkf["trade_date"] = pd.to_datetime(wkf["trade_date"])
     idx = lambda d: d.set_index(["trade_date", "symbol"]) if d is not None and len(d) else None  # noqa: E731
-    sbi, l9i, ati = idx(_dated(sb)), idx(_dated(l90)), idx(_dated(at))
+    sbi = idx(_dated(sb))
     wi = wkf.set_index(["trade_date", "symbol"])
     days = sorted(f.trade_date.unique())
     last_days = [d for d in days if d <= pd.Timestamp(as_of)][-n:]
@@ -105,10 +104,6 @@ def cards(f: pd.DataFrame, wkf: pd.DataFrame, sb: pd.DataFrame | None, l90: pd.D
         for _, r in g.iterrows():
             k = (r["trade_date"], sym)
             s = sbi.loc[k] if sbi is not None and k in sbi.index else None
-            l9 = l9i.loc[k] if l9i is not None and k in l9i.index else None
-            a = ati.loc[k] if ati is not None and k in ati.index else None
-            if l9 is not None and isinstance(l9, pd.DataFrame):
-                l9 = l9.iloc[-1]
             rows.append({
                 "date": str(r["trade_date"])[:10], "close": _f(r["close"]), "ret_pct": _f(r["ret_1d_pct"]),
                 "high": _f(r["high"]), "low": _f(r["low"]), "vwap": _f(r.get("vwap")),
@@ -118,9 +113,6 @@ def cards(f: pd.DataFrame, wkf: pd.DataFrame, sb: pd.DataFrame | None, l90: pd.D
                 "oi_chg_pct": _f(r.get("oi_chg_1d_pct")), "buildup": r.get("buildup") if isinstance(r.get("buildup"), str) else None,
                 "steady": None if s is None else {"side": s["side"] if isinstance(s["side"], str) else None,
                                                   "score": _f(s["score"]), "strong": bool(s["strong"])},
-                "last90": None if l9 is None else {"side": l9["side"] if isinstance(l9["side"], str) else None,
-                                                   "score": _f(l9["score"]), "qualifies": bool(l9["qualifies"])},
-                "algo_day": None if a is None else {"algo": bool(a["algo_day"]), "side": a["side"] if isinstance(a["side"], str) else None},
             })
         first, lastr = g.iloc[0], g.iloc[-1]
         pc = first["close"] / (1 + (first["ret_1d_pct"] or 0) / 100) if pd.notna(first["ret_1d_pct"]) else None

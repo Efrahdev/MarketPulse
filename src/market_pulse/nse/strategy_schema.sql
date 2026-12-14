@@ -27,45 +27,20 @@ CREATE TABLE IF NOT EXISTS sig.stock_setup_1d (
     green_day_failure_60d DOUBLE,                      -- share of strong market up days the stock lagged the equal-weight F&O market
     deliv_pct_falling BOOLEAN,                         -- 5-day delivery % below the 15 days before
     fut_turnover_avg_cr DOUBLE, fut_turnover_rank DOUBLE,
-    long_added_20d DOUBLE, short_added_20d DOUBLE,     -- OI added on long / short build-up days (shares)
-    long_held_share DOUBLE, short_held_share DOUBLE,   -- proxy share of that OI still open (0 to 1)
-    short_trap_atr DOUBLE, long_trap_atr DOUBLE,       -- how far the trapped side is under water, in ATRs
-    short_dtc DOUBLE, long_dtc DOUBLE,                 -- trapped OI / normal daily futures volume
-    short_dtc_rank DOUBLE, long_dtc_rank DOUBLE,
     in_ban_next BOOLEAN,                               -- 'No Fresh Positions' for the next day, or in ban
     first_price_up_oi_up BOOLEAN, first_price_down_oi_up BOOLEAN,
     PRIMARY KEY (trade_date, symbol)
 );
 
--- The five ingredients, read for each side. The scorecard keeps the stronger side.
+-- The four ingredients, read for each side. The scorecard keeps the stronger side.
 CREATE TABLE IF NOT EXISTS sig.stock_side_score_1d (
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL, side VARCHAR NOT NULL,   -- long | short
-    energy DOUBLE, absorption DOUBLE, sponsorship DOUBLE, fuel DOUBLE, ignition DOUBLE,
+    energy DOUBLE, absorption DOUBLE, sponsorship DOUBLE, ignition DOUBLE,
     conviction DOUBLE,
     readings VARCHAR,                                  -- JSON: every reading 0 to 100, NULL = missing
     missing VARCHAR,                                   -- readings with no data (their weight was shared out)
     PRIMARY KEY (trade_date, symbol, side)
 );
-
--- Last 90 (Module 1): one row per stock per day per side that was scored (from the 15-minute scans).
-CREATE TABLE IF NOT EXISTS sig.stock_last90_1d (
-    trade_date DATE NOT NULL, symbol VARCHAR NOT NULL, scan_time VARCHAR NOT NULL,
-    side VARCHAR, score DOUBLE, qualifies BOOLEAN, late_absorption BOOLEAN,
-    readings VARCHAR, fallbacks VARCHAR, provisional BOOLEAN,
-    PRIMARY KEY (trade_date, symbol, scan_time)
-);
-
--- Algo Trail (Module 2): one row per stock per day.
-CREATE TABLE IF NOT EXISTS sig.stock_algo_trail_1d (
-    trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
-    candles INTEGER, slice_candles INTEGER, spikes INTEGER, net_units DOUBLE,
-    algo_day BOOLEAN, side VARCHAR, low_impact BOOLEAN, arbitrage BOOLEAN, even BOOLEAN,
-    trail_days_10 INTEGER, trail_side VARCHAR, trail_same_side_share DOUBLE,
-    trail_confirmed BOOLEAN, trail_score DOUBLE, provisional BOOLEAN,
-    PRIMARY KEY (trade_date, symbol)
-);
-ALTER TABLE sig.stock_algo_trail_1d ADD COLUMN IF NOT EXISTS impact DOUBLE;
-ALTER TABLE sig.stock_algo_trail_1d ADD COLUMN IF NOT EXISTS trail_size_units DOUBLE;
 
 -- Steady build-up (Module 3, added 29 Nov 2026): one row per stock per day, read on the day's last scan.
 CREATE TABLE IF NOT EXISTS sig.stock_steady_buildup_1d (
@@ -95,7 +70,7 @@ CREATE TABLE IF NOT EXISTS strategy.candidate (
     playbook VARCHAR NOT NULL, stage VARCHAR NOT NULL,  -- triggered | setup | rejected
     bucket VARCHAR,                                    -- act | watch | none
     phase VARCHAR, tide VARCHAR, conviction DOUBLE, side_threshold DOUBLE,
-    energy DOUBLE, absorption DOUBLE, sponsorship DOUBLE, fuel DOUBLE, ignition DOUBLE,
+    energy DOUBLE, absorption DOUBLE, sponsorship DOUBLE, fuel DOUBLE, ignition DOUBLE,   -- fuel: retired 15 Dec 2026, NULL since
     trigger_text VARCHAR, reject_reason VARCHAR, why VARCHAR,
     PRIMARY KEY (run_id, symbol, side, playbook)
 );
@@ -137,3 +112,18 @@ CREATE TABLE IF NOT EXISTS strategy.open_trade (
 INSERT INTO meta.schema_version (version, note)
 SELECT 2, 'strategy tables: sig extras, strategy.* (candidates, plans, outcomes, odds, open trades)'
 WHERE NOT EXISTS (SELECT 1 FROM meta.schema_version WHERE version = 2);
+
+-- Tracker 19 (15 Dec 2026): signals the data cannot identify are gone. These tables are rebuilt every night, so the
+-- columns are dropped; the append-only strategy.candidate keeps its fuel column for past runs. The never-written
+-- sig.stock_last90_1d and sig.stock_algo_trail_1d are no longer created (an existing copy is left untouched).
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS long_added_20d;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS short_added_20d;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS long_held_share;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS short_held_share;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS short_trap_atr;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS long_trap_atr;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS short_dtc;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS long_dtc;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS short_dtc_rank;
+ALTER TABLE sig.stock_setup_1d DROP COLUMN IF EXISTS long_dtc_rank;
+ALTER TABLE sig.stock_side_score_1d DROP COLUMN IF EXISTS fuel;
