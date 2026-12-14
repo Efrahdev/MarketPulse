@@ -130,3 +130,8 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - If worker startup fails, clear the active-job marker and fail only Atlas with bounded retry; legacy Rotation must continue. Keep changes isolated to this integration branch. Native paired timings and browser checks are still required after a distinct runtime candidate is available. Not released.
 - A browser’s in-flight response must not replace a newer pending, disabled or ready state. Validate the returned generation against the latest readiness state; use a deferred-response regression test and reconcile without adding polling.
 - Confirm the runtime code digest in response and readiness after each source change; do not expect a previous digest to remain valid.
+
+### Remaining independent checks — candidate 15
+- A final publication failure must be contained to Atlas and use bounded retry, as a worker-start or computation failure would. Cover a forced failure during the final swap, recovery, and coherent body/readiness.
+- Use one explicit monotonic publication identity in readiness and body to distinguish consecutive publications. Add deterministic checks for same source version/fingerprint, equal clock values, and reordered responses.
+- Full forward observation remains held. Map exact existing Swing and Intraday contracts to qualified read-only sources; do not substitute existing legacy strategy or trade routes. Plan a separate evidence-capture and storage contract before any persistence work. No new production writer or launch is authorised by this handoff.
