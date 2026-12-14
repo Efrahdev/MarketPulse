@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import numpy as np
 from market_pulse.intelligence import sector_intraday as I
+from market_pulse.storage import research
 from market_pulse.intelligence import sector_replay as daily
 
 QUANT = Path(__file__).resolve().parents[1]
@@ -175,7 +176,7 @@ def recover_buckets(buckets, days, symbols, raw, closes, cutoff):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--db',type=Path,required=True)
+    ap.add_argument('--db',type=Path,default=None,help='a nightly backup or copy (default: the newest verified backup; never the live database)')
     ap.add_argument('--daily',type=Path,required=True)
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--recovered-report',type=Path)
@@ -229,7 +230,7 @@ def main():
                 raise ValueError('Recovery minute outside scheduled session')
             raw[ident_id]=parsed
     print('=== PHASE 2E FROZEN MINUTE REPLAY ===',flush=True)
-    with duckdb.connect(str(args.db),read_only=True) as conn, patch.object(history,'regular_day',lambda d:d==date(2026,2,1) or original_regular(d)):
+    with research.connect(args.db) as conn, patch.object(history,'regular_day',lambda d:d==date(2026,2,1) or original_regular(d)):
         # Keep all daily rows, including absent minute days; bound query batches.
         bounds=conn.execute('SELECT min(bar_start), max(bar_start) FROM market.bars_1m WHERE instrument_id IN (SELECT unnest(?::VARCHAR[])) AND closed',[ids]).fetchone()
         print('Frozen cash minute bounds:',bounds,flush=True)

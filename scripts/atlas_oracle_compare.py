@@ -70,7 +70,8 @@ def candidate(args):
         raise FileNotFoundError(db)
     assumed = (membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
                if args.assume_current_reference else None)
-    with duckdb.connect(str(db), read_only=True) as conn:
+    from market_pulse.storage import research
+    with research.connect(db) as conn:
         if args.warmstart:
             from market_pulse.intelligence import atlas_warmstart
             m, report = atlas_warmstart.inputs(conn, date.fromisoformat(args.through), assumed=assumed)

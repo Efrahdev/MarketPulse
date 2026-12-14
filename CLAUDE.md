@@ -68,6 +68,7 @@ A local NSE analytics app for one Windows 11 laptop (i5-1335U, 16 GB RAM, NVMe S
 - **Sector and industry names**: one list, `taxonomy.py` (NSE names from `config/nse_industries.csv`; short codes in `web/legacy_reference/config.json` `sector_codes`). Chips and chart labels show the code, sentences the full name. No classification = "Unmapped" everywhere. Never add a second alias table.
 - **Forward log** (`forward_log.py`, schema `forward`): after the close, before the backup, the session freezes the day's steady build-up (`/api/strategy` intraday) and the `/api/day` board (per stock: last-scan readings, unusual adds `add_k` and cuts `red_k`, patterns) once, insert-only, with the build and commit. A frozen session is never rewritten, even by newer code: it is the record of what the app said that day.
 - **Backup** (`storage/backup.py`): after collection ends, CHECKPOINT → copy to `data/backups/market_pulse_YYYYMMDD.duckdb` → verify → keep the newest 2. There is no eviction.
+- **Research reads the backup** (`storage/research.py`): every research or check script opens its database with `research.connect(path=None)`: the newest verified nightly backup (its manifest has a candle count), read-only. The live file is refused however its path is spelled. Only the launcher's `startup_history_check.py` opens the live file, read-only, before the app starts (`tests/test_research_db.py`).
 
 ## Signals
 

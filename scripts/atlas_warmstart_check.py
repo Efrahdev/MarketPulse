@@ -47,7 +47,7 @@ def summary(m, label):
 def main(argv=None):
     import duckdb
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", required=True, type=Path)
+    ap.add_argument("--db", type=Path, default=None, help="a nightly backup or copy (default: the newest verified backup; never the live database)")
     ap.add_argument("--through", required=True)
     ap.add_argument("--manifest", type=Path)
     ap.add_argument("--zips", type=Path)
@@ -60,7 +60,8 @@ def main(argv=None):
         ap.error("no warm-start configured: pass --manifest and --zips")
     through = date.fromisoformat(args.through)
     assumed = membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
-    with duckdb.connect(str(args.db), read_only=True) as conn:
+    from market_pulse.storage import research
+    with research.connect(args.db) as conn:
         t = time.perf_counter()
         alone = atlas_inputs.from_database(conn, through, assumed=assumed)
         print(json.dumps({"step": "database alone inputs", "ms": round((time.perf_counter() - t) * 1000)}))
