@@ -12,6 +12,11 @@ class ReadBusy(Exception):
     pass
 
 
+# Seconds a build waits for its lane before the request is answered "busy" (503). An earlier day picked in the date
+# menu has its own lane and waits its turn: it is built once and then kept on disk (day_store.py).
+LANE_WAIT = {"past": 120}
+
+
 class SharedReads:
     def __init__(self, max_bytes=64 * 1024 * 1024, max_entries=96):
         self.max_bytes = max_bytes
@@ -24,7 +29,7 @@ class SharedReads:
         self.generation = 0
         self.slots = {name: BoundedSemaphore(count) for name, count in
                       {"navigation": 3, "price": 1, "chart": 1, "scan": 1, "eod": 1, "overview": 1, "dashboard": 1,
-                       "setup": 1}.items()}
+                       "setup": 1, "past": 1}.items()}
 
     def invalidate(self):
         with self.lock:
@@ -60,7 +65,7 @@ class SharedReads:
             note("cache", "shared")
             try:
                 with stage("wait"), ADMISSION.waiting():
-                    return result.result(timeout=20)
+                    return result.result(timeout=max(20, LANE_WAIT.get(lane, 0)))
             except TimeoutError as exc:
                 raise ReadBusy from exc
             finally:
@@ -70,7 +75,7 @@ class SharedReads:
             note("cache", "built")
             slot = self.slots[lane]
             with stage("wait"), ADMISSION.waiting():
-                acquired = slot.acquire(timeout=8)
+                acquired = slot.acquire(timeout=LANE_WAIT.get(lane, 8))
             if not acquired:
                 raise ReadBusy
             try:
