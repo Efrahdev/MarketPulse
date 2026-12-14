@@ -631,7 +631,7 @@ function fakeDocument() {
   class Node {
     constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.style = {}; this.dataset = {}; this.listeners = {}; this.parentNode = null; this._text = ''; this.hidden = false;
       const self = this; this.classList = { set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, toggle(c, on) { if (on === undefined ? !this.set.has(c) : on) this.set.add(c); else this.set.delete(c); }, contains(c) { return this.set.has(c); } }; void self; }
-    append(...k) { for (const c of k) { if (c === null || c === undefined || c === false) continue; const n = typeof c === 'string' ? Object.assign(new Node('#text'), { _text: c }) : c; n.parentNode?.removeChild(n); n.parentNode = this; this.children.push(n); } }
+    append(...k) { for (const c of k) { const n = c === null || typeof c !== 'object' ? Object.assign(new Node('#text'), { _text: String(c) }) : c; n.parentNode?.removeChild(n); n.parentNode = this; this.children.push(n); } }
     removeChild(n) { this.children = this.children.filter((c) => c !== n); n.parentNode = null; }
     remove() { this.parentNode?.removeChild(this); }
     replaceChildren(...k) { for (const c of this.children) c.parentNode = null; this.children = []; this.append(...k); }
@@ -708,6 +708,7 @@ test('Windows acceptance 14 Dec: the provenance carries the session as a machine
   const t = find(chart.root, (n) => n.tagName === 'time');
   assert.equal(t.attrs.datetime, FREEZE, 'the displayed date is tied to the ISO session');
   assert.ok(!find(chart.root, (n) => n.classList.contains('rs-lead')), 'no note when the dashboard is on the freeze day or today');
+  assert.ok(!/null/.test(chart.root.textContent));
   chart.update({ ...v, gate: { ...v.gate, lead: '2026-12-14' } });
   assert.match(find(chart.root, (n) => n.classList.contains('rs-lead')).textContent, /dashboard is on .*14 Dec.* no Atlas freeze yet/);
   let jumped = 0;
@@ -715,6 +716,7 @@ test('Windows acceptance 14 Dec: the provenance carries the session as a machine
   const b = find(chart.root, (n) => n.classList.contains('rs-jump'));
   assert.match(b.textContent, /Show .*11 Dec/);
   b.fire('click'); assert.equal(jumped, 1);
+  assert.ok(!/null/.test(chart.root.textContent), 'an absent note is left out, never written as "null" (Windows Chrome, 704c969)');
   chart.update({ ...v, model: null, gate: { state: 'refused', text: 'other' }, jump: null });
   assert.ok(!find(chart.root, (n) => n.classList.contains('rs-jump')), 'no jump without a stored day for the freeze');
 });

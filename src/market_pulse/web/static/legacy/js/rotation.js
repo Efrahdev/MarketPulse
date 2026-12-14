@@ -137,7 +137,17 @@ export function routeRotation(q) {
   if (q.get('sym')) { r.sym = q.get('sym').toUpperCase(); if (!q.get('sc')) r.sc = 'stocks'; }
   r.view = 'workspace';
 }
-const set = (patch) => { Object.assign(rvState(), patch); save(); hooks.render(); };
+const set = (patch) => { Object.assign(rvState(), patch); save(); redraw(); };
+// One redraw at a time (Windows Chrome, 14 Dec): drawing the tab moves the chart into the new page, and Chrome fires
+// blur and change on a focused field inside it during that move. A redraw asked for while the tab is being drawn
+// (from such an event, or from the Atlas follower answering at once) runs once, right after, instead of inside it.
+let drawing = false, redrawQueued = false;
+function redraw() {
+  if (!drawing) { hooks.render(); return; }
+  if (redrawQueued) return;
+  redrawQueued = true;
+  queueMicrotask(() => { redrawQueued = false; hooks.render(); });
+}
 
 /** The date the dashboard's picker shows, or null for today (today follows the clock). */
 export function pickedDate() {
@@ -287,7 +297,25 @@ export function plotSeries(series, { min = 0, max = 100, w = 540, h: hh = 150, l
 // by rs-evidence.js, outside the Rotation views' shared cache, so an intraday publication never evicts them.
 const RS = { atlas: null, chart: null, P: null, data: null, model: null, key: null };
 const rsVisible = () => state.tab === 'rotation' && typeof document !== 'undefined' && document.visibilityState !== 'hidden';
-const rsRender = () => { if (state.tab === 'rotation') hooks.render(); };
+const rsRender = () => { if (state.tab === 'rotation') redraw(); };
+/** The chart's date: the day the dashboard's picker shows, so a newly picked day is checked at once, not after the
+ *  whole day's scans have loaded (the chart reads only the published Atlas map and Rotation reply, never the day's
+ *  scans). app.js puts the picker back on the loaded day if the pick fails. Null for today, as pickedDate(). The
+ *  Leadership migration card keeps following the loaded day through pickedDate(), as before. */
+function chartDate() {
+  const sel = typeof document !== 'undefined' ? document.getElementById('daySel') : null;
+  const shown = sel && typeof sel.value === 'string' && sel.value.includes('|') ? sel.value : state.dayKey || '';
+  const date = shown.split('|')[1] || null;
+  return !date || (state.meta && date >= state.meta.today_ist) ? null : date;
+}
+// A day picked on the dashboard redraws the chart straight away (after app.js has noted the pick and before its
+// load), and the address takes the new day once it has loaded.
+let pickedKey = null;
+if (typeof document !== 'undefined') document.addEventListener('change', (e) => {
+  if (!e.target || e.target.id !== 'daySel' || state.tab !== 'rotation') return;
+  pickedKey = e.target.value;
+  redraw();
+});
 const RS_EVIDENCE = createEvidence({ fetchJson: (url) => api(url), onChange: rsRender });
 const RS_FOLLOW = createFollower({ getMap: () => api('/api/rotation/atlas'), show: (r) => { RS.atlas = r; RS_EVIDENCE.setMap(r && r.kind === 'map' ? r.map : null); rsRender(); }, active: rsVisible });
 /** Called by app.js on every existing /api/version tick, beside the Atlas tab's own follower. */
@@ -297,6 +325,11 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 export const relativeStrengthEvidence = () => RS_EVIDENCE.stats();
 
 export function renderRotation(el) {
+  drawing = true;
+  try { drawTab(el); } finally { drawing = false; }
+  if (pickedKey && pickedKey === state.dayKey) { pickedKey = null; save(); }
+}
+function drawTab(el) {
   listen();
   el.classList.add('pz');
   const page = h('div', { class: 'pz-page' }), demo = h('div', { class: 'panel pz-demo' });
@@ -314,7 +347,7 @@ export function renderRotation(el) {
 // ---------------------------------------------------------------- the chart's inputs and actions
 /** Everything the chart draws, from the Atlas map and the one workspace reply bound to the same daily snapshot. */
 export function chartView(railGroups = null) {
-  const r = rvState(), atlas = RS.atlas, picked = pickedDate(), ev = RS_EVIDENCE.view();
+  const r = rvState(), atlas = RS.atlas, picked = chartDate(), ev = RS_EVIDENCE.view();
   const g = gate({ atlas, picked, newest: newestDay(), ev });
   let model = null;
   if (g.state === 'ready') {

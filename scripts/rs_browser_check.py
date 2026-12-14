@@ -44,6 +44,7 @@ import urllib.error
 import urllib.request
 from datetime import date
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rs_check import FAILS, candidate_commit, check, pct, python_join, refuse_production, slug_rule  # noqa: E402
@@ -240,6 +241,8 @@ def main():
                     pass
                 check(some_stock in page.inner_text(".rs-panel .rs-inspect"), f"{tag}: search focuses {some_stock} and shows its inspector")
                 check(page.locator(".rs-panel .rs-on").count() == 1, f"{tag}: exactly one dot is focused")
+                check("could not be drawn" not in page.inner_text("main") and not any("NotFoundError" in e for e in errors),
+                      f"{tag}: Enter leaves the tab drawn, with no NotFoundError (Windows Chrome, 704c969)")
                 # Open stock card: a NEW tab on that stock's page; this tab stays
                 here = page.url
                 with ctx.expect_page(timeout=15000) as new:
@@ -283,6 +286,51 @@ def main():
                         check(page.inner_text(".rs-panel .rs-inspect").strip() != "", f"{tag}: a tap opens the inspector")
                 overflow = page.evaluate("document.scrollingElement.scrollWidth - window.innerWidth")
                 check(overflow <= 1, f"{tag}: no horizontal overflow ({overflow}px)")
+                # the dashboard date (Windows Chrome, 704c969): a stored day before the freeze withdraws the chart as soon as
+                # it is picked, not after the day has loaded; Show draws the freeze at once with no second click; the address
+                # follows each loaded day; the card's clock is unchanged; no "null" anywhere in the chart's text
+                days = page.evaluate("() => [...document.querySelectorAll('#daySel option')].map(o => o.value)")
+                fz_key = next((k for k in days if k.endswith("|" + fz) and not k.startswith("demo|")), None)
+                older = next((k for k in days if "|" in k and not k.startswith("demo|") and k.split("|")[1] < fz), None)
+                clock = lambda: page.evaluate("() => document.querySelector('.orb-rail select[aria-label=\"Leadership migration clock\"]')?.value || null")
+                if fz_key and older:
+                    clk0 = clock()
+                    t1 = time.perf_counter()
+                    page.select_option("#daySel", older)
+                    try:
+                        page.wait_for_function("""() => { const p = document.querySelector('.rs-panel .rs-plot');
+                            return p && p.hidden && !!document.querySelector('.rs-panel .rs-refused'); }""", timeout=5000)
+                    except Exception:  # noqa: BLE001 - reported by the check below
+                        pass
+                    run["withdraw_ms"] = round((time.perf_counter() - t1) * 1000)
+                    check(page.locator(".rs-panel .rs-refused").count() == 1 and run["withdraw_ms"] < 2000,
+                          f"{tag}: picking {older} withdraws the chart at once ({run['withdraw_ms']} ms)")
+                    try:
+                        page.wait_for_function("k => decodeURIComponent(location.hash).includes('day=' + k)", arg=older, timeout=60000)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    check(("day=" + older) in unquote(page.url) and page.locator(".rs-panel .rs-jump").count() == 1,
+                          f"{tag}: once {older} has loaded the address carries it and Show is offered")
+                    t1 = time.perf_counter()
+                    page.locator(".rs-panel .rs-jump").click()
+                    try:
+                        page.wait_for_function("""() => { const p = document.querySelector('.rs-panel .rs-plot');
+                            return p && !p.hidden && document.querySelectorAll('.rs-panel .rs-dot').length > 0; }""", timeout=5000)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    run["show_ms"] = round((time.perf_counter() - t1) * 1000)
+                    check(page.locator(DRAWN).count() > 0 and page.eval_on_selector("#daySel", "s => s.value") == fz_key and run["show_ms"] < 2000,
+                          f"{tag}: one click on Show draws {fz} at once ({run['show_ms']} ms)")
+                    try:
+                        page.wait_for_function("k => decodeURIComponent(location.hash).includes('day=' + k)", arg=fz_key, timeout=60000)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    check(("day=" + fz_key) in unquote(page.url), f"{tag}: the address follows Show to {fz_key}")
+                    check(clock() == clk0, f"{tag}: the Leadership migration clock is unchanged ({clk0} -> {clock()})")
+                else:
+                    run["date_check"] = "skipped: no stored day before the freeze"
+                words = page.inner_text(".rs-panel")
+                check(re.search(r"\bnull\b", words) is None, f"{tag}: no 'null' in the chart's text")
                 page.goto(args.base + "/#rotation?sc=sectors", wait_until="domcontentloaded")
                 page.locator(DRAWN).first.wait_for(timeout=60000)
                 settle(page)

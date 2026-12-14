@@ -242,6 +242,8 @@ export function createChart() {
   svg.addEventListener('blur', () => { if (!hovered) showTip(null); });
 
   // ---------------------------------------------------------------- panel around the plot
+  // The DOM writes a null child as the text "null" (Windows Chrome, 14 Dec): optional parts are dropped here first.
+  const put = (el, ...kids) => el.replaceChildren(...kids.filter((k) => k !== null && k !== undefined && k !== false));
   const how = h('p', { class: 'rs-sr', id: 'rs-how', text: 'Use the arrow keys to move between points, Enter to focus the point, and Escape to clear the focus.' });
   const head = h('div', { class: 'rs-head' });
   const prov = h('div', { class: 'rs-prov' });
@@ -256,11 +258,18 @@ export function createChart() {
     return h('div', { class: 'rs-seg', role: 'group', 'aria-label': label }, ...opts.map(([v, t]) =>
       h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { if (v !== value) on(v); } }, t)));
   }
+  // A search is committed once (Windows Chrome, 14 Dec): Enter finds, and the change event that Chrome then fires for
+  // the same text (on blur, also while the page is redrawn around the field) does not find it a second time.
+  function commit(input) {
+    if (input.dataset.done === input.value) return;
+    input.dataset.done = input.value;
+    V.find(input.value);
+  }
   function header() {
     const ready = V.gate.state === 'ready';
     const search = h('input', { type: 'search', class: 'rs-search', list: 'rs-names', placeholder: V.scope === 'stocks' ? 'Find a stock or sector…' : 'Find a sector or stock…', 'aria-label': 'Find a sector or stock on the chart', value: V.query || '', disabled: !ready,
-      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); V.find(e.target.value); } },
-      onchange: (e) => V.find(e.target.value), oninput: (e) => V.type(e.target.value) });
+      onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(e.target); } },
+      onchange: (e) => commit(e.target), oninput: (e) => { delete e.target.dataset.done; V.type(e.target.value); } });
     const names = h('datalist', { id: 'rs-names' });
     if (ready) names.append(...V.model.sectors.map((r) => h('option', { value: r.name })), ...V.model.stocks.filter((r) => !r.why).map((r) => h('option', { value: r.id })));
     head.replaceChildren(
@@ -274,7 +283,7 @@ export function createChart() {
     const m = V.model, f = V.gate.freeze;
     if (!m) { prov.replaceChildren(f ? h('span', { text: `Atlas freeze ${f.session}` }) : ''); return; }
     const ref = REFERENCE[m.reference] || REFERENCE.unknown;
-    prov.replaceChildren(
+    put(prov,
       h('span', { class: 'rs-pill', text: 'COMPLETED SESSION' }),
       h('strong', {}, h('time', { datetime: m.session, text: dayLong(m.session) })),
       V.gate.lead ? h('span', { class: 'rs-lead', text: `The dashboard is on ${dayLong(V.gate.lead)}, which has no Atlas freeze yet; this is the newest completed one` }) : null,
@@ -312,7 +321,7 @@ export function createChart() {
   function footer() {
     const ex = Object.entries(L.excluded).sort((a, b) => b[1] - a[1]);
     const noun = L.scope === 'stocks' ? 'stocks' : 'sectors';
-    foot.replaceChildren(
+    put(foot,
       h('span', { text: `${L.points.length} of ${L.total} ${noun} plotted` }),
       ex.length ? h('span', { text: 'Not plotted: ' + ex.map(([k, n]) => `${n} ${whyText(k, L.horizon)}`).join(' · ') }) : h('span', { text: 'None left out' }),
       L.beyond ? h('span', { text: `${L.beyond} beyond the scale, drawn on the edge` }) : null,
@@ -328,7 +337,7 @@ export function createChart() {
       header(); provenance();
       if (V.gate.state !== 'ready') {
         state.hidden = false;
-        state.replaceChildren(h('p', { class: V.gate.state === 'loading' ? 'rs-muted' : 'rs-refused', text: V.gate.text }),
+        put(state, h('p', { class: V.gate.state === 'loading' ? 'rs-muted' : 'rs-refused', text: V.gate.text }),
           V.gate.state === 'refused' ? h('p', { class: 'rs-muted', text: 'Nothing is drawn rather than mix sessions or show a guess. The Leadership migration card keeps its own clock.' }) : null,
           V.gate.state === 'refused' && V.jump ? h('p', {}, h('button', { type: 'button', class: 'rs-primary rs-jump', onclick: V.jump.go, title: 'Moves the dashboard date to the Atlas freeze; the Leadership migration clock is unchanged' }, `Show ${dayLong(V.jump.session)}`)) : null);
         plot.hidden = true; inspect.replaceChildren(); foot.replaceChildren(); L = null; built = null;
