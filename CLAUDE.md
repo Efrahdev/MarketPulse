@@ -198,6 +198,8 @@ All launchers use `.venv\Scripts\python.exe` via `scripts\python.cmd`, falling b
 
 ## Tests
 
+GitHub Actions (`.github/workflows/tests.yml`, 14 Dec 2026) runs `python -m unittest discover -s tests` (Ubuntu, Python 3.14, `requirements.txt`) and `node --test tests/*.mjs` (Node 22) on every push and pull request. No data, keys or database: the tests make their own synthetic data. The cold-start Atlas test (`test_atlas_publisher.EngineOffTheLock`) no longer depends on thread timing.
+
 `unittest`, 163 tests in `tests/` (`test_rvol`, `test_minute_session`, `test_dashboard_migration`, `test_remediation`, `test_shared_reads`, `test_chart_bars`, `test_perf`, `test_phase1` to `test_phase5`, `test_dashboard_dates`, `test_rotation_core`, `test_rotation_pipeline`, `test_rotation_selection`; `rotation_fixture.py` makes synthetic NSE data). 8 Dec, Python 3.13 container: 161 pass; `test_perf` and `test_minute_session.test_local_dashboard_routes` need files the container copy lacked (`scripts/build_check.py`, chart page); not yet run on the laptop. Browser check of the Relative Strength (Rotation) tab: `scripts/rs_browser_check.py --base <url>` (installed Chrome through Playwright; not part of the unit tests). `test_perf.test_client_timings_need_the_local_origin` sometimes errors in the full run (Windows aborts the socket on the 403); it did before the 7 Dec dashboard fixes too. From the root:
 
     .venv\Scripts\python.exe -m unittest discover -s tests
