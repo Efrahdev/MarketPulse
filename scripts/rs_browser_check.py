@@ -30,7 +30,8 @@ Once per run:
   reduced motion: dots do not animate
   rapid date switching with /api/day answers held and released newest-request first: no dot on a day before the
   freeze, no dot off the freeze's positions, in any animation frame
-  every non-2xx response is recorded with its address; only the prepared workspace's 503 {prepared: false} is expected
+  every non-2xx response is recorded with its address; expected are only the prepared workspace's 503 {prepared: false}
+  and a busy /api/day 503 that the app's own retries turn into a 200 for the same day within 3 tries
   timings, paired: --runs alternating opens of the candidate's and the baseline's Rotation tab to ready, p50/p95
 With --compare-base: the Leadership migration card's rows (text, order, size), selection and drivers text, and
 every other tab's text, are compared with the baseline.
@@ -133,14 +134,43 @@ def watch(page):
                 body = None
             row["prepared"] = body.get("prepared") if isinstance(body, dict) else None
             row["expected"] = row["prepared"] is False
+        # The dashboard's own day read: the server's unchanged busy branch (shared_reads.ReadBusy: the one dashboard
+        # lane is taken, e.g. by a cold build) answers 503, and app.js asks again after 1, 2 and 4 s. Such a 503 is
+        # expected only if this view later gets a 200 for the same day within that retry budget (sort_errors).
+        elif r.status == 503 and "/api/day?" in r.url:
+            try:
+                body = r.json()
+            except Exception:  # noqa: BLE001
+                body = None
+            row["busy"] = isinstance(body, dict) and "retry" in str(body.get("error", "")).lower()
         seen["http"].append(row)
+
+    def ok_day(r):
+        if "/api/day?" in r.url and r.status == 200:
+            seen["day_ok"].append(day_of(r.url))
+    seen["day_ok"] = []
+    page.on("response", ok_day)
     page.on("response", response)
     return seen
+
+
+def day_of(url):
+    """(dataset, date) of a /api/day address."""
+    q = dict(re.findall(r"[?&](dataset|date)=([^&]+)", url))
+    return q.get("dataset"), q.get("date")
+
+
+DAY_RETRIES = 3   # app.js HISTORY_RETRY_GAPS: 1, 2 and 4 s
 
 
 def sort_errors(seen):
     """(errors, expected): a console "Failed to load resource" line is expected only when it matches, by address or by
     being the only candidate, a recorded expected response; everything else is an error, with its address."""
+    for r in seen["http"]:
+        if r.get("busy") and day_of(r["url"]) in seen.get("day_ok", []):
+            n = sum(1 for x in seen["http"] if x.get("busy") and day_of(x["url"]) == day_of(r["url"]))
+            r["expected"] = n <= DAY_RETRIES
+            r["why"] = f"busy day read, answered 200 after {n} retr{'y' if n == 1 else 'ies'} (budget {DAY_RETRIES})"
     pending = [r["url"] for r in seen["http"] if r["expected"]]
     errors, expected = list(seen["pageerrors"]), [r for r in seen["http"] if r["expected"]]
     for c in seen["console"]:
@@ -418,8 +448,11 @@ def main():
         at_ready = list(seen)
         page.wait_for_timeout(40000)
         count = lambda rows, part: sum(1 for _, u in rows if part in u)
-        check(count(at_ready, "/atlas/status") == 1 and count(at_ready, "prepared=1") == 1,
-              f"one status and one prepared workspace per chart load ({at_ready})")
+        # One status, or two when the Rotation stream's first report lands while the first status is in flight: by
+        # design (rs-evidence.js) an answer to a question asked before the latest event is discarded and asked once
+        # more, so a delayed reply never pairs with newer evidence. Exactly one prepared workspace either way.
+        check(count(at_ready, "/atlas/status") in (1, 2) and count(at_ready, "prepared=1") == 1,
+              f"one status (two if the stream's first report crossed it) and one prepared workspace per chart load ({at_ready})")
         check(all(c == 200 for c, u in seen if "prepared=1" in u), "every prepared workspace answered 200: a cache hit (prepared=1 never builds)")
         check(seen == at_ready, f"nothing repeated over 40 s once settled (no retry loop): {seen[len(at_ready):]}")
         receipt["requests"] = {"at_ready": at_ready, "after_40s": seen}
