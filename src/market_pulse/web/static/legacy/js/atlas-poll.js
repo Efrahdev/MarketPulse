@@ -6,6 +6,10 @@
  *   not ready (waiting, pending, stale, failed, disabled): the shown map is dropped at once and the reason shown
  *   ready with a map not yet loaded (first map, or a replacement): the map is fetched at once, once per published map
  *   ready and loaded: nothing
+ * One map request at most is in flight. A status that arrives while it is in flight is kept, never dropped, and the
+ * same flight acts on it as soon as the request settles. A completed request is shown only if it is the map the
+ * latest status names: a map that a newer status has superseded (disabled, pending or another map) is discarded,
+ * and so is a refusal that a newer status has overtaken.
  * A failed map fetch is retried on later status ticks only, at most MAX_TRIES times for the same published map.
  * Entering the tab, or making it visible again, acts on the last status seen; with none yet it fetches the map once
  * (a refused map carries its status, so that one request answers both).
@@ -21,6 +25,7 @@ export const mapKey = P => [P?.model?.version, P?.source?.fingerprint, P?.publis
  */
 export function createFollower({ getMap, show, active }) {
   let last = null, seen = false, loaded = null, shownNotReady = null, busy = null, tries = 0, triedKey, requests = 0;
+  let version = 0, discarded = 0;                  // version counts statuses received; it marks a superseded request
 
   function notReady(st) {
     loaded = null;
@@ -32,25 +37,38 @@ export function createFollower({ getMap, show, active }) {
     if (want !== triedKey) { triedKey = want; tries = 0; }
     if (tries >= MAX_TRIES) return;
     tries++; requests++;
+    const asked = version;
+    let P;
     try {
-      const P = await getMap();
-      loaded = mapKey(P); shownNotReady = null; tries = 0;
-      show({ kind: 'map', map: P });
+      P = await getMap();
     } catch (e) {
+      if (version !== asked) { discarded++; return; }          // a newer status decides, not this answer
       if (e && e.status === 503) { last = e.data?.atlas || null; seen = true; notReady(last); }
       else show({ kind: 'error', error: e, final: tries >= MAX_TRIES });
+      return;
     }
+    if (seen && mapKey(P) !== statusKey(last)) { discarded++; return; }   // not the map the latest status names
+    loaded = mapKey(P); shownNotReady = null; tries = 0;
+    show({ kind: 'map', map: P });
+  }
+
+  async function once() {
+    if (!seen) return fetchMap(null);
+    const key = statusKey(last);
+    if (key === null) return notReady(last);
+    if (key !== loaded) return fetchMap(key);
+    return undefined;
   }
 
   function reconcile() {
     if (!active()) return Promise.resolve();
-    if (busy) return busy;
+    if (busy) return busy;                       // the flight in progress re-reads the latest status before it ends
     const run = (async () => {
-      if (!seen) return fetchMap(null);
-      const key = statusKey(last);
-      if (key === null) return notReady(last);
-      if (key !== loaded) return fetchMap(key);
-      return undefined;
+      for (;;) {
+        const v = version;
+        await once();
+        if (version === v || !active()) return;  // nothing newer arrived while it ran
+      }
     })();
     busy = run.finally(() => { busy = null; });   // set after the run starts, cleared only when it settles
     return busy;
@@ -58,10 +76,11 @@ export function createFollower({ getMap, show, active }) {
 
   return {
     /** A status from the shared feed tick (on any tab); acted on only while the Atlas tab is visible. */
-    status(st) { if (st && typeof st === 'object') { last = st; seen = true; } return reconcile(); },
+    status(st) { if (st && typeof st === 'object') { last = st; seen = true; version++; } return reconcile(); },
     /** Tab entered or made visible again: a fresh visit gets fresh tries. */
     enter() { triedKey = undefined; return reconcile(); },
     get loaded() { return loaded; },
     get requests() { return requests; },
+    get discarded() { return discarded; },
   };
 }

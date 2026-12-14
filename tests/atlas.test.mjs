@@ -257,6 +257,100 @@ test('a map refused between status and fetch is dropped, not shown', async () =>
   assert.equal(h.follow.loaded, null);
 });
 
+// Deferred map requests: each getMap() call waits until the test resolves or rejects it.
+function deferredHarness() {
+  const log = [], calls = [];
+  let visible = true;
+  const P = key => ({ model: { version: 'v' }, source: { fingerprint: key }, published_at: 't' });
+  const follow = createFollower({
+    getMap: () => new Promise((resolve, reject) => calls.push({
+      ok: fp => resolve(P(fp)),
+      refuse: st => reject(Object.assign(new Error('503'), { status: 503, data: { atlas: st } })),
+    })),
+    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.source.fingerprint : r.kind === 'notReady' ? 'not:' + r.status.state : 'error' + (r.final ? ':final' : '')),
+    active: () => visible,
+  });
+  const settle = () => new Promise(r => setImmediate(r));
+  return { follow, log, calls, settle };
+}
+
+test('a map that a newer status superseded while in flight is discarded, and the newer map is fetched by the same flight', async () => {
+  const h = deferredHarness();
+  const first = h.follow.status(ready('a'));
+  await h.settle();
+  assert.equal(h.calls.length, 1);                             // request A in flight
+  const second = h.follow.status(ready('b'));                  // status B arrives while A is busy
+  assert.equal(second, first);                                 // one flight, no second request yet
+  assert.equal(h.calls.length, 1);
+  h.calls[0].ok('a');                                          // body A arrives after status B
+  await h.settle();
+  assert.deepEqual(h.log, []);                                 // A is never painted
+  assert.equal(h.calls.length, 2);                             // B is fetched without waiting for the next tick
+  h.calls[1].ok('b');
+  await first;
+  assert.deepEqual(h.log, ['map:b']);
+  assert.equal(h.follow.loaded, 'v|b|t');
+  assert.equal(h.follow.discarded, 1);
+});
+
+for (const state of ['disabled', 'pending']) {
+  test(`a map completing after a ${state} status is discarded and the ${state} reason shown`, async () => {
+    const h = deferredHarness();
+    const run = h.follow.status(ready('a'));
+    await h.settle();
+    h.follow.status({ state });
+    h.calls[0].ok('a');
+    await run;
+    assert.deepEqual(h.log, ['not:' + state]);
+    assert.equal(h.follow.loaded, null);
+    assert.equal(h.calls.length, 1);                           // nothing to fetch while not ready
+  });
+}
+
+test('a refusal overtaken by a newer ready status does not hide the newer map', async () => {
+  const h = deferredHarness();
+  const run = h.follow.status(ready('a'));
+  await h.settle();
+  h.follow.status(ready('b'));
+  h.calls[0].refuse({ state: 'pending' });                     // the old answer: refused before B was published
+  await h.settle();
+  assert.equal(h.calls.length, 2);
+  h.calls[1].ok('b');
+  await run;
+  assert.deepEqual(h.log, ['map:b']);
+});
+
+test('a body newer than the latest status is not shown until a status names it', async () => {
+  const h = deferredHarness();
+  const run = h.follow.status(ready('a'));
+  await h.settle();
+  h.calls[0].ok('b');                                          // published between the status and the request
+  await run;
+  assert.deepEqual(h.log, []);
+  const next = h.follow.status(ready('b'));
+  await h.settle();
+  h.calls[1].ok('b');
+  await next;
+  assert.deepEqual(h.log, ['map:b']);
+});
+
+test('statuses arriving during a flight never start a second request; retries stay bounded per map', async () => {
+  const h = deferredHarness();
+  const run = h.follow.status(ready('a'));
+  await h.settle();
+  for (let i = 0; i < 5; i++) h.follow.status(ready('a'));
+  assert.equal(h.calls.length, 1);
+  h.calls[0].refuse({ state: 'ready', model_version: 'v', source_fingerprint: 'a', published_at: 't' });
+  await h.settle();
+  // a refusal under a newer (identical) status is discarded; the same flight retries, within MAX_TRIES
+  for (let i = 1; i < h.calls.length; i++) h.calls[i].ok('a');
+  await h.settle();
+  for (let i = 1; i < h.calls.length; i++) h.calls[i].ok('a');
+  await run;
+  assert.ok(h.calls.length <= MAX_TRIES);
+  assert.deepEqual(h.log, ['map:a']);
+});
+
 test('the tab follows only while visible and clears refused maps', () => {
   assert.match(view, /document\.visibilityState !== 'hidden'/);
   assert.match(view, /r\.kind === 'notReady'\) \{ stopPlay\(\); M = null;/);
@@ -447,4 +541,19 @@ test('Atlas uses no legacy .hl class and neutralises legacy wrapping styles it s
     '.atlas .secs .sec .hd .nm{white-space:normal}']) assert.ok(css.includes(sel), sel);
   const tail = css.slice(css.indexOf('/* Legacy app.css styles a global .hl'));
   assert.doesNotMatch(tail, /display:none|visibility:hidden|overflow(-x)?:hidden/);
+});
+
+// ---- c0a0a7df PC review at 360 px: the nowrap quadrant badge poked past three sector tiles
+test('sector tile badge wraps or drops below the name inside the tile (scoped, nothing hidden)', () => {
+  const css = read('../src/market_pulse/web/static/legacy/atlas.css');
+  const tail = css.slice(css.indexOf('/* Sector tile badge (PC review of c0a0a7df'));
+  assert.ok(tail.length > 0);
+  assert.ok(tail.includes('.atlas .secs .sec .hd{flex-wrap:wrap;row-gap:1px}'));
+  assert.ok(tail.includes('.atlas .secs .sec .hd .q{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}'));
+  assert.doesNotMatch(tail.replace(/\/\*[\s\S]*?\*\//g, ''), /overflow(-x)?:hidden|display:none|visibility:hidden|clip|text-overflow|font-size/);
+  // the global badge rule is untouched; only the tile header overrides it
+  assert.match(css, /\.atlas \.q\{font-size:10\.5px;font-weight:600;white-space:nowrap\}/);
+  // the badge is still the tile header's second child, so the override applies to it
+  const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
+  assert.match(a, /<div class="hd"><span class="nm"[^]*?<\/span><\/span><span class="q /);
 });

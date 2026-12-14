@@ -332,39 +332,55 @@ class Store:
             self._seen = seen
         return seen[1]
 
-    def last_good(self):
-        cur = self.current
+    @staticmethod
+    def _last_good(view):
+        cur = view[0]
         if cur is None:
             return None
         meta = cur[2]
         return {k: meta.get(k) for k in ("last_session", "published_at", "model_version", "source_fingerprint",
                                          "target")}
 
-    def matches(self, target) -> bool:
-        cur, tgt, status = self._view
+    @staticmethod
+    def _matches(view, target) -> bool:
+        cur, tgt, status = view
         return (target is not None and tgt == target and cur is not None and status.get("state") == "ready"
                 and cur[2].get("target") == target
                 and status.get("source_fingerprint") == cur[2].get("source_fingerprint"))
 
+    def last_good(self):
+        return self._last_good(self._view)
+
+    def matches(self, target) -> bool:
+        return self._matches(self._view, target)
+
+    def _reply(self):
+        """(http status, body, effective status), all from ONE immutable view read once: a swap during the switch
+        check can never pair one map's bytes with another map's status (or a newer target)."""
+        view = self._view
+        cur, tgt, status = view
+        if not self.enabled():
+            status = {"state": "disabled", "detail": "Atlas producer is switched off.",
+                      "last_good": self._last_good(view)}
+            return 503, {"error": "The Atlas map is switched off.", "atlas": status}, status
+        if cur is not None and self._matches(view, tgt):
+            return 200, cur[1], status
+        if cur is None:
+            st = {**status, "last_good": None}
+            return 503, {"error": "No Atlas map is published yet.", "atlas": st}, st
+        if status.get("state") == "ready":   # a ready status that does not match its own map: never serve it
+            status = {**status, "state": "pending", "detail": "The published map does not match the current daily data."}
+        st = {**status, "last_good": self._last_good(view)}
+        return 503, {"error": "The Atlas map is not current.", "atlas": st}, st
+
     def serve(self):
         """(http status, body) for GET /api/rotation/atlas. 200 only for a ready map of the current target."""
-        cur, tgt, status = self._view
-        if not self.enabled():
-            status = {"state": "disabled", "detail": "Atlas producer is switched off.", "last_good": self.last_good()}
-            return 503, {"error": "The Atlas map is switched off.", "atlas": status}
-        if cur is not None and self.matches(tgt):
-            return 200, cur[1]
-        if cur is None:
-            return 503, {"error": "No Atlas map is published yet.", "atlas": {**status, "last_good": None}}
-        state = status.get("state")
-        if state == "ready":           # a ready status that does not match its own map: never serve it
-            status = {**status, "state": "pending", "detail": "The published map does not match the current daily data."}
-        return 503, {"error": "The Atlas map is not current.", "atlas": {**status, "last_good": self.last_good()}}
+        code, body, _ = self._reply()
+        return code, body
 
     def effective_status(self):
         """The status a request should act on: the stored one when the map would be served, else the refusal's."""
-        code, body = self.serve()
-        return self.status if code == 200 else body["atlas"]
+        return self._reply()[2]
 
     def readiness(self):
         """The small part of the effective status a page needs to follow the map; it rides on /api/version."""
@@ -458,8 +474,9 @@ def commit(prepared: Prepared, *, at: datetime, store: Store, target=None, extra
     if prepared.skip:
         store.retarget(target if target is not None else store.target)
         return {"skipped": True}
-    meta = {**prepared.meta, **(extra or {}), "published_at": at.isoformat()}
-    store.put(prepared.key, prepared.body_at(at), meta, target)
+    body = prepared.body_at(at)
+    meta = {**prepared.meta, **(extra or {}), "published_at": at.isoformat(), "bytes": len(body)}
+    store.put(prepared.key, body, meta, target)
     return meta
 
 

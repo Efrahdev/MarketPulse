@@ -473,3 +473,8 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 /* Same for the legacy global .nm (nowrap, hidden overflow, ellipsis) and .mix (nowrap): Atlas names wrap, never clip. */
 .atlas .nm{white-space:normal;overflow:visible;text-overflow:clip}
 .atlas .mix{white-space:normal;letter-spacing:normal;text-transform:none}
+/* Sector tile badge (PC review of c0a0a7df at 360 px: three tiles' nowrap quadrant badge reached 3 to 6 px past the
+   tile). In a tile header the badge drops below the name when both do not fit, and wraps within the tile if it still
+   does not. Scoped to the tile header; wide tiles are unchanged; nothing is hidden or clipped. */
+.atlas .secs .sec .hd{flex-wrap:wrap;row-gap:1px}
+.atlas .secs .sec .hd .q{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}

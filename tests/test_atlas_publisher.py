@@ -359,6 +359,170 @@ class Timestamp(Base):
         self.assertEqual(prepared.key, ref.current[0])       # same model version and source fingerprint
 
 
+class DailyGate(Base):
+    """Review item 1: the previous map is refused before new daily data is exposed, with no commit in between."""
+
+    def publish_a(self):
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        self.assertEqual(self.store.serve()[0], 200)
+        return t1
+
+    def test_old_map_is_refused_before_the_new_bundle_is_exposed(self):
+        self.publish_a()
+        seen = []
+        got = self.pub.daily_gate(lambda: target("2026-12-11", 2),
+                                  lambda: seen.append((self.store.serve()[0], self.store.status["state"])))
+        self.assertEqual(got, target("2026-12-11", 2))
+        self.assertEqual(seen, [(503, "pending")])
+        code, body = self.store.serve()
+        self.assertEqual((code, body["atlas"]["last_good"]["target"]), (503, target("2026-12-10", 1)))
+
+    def test_an_in_flight_old_build_cannot_land_after_the_gate(self):
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.step()
+        job, body = self.spawn.pending.pop()
+        self.pub.daily_gate(lambda: target("2026-12-11", 2), lambda: None)
+        self.assertTrue(job.cancel.is_set())
+        job.cancel = threading.Event()                       # even ignoring the cancel, the target check refuses
+        self.pub._finish(job, ap.Work(None), ("ok", atlas.prepare(M1)))
+        self.assertIsNone(self.store.current)
+        self.assertEqual(self.pub.last, "discarded")
+
+    def test_a_commit_waits_for_the_gate_and_is_then_refused(self):
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.step()
+        job, _ = self.spawn.pending.pop()
+        prepared = atlas.prepare(M1)
+        inside, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+        def expose():
+            inside.set()
+            release.wait(5)
+
+        def finish():
+            inside.wait(5)
+            self.pub._finish(job, ap.Work(None), ("ok", prepared))
+            finished.set()
+        gate = threading.Thread(target=lambda: self.pub.daily_gate(lambda: target("2026-12-11", 2), expose))
+        worker = threading.Thread(target=finish)
+        gate.start()
+        worker.start()
+        self.assertTrue(inside.wait(5))
+        self.assertFalse(finished.wait(0.2))                 # the commit cannot run while the bundle is exposed
+        release.set()
+        gate.join(5)
+        worker.join(5)
+        self.assertIsNone(self.store.current)
+
+    def test_atlas_error_in_the_gate_still_exposes_the_bundle_and_holds_the_map(self):
+        self.publish_a()
+        exposed = []
+
+        def bad():
+            raise OSError("stat failed")
+        self.assertIsNone(self.pub.daily_gate(bad, lambda: exposed.append(self.store.serve()[0])))
+        self.assertEqual(exposed, [503])                     # the daily data still goes out; the old map does not
+        self.assertEqual(self.step(), "held")
+        self.assertEqual(self.spawn.pending, [])
+        self.pub.due(target("2026-12-11", 3))                # the next target releases the hold
+        self.assertEqual(self.step(), "started")
+        self.spawn.run()
+        self.assertTrue(self.store.matches(target("2026-12-11", 3)))
+
+    def test_a_daily_error_propagates_after_the_old_map_is_refused(self):
+        self.publish_a()
+
+        def boom():
+            raise RuntimeError("daily put failed")
+        with self.assertRaises(RuntimeError):
+            self.pub.daily_gate(lambda: target("2026-12-11", 2), boom)
+        self.assertEqual(self.store.serve()[0], 503)
+        self.assertFalse(self.pub.lock.locked())
+
+
+class OneView(Base):
+    """Review item 2: matching, body, effective status and last good come from one view."""
+
+    def test_swap_during_the_switch_check_never_pairs_old_bytes_with_the_new_target(self):
+        t1, t2 = target("2026-12-10", 1), target("2026-12-11", 2)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        body_a = self.store.serve()[1]
+        self.pub.due(t2)                                     # A stays only as the last good map
+        prepared_b = atlas.prepare(M2)
+        store, real = self.store, atlas.Store.enabled
+
+        def enabled_with_swap(self_):
+            atlas.commit(prepared_b, at=self.clock.now(), store=store, target=t2)   # B lands mid-read
+            return real(self_)
+        store.enabled = enabled_with_swap.__get__(store)
+        try:
+            code, body = store.serve()
+        finally:
+            del store.enabled
+        self.assertNotEqual((code, body), (200, body_a))
+        self.assertEqual(code, 503)                          # the view read before the swap: A is not current
+        code, body = store.serve()
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["source"]["fingerprint"], M2.fingerprint)
+
+    def test_effective_status_and_readiness_follow_the_same_view(self):
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        code, body = self.store.serve()
+        payload = json.loads(body)
+        st, ready = self.store.effective_status(), self.store.readiness()
+        self.assertEqual(st["published_at"], payload["published_at"])
+        self.assertEqual(ready["source_fingerprint"], payload["source"]["fingerprint"])
+
+
+class SpawnFailure(Base):
+    """Review item 3: a thread that cannot start fails only the map, on the bounded backoff."""
+
+    def test_spawn_error_clears_the_active_build_and_recovers(self):
+        def broken(job, body):
+            raise RuntimeError("can't start new thread")
+        self.pub.spawn = broken
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.assertEqual(self.step(), "failed")              # returned, not raised: the engine step continues
+        self.assertIsNone(self.pub.active)
+        self.assertEqual(self.store.status["state"], "failed")
+        self.assertIn("Could not start the map build", self.store.status["detail"])
+        self.assertEqual(self.step(), "waiting")
+        self.pub.spawn = self.spawn
+        self.clock.advance(60)
+        self.assertEqual(self.step(), "started")
+        self.spawn.run()
+        self.assertTrue(self.store.matches(t1))
+
+
+class Identity(Base):
+    """Review items 4 and 6: the byte count is the served body's, and the code digest agrees everywhere."""
+
+    def test_bytes_and_code_digest(self):
+        t1 = target("2026-12-10", 1)
+        self.pub.due(t1)
+        self.step()
+        self.spawn.run()
+        code, body = self.store.serve()
+        payload = json.loads(body)
+        self.assertEqual(self.store.status["bytes"], len(body))
+        digest = atlas.code_version()
+        self.assertEqual(payload["model"]["version"], digest)
+        self.assertEqual(self.store.status["model_version"], digest)
+        self.assertEqual(self.store.readiness()["model_version"], digest)
+        self.assertEqual(self.store.status["source_fingerprint"], payload["source"]["fingerprint"])
+
+
 class Pause(unittest.TestCase):
     def test_cancel_stops_at_the_next_pause_point(self):
         job = ap.Job(1, target("2026-12-10", 1), 0, None)
@@ -512,6 +676,34 @@ class EngineOffTheLock(unittest.TestCase):
         st = self.store.status
         self.assertEqual(json.loads(self.store.serve()[1])["published_at"], st["published_at"])
         self.assertIn("snapshot_ms", st)
+
+    def test_new_daily_data_is_never_exposed_beside_the_old_map(self):
+        """Seed map A; publish daily B with a probe at the bundle put and in the post-publication warm."""
+        self.release.set()
+        self.eng.step()
+        job = self.eng.atlas.active
+        if job is not None:
+            job.thread.join(30)
+        self.assertEqual(self.store.serve()[0], 200)
+        seen, store, eng = [], self.store, self.eng
+        real_put, real_warm = self.published.put, eng.warm
+
+        def put(bundle):
+            seen.append(("put", store.serve()[0]))
+            real_put(bundle)
+            seen.append(("after put", store.serve()[0]))
+
+        def warm(*a, **kw):
+            seen.append(("warm", store.serve()[0]))
+            return real_warm(*a, **kw)
+        self.published.put, eng.warm = put, warm
+        self.release.clear()
+        self.inside.clear()
+        eng.daily_key = None                                 # same session, new daily publication (B)
+        done = eng.step()
+        self.assertTrue(done["daily"].startswith("published"), done)
+        self.assertTrue(seen)
+        self.assertTrue(all(code == 503 for _, code in seen), seen)
 
     def test_stop_cancels_the_running_build(self):
         self.eng.step()

@@ -105,10 +105,19 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 ### Claude candidate 13: Atlas publication off the Rotation step lock (owner request, 13 Dec 2026; unreleased)
 - PC cold run of 225328f: the map build (61 s read, 41 s compute) ran inside the engine step under its lock and "snapshot" admission slot, delaying the next live tick, and `published_at` was stamped at compute start, 41 s before the swap.
 - Now: the step reads only the database part (`atlas_warmstart.snapshot`) on its own reader and hands it over whole; one daemon thread (`atlas_publisher.Publisher`) does the archive read, private in-memory join, compute and encoding as admission kind `atlas` (below chart warming). Single flight, latest target only, cancellable at pause points; the swap is one locked check (target, enabled period, daily bundle, warm-start stamp, not shut down). `published_at` is taken at the swap, in body and status together.
-- Unchanged: kernels, gates, fingerprints, model version, warm-start checks, retry delays, 503 states, Rotation daily and intraday code, legacy tabs, data, schema, collector, brokers, launchers. No new process, connection, writer, timer or polling. `admission.py` gains one lowest kind; no other kind's budget changes.
+- Unchanged: kernels, gates, source fingerprints, cell values, warm-start checks, retry delays, 503 states, Rotation daily and intraday code, legacy tabs, data, schema, collector, brokers, launchers. No new process, connection, writer, timer or polling. `admission.py` gains one lowest kind; no other kind's budget changes.
 - Remaining cost: the database part still runs inside the step (`snapshot_ms`), and the build competes for CPU between pause points (the pinned kernels have no inner pause points). Not measured here; `docs/atlas_release.md` §6 lists the PC checks.
 - Tests: `tests/test_atlas_publisher.py` (24 pass here; 2 engine tests need DuckDB), `EngineRetry` rewritten for the asynchronous build, two `Join` split tests. Not run here: anything that needs DuckDB.
 
+
+### Claude candidate 14: fixes for the candidate 13 release gate (14 Dec 2026; unreleased, held)
+- Daily order: `Engine.daily` calls `Publisher.daily_gate(make_target, expose)`. Under the publisher lock the target moves to the next daily generation (old map refused, any running build cancelled), then the bundle is put; a build that finishes meanwhile waits for the lock and is then refused. An Atlas error in the gate holds the map ("held") and the bundle still goes out; the next step clears the hold. `atlas_step` failures are caught in the step.
+- Store: matching, body, effective status and last good come from one read of `_view`. Status `bytes` is the length of the served body after the publication time is filled in.
+- Thread start: if `spawn` raises, the active marker is cleared, only the map fails, and the usual backoff retries.
+- Browser: `atlas-poll.js` keeps one request in flight; a status that arrives meanwhile is kept and the same flight acts on it. A map or refusal that the latest status no longer names is discarded. No timer; retries stay at 3 per published map.
+- `model_version` is the real code digest and changes with every edit to `atlas.py`; do not expect an older digest. It must be the same in body, status and `/api/version` readiness. Source fingerprint, gates and cell values are what must not change.
+- 360 px: the sector tile header wraps, so the quadrant badge drops below the name or wraps; nothing hidden.
+- Tests added: `DailyGate`, `OneView`, `SpawnFailure`, `Identity` and an engine test of the daily order (DuckDB; skipped here), and deferred-promise follower tests plus a badge CSS test in `tests/atlas.test.mjs`. Not run here: anything that needs DuckDB, any browser. Light mode still to be retested on the PC.
 
 ### Independent release gate — candidate 13 remains held
 - Daily/Atlas publication ordering must mark the previous map stale before exposing the new Daily bundle; prove that a deliberately paused post-publication warm cannot serve an old map as current.

@@ -123,7 +123,10 @@ class Engine:
                     ADMISSION.pause()
                     done["intraday"] = self.intraday(conn)
                     ADMISSION.pause()
-                    self.atlas_step(conn)   # outcome in self.atlas.last; retried on its own, not with the daily key
+                    try:
+                        self.atlas_step(conn)   # outcome in self.atlas.last; retried on its own, not with the daily key
+                    except Exception as exc:    # an Atlas-only error never fails the Rotation step
+                        print(f"Atlas step failed ({type(exc).__name__}: {exc}); Rotation continues.", flush=True)
             self.last_success = self.clock()
         except Exception as exc:
             self.failures += 1
@@ -249,7 +252,9 @@ class Engine:
         journal = self.journal(conn)
         self.daily_result = result
         self.daily_bundle = api.Bundle(latest_snap, result, journal, report, self.candidate_history(conn, sessions))
-        self.published.put(self.daily_bundle)
+        # The previous Atlas map is refused before this bundle is visible, with no map commit in between.
+        self.atlas.daily_gate(lambda: self.atlas_target(session, self.published.generation + 1),
+                              lambda: self.published.put(self.daily_bundle))
         self.warm(self.daily_bundle, range(max(1, len(sessions) - 5), len(sessions)))
         for day in sessions[-3:]:
             snapshots.prune_intraday(conn, day, model()["intraday"]["retain_every_slots"])
@@ -259,13 +264,14 @@ class Engine:
         self.published.set_status(state="current", detail=f"Daily snapshot of {session} ({published} written, {ms} ms)",
                                   at=now.isoformat())
         self._log("daily", "published" if published else "unchanged", published, f"{session} {ms} ms", conn)
-        self.atlas.due(self.atlas_target(session))
         return f"published {published}"
 
-    def atlas_target(self, session):
-        """What the map must match: the daily publication (session, generation) and the warm-start files' stamp."""
+    def atlas_target(self, session, generation=None):
+        """What the map must match: the daily publication (session, generation) and the warm-start files' stamp.
+        `generation`: the one the daily put is about to make (the engine thread is the only writer)."""
         from . import atlas_warmstart
-        return {"session": session.isoformat(), "daily_generation": self.published.generation,
+        return {"session": session.isoformat(),
+                "daily_generation": self.published.generation if generation is None else generation,
                 "warmstart": atlas_warmstart.signature()}
 
     def atlas_step(self, conn):
@@ -274,6 +280,8 @@ class Engine:
         Only the database part is read here; the build runs on its own background thread and never holds this
         step's lock. A changed warm-start manifest or archive folder (two file stats per step) makes a new target."""
         from . import atlas_warmstart
+        if self.atlas.held is not None and self.daily_bundle is not None:   # the daily gate could not name it
+            self.atlas.due(self.atlas_target(self.daily_bundle.snap.session))
         target = self.atlas.target
         if target is not None:
             stamp = atlas_warmstart.signature()

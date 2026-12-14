@@ -90,6 +90,7 @@ class Publisher:
         self.jobs = 0
         self.discarded = 0
         self.closed = False
+        self.held = None               # set when the daily gate could not name the new target: nothing old lands
         self.last_reason = None
 
     # ---- what the engine and the status read -------------------------------------------------------------
@@ -112,16 +113,56 @@ class Publisher:
         """The daily publication changed: the map must now match `target`. A running build for another target is
         cancelled; the latest target is the only pending one."""
         with self.lock:
-            self.retry.due(target)
-            a = self.active
-            if a is not None and a.target != self.retry.target:
-                a.cancel.set()
+            self._due_locked(target)
+
+    def _due_locked(self, target):
+        self.held = None
+        self.retry.due(target)
+        a = self.active
+        if a is not None and a.target != self.retry.target:
+            a.cancel.set()
+
+    def daily_gate(self, make_target, expose):
+        """Expose new daily data with the old map already refused, and no map commit in between.
+
+        Under this publisher's lock (the one every commit takes): first the map's new target is set, so the store
+        stops serving the previous map (pending, last good kept as a dated record) and any running build for the
+        old target is cancelled and can no longer land; then `expose()` publishes the new daily bundle. A reader
+        therefore never sees the new daily data beside the old map as current. An Atlas-only error here holds the
+        map (refused, nothing old lands) and never stops the daily publication; an error from `expose()` is the
+        daily publication's own and propagates as before. Returns the target set, or None when held."""
+        with self.lock:
+            target = None
+            try:
+                target = make_target()
+                self._due_locked(target)
+            except Exception as exc:
+                target = None
+                self._hold_locked(f"{type(exc).__name__}: {exc}")
+            expose()
+            return target
+
+    def _hold_locked(self, detail):
+        self.held = detail
+        self.epoch += 1
+        a = self.active
+        if a is not None:
+            a.cancel.set()
+        try:
+            self.store.fail(f"Map held: the new daily target could not be set ({detail}).")
+        except Exception:
+            pass
+        self.retry.last = "held"
+        print(f"Atlas map held: {detail}.", flush=True)
 
     def step(self, prepare, now: float) -> str:
         """One engine step's share: decide, and start at most one build. Never waits for a build."""
         with self.lock:
             if self.closed:
                 self.retry.last = "closed"
+                return self.retry.last
+            if self.held is not None:                 # waits for the next daily target; nothing old is rebuilt
+                self.retry.last = "held"
                 return self.retry.last
             store, a = self.store, self.active
             if not store.enabled():
@@ -167,8 +208,15 @@ class Publisher:
             self.jobs += 1
             job = Job(self.jobs, target, epoch, self.clock())
             self.active = job
+            try:
+                self.spawn(job, lambda: self._run(job, work))
+            except Exception as exc:                  # no thread: Atlas fails alone, on its bounded backoff
+                self.active = None
+                detail = f"Could not start the map build ({type(exc).__name__}: {exc})"
+                self.store.fail(detail)
+                print(f"Atlas map for {target.get('session')}: {detail}.", flush=True)
+                return self.retry.record(None, now, target)
             self.retry.last = "started"
-            self.spawn(job, lambda: self._run(job, work))
             return self.retry.last
 
     def shutdown(self, timeout: float = 0.0):
@@ -205,6 +253,8 @@ class Publisher:
     def _stale(self, job: Job, work: Work):
         if self.closed:
             return "shut down"
+        if self.held is not None:
+            return "held"
         if job.cancel.is_set():
             return "cancelled"
         if job.epoch != self.epoch:
