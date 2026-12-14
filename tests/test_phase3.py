@@ -242,3 +242,43 @@ class KeptReplies(Fixture):
         reply, _ = self.get(f"/api/day?dataset=live&date={TODAY}&revision={quote(moved)}")
         self.assertEqual(self.last("/api/day")["x"]["cache"], "hit")
         self.assertEqual(json.loads(reply)["date"], str(TODAY))
+
+    def test_a_new_version_is_shown_only_once_its_board_is_built(self):
+        """Tracker item 9: the page's reload is answered from memory, never by a build it waits for."""
+        from market_pulse.web.prebuild import HOLD_SECONDS
+        prebuild = self.server.prebuild
+        first = json.loads(self.get("/api/version")[0])["version"]
+        board, _ = self.get(f"/api/day?dataset=live&date={TODAY}&revision={quote(first)}")
+        overview, _ = self.get(f"/api/day?dataset=live&date={TODAY}&overview=1&revision={quote(first)}")
+        self.assertEqual(prebuild.step(), 2)  # the board and its first-paint overview: both kept already
+        self.assertEqual(prebuild.last, first)
+
+        self.minutes_today(126)  # the next 5-minute step closes in the data
+        self.now = at(TODAY, 11, 22)
+        self.assertEqual(json.loads(self.get("/api/version")[0])["version"], first)  # not built yet: held
+        self.assertEqual(json.loads(self.get("/api/meta")[0])["version"], first)
+        again, _ = self.get(f"/api/day?dataset=live&date={TODAY}&revision={quote(first)}")
+        self.assertEqual(again, board)
+        self.assertEqual(self.last("/api/day")["x"]["cache"], "hit")
+
+        self.assertEqual(prebuild.step(), 2)  # built in the background
+        moved = json.loads(self.get("/api/version")[0])["version"]
+        self.assertNotEqual(moved, first)
+        self.assertEqual(prebuild.last, moved)
+        reply, _ = self.get(f"/api/day?dataset=live&date={TODAY}&revision={quote(moved)}")
+        self.assertEqual(self.last("/api/day")["x"]["cache"], "hit")
+        self.assertNotEqual(reply, board)
+        self.get(f"/api/day?dataset=live&date={TODAY}&overview=1&revision={quote(moved)}")
+        self.assertEqual(self.last("/api/day")["x"]["cache"], "hit")
+        self.assertGreaterEqual(prebuild.held, 3)
+
+        # Never held for long, and not while the builds fail.
+        self.minutes_today(131)
+        self.now = at(TODAY, 11, 27)
+        self.assertEqual(json.loads(self.get("/api/version")[0])["version"], moved)
+        prebuild.behind_since -= HOLD_SECONDS + 1
+        newest = json.loads(self.get("/api/version")[0])["version"]
+        self.assertNotEqual(newest, moved)
+        prebuild.behind_since = None
+        prebuild.failing = True
+        self.assertEqual(json.loads(self.get("/api/version")[0])["version"], newest)

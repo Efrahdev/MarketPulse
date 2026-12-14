@@ -415,12 +415,15 @@ def serve(db, port, day_folder=None):
     with db.cursor() as conn:
         REVISIONS.load(conn)  # the newest stored minute, once; the version is then built from counters only
 
-    def plan(path, args, now, counters):
+    def plan(path, args, now, counters, held=True):
         """Cache key, lane and lifetime of one reply.
 
         Dashboard products are kept by what they were built from (latency plan Phase 3), not for a fixed
         15 s: today's by the dashboard version, earlier days' by the change counters up to that day, and
-        end-of-day products by the NSE and delivery counters. A kept reply is served until its inputs move."""
+        end-of-day products by the NSE and delivery counters. A kept reply is served until its inputs move.
+        A page's request for today's product is keyed by the version pages are shown (prebuild.shown), so while
+        the next version is being built it is answered with the last one built; the pre-build itself keys by
+        the data's own version (`held=False`)."""
         query = tuple(sorted((k, tuple(v)) for k, v in args.items()))
         lane = "navigation" if path in small else "chart" if path == "/api/chart" else "dashboard"
         if path in {"/api/scan", "/api/eod", "/api/setup"}:
@@ -441,7 +444,8 @@ def serve(db, port, day_folder=None):
             if path in legacy_view.DAILY_ONLY:
                 inputs = ("eod", counters.eod, counters.delivery, counters.instruments, counters.process)
             elif day == now.date():
-                inputs = ("today", legacy_view.version(db, now, nightly.revision, counters))
+                version = legacy_view.version(db, now, nightly.revision, counters)
+                inputs = ("today", prebuild.shown(version) if held else version)
             elif day is not None and day < now.date():
                 inputs = ("past", counters.history_through(day), counters.eod, counters.delivery,
                           counters.instruments, counters.process)
@@ -455,7 +459,7 @@ def serve(db, port, day_folder=None):
         return (now.date(), nightly.revision, path, query, inputs), lane, ttl
 
     prebuild = Prebuild(lambda path, args, now, counters: reads.get(
-        *plan(path, args, now, counters), lambda: read_data(path, args, now, counters)),
+        *plan(path, args, now, counters, held=False), lambda: read_data(path, args, now, counters)),
         lambda now, counters: legacy_view.version(db, now, nightly.revision, counters))
     if database_path and Path(database_path) == history.collector.DB:
         perf.RECORDER.start(history.collector.ROOT / "runtime/performance")
@@ -475,8 +479,9 @@ def serve(db, port, day_folder=None):
                                       for item in watchlist(list_instruments(conn))]}
             elif path == "/api/meta":
                 result = legacy_view.metadata(conn, now, nightly.revision, slot_index, counters)
+                result["version"] = prebuild.shown(result["version"])  # the same version /api/version shows
             elif path == "/api/version":
-                result = {"version": legacy_view.version(conn, now, nightly.revision, counters)}
+                result = {"version": prebuild.shown(legacy_view.version(conn, now, nightly.revision, counters))}
             elif path == "/api/strategy":
                 start = history.session_time(day, history.OPEN)
                 end = history.session_time(day + timedelta(days=1), time.min)
@@ -709,7 +714,8 @@ def serve(db, port, day_folder=None):
             if url.path == "/api/version":
                 # Built from the change counters only (no rows read), so it is answered fresh every time.
                 prebuild.watching()
-                self.json(200, {"version": legacy_view.version(db, datetime.now(history.IST), nightly.revision),
+                # A new version is shown once today's products for it are built (prebuild.shown).
+                self.json(200, {"version": prebuild.shown(legacy_view.version(db, datetime.now(history.IST), nightly.revision)),
                                 "atlas": atlas.STORE.readiness()})
                 return
 
@@ -995,7 +1001,7 @@ def serve(db, port, day_folder=None):
                 "chart_entries": len(bar_store.entries), "on_disk": perf.source_build(),
                 "chart_memory": bar_store.memory(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
                 "past_fold": {"hits": past_fold.hits, "misses": past_fold.misses},
-                "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures},
+                "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures, "held": prebuild.held},
                 "day_store": {"reads": days.reads, "writes": days.writes} if days is not None else None,
                 "revisions": {k: str(v) if k == "latest_closed" else v for k, v in REVISIONS.snapshot().items()}}
 
