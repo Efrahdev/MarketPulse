@@ -13,6 +13,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from market_pulse import relative_strength as K
+from market_pulse.intelligence.settings import model as rotation_model
+
 from . import adjust
 from .common import cfg, log
 
@@ -218,45 +221,84 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
 
 
 # ----------------------------------------------------------------------------- relative strength
-def relative_signals(p: pd.DataFrame, idx: pd.DataFrame, inst: pd.DataFrame, c: dict) -> pd.DataFrame:
-    nifty = idx[idx.index_name == "Nifty 50"].set_index("trade_date")["close"].sort_index()
-    nret = 100.0 * nifty.pct_change()
-    m = p.merge(inst[["symbol", "tv_sector"]], on="symbol", how="left")
-    fno = m[m.is_fno == True]  # noqa: E712
-    sect_med = fno.groupby(["trade_date", "tv_sector"])["ret_1d_pct"].median().rename("sector_ret").reset_index()
-    m = m.merge(sect_med, on=["trade_date", "tv_sector"], how="left")
-    m["nifty_close"] = m["trade_date"].map(nifty)
-    m["nifty_ret"] = m["trade_date"].map(nret)
-    red, green = c["signals"]["red_day_nifty_pct"], c["signals"]["green_day_nifty_pct"]
+def _panel(m: pd.DataFrame):
+    """[T, N] daily returns (close / NSE previous close - 1) and F&O membership, with the row positions."""
+    days, symbols = pd.Index(np.sort(m["trade_date"].unique())), pd.Index(np.sort(m["symbol"].unique()))
+    t, j = days.get_indexer(m["trade_date"]), symbols.get_indexer(m["symbol"])
+    close, previous = m["close"].to_numpy(float), m["prev_close"].to_numpy(float)
+    ret = np.full((len(days), len(symbols)), np.nan)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ret[t, j] = np.where((close > 0) & (previous > 0), close / previous - 1, np.nan)
+    fno = np.zeros(ret.shape, dtype=bool)
+    fno[t, j] = m["is_fno"].fillna(False).astype(bool).to_numpy()
+    return days, symbols, t, j, ret, fno
 
-    def f(g):
-        g = g.copy().sort_values("trade_date")
-        ratio = g["close"] / g["nifty_close"]
-        g["rs_vs_nifty"] = 100.0 * ratio / ratio.iloc[0]
-        g["rs_vs_nifty_chg_20d"] = 100.0 * (ratio / ratio.shift(20) - 1)
-        sidx = (1 + g["sector_ret"].fillna(0) / 100).cumprod()
-        sidx_stock = (1 + g["ret_1d_pct"].fillna(0) / 100).cumprod()
-        rel = sidx_stock / sidx
-        g["rs_vs_sector"] = 100.0 * rel
-        g["rs_vs_sector_chg_20d"] = 100.0 * (rel / rel.shift(20) - 1)
-        g["rs_new_high_60d"] = g["rs_vs_nifty"] >= g["rs_vs_nifty"].rolling(60, min_periods=10).max()
-        beat = (g["ret_1d_pct"] > g["nifty_ret"]).astype(float)
-        isred, isgreen = g["nifty_ret"] < red, g["nifty_ret"] > green
-        nred = isred.astype(float).rolling(60, min_periods=1).sum()
-        ngreen = isgreen.astype(float).rolling(60, min_periods=1).sum()
-        g["red_day_resilience_60d"] = (beat.where(isred, 0).rolling(60, min_periods=1).sum() / nred).where(nred >= 3)
-        lag = (g["ret_1d_pct"] < g["nifty_ret"]).astype(float)
-        g["green_day_failure_60d"] = (lag.where(isgreen, 0).rolling(60, min_periods=1).sum() / ngreen).where(ngreen >= 3)
-        g["corr_sector_20d"] = g["ret_1d_pct"].rolling(20, min_periods=10).corr(g["sector_ret"])
-        return g
-    out = per_symbol(m, f)
-    fmask = out.is_fno == True  # noqa: E712
-    out.loc[fmask, "rs_rank_all"] = out[fmask].groupby("trade_date")["rs_vs_nifty_chg_20d"].rank(pct=True) * 100
-    out.loc[fmask, "rs_rank_sector"] = out[fmask].groupby(["trade_date", "tv_sector"])["rs_vs_nifty_chg_20d"].rank(pct=True) * 100
-    return out
+
+def _membership(names: pd.Series):
+    """[G, N] membership matrix of one classification level (stocks without one belong to no group)."""
+    groups = sorted(x for x in names.dropna().unique() if x)
+    matrix = np.zeros((len(groups), len(names)), dtype=bool)
+    where = {g: k for k, g in enumerate(groups)}
+    for n, name in enumerate(names):
+        if name in where:
+            matrix[where[name], n] = True
+    return groups, matrix
+
+
+def _rolling_sum(x: np.ndarray, n: int) -> np.ndarray:
+    return pd.DataFrame(x).rolling(n, min_periods=1).sum().to_numpy()
+
+
+def relative_signals(p: pd.DataFrame, idx: pd.DataFrame, inst: pd.DataFrame, c: dict) -> pd.DataFrame:
+    """Relative strength with the app's one kernel (market_pulse/relative_strength.py), in percent (100 x log):
+    rs_market_N against the equal-weight F&O market, rs_peer_20 against leave-one-out industry (else sector) peers.
+    Nifty 50 is not a benchmark here; it stays in sig.market_1d as context."""
+    s = c["signals"]
+    m = p.merge(inst[["symbol", "tv_sector", "tv_industry"]], on="symbol", how="left")
+    days, symbols, t, j, ret, fno = _panel(m)
+    named = inst.drop_duplicates("symbol").set_index("symbol").reindex(symbols)
+    _, industry = _membership(named["tv_industry"])
+    _, sector = _membership(named["tv_sector"])
+    market = K.market(ret, fno)
+    peer, _ = K.peers(ret, fno, industry, sector, rotation_model()["benchmarks"]["peer_min_members"])
+    rel, peer_rel = K.relative(ret, market), K.relative(ret, peer)
+    out = {f"rs_market_{h}": 100.0 * K.rs(rel, h) for h in (5, 20, 60)}
+    out["rs_peer_20"] = 100.0 * K.rs(peer_rel, 20)
+    line = np.where(np.isnan(rel), np.nan, K.line(rel))
+    high = pd.DataFrame(line).rolling(60, min_periods=10).max().to_numpy()
+    out["rs_new_high_60d"] = np.where(np.isnan(line) | np.isnan(high), False, line >= high - 1e-12)
+    # Market down / up days: the equal-weight F&O market's own return (the old keys name Nifty; they now mean it).
+    red = s.get("red_day_market_pct", s.get("red_day_nifty_pct"))
+    green = s.get("green_day_market_pct", s.get("green_day_nifty_pct"))
+    valid = ~np.isnan(rel)
+    is_red, is_green = (valid & (100.0 * market < red)[:, None]), (valid & (100.0 * market > green)[:, None])
+    n_red, n_green = _rolling_sum(is_red.astype(float), 60), _rolling_sum(is_green.astype(float), 60)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out["red_day_resilience_60d"] = np.where(n_red >= 3, _rolling_sum((is_red & (rel > 0)).astype(float), 60) / n_red, np.nan)
+        out["green_day_failure_60d"] = np.where(n_green >= 3, _rolling_sum((is_green & (rel < 0)).astype(float), 60) / n_green, np.nan)
+    out["corr_peer_20d"] = pd.DataFrame(ret).rolling(20, min_periods=10).corr(pd.DataFrame(peer)).to_numpy()
+    for name, values in out.items():
+        m[name] = values[t, j]
+    m["market_ret_pct"] = (100.0 * market)[t]
+    fmask = m.is_fno == True  # noqa: E712
+    m.loc[fmask, "rs_rank_all"] = m[fmask].groupby("trade_date")["rs_market_20"].rank(pct=True) * 100
+    m.loc[fmask, "rs_rank_sector"] = m[fmask].groupby(["trade_date", "tv_sector"])["rs_market_20"].rank(pct=True) * 100
+    return m.sort_values(["symbol", "trade_date"]).reset_index(drop=True)
 
 
 # ----------------------------------------------------------------------------- sector, market and the tide
+def _sector_rs(allp: pd.DataFrame) -> pd.DataFrame:
+    """Each sector's equal-weight return against the equal-weight F&O market over 20 sessions (100 x log)."""
+    days, symbols, t, j, ret, fno = _panel(allp)
+    named = allp.drop_duplicates("symbol").set_index("symbol")["tv_sector"].reindex(symbols)
+    groups, matrix = _membership(named)
+    if not groups:
+        return pd.DataFrame(columns=["trade_date", "tv_sector", "rs_market_20"])
+    rs20 = 100.0 * K.rs(K.relative(K.sector_returns(ret, fno, matrix), K.market(ret, fno)), 20)
+    return pd.DataFrame({"trade_date": np.repeat(days.to_numpy(), len(groups)), "tv_sector": groups * len(days),
+                         "rs_market_20": rs20.reshape(-1)})
+
+
 def sector_market(allp: pd.DataFrame, oi: pd.DataFrame, idx: pd.DataFrame, part: pd.DataFrame, c: dict):
     f = allp[allp.is_fno == True].copy()  # noqa: E712
     need = [x for x in ("fut_oi_change_shares", "fut_oi_shares", "in_ban") if x not in f.columns]
@@ -275,9 +317,8 @@ def sector_market(allp: pd.DataFrame, oi: pd.DataFrame, idx: pd.DataFrame, part:
         median_deliv_rvol_20=("deliv_rvol_20", "median"),
         doi=("fut_oi_change_shares", "sum"), oi=("fut_oi_shares", "sum")).reset_index()
     sec["net_oi_chg_pct"] = 100.0 * sec["doi"] / (sec["oi"] - sec["doi"]).replace(0, np.nan)
-    n20 = 100.0 * (nifty / nifty.shift(20) - 1)
-    sec["rs_vs_nifty"] = sec["median_ret_20d_pct"] - sec["trade_date"].map(n20)
-    sec["rs_rank"] = sec.groupby("trade_date")["rs_vs_nifty"].rank(pct=True) * 100
+    sec = sec.merge(_sector_rs(allp), on=["trade_date", "tv_sector"], how="left")
+    sec["rs_rank"] = sec.groupby("trade_date")["rs_market_20"].rank(pct=True) * 100
     sec = sec.drop(columns=["doi", "oi"])
 
     vix = idx[idx.index_name == "India VIX"].set_index("trade_date")["close"].sort_index()

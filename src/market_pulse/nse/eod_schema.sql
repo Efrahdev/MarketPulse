@@ -508,18 +508,24 @@ CREATE TABLE IF NOT EXISTS sig.stock_oi_1d (          -- sponsorship and fuel fr
     PRIMARY KEY (trade_date, symbol)
 );
 
-CREATE TABLE IF NOT EXISTS sig.stock_relative_1d (    -- the stock against the crowd
+CREATE TABLE IF NOT EXISTS sig.stock_relative_1d (    -- the stock against the crowd (market_pulse/relative_strength.py)
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
-    rs_vs_nifty DOUBLE,                                -- stock / Nifty 50, rebased
-    rs_vs_nifty_chg_20d DOUBLE,
-    rs_vs_sector DOUBLE,                               -- stock against its sector's median
-    rs_vs_sector_chg_20d DOUBLE,
-    rs_new_high_60d BOOLEAN,
-    red_day_resilience_60d DOUBLE,                     -- share of Nifty down days (< -1%) the stock beat
-    corr_sector_20d DOUBLE,
-    rs_rank_all DOUBLE, rs_rank_sector DOUBLE,
+    rs_market_5 DOUBLE,                                -- 100 x 5-session log return minus the equal-weight F&O market
+    rs_market_20 DOUBLE,
+    rs_market_60 DOUBLE,
+    rs_peer_20 DOUBLE,                                 -- against leave-one-out industry (else sector) peers
+    rs_new_high_60d BOOLEAN,                           -- the RS line at a 60-session high
+    red_day_resilience_60d DOUBLE,                     -- share of market down days (< -1%) the stock beat the market
+    corr_peer_20d DOUBLE,
+    rs_rank_all DOUBLE, rs_rank_sector DOUBLE,         -- percentiles of rs_market_20 among F&O stocks
     PRIMARY KEY (trade_date, symbol)
 );
+-- 14 Dec 2026 (tracker item 13): one RS kernel; the Nifty-ratio and sector-median columns are gone.
+ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_market_5 DOUBLE;
+ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_market_20 DOUBLE;
+ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_market_60 DOUBLE;
+ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS rs_peer_20 DOUBLE;
+ALTER TABLE sig.stock_relative_1d ADD COLUMN IF NOT EXISTS corr_peer_20d DOUBLE;
 
 CREATE TABLE IF NOT EXISTS sig.stock_scorecard_1d (   -- the five ingredients and the phase
     trade_date DATE NOT NULL, symbol VARCHAR NOT NULL,
@@ -540,9 +546,10 @@ CREATE TABLE IF NOT EXISTS sig.sector_1d (            -- one row per TradingView
     stocks INTEGER, median_ret_1d_pct DOUBLE, median_ret_20d_pct DOUBLE,
     breadth_up_pct DOUBLE, above_sma20_pct DOUBLE,
     median_deliv_rvol_20 DOUBLE, net_oi_chg_pct DOUBLE,
-    rs_vs_nifty DOUBLE, rs_rank DOUBLE,
+    rs_market_20 DOUBLE, rs_rank DOUBLE,               -- the sector's equal-weight return against the market (100 x log)
     PRIMARY KEY (trade_date, tv_sector)
 );
+ALTER TABLE sig.sector_1d ADD COLUMN IF NOT EXISTS rs_market_20 DOUBLE;
 
 CREATE TABLE IF NOT EXISTS sig.market_1d (            -- the tide
     trade_date DATE PRIMARY KEY,
@@ -601,7 +608,7 @@ SELECT e.trade_date, e.symbol, i.company, i.tv_sector, i.tv_industry, i.is_fno,
        p.ret_1d_pct, p.ret_20d_pct, p.rsi_14, p.atr_pct_rank_60d,
        v.rvol_20, v.deliv_rvol_20, v.accum_dist_score,
        o.buildup, o.mwpl_used_pct, o.pcr_oi,
-       r.rs_vs_nifty_chg_20d, r.red_day_resilience_60d,
+       r.rs_market_20, r.rs_peer_20, r.red_day_resilience_60d,
        s.energy_score, s.absorption_score, s.sponsorship_score, s.fuel_score, s.ignition_score, s.phase
 FROM clean.stock_eod_1d e
 LEFT JOIN ref.instrument i USING (symbol)
@@ -611,6 +618,14 @@ LEFT JOIN sig.stock_oi_1d o USING (trade_date, symbol)
 LEFT JOIN sig.stock_relative_1d r USING (trade_date, symbol)
 LEFT JOIN sig.stock_scorecard_1d s USING (trade_date, symbol)
 WHERE e.trade_date = (SELECT max(trade_date) FROM clean.stock_eod_1d);
+
+-- Old relative-strength columns (replaced by the one kernel, 14 Dec 2026); the views above no longer read them.
+ALTER TABLE sig.stock_relative_1d DROP COLUMN IF EXISTS rs_vs_nifty;
+ALTER TABLE sig.stock_relative_1d DROP COLUMN IF EXISTS rs_vs_nifty_chg_20d;
+ALTER TABLE sig.stock_relative_1d DROP COLUMN IF EXISTS rs_vs_sector;
+ALTER TABLE sig.stock_relative_1d DROP COLUMN IF EXISTS rs_vs_sector_chg_20d;
+ALTER TABLE sig.stock_relative_1d DROP COLUMN IF EXISTS corr_sector_20d;
+ALTER TABLE sig.sector_1d DROP COLUMN IF EXISTS rs_vs_nifty;
 
 INSERT INTO meta.schema_version (version, note)
 SELECT 1, 'first master schema: meta, ref, raw, clean, sig, feed'

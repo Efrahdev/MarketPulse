@@ -51,7 +51,7 @@ const SHELL = `
     <span class="crumb" id="crumb"></span>
     <div class="fz" aria-label="Daily freeze"><button class="stp" id="fzPrev" aria-label="Previous freeze">‹</button><div class="fzd" id="fzd"></div><button class="stp" id="fzNext" aria-label="Next freeze">›</button><button class="stp" id="fzPlay" aria-label="Replay the last ten freezes">▶</button><span class="fzl" id="fzl"></span></div>
    </div>
-   <svg class="field" id="field" role="group" aria-label="Resilience against relative strength"></svg>
+   <svg class="field" id="field" role="group" aria-label="Resilience against peer strength"></svg>
    <div class="tip" id="tip" role="status"></div>
    <div class="fleg" id="fleg"></div>
   </div>
@@ -108,7 +108,7 @@ function staticLayer() {
   g += `<line class="ax" x1="${x0}" x2="${x0}" y1="${yt}" y2="${yb}"/><line class="ax" y1="${y0}" y2="${y0}" x1="${xl}" x2="${xr}"/>`;
   const lab = (q, x, y, anc) => `<text class="ql" x="${x}" y="${y}" text-anchor="${anc}" style="fill:${COL[q]}">${Q[q]}</text><text class="qs" x="${x}" y="${y + 14}" text-anchor="${anc}">${QSUB[q]}</text>`;
   g += lab('lead', xr - 10, yt + 18, 'end') + lab('frag', xl + 10, yt + 18, 'start') + lab('emer', xr - 10, yb - 24, 'end') + lab('none', xl + 10, yb - 24, 'start');
-  g += `<text class="axl" x="${xr}" y="${H - 6}" text-anchor="end">Resilience (R, H40) →</text><text class="axl" transform="translate(12,${yt}) rotate(-90)" text-anchor="end">Relative strength (L, H20) →</text>`;
+  g += `<text class="axl" x="${xr}" y="${H - 6}" text-anchor="end">Resilience (R, H40) →</text><text class="axl" transform="translate(12,${yt}) rotate(-90)" text-anchor="end">Peer strength (L, H20) →</text>`;
   return g;
 }
 
@@ -200,11 +200,11 @@ function drawField() {
     if (it.kind === 'sec') { const r = 15; const isHl = !focusId || focusId === it.id;
       n.innerHTML = `<circle class="hit" r="${r + 7}" fill="transparent"/>${donut(it.p.mix, r + 2)}<circle r="${r - 3}" style="fill:${COL[it.p.q]}"/><text text-anchor="middle" y="4" style="font:700 10px var(--sans);fill:#fff">${it.p.elig}</text>`;
       n.classList.toggle('dim', !isHl);
-      n.setAttribute('aria-label', `${it.name}: ${Q[it.p.q]} since ${M.dl(M.secSince(it.id, rot.i))}. Resilience ${f2(it.p.R)}, relative strength ${f2(it.p.L)}. Open its stocks.`); }
+      n.setAttribute('aria-label', `${it.name}: ${Q[it.p.q]} since ${M.dl(M.secSince(it.id, rot.i))}. Resilience ${f2(it.p.R)}, peer strength ${f2(it.p.L)}. Open its stocks.`); }
     else { const isSel = sel === it.id, inHl = !focusId || focusId === it.id || focusId === it.sec; const r = rot.sec ? 7 : 5.5;
       n.innerHTML = `<circle class="hit" r="${r + 6}" fill="transparent"/>${it.crossed ? `<circle r="${r + 4}" fill="none" stroke="${COL[it.p.q]}" stroke-width="1.5"/>` : ''}<circle r="${r}" style="fill:${COL[it.p.q]}" stroke="var(--bg)" stroke-width="1.2"/>${isSel ? `<circle r="${r + 6.5}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>` : ''}`;
       n.classList.toggle('dim', !inHl && !isSel);
-      n.setAttribute('aria-label', `${it.name}, ${M.SECN[it.sec] || 'no sector'}: ${Q[it.p.q]}${it.crossed ? `, crossed from ${Q[it.crossed]} on ${M.dl(it.ck)}` : ''}. Resilience ${f2(it.p.R)}, relative strength ${f2(it.p.L)}.`); }
+      n.setAttribute('aria-label', `${it.name}, ${M.SECN[it.sec] || 'no sector'}: ${Q[it.p.q]}${it.crossed ? `, crossed from ${Q[it.crossed]} on ${M.dl(it.ck)}` : ''}. Resilience ${f2(it.p.R)}, peer strength ${f2(it.p.L)}.`); }
     n.setAttribute('aria-pressed', String(sel === it.id || rot.sec === it.id)); }
   for (const [k, n] of LAYER.nodes) if (!seen.has(k)) { n.remove(); LAYER.nodes.delete(k); }
   // labels: measured, placed beside their own point or further out with a leader; points and scales never move
@@ -221,7 +221,7 @@ function drawField() {
     const dim = focusId && focusId !== it.id && focusId !== it.sec && it.id !== sel;
     return `${pl.leader ? `<line class="ldr${dim ? ' dim' : ''}" x1="${pl.leader[0].toFixed(1)}" y1="${pl.leader[1].toFixed(1)}" x2="${pl.leader[2].toFixed(1)}" y2="${pl.leader[3].toFixed(1)}"/>` : ''}<text class="lbl ${big ? '' : 's'}${dim ? ' dim' : ''}" data-lk="${esc(it.k)}" x="${pl.x.toFixed(1)}" y="${pl.y.toFixed(1)}" text-anchor="start"><title>${esc(it.name)}</title>${esc(lab(it))}</text>`; });
   LAYER.lb.innerHTML = out.join('');
-  svg().setAttribute('aria-label', rot.mode === 'sectors' && !rot.sec ? `${its.length} sectors on resilience against relative strength at the ${M.dl(rot.i)} freeze` : `${its.length} stocks${rot.sec ? ' in ' + M.SECN[rot.sec] : ''} on resilience against relative strength at the ${M.dl(rot.i)} freeze`);
+  svg().setAttribute('aria-label', rot.mode === 'sectors' && !rot.sec ? `${its.length} sectors on resilience against peer strength at the ${M.dl(rot.i)} freeze` : `${its.length} stocks${rot.sec ? ' in ' + M.SECN[rot.sec] : ''} on resilience against peer strength at the ${M.dl(rot.i)} freeze`);
 }
 
 // ---------------------------------------------------------------- side panels
@@ -230,7 +230,7 @@ function mixBar(mix, tot) { return tot ? ['lead', 'emer', 'frag', 'none', 'unk']
 const cov = p => `L ${p.lk} · R ${p.rk} · paired ${p.pk} of ${p.elig}`;
 /** 'since 4 Dec', or unavailable when the map has no earlier freeze (latest-only). */
 const since = k => (k == null ? 'since: unavailable' : 'since ' + M.dl(k));
-const COVT = 'Eligible stocks with known relative strength (L), with supported resilience (R), and with both. Each median uses its own axis’s known stocks.';
+const COVT = 'Eligible stocks with known peer strength (L), with supported resilience (R), and with both. Each median uses its own axis’s known stocks.';
 function renderLadder() {
   const i = rot.i; $('#ribd').innerHTML = `<span>${M.latestOnly ? 'earlier: unavailable' : M.dl(Math.max(M.FW0, i - 9))}</span><span>${M.dl(i)}</span>`;
   $('#ladS').textContent = M.latestOnly ? 'latest freeze only' : 'last 10 freezes'; $('#ribx').textContent = M.latestOnly ? '5-day drift: unavailable' : '5-day drift';
@@ -295,7 +295,7 @@ function renderBar() {
 }
 function renderFoot() {
   const P = M.P, s = P.source;
-  $('#rfoot').innerHTML = `<span>Resilience (x) is the supported H40 expected-loss episode score; relative strength (y) is the continuous H20 robust peer-relative score. Neither is a percentage. A stock’s colour is its gate stage (L+ and R+), not the sign of its score, so a stock can sit above zero without being L+.</span><span>Sector point: median of its eligible names, each axis over its own known stocks. Points beyond the axis range sit on its edge.</span>`;
+  $('#rfoot').innerHTML = `<span>Resilience (x) is the supported H40 expected-loss episode score; peer strength (y) is the continuous H20 robust peer-relative score (Atlas’s own; the RS columns elsewhere are against the equal-weight F&O market). Neither is a percentage. A stock’s colour is its gate stage (L+ and R+), not the sign of its score, so a stock can sit above zero without being L+.</span><span>Sector point: median of its eligible names, each axis over its own known stocks. Points beyond the axis range sit on its edge.</span>`;
   $('#afoot').innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span><span>Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.</span>`;
 }
 function renderRot() { renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); fitLadder(); }
