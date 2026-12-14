@@ -152,7 +152,10 @@ Object.assign(globalThis, {
   localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
   requestAnimationFrame: (f) => { f(); return 1; }, cancelAnimationFrame: () => {},
   addEventListener: () => {}, removeEventListener: () => {}, innerWidth: 1440, innerHeight: 900,
+  location: { pathname: '/', search: '', hash: '' },
+  open: (url) => { opened.push(url); return {}; },
 });
+const opened = [];
 
 // The real modules, unchanged. app.js is not loaded: the timeline controls are reproduced below.
 const base = '../src/market_pulse/web/static/legacy/js/';
@@ -160,6 +163,7 @@ const core = await import(base + 'core.js');
 const strategy = await import(base + 'strategy.js');
 const pulse = await import(base + 'approved-pulse.js');
 const { state, hooks } = core;
+const capture = (c) => hhmm(555 + c * 15); // candle c's capture (end) time
 
 // ---------------------------------------------------------------- the day the server would send
 const TODAY = '2026-12-14', OPEN = 555, CLOSE = 930, TF = 15;
@@ -195,7 +199,8 @@ function makeDay(slots, { date = TODAY } = {}) {
 }
 /** Strategy runs (the /api/strategy cache): steady readings at each listed capture time. */
 function strategyRuns(runs) {
-  const list = runs.map(({ time, roll = false, date = TODAY }) => ({ as_of: date, scan_time: time, roll_window: roll, steady: [{ symbol: 'BBB', usable_candles: 4, provisional: false, strong: true, score: 91, added_candles: 3 }] }));
+  const row = (usable) => usable === 'empty' ? [] : [{ symbol: 'BBB', usable_candles: usable ? 4 : 0, provisional: !usable, strong: !!usable, score: usable ? 91 : 0, added_candles: usable ? 3 : 0 }];
+  const list = runs.map(({ time, roll = false, date = TODAY, usable = true }) => ({ as_of: date, scan_time: time, roll_window: roll, steady: row(usable) }));
   strategy.cache.strategy = { data: { intraday: list.at(-1) || null, intraday_history: list.slice(0, -1) }, at: Date.now() + 1e9, v: state.version, busy: false };
 }
 
@@ -214,7 +219,8 @@ function appSetAsof(t) {
   render();
 }
 hooks.render = render;
-hooks.setAsof = (t) => appSetAsof(t);
+const appHook = (t) => appSetAsof(t);
+hooks.setAsof = appHook;
 const chips = new FakeElement('div'); chips.setAttribute('id', 'chips');
 const chip = new FakeElement('button'); chips.append(chip);
 chip.addEventListener('click', () => appSetAsof(core.RD().T - 1));
@@ -312,26 +318,33 @@ test('drill-down rows read the displayed scan, not the forming one', () => {
   assert.match(block.textContent, /OI Additions/);
 });
 
-test('steady mode uses only an exact, ready, non-rollover closed capture; otherwise the honest message', () => {
+test('steady mode waits for its own exact, usable, non-rollover result and never borrows Unusual readiness', () => {
   const day = makeDay([...closed(4), { c: 5, obs: 'zero', forming: true }]);
   strategyRuns([{ time: '10:00' }]);
   let v = load(day, { mode: 'steady' });
   assert.equal(v.tag, range(3), 'steady run published for the 09:45–10:00 capture only');
   assert.match(v.sub, /Through 10:00 · Score 80\+/);
   strategyRuns([{ time: '10:00' }, { time: '10:15', roll: true }]);
-  v = load(day, { mode: 'steady' });
-  assert.equal(v.tag, range(3), 'rollover run is not trusted');
-  strategyRuns([{ time: '10:15', roll: true }]);
-  v = load(day, { mode: 'steady' });
-  assert.equal(v.tag, range(4), 'no trusted run: fall back to the newest ready scan');
-  assert.match(v.sub, /Rollover session: steady OI is not trusted/);
-  strategyRuns([{ time: '10:30' }]);
-  v = load(day, { mode: 'steady' });
-  assert.equal(v.tag, range(4), 'a run for the forming capture is never used');
-  assert.match(v.sub, /No closed-candle steady calculation/);
-  const sh = v.shadow, select = sh.querySelector('.mode-select');
+  assert.equal(load(day, { mode: 'steady' }).tag, range(3), 'a rollover run is not trusted');
+  const waits = (runs, why) => {
+    if (runs) strategyRuns(runs);
+    const w = load(day, { mode: 'steady' });
+    assert.equal(w.tag, 'Waiting', why);
+    assert.equal(w.sub, 'Waiting for the first completed scan with a usable steady OI result', why);
+    assert.equal(w.rows.length, 0, why + ': no sector looks selected');
+    return w;
+  };
+  assert.match(waits([{ time: '10:15', roll: true }], 'rollover only').body, /Rollover session: steady OI is not trusted/);
+  assert.match(waits([{ time: '10:30' }], 'a run for the forming capture').body, /No completed scan of today has a usable steady OI result yet/);
+  waits([{ time: '10:15', usable: false }], 'a present but provisional payload');
+  waits([{ time: '10:15', usable: 'empty' }], 'a present but empty payload');
+  waits([{ time: '10:15', date: '2026-12-11' }], 'another day\'s run');
+  strategy.cache.strategy = { error: 'boom', at: Date.now() + 1e9, v: state.version, busy: false };
+  assert.match(waits(null, 'strategy fetch failed').body, /Strategy run unavailable: boom/);
+  strategyRuns([]);
+  const sh = load(day, { mode: 'steady' }).shadow, select = sh.querySelector('.mode-select');
   select.value = 'unusual'; select.dispatchEvent(new FakeEvent('change', { target: select }));
-  assert.equal(view().tag, range(4), 'switching mode re-resolves the tag with the sectors');
+  assert.equal(view().tag, range(4), 'Unusual OI keeps its own readiness');
 });
 
 test('replays, earlier dates, paused views and picked windows keep the selected scan', () => {
@@ -348,37 +361,88 @@ test('replays, earlier dates, paused views and picked windows keep the selected 
   assert.equal(v.tag, range(4), 'Snapshot mode with no pick still follows the latest completed scan');
 });
 
-test('a manual pin on the forming last slot persists across refreshes; Resume Live clears it', async () => {
-  const slots = [...closed(4), { c: 5, obs: 'zero', forming: true }];
-  let v = load(makeDay(slots));
+test('stock links open the displayed day and capture, never live=1, and keep snapshot links as before', () => {
+  const opens = (fn) => { opened.length = 0; fn(); assert.equal(opened.length, 1); return opened[0]; };
+  const q = (url) => new URLSearchParams(url.slice(url.indexOf('?') + 1));
+  const both = () => {
+    const block = expand('Financial Services');
+    const a = opens(() => rendered.host.shadowRoot.querySelectorAll('.c-token').find((b) => b.textContent.includes('AAA')).click());
+    const b = opens(() => block.querySelector('.rd-stock-sym').click());
+    assert.equal(a, b, 'sector token and drill-down row open the same view');
+    return q(a);
+  };
+  load(makeDay([...closed(4), { c: 5, obs: 'zero', forming: true }]));
+  let p = both();
+  assert.equal(p.get('day'), 'live|' + TODAY); assert.equal(p.get('at'), capture(4)); assert.equal(p.get('sym'), 'AAA');
+  assert.equal(p.get('live'), null, 'a completed-window display never follows into the forming window');
+  load(makeDay(closed(4)));
+  p = both();
+  assert.equal(p.get('at'), capture(4), 'the followed completed scan is pinned to its capture too');
+  assert.equal(p.get('live'), null);
+  load(makeDay([...closed(4), { c: 5, obs: 'zero', forming: true }]), { asof: 2, follow: false });
+  p = both();
+  assert.equal(p.get('at'), capture(3), 'a manual earlier scan, unchanged');
+  load(makeDay([...closed(4), { c: 5, obs: 'finite' }]), { winMode: 'snap', picks: [3, 4] });
+  p = both();
+  assert.equal(p.get('w'), 'snap'); assert.equal(p.get('p'), capture(4) + ',' + capture(5), 'picked windows keep their snapshot link');
+  load(makeDay([...closed(4), { c: 5, obs: 'zero', forming: true }]), { winMode: 'snap', picks: [] });
+  p = both();
+  assert.equal(p.get('at'), capture(4)); assert.equal(p.get('w'), 'snap'); assert.equal(p.get('p'), capture(4));
+});
+
+test('a manual pin holds by capture time across new scans and backfill until Resume Live, a day or a mode change', async () => {
+  const forming = (n) => [...closed(n), { c: n + 1, obs: 'zero', forming: true }];
+  const follow = (slots) => { state.day = makeDay(slots); state.asof = state.day.T - 1; render(); return view(); }; // app follows a new scan
+  let v = load(makeDay(forming(4)));
   assert.equal(v.tag, range(4));
   chip.click(); // the user clicks the current last chip: app.js sets follow=true again
   v = view();
   assert.equal(state.follow, true);
   assert.equal(v.tag, range(5), 'pinned on the forming slot');
   assert.doesNotMatch(v.sub, /latest completed|preview/);
-  await flush();
-  state.day = makeDay(slots); render(); // a refresh with the same scans
+  state.day = makeDay(forming(4)); render(); // a refresh with the same scans
   assert.equal(view().tag, range(5), 'pin survives an unrelated re-render');
-  liveBtn.click(); // pause (following → paused); the pin is released
-  liveBtn.click(); // resume
-  await flush();
+  liveBtn.click(); liveBtn.click(); // pause, then resume
   assert.equal(state.follow, true);
   assert.equal(view().tag, range(4), 'Resume Live returns to automatic resolution');
-  chip.click(); await flush();
+  chip.click();
   assert.equal(view().tag, range(5));
-  state.day = makeDay([...closed(5), { c: 6, obs: 'zero', forming: true }]); state.asof = state.day.T - 1; render(); // app follows the new scan
-  assert.equal(view().tag, range(5), 'when the app moves on, the pinned slot is the newest completed one');
+  v = follow(forming(5));
+  assert.equal(v.tag, range(5) + ' · pinned', 'first new scan: still the pinned capture');
+  assert.match(v.sub, new RegExp(range(5) + ' candle · pinned'));
+  v = follow(forming(6));
+  assert.equal(v.tag, range(5) + ' · pinned', 'second new scan, now distinguishable from the newest completed one');
+  assert.deepEqual(prices(expand('Financial Services')), ['+5%'], 'drill-down rows read the pinned capture');
+  opened.length = 0; rendered.host.shadowRoot.querySelector('.rd-stock-sym').click();
+  const link = new URLSearchParams(opened[0].slice(opened[0].indexOf('?') + 1));
+  assert.equal(link.get('at'), capture(5)); assert.equal(link.get('live'), null, 'pinned links carry the pinned capture');
+  liveBtn.click(); liveBtn.click();
+  assert.equal(view().tag, range(6), 'Resume Live: back to the newest completed scan');
+
+  // Backfill shifts positions: candle 3 arrives late, so the pinned scan moves from index 3 to index 4.
+  load(makeDay([...closed(2), { c: 4, obs: 'finite' }, { c: 5, obs: 'zero', forming: true }]));
+  chip.click();
+  assert.equal(view().tag, range(5));
+  v = follow(forming(5));
+  assert.equal(v.tag, range(5) + ' · pinned', 'backfill and a new scan: the same capture stays shown');
+
+  state.win.mode = 'snap'; render();
+  assert.equal(pulse.liveFollowState().pin, null, 'a window-mode change ends the pin');
+  state.win.mode = 'upto'; chip.click();
+  load(makeDay(forming(4), { date: '2026-12-11' }), { follow: false });
+  assert.equal(pulse.liveFollowState().pin, null, 'another day ends the pin');
+  assert.equal(load(makeDay(forming(4))).tag, range(4), 'and today resolves automatically again');
 });
 
-test('a chart click and a hover preview on the panel stay explicit', async () => {
+test('a chart click and a hover preview on the panel stay explicit, with no shared hook replaced', () => {
   load(makeDay([...closed(4), { c: 5, obs: 'zero', forming: true }]));
-  hooks.setAsof(4); // the panel's own plot click goes through hooks.setAsof
-  assert.equal(view().tag, range(5), 'chart click on the last candle is a manual pin');
-  await flush();
-  pulse.liveFollowState().pin = null; render();
-  const plot = rendered.host.shadowRoot.getElementById('plotMomentum');
-  plot.dispatchEvent(new FakeEvent('pointermove', { clientX: 999 }));
+  const plot = () => rendered.host.shadowRoot.getElementById('plotMomentum');
+  plot().dispatchEvent(new FakeEvent('click', { clientX: 999 }));
+  assert.equal(view().tag, range(5), 'the panel\'s own chart click on the last candle is a manual pin');
+  assert.equal(hooks.setAsof, appHook, 'hooks.setAsof is not wrapped or replaced');
+  liveBtn.click(); liveBtn.click();
+  assert.equal(view().tag, range(4));
+  plot().dispatchEvent(new FakeEvent('pointermove', { clientX: 999 }));
   let v = view();
   assert.equal(v.tag, range(5), 'hovering the forming candle previews it');
   assert.match(v.sub, /· preview$/);
