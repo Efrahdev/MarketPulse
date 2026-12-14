@@ -1,0 +1,11 @@
+{
+  "_about": "Evidence ledger settings (src/market_pulse/backtest/evidence.py, tracker 26). Real data stays refused until a data vendor is chosen (tracker 28).",
+  "real_data_enabled": false,
+  "min_independent": 30,
+  "alpha": 0.05,
+  "level": 0.90,
+  "bootstrap": 2000,
+  "permutations": 1000,
+  "seed": 7,
+  "min_pairs_per_date": 10
+}
