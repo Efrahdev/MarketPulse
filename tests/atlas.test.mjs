@@ -631,3 +631,31 @@ test('sector tile badge wraps or drops below the name inside the tile (scoped, n
   const a = read('../src/market_pulse/web/static/legacy/js/atlas.js');
   assert.match(a, /<div class="hd"><span class="nm"[^]*?<\/span><\/span><span class="q /);
 });
+
+// ---- offline-view proof: one explicit publication id distinguishes publications with equal code, source and clock
+test('publication id in readiness and body tells equal-clock publications apart; reordered replies are discarded', async () => {
+  const log = [], calls = [];
+  const P = id => ({ model: { version: 'v' }, source: { fingerprint: 'same' }, published_at: 't', publication: { id } });
+  const st = id => ({ state: 'ready', model_version: 'v', source_fingerprint: 'same', published_at: 't', publication_id: id });
+  const follow = createFollower({
+    getMap: () => new Promise(resolve => calls.push(resolve)),
+    show: r => log.push(r.kind === 'map' ? 'map:' + r.map.publication.id : r.kind === 'notReady' ? 'not:' + r.status.state : 'error'),
+    active: () => true,
+  });
+  const run = follow.status(st(1));
+  await new Promise(r => setImmediate(r));
+  follow.status(st(2));                                        // a newer publication, same code, source and clock
+  calls[0](P(1));                                              // the older reply lands after the newer status
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 2);
+  calls[1](P(2));
+  await run;
+  assert.deepEqual(log, ['map:2']);
+  assert.equal(follow.loaded, 'v|same|t|p2');
+  assert.equal(follow.discarded, 1);
+});
+
+test('without a publication id the live keys are unchanged', () => {
+  assert.equal(statusKey({ state: 'ready', model_version: 'v', source_fingerprint: 'a', published_at: 't' }), 'v|a|t');
+  assert.equal(statusKey({ state: 'ready', model_version: 'v', source_fingerprint: 'a', published_at: 't', publication_id: 3 }), 'v|a|t|p3');
+});

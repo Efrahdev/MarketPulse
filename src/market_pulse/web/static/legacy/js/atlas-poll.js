@@ -20,8 +20,12 @@
  */
 export const MAX_TRIES = 3;
 
-export const statusKey = st => (st && st.state === 'ready' ? [st.model_version, st.source_fingerprint, st.published_at].join('|') : null);
-export const mapKey = P => [P?.model?.version, P?.source?.fingerprint, P?.published_at].join('|');
+// A publication id, when the server gives one (the offline-view proof does; the live map does not yet), is part of
+// the key, so two publications with the same code, source and clock are still told apart. Without one the key is
+// exactly as before.
+const withId = (parts, id) => (id === undefined || id === null ? parts : [...parts, 'p' + id]).join('|');
+export const statusKey = st => (st && st.state === 'ready' ? withId([st.model_version, st.source_fingerprint, st.published_at], st.publication_id) : null);
+export const mapKey = P => withId([P?.model?.version, P?.source?.fingerprint, P?.published_at], P?.publication?.id);
 
 /**
  * getMap() -> payload (throws {status: 503, data} when refused);
