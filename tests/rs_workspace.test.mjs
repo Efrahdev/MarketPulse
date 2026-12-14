@@ -750,6 +750,31 @@ test('keyboard: arrows move between points, Enter picks, Escape clears', () => {
   svg.fire('keydown', { key: 'Escape' });
   assert.equal(calls.at(-1)[0], 'clear');
 });
+test('label boxes hold the text as the browser draws it, so no two labels overlap (Windows Chrome phone sizes, 5e587fe)', () => {
+  // Fonts reach further above the baseline than the old fixed 13px box allowed; here a font that reaches 15px above
+  // and 4px below, as a large system font might. Each label's drawn extent must stay clear of every other label's.
+  const P = doc.Node.prototype, had = P.getBBox;
+  P.getBBox = function () { return { x: 0, y: -15, width: this._text.length * 6, height: 19 }; };
+  try {
+    const crowd = (m) => {   // fourteen sectors close together: their labels have to stack
+      const r0 = m.sectors.find((r) => !r.why);
+      return { ...m, sectors: Array.from({ length: 14 }, (_, i) => ({ ...r0, id: 'crowd-' + i, name: 'Sector ' + i, x: { 5: 0.004 * (i % 4), 20: 0.004 * (i % 4) }, R: 0.01 * Math.floor(i / 4) })) };
+    };
+    for (const scope of ['sectors', 'crowd', 'stocks']) for (const width of [820, 358, 338]) {   // desktop, and the plot on a 390 and a 360 phone
+      const r = ready(), m = scope === 'crowd' ? crowd(r.m) : r.m, chart = C.createChart();
+      const { v } = view(m, scope === 'crowd' ? { scope: 'sectors' } : scope === 'stocks' ? { scope, groupId: 'sector:banks', groupLabel: 'Banks', group: M.members(m, 'sector:banks'), focus: 'HDFCBANK', focusRec: m.byId.get('stock:HDFCBANK') } : { scope });
+      Object.defineProperty(find(chart.root, (n) => n.classList.contains('rs-plot')), 'clientWidth', { value: width });
+      chart.update(v); chart.attached();
+      const labs = findAll(chart.root, (n) => n.tagName === 'text' && n.classList.contains('rs-lab'));
+      assert.ok(labs.length >= 2, `${scope} ${width}: labels drawn`);
+      const ext = labs.map((n) => { const x = +n.attrs.x, y = +n.attrs.y, w = n.textContent.length * 6; return [x, y - 15, x + w, y + 4, n.textContent]; });
+      for (let i = 0; i < ext.length; i++) for (let j = i + 1; j < ext.length; j++) {
+        const a = ext[i], c = ext[j], ov = !(a[2] <= c[0] || a[0] >= c[2] || a[3] <= c[1] || a[1] >= c[3]);
+        assert.ok(!ov, `${scope} ${width}: "${a[4]}" and "${c[4]}" overlap as drawn`);
+      }
+    }
+  } finally { if (had) P.getBBox = had; else delete P.getBBox; }
+});
 test('labels are deliberate: few for dense stocks, every sector asks for one, the focus is forced', () => {
   const pts = Array.from({ length: 400 }, (_, i) => ({ id: 'S' + i, kind: 'stock', X: (i % 40) - 20, Y: ((i * 7) % 40) / 20 - 1 }));
   const L = { scope: 'stocks', points: pts, xHalf: 20, yHalf: 1 };

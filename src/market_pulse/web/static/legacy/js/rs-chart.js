@@ -136,20 +136,34 @@ export function createChart() {
     // labels
     gLab.replaceChildren();
     const plan = labelPlan(L, { focus: foc, group: grp, match: V.match });
+    // Each label's box is measured from the text as drawn: its width in the weight it is drawn with (the focused label is
+    // bold), and its height from the font's own extent above and below the baseline. A fixed 13px box was shorter than
+    // the 11px text drawn in it (about 12px above the baseline in Segoe UI), so stacked labels on a phone overlapped by
+    // about 2px (Windows Chrome, 390x844 and 360x780).
     const probe = se('text', { class: 'rs-lab' }, gLab), items = [];
+    let ext = null;
+    try { const bb = probe.getBBox && (probe.textContent = 'Hg', probe.getBBox()); if (bb && bb.height > 0) ext = { up: Math.ceil(-bb.y), down: Math.ceil(bb.y + bb.height) }; } catch (e) { /* not drawn yet */ }
+    if (!ext || ext.up < 8 || ext.down < 0) ext = { up: 12, down: 3 };   // 11px text: no browser draws it taller than this
     for (const { p, must } of plan) {
+      const on = p.id === foc;
+      probe.setAttribute('class', on ? 'rs-lab rs-lab-on' : 'rs-lab');
       probe.textContent = p.kind === 'sector' ? shortName(p.name) : p.id;
-      const wd = probe.getComputedTextLength ? probe.getComputedTextLength() || probe.textContent.length * 6.4 : probe.textContent.length * 6.4;
-      items.push({ id: key(p), x: sx(p.X, b), y: sy(p.Y, b), r: radius(p), w: wd + 4, h: 13, must, text: probe.textContent });
+      const wd = (probe.getComputedTextLength ? probe.getComputedTextLength() : 0) || probe.textContent.length * (on ? 7 : 6.4);
+      items.push({ id: key(p), x: sx(p.X, b), y: sy(p.Y, b), r: radius(p), w: wd + 4, h: ext.up + ext.down, must, on, text: probe.textContent });
     }
     probe.remove();
     const obstacles = L.points.length < 400 ? L.points.map((p) => { const x = sx(p.X, b), y = sy(p.Y, b), r = radius(p); return [x - r, y - r, x + r, y + r]; }) : [];
     const placed = placeLabels(items, [b.x0 + 2, b.y0 + 2, b.x1 - 2, b.y1 - 2], obstacles).placed;
-    const byId = new Map(items.map((i) => [i.id, i]));
+    const byId = new Map(items.map((i) => [i.id, i])), kept = [];
+    const hit = (a, c) => !(a[2] <= c[0] || a[0] >= c[2] || a[3] <= c[1] || a[1] >= c[3]);
     for (const pl of placed) {
+      const it = byId.get(pl.id);
+      // a label forced onto another label is left out; the focused point's label always stays
+      if (!it.on && kept.some((k) => hit(pl.box, k))) continue;
+      kept.push(pl.box);
       if (pl.leader) se('line', { class: 'rs-leader', x1: pl.leader[0], y1: pl.leader[1], x2: pl.leader[2], y2: pl.leader[3] }, gLab);
-      const t = se('text', { class: 'rs-lab' + (pl.id.endsWith(':' + foc) ? ' rs-lab-on' : ''), x: pl.x + 2, y: pl.y }, gLab);
-      t.textContent = byId.get(pl.id).text;
+      const t = se('text', { class: 'rs-lab' + (it.on ? ' rs-lab-on' : ''), x: pl.x + 2, y: pl.box[3] - ext.down }, gLab);
+      t.textContent = it.text;
     }
     ring();
   }

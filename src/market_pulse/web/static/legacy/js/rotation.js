@@ -324,10 +324,30 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 /** For checks: the chart's request counts and binding (read-only). */
 export const relativeStrengthEvidence = () => RS_EVIDENCE.stats();
 
-export function renderRotation(el) {
+export function renderRotation(el, later) {
+  const kept = focusIn(RS.chart && RS.chart.root);
   drawing = true;
   try { drawTab(el); } finally { drawing = false; }
   if (pickedKey && pickedKey === state.dayKey) { pickedKey = null; save(); }
+  // app.js runs `later` once the new page is in place: keyboard focus inside the chart goes back where it was
+  if (kept && Array.isArray(later)) later.push(() => refocus(kept));
+}
+// Keyboard focus across a redraw (Windows Chrome, 14 Dec): moving the chart into the new page takes focus off the
+// focused point layer or field, so arrows and Enter stopped working after any redraw (an answer arriving, or the
+// redraw that Enter itself asks for). The focused element is remembered and focused again once the page is in place,
+// or its rebuilt twin (same tag, class and label), but only if nothing else has taken focus meanwhile.
+function focusIn(root) {
+  const a = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!root || !a || !root.contains(a)) return null;
+  const tag = String(a.tagName || '').toLowerCase();
+  return { node: a, tag, cls: a.getAttribute('class') || '', text: tag === 'input' ? '' : String(a.textContent || '').trim() };
+}
+function refocus(k) {
+  const root = RS.chart && RS.chart.root, now = document.activeElement;
+  if (!root || !root.isConnected || (now && now !== document.body && now !== k.node)) return;
+  const twin = (x) => (x.getAttribute('class') || '') === k.cls && (k.tag === 'input' || String(x.textContent || '').trim() === k.text);
+  const n = k.node.isConnected && root.contains(k.node) ? k.node : [...root.querySelectorAll(k.tag)].find(twin);
+  if (n && n !== now && typeof n.focus === 'function') { try { n.focus({ preventScroll: true }); } catch (e) { /* not focusable */ } }
 }
 function drawTab(el) {
   listen();

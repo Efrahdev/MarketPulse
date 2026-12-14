@@ -28,6 +28,9 @@ Once per run:
   old links (#scan, /rotation?view=explorer, /rotation?view=radar&clock=daily, #rotation?v=candidates&sym=)
   Back and Forward within one session restore the stock, group, scope and horizon of each address
   reduced motion: dots do not animate
+  rapid date switching with /api/day answers held and released newest-request first: no dot on a day before the
+  freeze, no dot off the freeze's positions, in any animation frame
+  every non-2xx response is recorded with its address; only the prepared workspace's 503 {prepared: false} is expected
   timings, paired: --runs alternating opens of the candidate's and the baseline's Rotation tab to ready, p50/p95
 With --compare-base: the Leadership migration card's rows (text, order, size), selection and drivers text, and
 every other tab's text, are compared with the baseline.
@@ -110,6 +113,46 @@ def labels_ok(page):
         return {n: ls.length, inside, overlap}; }""")
 
 
+def watch(page):
+    """Every page error, console error (with the address Chrome names for it) and non-2xx response (with its address),
+    kept apart so a console line can be matched to the response that caused it."""
+    seen = {"pageerrors": [], "console": [], "http": []}
+    page.on("pageerror", lambda e: seen["pageerrors"].append(str(e)))
+    page.on("console", lambda m: seen["console"].append({"text": m.text, "url": (m.location or {}).get("url") or ""}) if m.type == "error" else None)
+
+    def response(r):
+        if r.status < 400:
+            return
+        row = {"status": r.status, "method": r.request.method, "url": r.url, "expected": False}
+        # The one non-2xx the app asks for on purpose: the prepared workspace answers 503 {"prepared": false} while
+        # Rotation is still preparing that reading; the chart says "still preparing" and draws on a later tick.
+        if r.status == 503 and "/api/rotation/workspace" in r.url and "prepared=1" in r.url:
+            try:
+                body = r.json()
+            except Exception:  # noqa: BLE001 - an unreadable body stays unexpected
+                body = None
+            row["prepared"] = body.get("prepared") if isinstance(body, dict) else None
+            row["expected"] = row["prepared"] is False
+        seen["http"].append(row)
+    page.on("response", response)
+    return seen
+
+
+def sort_errors(seen):
+    """(errors, expected): a console "Failed to load resource" line is expected only when it matches, by address or by
+    being the only candidate, a recorded expected response; everything else is an error, with its address."""
+    pending = [r["url"] for r in seen["http"] if r["expected"]]
+    errors, expected = list(seen["pageerrors"]), [r for r in seen["http"] if r["expected"]]
+    for c in seen["console"]:
+        hit = c["url"] if c["url"] in pending else (pending[0] if not c["url"] and len(pending) == 1 else None)
+        if c["text"].startswith("Failed to load resource") and hit:
+            pending.remove(hit)
+            continue
+        errors.append(c["text"] + (f" [{c['url']}]" if c["url"] else " [no address given]"))
+    errors += [f"{r['status']} {r['method']} {r['url']}" for r in seen["http"] if not r["expected"]]
+    return errors, expected
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True)
@@ -165,9 +208,9 @@ def main():
                 tag = f"{w}x{hgt}-{theme}"
                 ctx = context(w, hgt, theme, has_touch=phone, is_mobile=phone)
                 page = ctx.new_page()
-                errors, assets = [], []
-                page.on("pageerror", lambda e: errors.append(str(e)))
-                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+                assets = []
+                seen = watch(page)
+                errors = seen["pageerrors"]   # live view for the NotFoundError check; the full sort is at the end
                 page.on("response", lambda r: assets.append([r.status, r.url]) if "/static/" in r.url and not r.ok else None)
                 page.on("requestfailed", lambda r: assets.append([r.failure, r.url]) if "/static/" in r.url else None)
                 t0 = time.perf_counter()
@@ -272,11 +315,24 @@ def main():
                 check("sym=" + some_stock not in frag, f"{tag}: Explore group cleared {some_stock}, which is outside {gid}")
                 check(page.locator(".rs-panel .rs-in").count() > 0 or "not on this chart" in page.inner_text(".rs-panel").lower(),
                       f"{tag}: the group's constituents are highlighted")
+                # keyboard: focus must survive redraws (an answer arriving between focusing and the keys); Windows
+                # Chrome on 5e587fe lost it, so the keys went to the page and no dot was focused (7 of 8 views)
                 page.locator(".rs-panel .rs-svg").focus()
+                settle(page, 500)
+                on_svg = "() => !!document.activeElement && document.activeElement.classList.contains('rs-svg')"
+                kb = {"focused_before_keys": page.evaluate(on_svg)}
                 page.keyboard.press("ArrowRight")
                 page.keyboard.press("Enter")
+                try:
+                    page.wait_for_function("() => document.querySelectorAll('.rs-panel .rs-on').length === 1", timeout=3000)
+                except Exception:  # noqa: BLE001 - reported by the check below
+                    pass
                 settle(page, 300)
-                check(page.locator(".rs-panel .rs-on").count() == 1, f"{tag}: arrows and Enter focus a dot")
+                kb.update(on=page.locator(".rs-panel .rs-on").count(), focused_after=page.evaluate(on_svg),
+                          active=page.evaluate("() => { const a = document.activeElement; return a ? a.tagName + '.' + (a.getAttribute('class') || '') : null; }"))
+                run["keyboard"] = kb
+                check(kb["focused_before_keys"], f"{tag}: the chart keeps keyboard focus across a redraw ({kb['active']})")
+                check(kb["on"] == 1 and kb["focused_after"], f"{tag}: arrows and Enter focus one dot and the chart keeps focus {kb}")
                 page.keyboard.press("Escape")
                 if phone:
                     box = page.locator(DRAWN).first.bounding_box()
@@ -339,7 +395,10 @@ def main():
                 settle(page)
                 page.screenshot(path=str(out / f"rs-{tag}-stocks.png"), full_page=True)
                 csp = page.evaluate("window.__csp || []")
-                check(not errors, f"{tag}: no console errors {errors[:3]}")
+                errors, expected = sort_errors(seen)
+                run["non_2xx"] = seen["http"]
+                run["expected_non_2xx"] = expected
+                check(not errors, f"{tag}: no console errors and no unexpected non-2xx response {errors[:3]}")
                 check(not csp, f"{tag}: no content security policy violations {csp[:3]}")
                 check(not assets, f"{tag}: every /static/ asset loaded {assets[:3]}")
                 run.update(errors=errors[:5], csp=csp[:5], assets=assets[:5])
@@ -366,16 +425,125 @@ def main():
         receipt["requests"] = {"at_ready": at_ready, "after_40s": seen}
         ctx.close()
 
+        # ---- rapid date switching with the dashboard's day responses held back (Windows Chrome, 704c969 and 5e587fe):
+        # pick an older day, the freeze, the older day again and the newest day in quick succession while every
+        # /api/day answer for those days is held, then release the answers newest-request first (the stale ones land
+        # last). At every step and in every animation frame: no dot while the picker shows a day before the freeze,
+        # and every dot shown sits exactly where the freeze puts it (no old coordinates survive or come back).
+        receipt["rapid_switch"] = rs = {"steps": []}
+        ctx = context(1440, 900, "light")
+        page = ctx.new_page()
+        seen = watch(page)
+        page.goto(args.base + "/#rotation", wait_until="domcontentloaded")
+        page.locator(DRAWN).first.wait_for(timeout=60000)
+        page.wait_for_function("() => { const s = document.querySelector('.rs-panel .rs-search'); return s && !s.disabled; }", timeout=60000)
+        settle(page, 1000)
+        base = dots(page)
+        days = page.evaluate("() => [...document.querySelectorAll('#daySel option')].map(o => o.value)")
+        newest = page.eval_on_selector("#daySel", "s => s.value")
+        fz_key = next((k for k in days if k.endswith("|" + fz) and not k.startswith("demo|")), None)
+        older = next((k for k in days if "|" in k and not k.startswith("demo|") and k.split("|")[1] < fz), None)
+        if not (fz_key and older and base):
+            rs["skipped"] = "no stored day before the freeze, or no freeze day, on this data"
+            check(False, f"rapid switching: needs a stored day before the freeze and the freeze day ({rs['skipped']})")
+        else:
+            held = []
+            picks = {k.split("|")[1] for k in (older, fz_key, newest)}
+
+            def hold(route):
+                date = (re.search(r"[?&]date=([0-9-]+)", route.request.url) or [None, None])[1]
+                if date in picks:
+                    held.append(route)
+                else:
+                    route.continue_()
+            page.route("**/api/day?*", hold)
+            page.evaluate("""a => { const M = window.__rsMon = {frames: 0, early: 0, moved: 0, samples: []};
+                const tick = () => { M.frames++;
+                    const d = (document.getElementById('daySel')?.value || '').split('|')[1] || '';
+                    const ds = [...document.querySelectorAll('.rs-panel .rs-dot')];
+                    if (d && d < a.fz && ds.length) { M.early++; if (M.samples.length < 8) M.samples.push({day: d, dots: ds.length}); }
+                    for (const c of ds) { const m = /translate\\(([-\\d.]+)px,\\s*([-\\d.]+)px\\)/.exec(c.style.transform), b = a.base[c.dataset.key];
+                        if (!m || !b || Math.abs(+m[1] - b[0]) > 0.5 || Math.abs(+m[2] - b[1]) > 0.5) {
+                            M.moved++; if (M.samples.length < 8) M.samples.push({day: d, key: c.dataset.key, at: m && [+m[1], +m[2]], base: b || null}); break; } }
+                    if (!M.stop) requestAnimationFrame(tick); };
+                requestAnimationFrame(tick); }""", {"fz": fz, "base": base})
+
+            def state_now():
+                return page.evaluate("""() => { const p = document.querySelector('.rs-panel .rs-plot');
+                    return {picker: document.getElementById('daySel').value, hidden: !p || p.hidden,
+                            refused: document.querySelectorAll('.rs-panel .rs-refused').length,
+                            dots: document.querySelectorAll('.rs-panel .rs-dot').length, hash: decodeURIComponent(location.hash)}; }""")
+
+            def same_as_base():
+                now = dots(page)
+                return set(now) == set(base) and all(abs(now[k][0] - base[k][0]) <= 0.5 and abs(now[k][1] - base[k][1]) <= 0.5 for k in now)
+
+            def expect_for(key, label):
+                st = state_now()
+                if key.split("|")[1] < fz:
+                    ok = st["picker"] == key and st["dots"] == 0 and st["refused"] >= 1
+                else:
+                    try:
+                        page.wait_for_function("() => document.querySelectorAll('.rs-panel .rs-dot').length > 0", timeout=2000)
+                    except Exception:  # noqa: BLE001 - reported below
+                        pass
+                    st = state_now()
+                    ok = st["picker"] == key and st["dots"] > 0 and not st["hidden"] and same_as_base()
+                rs["steps"].append({"step": label, "held": len(held), **st, "ok": ok})
+                check(ok, f"rapid switching, {label}: the chart matches the picked day {key} ({st['dots']} dots, refused={st['refused']})")
+
+            for i, key in enumerate((older, fz_key, older, newest)):
+                before = len(held)
+                page.select_option("#daySel", key)
+                t_end = time.perf_counter() + 5
+                while len(held) == before and time.perf_counter() < t_end:   # the day request reaches the route
+                    page.wait_for_timeout(25)
+                expect_for(key, f"pick {i + 1} ({key.split('|')[1]}), answers held")
+            rs["held_requests"] = [r.request.url.split("/api/")[-1] for r in held]
+            check(len(held) >= 3, f"rapid switching: the day answers were held ({len(held)} held)")
+            for j, route in enumerate(reversed(held)):
+                route.continue_()
+                settle(page, 400)
+                expect_for(newest, f"answer {j + 1} of {len(held)} released (newest request first)")
+            page.unroute("**/api/day?*")
+            try:
+                page.wait_for_function("k => decodeURIComponent(location.hash).includes('day=' + k)", arg=newest, timeout=15000)
+            except Exception:  # noqa: BLE001
+                pass
+            settle(page, 800)
+            final = state_now()
+            mon = page.evaluate("() => { const M = window.__rsMon; M.stop = true; return M; }")
+            errors, expected = sort_errors(seen)
+            rs.update(final=final, monitor=mon, errors=errors[:5], expected_non_2xx=expected)
+            check(final["picker"] == newest and ("day=" + newest) in final["hash"] and final["dots"] > 0 and same_as_base(),
+                  f"rapid switching: ends on {newest} in the picker and the address, drawn at the freeze's own positions")
+            check(mon["frames"] > 10 and mon["early"] == 0 and mon["moved"] == 0,
+                  f"rapid switching: in {mon['frames']} frames no dot on a day before the freeze and none off its freeze position {mon['samples'][:3]}")
+            check(not errors, f"rapid switching: no console errors and no unexpected non-2xx response {errors[:3]}")
+        ctx.close()
+
         # ---- stale, failure, late and recovery, by intercepting this browser's own requests
-        def scenario(name, pattern, handler, expect_text):
+        receipt["scenarios"] = {}
+
+        def scenario(name, pattern, handler, expect, kind):
+            """kind 'refused': a refusal (.rs-refused) that says why; kind 'waiting': the legitimate waiting state
+            (.rs-muted, no refusal), e.g. Rotation still preparing. Either way nothing is drawn, then it recovers."""
             ctx2 = context(1440, 900, "light")
             pg = ctx2.new_page()
             pg.route(pattern, handler)
             pg.goto(args.base + "/#rotation", wait_until="domcontentloaded")
-            pg.locator(READY).first.wait_for(timeout=60000)
+            try:
+                pg.wait_for_function("""re => document.querySelectorAll('.rs-panel .rs-dot').length > 0
+                    || new RegExp(re, 'i').test(document.querySelector('.rs-panel .rs-state')?.innerText || '')""", arg=expect, timeout=60000)
+            except Exception:  # noqa: BLE001 - reported by the check below
+                pass
             settle(pg, 1500)
             text = pg.inner_text(".rs-panel .rs-state") if pg.locator(".rs-panel .rs-state").count() else ""
-            check(pg.locator(DRAWN).count() == 0 and expect_text.lower() in text.lower(), f"{name}: nothing drawn, it says why ({text.strip()[:120]!r})")
+            refused = pg.locator(".rs-panel .rs-refused").count()
+            receipt["scenarios"][name] = {"text": text.strip()[:300], "refused": refused, "dots": pg.locator(DRAWN).count()}
+            shape = refused >= 1 if kind == "refused" else refused == 0 and pg.locator(".rs-panel .rs-state .rs-muted").count() >= 1
+            check(pg.locator(DRAWN).count() == 0 and shape and re.search(expect, text, re.IGNORECASE) is not None,
+                  f"{name}: nothing drawn, it says why ({kind}: {text.strip()[:120]!r})")
             pg.unroute(pattern)
             t = time.perf_counter()
             pg.locator(DRAWN).first.wait_for(timeout=45000)
@@ -387,10 +555,18 @@ def main():
             body = resp.json()
             body["atlas"]["target"]["daily_snapshot_id"] = snap + 1
             route.fulfill(response=resp, json=body)
-        scenario("stale: the status names another daily snapshot", "**/api/rotation/atlas/status", other_snapshot, "snapshot")
+        # The product has two correct refusals here, depending on which arrives first: the status and workspace name
+        # different daily snapshots ("...daily snapshot (N) is not the one the Atlas map was built for (M)..."), or the
+        # stream's daily snapshot is newer than the one the status names ("The daily Rotation data changed ... withdrawn
+        # until ..."). Both refuse and draw nothing; the receipt keeps which one was shown.
+        scenario("stale: the status names another daily snapshot", "**/api/rotation/atlas/status", other_snapshot,
+                 r"daily snapshot .* is not the one the Atlas map was built for|daily Rotation data changed .* withdrawn", "refused")
+        # 503 {"prepared": false} is Rotation still preparing: the product waits ("still preparing", no refusal) and
+        # draws on a later tick; the old check waited for a refusal that is never shown and timed out (harness fault)
         scenario("not prepared", "**/api/rotation/workspace?*prepared=1*",
-                 lambda route: route.fulfill(status=503, json={"error": "This reading is not prepared yet.", "prepared": False}), "preparing")
-        scenario("failure: the workspace request fails", "**/api/rotation/workspace?*prepared=1*", lambda route: route.abort(), "rotation")
+                 lambda route: route.fulfill(status=503, json={"error": "This reading is not prepared yet.", "prepared": False}),
+                 r"still preparing", "waiting")
+        scenario("failure: the workspace request fails", "**/api/rotation/workspace?*prepared=1*", lambda route: route.abort(), "rotation", "refused")
 
         def late(route):
             time.sleep(4)

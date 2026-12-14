@@ -177,18 +177,21 @@ function render() {
   renders++;
   daySel.value = pickingDay || state.dayKey;                       // renderHeader: the picker shows the pick while it loads
   const el = h('div', { class: 'view view-' + state.tab });
-  try { R.renderRotation(el, []); } catch (e) {
+  const later = [];
+  try { R.renderRotation(el, later); } catch (e) {
     errors.push(e);
     el.replaceChildren(h('div', { class: 'card pad' }, h('h2', { text: 'This view could not be drawn' }), h('p', { class: 'muted', text: String(e.message) })));
   }
   main.replaceChildren(el);
+  for (const f of later) f();
 }
 hooks.render = render;
-const loads = {};
+const loads = {}, pending = [];
 const dayOf = (date) => ({ T: 1, date, dataset: 'live', scans: [{ time: '15:30', label: 'EOD', eod: true }] });
-function loadDay(key) {
-  const date = key.split('|')[1];
-  return new Promise((res, rej) => { loads[date] = { ok: () => { state.day = dayOf(date); state.dayKey = key; state.asof = 0; res(true); }, fail: () => rej(new Error('busy')) }; });
+let dayRequest = 0;
+function loadDay(key) {      // as core.js loadDay: an answer to a request that is no longer the newest is dropped
+  const date = key.split('|')[1], request = ++dayRequest;
+  return new Promise((res, rej) => { pending.push(loads[date] = { date, ok: () => { if (request !== dayRequest) return res(false); state.day = dayOf(date); state.dayKey = key; state.asof = 0; res(true); }, fail: () => rej(new Error('busy')) }); });
 }
 daySel.addEventListener('change', async (ev) => {
   const key = ev.target.value;
@@ -230,7 +233,9 @@ test('the shell mirrors app.js: a new view each render inside a guard, then into
   assert.match(app, /const el = existingLedger \|\| h\('div', \{ class: 'view view-' \+ state\.tab \}\);\s*try \{/);
   assert.match(app, /catch \(e\) \{\s*console\.error\(e\);\s*el\.replaceChildren\(h\('div', \{ class: 'card pad' \}, h\('h2', \{ text: 'This view could not be drawn' \}\)/);
   assert.match(app, /if \(!existingLedger\) \$\('main'\)\.replaceChildren\(el\);/);
+  assert.match(app, /RENDER\[state\.tab\]\(el, later\)[\s\S]{0,600}replaceChildren\(el\);\s*for \(const f of later\)/, 'the view\'s after-insertion steps run once the new view is in #main');
   assert.match(app, /const sel = \$\('daySel'\), shownKey = pickingDay \|\| state\.dayKey;/);
+  assert.match(read('core.js'), /const request = \+\+dayRequest;[\s\S]{0,900}if \(request !== dayRequest\) return false;/, 'core.js drops an answer that is no longer the newest request');
   assert.match(app, /state\.requestedDay = key;\s*pickingDay = key; dayNote = '';[\s\S]{0,400}if \(await loadDay\(key\)\) \{\s*state\.asof = Math\.max\(0, RD\(\)\.T - 1\);\s*render\(\);/);
 });
 
@@ -319,4 +324,71 @@ test('Windows Chrome 704c969: no "null" text, on the freeze day, on a newer day,
   R.rvState().sc = 'stocks'; await start('2026-12-11');
   R.rvState().sc = 'stocks'; render(); await flush();
   assert.ok(!/null/.test(main.textContent), 'stocks footer: no "null"');
+});
+
+// ---------------------------------------------------------------- 4. keyboard focus across redraws (Windows Chrome, 5e587fe)
+// Native harness: after Explore group, focus the chart, ArrowRight, Enter: expected one focused point, got none (7/8).
+// Every redraw moves the chart into the new page, and Chrome takes focus off a moved element, so a redraw between
+// focusing the chart and the key presses (an answer arriving) sent the keys to the page body. Keys here go to whatever
+// holds focus, as in a browser.
+const key = (k) => { const t = doc.activeElement || doc.body; t.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: k })); };
+const count = (cls) => main.all().filter((n) => n.classList.contains(cls)).length;
+test('Windows Chrome 5e587fe: the focused chart keeps focus across redraws, so ArrowRight then Enter focus one point', async () => {
+  await start();
+  Object.assign(R.rvState(), { sc: 'stocks', sel: 'sector:banks', sym: null }); render(); await flush();   // Explore group
+  const svg = by('rs-svg');
+  svg.focus();
+  render(); await flush();                                           // a background redraw before the keys
+  assert.equal(doc.activeElement, svg, 'the chart still holds keyboard focus after a redraw');
+  key('ArrowRight');
+  assert.equal(count('rs-active'), 1, 'the arrow rings one point');
+  key('Enter'); await flush();
+  assert.deepEqual(errors.map((e) => e.message), []);
+  assert.equal(count('rs-on'), 1, 'Enter focuses exactly one point');
+  assert.ok(R.rvState().sym, 'its card opens');
+  assert.equal(doc.activeElement, by('rs-svg'), 'focus stays on the chart after the redraw Enter asks for');
+  const was = R.rvState().sym;
+  key('ArrowRight'); key('Enter'); await flush();
+  assert.equal(count('rs-on'), 1, 'arrows keep working after Enter');
+  assert.notEqual(R.rvState().sym, was, 'the next point is focused');
+});
+test('focus is put back only inside the chart, and never taken from a control focused meanwhile', async () => {
+  await start();
+  R.rvState().sc = 'stocks'; render(); await flush();
+  const field = by('rs-search');
+  field.focus(); field.value = 'HDFCBANK';
+  key('Enter'); await flush();
+  assert.equal(doc.activeElement, by('rs-search'), 'the search field keeps focus after its search redraws the tab');
+  assert.equal(R.rvState().sym, 'HDFCBANK');
+  daySel.focus(); render(); await flush();
+  assert.equal(doc.activeElement, daySel, 'a control outside the chart keeps focus');
+  doc.activeElement = null; render(); await flush();
+  assert.equal(doc.activeElement, null, 'nothing focused before the redraw: nothing focused after');
+});
+
+// ---------------------------------------------------------------- 5. rapid switching with the day answers held back
+test('rapid date switching with every day answer held, then released newest request first: no old coordinates survive or return', async () => {
+  await start();
+  const pos = () => Object.fromEntries(main.all().filter((n) => n.tagName === 'circle' && n.classList.contains('rs-dot')).map((c) => [c.attrs['data-key'], c.style.transform]));
+  const base = pos();
+  assert.ok(Object.keys(base).length > 0);
+  pending.length = 0;
+  const seen = [];
+  const look = (label) => { const d = daySel.value.split('|')[1], p = pos(); seen.push(label); return { d, p }; };
+  for (const date of ['2026-12-10', '2026-12-11', '2026-12-10', '2026-12-14']) {
+    await pick(date);
+    const { d, p } = look('pick ' + date);
+    if (d < '2026-12-11') { assert.equal(Object.keys(p).length, 0, `picked ${d}: nothing drawn before its answer`); assert.ok(!shown()); }
+    else assert.deepEqual(p, base, `picked ${d}: drawn at once at the freeze's own positions`);
+  }
+  assert.equal(pending.length, 4, 'four day answers held');
+  for (const ld of [...pending].reverse()) {                        // newest request first: the stale answers land last
+    ld.ok(); await flush();
+    const { d, p } = look('release ' + ld.date);
+    assert.equal(d, '2026-12-14', 'the picker stays on the last pick');
+    assert.deepEqual(p, base, `after the ${ld.date} answer: the freeze's own positions, nothing older`);
+  }
+  assert.equal(state.dayKey, 'live|2026-12-14', 'the stale answers did not replace the loaded day');
+  assert.deepEqual(errors.map((e) => e.message), []);
+  assert.equal(seen.length, 8);
 });
