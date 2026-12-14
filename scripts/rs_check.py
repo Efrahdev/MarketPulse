@@ -2,11 +2,11 @@
 
 Reads only (GET requests); installs, writes and restarts nothing on the server. Run it against an ISOLATED offline
 instance started from the candidate commit on a copy of the data (see CLAUDE.md, "Relative Strength: isolated QA"),
-never the live dashboard. The production port 8766 is refused unless --allow-production-port is given.
+never the live dashboard. The live ports 8766 (dashboard) and 8767 (Control Centre) are refused unless --allow-production-port is given.
 
-  python -B scripts/rs_check.py --base http://127.0.0.1:8767
-  python -B scripts/rs_check.py --base http://127.0.0.1:8767 --legacy-base http://127.0.0.1:8768 --runs 30
-  python -B scripts/rs_check.py --base http://127.0.0.1:8767 --sectors "Banks,Information Technology" --stocks "HDFCBANK,TCS"
+  python -B scripts/rs_check.py --base http://127.0.0.1:8768
+  python -B scripts/rs_check.py --base http://127.0.0.1:8768 --legacy-base http://127.0.0.1:8769 --runs 30
+  python -B scripts/rs_check.py --base http://127.0.0.1:8768 --sectors "Banks,Information Technology" --stocks "HDFCBANK,TCS"
 
 What it checks (every check prints PASS or FAIL; exit 0 only when all pass)
   1. Evidence binding (MPZ finding 1). The Atlas map, its status and the prepared workspace for its freeze
@@ -55,7 +55,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 FAILS: list[str] = []
 KNOWN = ("positive", "not_positive")
-PRODUCTION_PORT = 8766
+# ports the live install already uses: 8766 the dashboard session, 8767 the Control Centre
+RESERVED_PORTS = {8766: "the live dashboard", 8767: "the Control Centre"}
 
 
 def check(ok, message):
@@ -66,11 +67,11 @@ def check(ok, message):
 
 
 def refuse_production(base, allow):
-    """The checks are for a disposable isolated instance. The live dashboard's port is refused by default."""
+    """The checks are for a disposable isolated instance. The live install's ports (8766, 8767) are refused by default."""
     u = urllib.parse.urlsplit(base)
     port = u.port or (443 if u.scheme == "https" else 80)
-    if port == PRODUCTION_PORT and not allow:
-        sys.exit(f"Refusing {base}: port {PRODUCTION_PORT} is the live dashboard. Start an isolated offline instance "
+    if port in RESERVED_PORTS and not allow:
+        sys.exit(f"Refusing {base}: port {port} is {RESERVED_PORTS[port]}. Start an isolated offline instance "
                  f"(see CLAUDE.md, Relative Strength: isolated QA) or pass --allow-production-port deliberately.")
     if u.hostname not in ("127.0.0.1", "localhost", "::1") and not allow:
         sys.exit(f"Refusing {base}: only a local isolated instance is checked.")
@@ -253,9 +254,9 @@ def candidate_commit():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", required=True, help="the isolated candidate instance, e.g. http://127.0.0.1:8767")
-    ap.add_argument("--legacy-base", default="", help="an isolated baseline instance (the old Rotation page), e.g. :8768")
-    ap.add_argument("--allow-production-port", action="store_true", help=f"permit port {PRODUCTION_PORT} (not for QA)")
+    ap.add_argument("--base", required=True, help="the isolated candidate instance, e.g. http://127.0.0.1:8768")
+    ap.add_argument("--legacy-base", default="", help="an isolated baseline instance (the old Rotation page), e.g. :8769")
+    ap.add_argument("--allow-production-port", action="store_true", help="permit ports 8766 and 8767 (not for QA)")
     ap.add_argument("--runs", type=int, default=30)
     ap.add_argument("--sectors", default="", help="comma-separated sector names to print (default: three)")
     ap.add_argument("--stocks", default="", help="comma-separated symbols to print (default: three)")

@@ -2,12 +2,12 @@
 
 Uses the installed Chrome through the existing Playwright in the dev environment (installs nothing). Run it against an
 ISOLATED offline instance started from the candidate commit on a copy of the data, never the live dashboard: port
-8766 is refused unless --allow-production-port is given. --compare-base points at a second isolated instance running
+8766 and 8767 are refused unless --allow-production-port is given. --compare-base points at a second isolated instance running
 the baseline (Atlas c2e6333 with the Home OI fix 2e493ad) on the same data copy; the Leadership migration card's
 rendered layout and interactions, and the other tabs, are then compared with it (run after the close, when prices do
 not move, or text differences are only timing).
 
-  python -B scripts/rs_browser_check.py --base http://127.0.0.1:8767 --compare-base http://127.0.0.1:8768
+  python -B scripts/rs_browser_check.py --base http://127.0.0.1:8768 --compare-base http://127.0.0.1:8769
 
 Per viewport (1440, 1217, 390, 360 wide) and theme (dark, light), on /#rotation:
   nav says Relative Strength, not Rotation; the chart is drawn (populated real data is required)
