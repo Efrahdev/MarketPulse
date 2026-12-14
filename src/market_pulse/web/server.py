@@ -532,7 +532,8 @@ def serve(db, port, day_folder=None):
                 result = coverage(conn)
                 result.update(legacy_view.setup(conn, now, nightly.status()))
                 result["watchlist"] = len(watchlist(list_instruments(conn)))
-                result["storedMinutes"] = conn.execute("SELECT count(*) FROM market.candles_1m").fetchone()[0]
+                # (storedMinutes, a count over every stored minute through the source rule, went with the old
+                # Setup page on 14 Dec 2026: 5 s a call on a 37 M-row database. legacy_view.received replaces it.)
                 if available_table(conn, "nse_delivery_files"):
                     result["uploads"] = [dict(zip(("day", "name", "rows"), row)) for row in conn.execute("""
                         SELECT trade_date, file_name, eq_rows FROM market.nse_delivery_files

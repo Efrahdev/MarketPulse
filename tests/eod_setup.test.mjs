@@ -40,15 +40,26 @@ test('app.js mounts no End of day view and routes eod to Setup without a new his
   assert.match(app, /if \(route\.focus\) focusSetupGroup\(route\.focus\);/);
 });
 
-test('Setup keeps one set of run controls, disabled while a run is going, and one status observer', () => {
+test('Setup has one Pull all data button (full run, never with missing files), disabled while a run is going, and one status observer', () => {
   const su = js('setup.js');
-  for (const label of ['Fetch EOD data and run strategy', 'Run strategy only', 'Fetch and carry on if a file is missing'])
-    assert.equal(su.split(`'${label}'`).length - 1, 1, label);
-  assert.equal((su.match(/disabled: p\.running,[^\n]*?onclick: run\(/g) || []).length, 3);
+  assert.equal(su.split("'Pull all data'").length - 1, 1);
+  for (const gone of ['Fetch EOD data and run strategy', 'Run strategy only', 'Fetch and carry on if a file is missing']) assert.doesNotMatch(su, new RegExp(gone));
+  assert.match(su, /disabled: p\.running, onclick: pull/);
   assert.equal((su.match(/\/api\/pipeline\/run/g) || []).length, 1);
+  assert.match(su, /api\('\/api\/pipeline\/run', \{ mode: 'full', allow_missing: false \}\)/);
   assert.equal((su.match(/\/api\/pipeline\/status/g) || []).length, 1);
-  assert.match(su, /run\('full', false\)/); assert.match(su, /run\('strategy', false\)/); assert.match(su, /run\('full', true\)/);
   assert.match(su, /Last run finished OK/); assert.match(su, /Last run stopped/);
+});
+
+test('Setup keeps only the end-of-day reports and what Zerodha sent (owner, 14 Dec 2026)', () => {
+  const su = js('setup.js');
+  const groups = su.match(/const GROUPS = (\[.*\]);/)[1];
+  assert.equal(groups, "[['su-run', 'End of day data'], ['su-kite', 'From Zerodha']]");
+  assert.match(su, /d\.glossary\.nse_files\.map/);   // one bullet per NSE report
+  assert.match(su, /d\?\.received/);                  // one row per session received from Kite
+  assert.match(su, /dataParts\(\)\.scans/);           // the selected day's scans stay
+  for (const gone of ['feedCoverage', 'coverageKpis', "'/api/capital'", 'daily_routine', 'intraday_columns', 'parts.registry', 'parts.quality', 'parts.datasets', 'parts.display'])
+    assert.ok(!su.includes(gone), gone);
 });
 
 test('the close shown is the saved snapshot date from /api/setup, never the picked day, and /api/eod is not fetched', () => {
