@@ -244,3 +244,20 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - RVOL follow-up (owner, mixed reference history): the legacy value is kept wherever defined; only a scan blank
   because of an earlier gap today gets a coverage-matched value (`rvol_recovered`); OI unchanged. Supersedes the
   per-bucket RVOL in PR #49's first commit; the patch and hashes of the first cut of this candidate are void.
+
+### Claude candidate 27: Stocks ranked readiness (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner): a durable fix for Stocks ranked readiness, not a UI workaround; find the real source of the Atlas 503
+  seen beside a 200 workspace in the 14 Dec preview; keep the gate; clear reasons instead of an empty table; never mix
+  snapshots; tests for publish, restart, stale or mismatched data and recovery; Chart, Stock card and + on a
+  populated ranking. Separate from RVOL, the NIFTY modal and the stock-card speed work.
+- Cause (code): four 503 reasons in `atlas.Store._reply`; after a restart the map is rebuilt in memory, and the build
+  waited up to 10 s at each pause point behind `history`/`warm` with no total cap (the day store refiles every
+  finished day under `history` after a new build). The preview's own body is still to be read on Windows.
+- Design: cap only the Atlas build's total wait behind bulk work (60 s); keep its yield to requests, pre-builds and
+  the collector; expose build progress on the version tick; name phase, times and failure reasons on the page; clear
+  earlier rows on refusal. Rejected: persisting the map across restarts (its inputs cannot be re-checked without the
+  full read, so it could show older data as current) and loosening the gate.
+- Branch `fix/rs-ranked-readiness` on `release/owner-three-rc` (`d3bbbf2`); code commit `53bf60f`. Files:
+  `admission.py`, `intelligence/atlas.py`, `rs-model.js`, `rs-desk.js`, tests. Receipts and rollback in the changelog.
+
