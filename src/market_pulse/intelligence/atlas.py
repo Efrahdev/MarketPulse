@@ -415,9 +415,14 @@ class Store:
         """The small part of the effective status a page needs to follow the map; it rides on /api/version."""
         st = self.effective_status() or {}
         lg = st.get("last_good")
+        pr = st.get("progress") if st.get("state") != "ready" else None
         return {"state": st.get("state"), "model_version": st.get("model_version"),
                 "source_fingerprint": st.get("source_fingerprint"), "published_at": st.get("published_at"),
                 "detail": st.get("detail"), "retry": st.get("retry"),
+                # where an unpublished map stands (queued, reading, building or failed, since when), so the page
+                # can say why Stocks ranked is empty without a second request (Stocks ranked readiness, 15 Dec 2026)
+                "progress": {k: pr.get(k) for k in ("phase", "at", "queued_at", "target_session")}
+                if isinstance(pr, dict) else None,
                 "last_good": {k: lg.get(k) for k in ("last_session", "published_at")} if lg else None}
 
     # write side (engine thread only) -----------------------------------------------------------------

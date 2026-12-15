@@ -187,7 +187,8 @@ export function createDesk({ openStock, openChart = () => false, dashboardDay = 
     const order = s.key + '|' + s.dir;
     if (cur !== S || S.order !== order) {
       if (S.order !== order) { S.order = order; S.rows = sorted([...S.trs.values()], s, (x) => x.r).map((x) => x.tr); }
-      tbody.replaceChildren(...S.rows);
+      // an empty reading says so in the table, never as a bare header (Stocks ranked readiness, 15 Dec 2026)
+      tbody.replaceChildren(...(S.rows.length ? S.rows : [emptyRow()]));
       cur = S; trs = S.trs; hotRow = null;
     }
     table.dataset.hz = String(V.horizon);
@@ -198,6 +199,11 @@ export function createDesk({ openStock, openChart = () => false, dashboardDay = 
     if (S.focus !== V.focus) { S.trs.get(S.focus)?.tr.classList.remove('rsv-on'); S.trs.get(V.focus)?.tr.classList.add('rsv-on'); }
     if (S.hz !== V.horizon) for (const { tr, r } of S.trs.values()) tr.classList.toggle('rsv-off', !!r.why || !isNum(r.x[V.horizon]));
     Object.assign(S, { pins, full, focus: V.focus, hz: V.horizon });
+  }
+  function emptyRow() {
+    const noun = V.scope === 'stocks' ? (V.group ? `${V.groupLabel} stocks` : 'stocks') : 'sectors';
+    return h('tr', { class: 'rsv-empty' }, h('td', { colspan: String(SORTABLE.length + (V.scope === 'stocks' ? 2 : 1)), role: 'status',
+      text: `No ${noun} in the reading for ${V.model.session}.` }));
   }
   function hoverRow(p) {
     if (hotRow) hotRow.classList.remove('rsv-hot');
@@ -300,7 +306,9 @@ export function createDesk({ openStock, openChart = () => false, dashboardDay = 
       root.setAttribute('class', `rsx rsx-a rsv rsv-${V.layout === 'a' ? 'a' : 'b'}`);
       header(); search.update(V, D ? D.search : null); context();
       if (!D) {
-        take.textContent = ''; put(gate, refusal(V, 'rsx-a-gate')); stage.hidden = true; put(foot); plot.update(V, null); hoverRow(null); return;
+        take.textContent = ''; put(gate, refusal(V, 'rsx-a-gate')); stage.hidden = true; put(foot); plot.update(V, null); hoverRow(null);
+        tbody.replaceChildren(); cur = null; trs = new Map();   // no rows of an earlier reading stay in the page, even hidden
+        return;
       }
       put(gate); stage.hidden = false;
       take.textContent = takeaway(V, D);
