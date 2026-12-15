@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import time
 
 import numpy as np
 import pandas as pd
 
-from .. import market_calendar
+from .. import journal, market_calendar
 from . import engine as E
 from . import signals, weekly
 from .common import S, cfg, log
@@ -199,12 +200,14 @@ def run(con) -> int:
                      f"stocks={f.symbol.nunique()} cases={len(outc)} act={int((plans.decision == 'act').sum()) if len(plans) else 0} "
                      f"watch={int((cdf.bucket == 'watch').sum()) if len(cdf) else 0} "
                      + " ".join(f"{k}={v}" for k, v in state_counts(cdf).items()), c["version"]])
+        snap = snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c)
+        record_decision(con, f, cdf, snap, as_of, run_id, started, c)
         con.execute("COMMIT")
     except Exception:
         con.execute("ROLLBACK")
         raise
 
-    export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c)
+    export(con, f, tide, snap, as_of, c)
     write_weekly_cards(con, f, wkf, sb, as_of, c)
     S.log_pipeline("run_strategy", "ok", f"run {run_id} as of {as_of} in {time.time() - t0:.0f}s")
     log(f"done in {time.time() - t0:.0f}s")
@@ -244,16 +247,48 @@ def card(k: dict, c: dict) -> dict:
     return jsonable(out)
 
 
-def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> None:
-    state = S.path("pipeline_state")
-    state.mkdir(parents=True, exist_ok=True)
+FEED_COLUMNS = ("trade_date", "symbol", "open", "high", "low", "close", "volume", "turnover_rs", "delivery_qty",
+                "fut_oi_shares", "fut_volume_shares", "in_ban", "in_ban_next")
+
+
+def feed_revision(f: pd.DataFrame) -> str:
+    """A fingerprint of the stored inputs the run read (prices, volumes, delivery, futures OI and the ban)."""
+    cols = [x for x in FEED_COLUMNS if x in f.columns]
+    h = pd.util.hash_pandas_object(f[cols].sort_values(["symbol", "trade_date"]), index=False).to_numpy()
+    return f"inputs sha256:{hashlib.sha256(h.tobytes()).hexdigest()[:16]} ({len(f)} stock-days)"
+
+
+def record_decision(con, f, cdf, snap, as_of, run_id, started, c) -> str:
+    """Plan B1: journal this run's candidates with what the screen is served (inside the run's transaction)."""
+    from .. import perf   # build identity (git commit), read once per process
+    day = pd.Timestamp(as_of).date()
+    close = max(market_calendar.closing_time(day), market_calendar.closing_time(day, futures=True))
+    cards = [card(r["_card"], c) for r in cdf.to_dict("records")] if len(cdf) else []
+    return journal.record(con, product="strategy", session=day, decided_at=started.astimezone(S.IST),
+                          candidates=journal.strategy_candidates(cards),
+                          screen_counts=journal.strategy_screen_counts(snap), screen=snap,
+                          data_cutoff=dt.datetime.combine(day, close, S.IST), feed_revision=feed_revision(f),
+                          calc_version=f"nse-strategy {c['version']}", settings_hash=journal.sha256(c)[:16],
+                          build=perf.IDENTITY.get("build"), commit=perf.IDENTITY.get("commit"),
+                          detail={"run_id": run_id, "states": snap["states"]},
+                          decision_key=["strategy", str(day), run_id], own_transaction=False)
+
+
+def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c) -> dict:
+    """strategy_latest.json, the reply the screen is served. Every candidate is on exactly one list (plan B1/B2):
+    act; watch (setups without a veto, and plans that passed every test); rejected (everything else, vetoed
+    setups included)."""
     cards = [r["_card"] for r in cdf.to_dict("records")] if len(cdf) else []
-    act = [card(k, c) for k in cards if k.get("decision") == "act"]
-    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") not in ("act", "frozen", "watch")]
-    # a plan that passed every test while "act" is frozen (tracker 17) leads the watch list; a qualified plan that
-    # sizing or a limit did not fit stays on it too (plan B2)
-    watch = [card(k, c) for k in cards
-             if (k.get("stage") == "setup" and not k.get("veto")) or k.get("decision") in ("frozen", "watch")]
+    act, watch, rejected = [], [], []
+    for k in cards:
+        if k.get("decision") == "act":
+            act.append(card(k, c))
+        elif (k.get("stage") == "setup" and not k.get("veto")) or k.get("decision") in ("frozen", "watch"):
+            # a plan that passed every test while "act" is frozen (tracker 17) leads the watch list; a qualified
+            # plan that sizing or a limit did not fit stays on it too (plan B2)
+            watch.append(card(k, c))
+        else:
+            rejected.append(card(k, c))
     watch.sort(key=lambda x: -(x.get("conviction") or 0))
     t = tide.sort_values("trade_date").tail(10)
     n_days = f.trade_date.nunique()
@@ -274,14 +309,22 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
         "as_of": as_of, "run_id": run_id, "generated_at": S.now_ist().strftime("%Y-%m-%d %H:%M"),
         "config_version": c["version"], "provisional": True, "capital_set": bool(c["sizing"].get("capital_rupees")),
         "tide": [jsonable(r) for r in t.to_dict("records")],
-        "act": act, "watch": watch[:60], "rejected": rejected, "states": state_counts(cdf),
+        "act": act, "watch": watch, "rejected": rejected, "states": state_counts(cdf),
         "open_trades": jsonable(open_rev),
         "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
         "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},
         "data_gaps": [g for g in gaps if g],
         "act_frozen": bool(c["odds"].get("act_frozen", True)),
     }
-    S.write_json(state / "strategy_latest.json", jsonable(snap))
+    return jsonable(snap)
+
+
+def export(con, f, tide, snap, as_of, c) -> None:
+    state = S.path("pipeline_state")
+    state.mkdir(parents=True, exist_ok=True)
+    S.write_json(state / "strategy_latest.json", snap)
+    act, watch, rejected, open_rev = snap["act"], snap["watch"], snap["rejected"], snap["open_trades"]
+    t = tide.sort_values("trade_date").tail(10)
 
     # daily context for the alerts: one row per scored F&O stock, as of the latest day
     last = f[(f.trade_date == as_of) & f.is_fno]
