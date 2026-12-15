@@ -202,7 +202,7 @@ def candidates(db, decision_id: str) -> list[dict]:
 
 STRATEGY_FEATURES = ("conviction", "side_threshold", "energy", "absorption", "sponsorship", "ignition", "phase",
                      "tide", "entry", "stop", "target1", "rr", "p", "p_low", "break_even", "ev_r", "shares",
-                     "notional_rupees", "risk_rupees")
+                     "notional_rupees", "risk_rupees", "event_state", "conviction_weights")
 
 
 def strategy_stage(card: dict) -> str:
@@ -223,7 +223,7 @@ def strategy_candidates(cards: list[dict]) -> list[dict]:
         out.append({"symbol": k["symbol"], "side": k.get("side") or "long", "detail": k.get("playbook") or "",
                     "stage": strategy_stage(k), "state": k.get("state"),
                     "reasons": list(dict.fromkeys(reasons)) + list(k.get("futures_flags") or []),
-                    "features": {f: k.get(f) for f in STRATEGY_FEATURES}, "coverage": None})
+                    "features": {f: k.get(f) for f in STRATEGY_FEATURES}, "coverage": k.get("conviction_coverage")})
     return out
 
 

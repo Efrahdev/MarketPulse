@@ -135,6 +135,7 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
             cohort = valid20 & ~np.isnan(before)
             now_share, _ = share(rs20 > 0, cohort)
             then_share, _ = share(before > 0, cohort)
+            den = _reduce(cohort.astype(float), m)
         else:
             previous_valid = np.zeros_like(eligible, dtype=bool)
             previous_valid[k:] = eligible[:-k] & np.isfinite(rs20[:-k])
@@ -164,6 +165,7 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
             np.divide(then, den, out=then_share, where=den > 0)
 
         out[f"breadth_change_{k}"] = (now_share - then_share) * 100.0
+        out[f"breadth_cohort_{k}"] = den          # members in the fixed cohort (plan B4: leave-one-out confirmation)
     # concentration
     neff = effective_contributors(rs20, valid20, m)
     out["n_eff"] = np.where(n_valid > 0, neff, np.nan)

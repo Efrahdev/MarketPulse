@@ -42,7 +42,8 @@ def frow(symbol, **kw):
          "conviction_short": 20.0, "absorption_long": 50.0, "absorption_short": 20.0, "rs_rank_all": 50.0,
          "weekly_category": "Neutral", "arbitrage_day": False, "conviction_rank_long": 80.0,
          "conviction_rank_short": 80.0, "conviction_raw_long": 60.0, "conviction_raw_short": 60.0,
-         "phase": "markup", "tv_sector": next(SECTORS), "lot_size": 100}
+         "phase": "markup", "tv_sector": next(SECTORS), "lot_size": 100,
+         "conviction_coverage_long": 1.0, "conviction_coverage_short": 1.0}
     for ing in E.INGREDIENTS:
         r[f"{ing}_long"], r[f"{ing}_short"] = 60.0, 20.0
     r.update(kw)
@@ -64,11 +65,11 @@ class Base(unittest.TestCase):
         self.odds = E.odds_table(h, D0 + timedelta(days=2000), self.c)
         self.outcomes = h.assign(r_multiple=[2.0 if r == "win" else -1.0 for r in h.result])
 
-    def run_day(self, rows, cands, c=None, open_trades=()):
+    def run_day(self, rows, cands, c=None, open_trades=(), results=None):
         c = c or self.c
         f = pd.DataFrame(rows)
         tide = pd.DataFrame([{"trade_date": DAY, "tide": "neutral", "long_threshold": 60.0, "short_threshold": 60.0}])
-        g = E.gate(pd.DataFrame(cands), f, tide, c, None)
+        g = E.gate(pd.DataFrame(cands), f, tide, c, results)
         return g, E.decide(g, self.odds, list(open_trades), c, self.outcomes, DAY).set_index("symbol")
 
 
@@ -182,7 +183,8 @@ class States(Base):
     def test_unfrozen_hypothetical_becomes_authorised(self):
         c = copy.deepcopy(self.c)
         c["odds"]["act_frozen"] = False
-        _, d = self.run_day([frow("A"), frow("B")], [cand("A"), cand("B", side="short")], c)
+        later = pd.DataFrame({"symbol": ["A", "B"], "result_date": [date(2027, 3, 1)] * 2})   # results verified clear
+        _, d = self.run_day([frow("A"), frow("B")], [cand("A"), cand("B", side="short")], c, results=later)
         self.assertEqual((d.loc["A", "state"], d.loc["A", "decision"]), ("authorised", "act"))
         self.assertEqual((d.loc["B", "state"], d.loc["B", "decision"]), ("qualified", "watch"))
         self.assertEqual(d.loc["B", "reject_reason"], d.loc["B", "not_executed"])
@@ -265,9 +267,10 @@ class Schema(unittest.TestCase):
         self.assertEqual(len(cols("candidate")), 19)
         self.assertEqual(cols("trade_plan")[-8:], ["passes", "decision", "lot_size", "lots", "risk_rupees", "sector",
                                                    "provisional", "why"])
-        self.assertEqual(cols("candidate_state"), ["run_id", "as_of", "symbol", "side", "playbook", "state",
-                                                   "futures_flags", "shares", "notional_rupees", "risk_rupees",
-                                                   "not_executed"])
+        self.assertEqual(cols("candidate_state")[:11], ["run_id", "as_of", "symbol", "side", "playbook", "state",
+                                                        "futures_flags", "shares", "notional_rupees", "risk_rupees",
+                                                        "not_executed"])
+        self.assertEqual(cols("candidate_state")[11:], ["event_state", "conviction_coverage", "conviction_weights"])
 
 
 class EndToEnd(unittest.TestCase):

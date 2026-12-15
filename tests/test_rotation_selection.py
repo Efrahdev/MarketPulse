@@ -369,3 +369,72 @@ class Redirect(TestCase):
         self.assertEqual(rotation_location({"clock": ["daily"], "date": ["2026-12-03"]}),
                          "/#rotation?day=live|2026-12-03&clk=daily")
         self.assertEqual(rotation_location({"date": ["x<y"], "clock": ["bad"]}), "/#rotation")
+
+
+class PeerConfirmation(TestCase):
+    """Plan B4: a stock's group breadth tests count its peers only (leave-one-out) and need a minimum peer count;
+    the group's own breadth keeps every member."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.db = fixture.database()
+        cls.result = compute.run(compute.load_inputs(cls.db, fixture.END))
+        cls.t = cls.result.inputs.panel.T - 1
+        cls.cfg = selection.config()
+
+    def test_peer_breadth_leaves_the_stock_out(self):
+        r, t = self.result, self.t
+        out = selection.evaluate(r, t, self.cfg)
+        rs20 = r.feats.values["rs_market_20"][t]
+        valid = r.eligible[t] & np.isfinite(rs20)
+        index = {s: j for j, s in enumerate(r.inputs.panel.symbols)}
+        checked = 0
+        for row in out["rows"]:
+            if row["group_level"] is None or row["group_peers"] is None:
+                continue
+            ev = r.evidence[row["group_level"]]
+            members = ev.matrix_at(t)[ev.ids.index(row["group_id"])].astype(bool)
+            j = index[row["symbol"]]
+            peers = members & valid
+            peers[j] = False                                              # the stock never confirms itself
+            self.assertEqual(row["group_peers"], int(peers.sum()), row["symbol"])
+            if peers.sum() >= self.cfg["selection"]["common"]["min_confirming_peers"]:
+                self.assertAlmostEqual(row["group_peer_breadth_pct"], round(100 * (rs20[peers] > 0).mean(), 2), places=2)
+                checked += 1
+            else:
+                self.assertIsNone(row["group_peer_breadth_pct"])
+                self.assertIn("too_few_peers_to_confirm", row["reasons"])
+        self.assertGreater(checked, 20)
+        g = r.evidence["sector"]                                          # the group's breadth keeps every member
+        k = int(np.nanargmax(g.values["valid_members"][t]))
+        members = g.matrix_at(t)[k].astype(bool) & valid
+        self.assertAlmostEqual(g.values["breadth_20"][t, k], (rs20[members] > 0).mean())
+
+    def test_too_few_peers_cannot_confirm(self):
+        cfg = deepcopy(self.cfg)
+        cfg["selection"]["common"]["min_confirming_peers"] = 10 ** 6
+        out = selection.evaluate(self.result, self.t, cfg)
+        self.assertFalse(any(r["bucket"] in ("leadership", "emerging", "early_observation") for r in out["rows"]))
+        self.assertTrue(all("too_few_peers_to_confirm" in r["reasons"] for r in out["rows"] if r["group_level"]))
+
+    def test_peer_breadth_change_matches_a_direct_count(self):
+        r, t = self.result, self.t
+        out = selection.evaluate(r, t, self.cfg)
+        rs20 = r.feats.values["rs_market_20"]
+        legacy = r.evidence["sector"].matrix.ndim == 2
+        index = {s: j for j, s in enumerate(r.inputs.panel.symbols)}
+        checked = 0
+        for row in out["rows"]:
+            if row["group_level"] is None or row["group_peer_breadth_change_pp"] is None:
+                continue
+            ev = r.evidence[row["group_level"]]
+            g = ev.ids.index(row["group_id"])
+            now_m, then_m = ev.matrix_at(t)[g].astype(bool), ev.matrix_at(t - 5)[g].astype(bool)
+            cohort = now_m & then_m & r.eligible[t] & np.isfinite(rs20[t]) & np.isfinite(rs20[t - 5])
+            if not legacy:
+                cohort &= r.eligible[t - 5]
+            cohort[index[row["symbol"]]] = False
+            expected = ((rs20[t][cohort] > 0).mean() - (rs20[t - 5][cohort] > 0).mean()) * 100
+            self.assertAlmostEqual(row["group_peer_breadth_change_pp"], round(expected, 2), places=2, msg=row["symbol"])
+            checked += 1
+        self.assertGreater(checked, 20)
