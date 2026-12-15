@@ -98,21 +98,36 @@ def trigger(**kw):
     return pd.DataFrame([row])
 
 
+def realised(h, win_r=2.0, loss_r=-1.0):
+    """Past cases with their R: a win at the target (R:R 2), a loss at the stop."""
+    return h.assign(r_multiple=[win_r if r == "win" else loss_r for r in h.result])
+
+
+AS_OF = D0 + timedelta(days=2000)
+
+
 class Decide(unittest.TestCase):
     def setUp(self):
         self.c = cfg()
 
     def odds(self, n, win_every):
-        return E.odds_table(history(n, win_every), D0 + timedelta(days=2000), self.c)
+        return E.odds_table(history(n, win_every), AS_OF, self.c)
+
+    def decide(self, n, win_every, c=None, outcomes=None):
+        c = c or self.c
+        h = history(n, win_every)
+        return E.decide(trigger(), E.odds_table(h, AS_OF, c), [], c, realised(h) if outcomes is None else outcomes,
+                        AS_OF)
 
     def test_below_thirty_independent_cases_never_acts(self):
-        d = E.decide(trigger(), self.odds(20, 10 ** 9), [], self.c)   # 19 wins in 20
+        d = self.decide(20, 10 ** 9)                                  # 19 wins in 20
         self.assertEqual(d.decision.iloc[0], "rejected")
         self.assertIn("only 20 independent past cases", d.reject_reason.iloc[0])
 
     def test_strong_evidence_is_frozen_not_acted(self):
-        d = E.decide(trigger(), self.odds(90, 10), [], self.c)        # 81 wins in 90, R:R 2
+        d = self.decide(90, 10)                                       # 81 wins in 90, R:R 2
         self.assertTrue(bool(d.passes.iloc[0]))
+        self.assertAlmostEqual(d.ev_r.iloc[0], (81 * 2 - 9) / 90)
         self.assertEqual(d.decision.iloc[0], "frozen")
         self.assertEqual(d.reject_reason.iloc[0], E.FROZEN)
         self.assertTrue(pd.isna(d.lots.iloc[0]))
@@ -120,8 +135,49 @@ class Decide(unittest.TestCase):
     def test_unfrozen_config_acts(self):
         c = copy.deepcopy(self.c)
         c["odds"]["act_frozen"] = False
-        d = E.decide(trigger(), E.odds_table(history(90, 10), D0 + timedelta(days=2000), c), [], c)
-        self.assertEqual(d.decision.iloc[0], "act")
+        self.assertEqual(self.decide(90, 10, c).decision.iloc[0], "act")
+
+    def test_expected_value_is_realised_not_the_win_rate_formula(self):
+        """Plan B3. The old p x R:R - (1 - p) counted every non-win as -1R. Here 45 of 90 cases win 2R at the target
+        and the other 45 gapped through the stop and lost 1.6R: the formula said +0.41R and passed; realised it is
+        +0.20R per signal, below the 0.25R bar."""
+        h = history(90, 2)
+        h = h.assign(r_multiple=[2.0 if r == "win" else -1.6 for r in h.result])
+        d = E.decide(trigger(), E.odds_table(h, AS_OF, self.c), [], self.c, h, AS_OF)
+        self.assertAlmostEqual(d.ev_r.iloc[0], (45 * 2.0 - 45 * 1.6) / 90)
+        self.assertGreater(d.p_low.iloc[0], d.break_even.iloc[0])                 # the win rate alone would pass
+        self.assertEqual(d.decision.iloc[0], "rejected")
+        self.assertIn("realised expectancy +0.20R per signal", d.reject_reason.iloc[0])
+
+    def test_time_exits_keep_their_real_r(self):
+        """60 of 90 win 2R; the other 30 are time exits at +0.1R, not -1R: realised 60 x 2 + 30 x 0.1 over 90."""
+        h = history(90, 3)
+        h = h.assign(result=["win" if r == "win" else "timeout" for r in h.result])
+        h = h.assign(r_multiple=[2.0 if r == "win" else 0.1 for r in h.result])
+        d = E.decide(trigger(), E.odds_table(h, AS_OF, self.c), [], self.c, h, AS_OF)
+        self.assertAlmostEqual(d.ev_r.iloc[0], (60 * 2.0 + 30 * 0.1) / 90)
+
+    def test_no_fills_count_zero_per_signal(self):
+        h = realised(history(90, 10))
+        h.loc[h.index[:45], ["result", "r_multiple"]] = ["unfilled", None]
+        d = E.decide(trigger(), self.odds(90, 10), [], self.c, h, AS_OF)
+        filled = h.result != "unfilled"
+        self.assertAlmostEqual(d.ev_r.iloc[0], h.loc[filled, "r_multiple"].sum() / 90)
+        self.assertAlmostEqual(d.ev_per_trade.iloc[0], h.loc[filled, "r_multiple"].mean())
+        self.assertEqual((d.ev_signals.iloc[0], d.ev_filled.iloc[0]), (90, 45))
+
+    def test_cases_finished_after_the_decision_are_not_known(self):
+        h = realised(history(90, 10))
+        late = h.signal_date > pd.Timestamp(D0 + timedelta(days=400))
+        h.loc[late, "r_multiple"] = -5.0                               # a disaster nobody knew of yet
+        d = E.decide(trigger(), self.odds(90, 10), [], self.c, h, D0 + timedelta(days=400))
+        self.assertAlmostEqual(d.ev_r.iloc[0], h.loc[h.exit_date <= pd.Timestamp(D0 + timedelta(days=400)),
+                                                      "r_multiple"].mean())
+
+    def test_without_past_outcomes_nothing_passes(self):
+        d = E.decide(trigger(), self.odds(90, 10), [], self.c)
+        self.assertFalse(bool(d.passes.iloc[0]))
+        self.assertIn("realised expectancy unknown", d.reject_reason.iloc[0])
 
     def test_config(self):
         o = json.loads((ROOT / "config/nse_strategy.json").read_text(encoding="utf-8"))["odds"]

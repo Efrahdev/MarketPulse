@@ -11,6 +11,7 @@ import pandas as pd
 
 from .. import journal, market_calendar
 from . import engine as E
+from . import execution as X
 from . import signals, weekly
 from .common import S, cfg, log
 
@@ -135,7 +136,7 @@ def run(con) -> int:
         journal = E.read_journal(con)
         open_rev = E.review_open(journal, f, as_of, c)
         today_trig = trig[trig.trade_date == as_of] if len(trig) else trig
-        plans = E.decide(today_trig, odds, open_rev, c) if len(today_trig) else pd.DataFrame()
+        plans = E.decide(today_trig, odds, open_rev, c, outc, as_of) if len(today_trig) else pd.DataFrame()
         today_setups = pb[(pb.trade_date == as_of) & (pb.stage == "setup")] if len(pb) else pb
         triggered_keys = set(zip(today_trig.symbol, today_trig.side)) if len(today_trig) else set()
         if len(today_setups):
@@ -200,8 +201,9 @@ def run(con) -> int:
                      f"stocks={f.symbol.nunique()} cases={len(outc)} act={int((plans.decision == 'act').sum()) if len(plans) else 0} "
                      f"watch={int((cdf.bucket == 'watch').sum()) if len(cdf) else 0} "
                      + " ".join(f"{k}={v}" for k, v in state_counts(cdf).items()), c["version"]])
-        snap = snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c)
-        record_decision(con, f, cdf, snap, as_of, run_id, started, c)
+        executions = execute_previous(con, f, as_of, c)
+        snap = snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c, executions)
+        record_decision(con, f, cdf, snap, as_of, run_id, started, c, executions)
         con.execute("COMMIT")
     except Exception:
         con.execute("ROLLBACK")
@@ -239,7 +241,8 @@ def card(k: dict, c: dict) -> dict:
             "sponsorship", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
             "p_low", "p_high", "break_even", "independent", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
             "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why",
-            "state", "shares", "notional_rupees", "not_executed"]
+            "state", "shares", "notional_rupees", "not_executed", "ev_per_trade", "ev_low", "ev_high", "ev_signals",
+            "ev_filled"]
     out = {x: k.get(x) for x in keep}
     out["state"] = out["state"] or "observed"
     out["futures_flags"] = E.futures_flag_text(k.get("futures_flags"), c)
@@ -258,7 +261,48 @@ def feed_revision(f: pd.DataFrame) -> str:
     return f"inputs sha256:{hashlib.sha256(h.tobytes()).hexdigest()[:16]} ({len(f)} stock-days)"
 
 
-def record_decision(con, f, cdf, snap, as_of, run_id, started, c) -> str:
+def previous_plans(con, as_of) -> list[dict]:
+    """The hypothetical (or authorised) plans of the newest earlier run, with their evening levels (plan B3)."""
+    row = con.execute("SELECT max(run_id) FROM strategy.run_log WHERE status = 'ok' AND as_of < ?",
+                      [pd.Timestamp(as_of).date()]).fetchone()
+    if not row or row[0] is None:
+        return []
+    cur = con.execute("""SELECT p.run_id, p.as_of, p.symbol, p.side, p.playbook, p.entry, p.stop, p.target1,
+                                p.time_stop_sessions, s.state
+                         FROM strategy.trade_plan p JOIN strategy.candidate_state s USING (run_id, symbol, side, playbook)
+                         WHERE p.run_id = ? AND s.state IN ('hypothetical', 'authorised')
+                         ORDER BY p.symbol, p.side, p.playbook""", [row[0]])
+    names = [d[0] for d in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def execute_previous(con, f, as_of, c) -> list[dict]:
+    """Plan B3: the morning execution record of the previous run's hypothetical plans, at the first session after
+    their signal (normally this one), under the execution rule. Each is also added to the journal as an outcome of
+    the decision that made the plan."""
+    out = []
+    nxt = X.next_sessions(f["trade_date"])
+    for pl in previous_plans(con, as_of):
+        bar = X.morning_bar(f[(f.symbol == pl["symbol"]) & (f.trade_date > pd.Timestamp(pl["as_of"]))]
+                            .sort_values("trade_date"), nxt.get(pd.Timestamp(pl["as_of"])))
+        if bar is None:
+            continue                                   # the next session is not in yet: still pending
+        plan = {"signal_date": pl["as_of"], "symbol": pl["symbol"], "side": pl["side"], "playbook": pl["playbook"],
+                "signal_close": pl["entry"], "stop": pl["stop"], "target": pl["target1"],
+                "time_stop_sessions": pl["time_stop_sessions"]}
+        rec = X.execute(plan, bar, c)
+        out.append(jsonable({**plan, **rec, "run_id": pl["run_id"], "state": pl["state"]}))
+        prev = journal.decision_id("strategy", pd.Timestamp(pl["as_of"]).date(),
+                                   ["strategy", str(pd.Timestamp(pl["as_of"]).date()), pl["run_id"]])
+        try:
+            journal.record_outcome(con, prev, pl["symbol"], pl["side"], pl["playbook"], "execution",
+                                   S.now_ist(), rec["entry"], out[-1])
+        except KeyError:
+            pass                                       # a plan made before the journal existed
+    return out
+
+
+def record_decision(con, f, cdf, snap, as_of, run_id, started, c, executions=None) -> str:
     """Plan B1: journal this run's candidates with what the screen is served (inside the run's transaction)."""
     from .. import perf   # build identity (git commit), read once per process
     day = pd.Timestamp(as_of).date()
@@ -271,10 +315,11 @@ def record_decision(con, f, cdf, snap, as_of, run_id, started, c) -> str:
                           calc_version=f"nse-strategy {c['version']}", settings_hash=journal.sha256(c)[:16],
                           build=perf.IDENTITY.get("build"), commit=perf.IDENTITY.get("commit"),
                           detail={"run_id": run_id, "states": snap["states"]},
-                          decision_key=["strategy", str(day), run_id], own_transaction=False)
+                          decision_key=["strategy", str(day), run_id], own_transaction=False,
+                          executions=executions if executions is not None else [])
 
 
-def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c) -> dict:
+def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c, executions=None) -> dict:
     """strategy_latest.json, the reply the screen is served. Every candidate is on exactly one list (plan B1/B2):
     act; watch (setups without a veto, and plans that passed every test); rejected (everything else, vetoed
     setups included)."""
@@ -300,7 +345,11 @@ def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c) -> dict:
         f"on a prior at break-even: no playbook can act below {c['odds']['min_independent_cases']} independent cases.",
         "Act is frozen until a backtest on real data shows evidence for a playbook: plans that pass every test stay on "
         "the watch list." if c["odds"].get("act_frozen", True) else None,
-        "Entries in past cases are the next session's open; the cards' entry is today's close as a reference.",
+        f"Past cases and tomorrow's plans follow {X.RULE}: the evening plan is fixed at the close; the morning "
+        f"execution record is made at the next session's official open, skipped when there is no open, the open is "
+        f"through the stop or beyond the target, or reward to risk at the open is below "
+        f"{c['execution']['min_rr_at_entry']:g}. Expected value is the realised mean R per signal (gross; no-fills "
+        f"count 0 R); the cards' entry is tonight's close as a reference.",
         "Cash is the execution instrument: the F&O ban and thin futures turnover are futures flags on a card, never "
         "vetoes. Sizes are whole shares for hypothetical (paper) execution only; shorts are not sized, because a cash "
         "short cannot be held overnight.",
@@ -310,6 +359,7 @@ def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c) -> dict:
         "config_version": c["version"], "provisional": True, "capital_set": bool(c["sizing"].get("capital_rupees")),
         "tide": [jsonable(r) for r in t.to_dict("records")],
         "act": act, "watch": watch, "rejected": rejected, "states": state_counts(cdf),
+        "executions": list(executions or []), "execution_rule": X.RULE,
         "open_trades": jsonable(open_rev),
         "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
         "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},

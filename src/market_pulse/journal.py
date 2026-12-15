@@ -12,8 +12,9 @@ Stages, and the six counts every decision carries (COUNTS):
   rejected   strategy: failed a test, no cash veto                 rotation: qualified, cut by a cap
   vetoed     strategy: a cash veto (data, results, conflict, ...)  rotation: fading or extended
   pending    strategy: a setup that has not triggered              rotation: on the live list, waiting to enter
-  filled     the morning execution record (plan B3); null until it exists
-  unfilled   the same
+  filled     strategy: the previous evening's hypothetical plans filled at this session's open (plan B3);
+             rotation: null (no execution)
+  unfilled   strategy: those plans not filled under the execution rule; rotation: null
 Rotation also keeps `observed` (early observation: shown, never shortlisted) and the live list's other members
 (`live`, `removed`); they are recorded but are not among the six counts.
 
@@ -91,15 +92,24 @@ def sha256(value) -> str:
     return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
-def counts_of(candidates: list[dict]) -> dict:
-    """The six counts from candidate rows; filled and unfilled stay null until plan B3 records executions."""
+def counts_of(candidates: list[dict], executions: list[dict] | None = None) -> dict:
+    """The six counts from candidate rows and, for the strategy, the morning execution records made in this run
+    (plan B3: the previous evening's hypothetical plans at this session's open). Without executions (Rotation has
+    none) filled and unfilled are null."""
     out = {k: sum(1 for c in candidates if c["stage"] == k) for k in COUNTS[:4]}
-    return {**out, "filled": None, "unfilled": None}
+    if executions is None:
+        return {**out, "filled": None, "unfilled": None}
+    filled = sum(1 for e in executions if e.get("filled"))
+    return {**out, "filled": filled, "unfilled": len(executions) - filled}
+
+
+def decision_id(product: str, session, key) -> str:
+    return f"{product}:{session}:{sha256(key)[:16]}"
 
 
 def record(db, *, product: str, session, decided_at: datetime, candidates: list[dict], screen_counts: dict,
            data_cutoff=None, feed_revision=None, calc_version=None, settings_hash=None, build=None, commit=None,
-           screen=None, detail=None, decision_key=None, own_transaction=True) -> str:
+           screen=None, detail=None, decision_key=None, own_transaction=True, executions=None) -> str:
     """Write one decision and its candidates (insert-only) and return its id. `screen_counts`: the counts computed
     from the reply the screen is served; the candidate rows must give exactly the same, or nothing is written.
     `decision_key` makes the id deterministic, so the same reading served twice (a restart) is written once.
@@ -110,15 +120,15 @@ def record(db, *, product: str, session, decided_at: datetime, candidates: list[
     for c in rows:
         if c["stage"] not in STAGES:
             raise ValueError(f"unknown stage {c['stage']!r}")
-    mine = counts_of(rows)
+    mine = counts_of(rows, executions)
     theirs = {k: screen_counts.get(k) for k in COUNTS}
     if mine != theirs:
         raise ValueError(f"journal does not reconcile with the screen: candidates {mine}, screen {theirs}")
     ensure(db)
     key = decision_key if decision_key is not None else [product, str(session), decided_at.isoformat()]
-    decision_id = f"{product}:{session}:{sha256(key)[:16]}"
-    if db.execute("SELECT 1 FROM journal.decision WHERE decision_id = ?", [decision_id]).fetchone():
-        return decision_id
+    did = decision_id(product, session, key)
+    if db.execute("SELECT 1 FROM journal.decision WHERE decision_id = ?", [did]).fetchone():
+        return did
     rows.sort(key=lambda c: (c["symbol"], c.get("side") or "", c.get("detail") or ""))
     body = [{k: c.get(k) for k in ("symbol", "side", "detail", "stage", "state", "reasons", "features", "coverage")}
             for c in rows]
@@ -126,18 +136,18 @@ def record(db, *, product: str, session, decided_at: datetime, candidates: list[
     previous = db.execute("""SELECT candidates_sha256, candidates_from FROM journal.decision
                              WHERE product = ? AND session = ? ORDER BY decided_at DESC LIMIT 1""",
                           [product, session]).fetchone()
-    source = previous[1] if previous and previous[0] == cand_sha else decision_id
+    source = previous[1] if previous and previous[0] == cand_sha else did
     if own_transaction:
         db.execute("BEGIN TRANSACTION")
     try:
         db.execute("INSERT INTO journal.decision VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   [decision_id, product, session, decided_at, data_cutoff, feed_revision, calc_version,
+                   [did, product, session, decided_at, data_cutoff, feed_revision, calc_version,
                     settings_hash, build, commit, canonical(theirs), None if screen is None else sha256(screen),
                     cand_sha, source, None if detail is None else canonical(detail)])
-        if source == decision_id and body:
+        if source == did and body:
             import pandas as pd   # one INSERT ... SELECT: a row-by-row executemany took about 20 ms a reading
             frame = pd.DataFrame(
-                [[decision_id, c["symbol"], c.get("side") or "long", c.get("detail") or "", INSTRUMENT, c["stage"],
+                [[did, c["symbol"], c.get("side") or "long", c.get("detail") or "", INSTRUMENT, c["stage"],
                   c.get("state"), canonical(c.get("reasons") or []), canonical(c.get("features") or {}),
                   None if c.get("coverage") is None else float(c["coverage"])] for c in body],
                 columns=["decision_id", "symbol", "side", "detail", "instrument", "stage", "state", "reasons",
@@ -154,7 +164,7 @@ def record(db, *, product: str, session, decided_at: datetime, candidates: list[
         if own_transaction:
             db.execute("ROLLBACK")
         raise
-    return decision_id
+    return did
 
 
 def record_outcome(db, decision_id: str, symbol: str, side: str, detail: str, kind: str, observed_at: datetime,
@@ -218,13 +228,16 @@ def strategy_candidates(cards: list[dict]) -> list[dict]:
 
 
 def strategy_screen_counts(snap: dict) -> dict:
-    """The six counts from the strategy reply the screen is served (strategy_latest.json)."""
+    """The six counts from the strategy reply the screen is served (strategy_latest.json); filled and unfilled from
+    its morning execution records ("executions", plan B3), null in a reply that has none."""
     watch, rejected = snap.get("watch") or [], snap.get("rejected") or []
+    ex = snap.get("executions")
     return {"selected": len(snap.get("act") or []) + sum(1 for k in watch if k.get("decision") in ("frozen", "watch")),
             "rejected": sum(1 for k in rejected if not k.get("veto")),
             "vetoed": sum(1 for k in rejected if k.get("veto")),
             "pending": sum(1 for k in watch if k.get("stage") == "setup"),
-            "filled": None, "unfilled": None}
+            "filled": None if ex is None else sum(1 for e in ex if e.get("filled")),
+            "unfilled": None if ex is None else sum(1 for e in ex if not e.get("filled"))}
 
 
 # ---- the Rotation shortlist ----------------------------------------------------------------------------------

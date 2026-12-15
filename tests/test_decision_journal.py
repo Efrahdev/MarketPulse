@@ -112,7 +112,8 @@ class Strategy(unittest.TestCase):
         self.assertEqual(json.loads(d["counts"]), journal.strategy_screen_counts(served))
         self.assertEqual(d["screen_sha256"], journal.sha256(served))
         rows = journal.candidates(self.db, d["decision_id"])
-        self.assertEqual(journal.counts_of(rows), journal.strategy_screen_counts(served))
+        self.assertEqual(served["executions"], [])                  # the first run: no evening plans before it
+        self.assertEqual(journal.counts_of(rows, served["executions"]), journal.strategy_screen_counts(served))
         n = self.db.execute("SELECT count(*) FROM strategy.candidate").fetchone()[0]
         self.assertEqual(len(rows), n)
         self.assertEqual(len(served["act"]) + len(served["watch"]) + len(served["rejected"]), n)   # one list each
@@ -162,9 +163,9 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(sorted(lists["rejected"]), ["PLAN_REJ", "PLAN_VETO", "SETUP_VETO"])
         self.assertEqual(len(lists["watch"]), 71)                                       # no cut at 60
         rows = journal.strategy_candidates([strategy.card(k, c) for k in cards])
-        self.assertEqual(journal.counts_of(rows), journal.strategy_screen_counts(snap))
+        self.assertEqual(journal.counts_of(rows, snap["executions"]), journal.strategy_screen_counts(snap))
         self.assertEqual(journal.strategy_screen_counts(snap),
-                         {"selected": 1, "rejected": 1, "vetoed": 2, "pending": 70, "filled": None, "unfilled": None})
+                         {"selected": 1, "rejected": 1, "vetoed": 2, "pending": 70, "filled": 0, "unfilled": 0})
 
 
 class Rotation(unittest.TestCase):

@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS strategy.outcome (
     PRIMARY KEY (signal_date, symbol, side, playbook)
 );
 
+-- Plan B3 (15 Dec 2026): past cases follow the execution rule (nse/execution.py): the session the plan met its first
+-- price, the reward to risk at that open, and why a plan was not filled.
+ALTER TABLE strategy.outcome ADD COLUMN IF NOT EXISTS execution_date DATE;
+ALTER TABLE strategy.outcome ADD COLUMN IF NOT EXISTS rr_at_entry DOUBLE;
+ALTER TABLE strategy.outcome ADD COLUMN IF NOT EXISTS skip_reason VARCHAR;
+
 CREATE TABLE IF NOT EXISTS strategy.odds (
     as_of DATE NOT NULL, playbook VARCHAR NOT NULL, side VARCHAR NOT NULL, tide VARCHAR NOT NULL,
     score_band VARCHAR NOT NULL, cases INTEGER, wins INTEGER, timeouts INTEGER,
