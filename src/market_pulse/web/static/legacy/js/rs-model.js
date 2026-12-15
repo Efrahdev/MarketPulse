@@ -128,16 +128,27 @@ export const REFERENCE = {
   assumed: 'Assumed reference: no membership record for this date, so today’s membership is assumed',
   unknown: 'Unknown reference: no membership is known for this date',
 };
+// The server's build phases (atlas_publisher.PHASES), as the page names them.
+const PHASE = { queued: 'waiting for its turn to read the database', reading: 'reading the database inputs', building: 'building in the background' };
+const hhmm = (t) => (typeof t === 'string' && /T\d\d:\d\d/.test(t) ? t.slice(11, 16) : null);
+/** Where an unpublished map stands, from the server's own progress note: the session, the phase and since when. */
+export function progressText(st) {
+  const p = st && st.progress;
+  if (!p || typeof p !== 'object' || !PHASE[p.phase]) return '';
+  const day = typeof p.target_session === 'string' ? ` for ${p.target_session}` : '', at = hhmm(p.at), q = hhmm(p.queued_at);
+  return ` The map${day} is ${PHASE[p.phase]}${at ? ` since ${at}` : ''}${q && q !== at ? `, queued at ${q}` : ''}.`;
+}
 /** Why the Atlas map is not shown (the server refuses anything that is not the current map). */
 export function atlasStatusText(st) {
   const lg = st && st.last_good, when = lg ? ` The last good map was for ${lg.last_session}; it is not current, so it is not used.` : '';
+  const retry = st && typeof st.retry === 'string' ? ` ${st.retry}` : '';
   switch (st && st.state) {
     case 'disabled': return `The Atlas map is switched off, so R is unavailable.${when}`;
-    case 'pending': return `The Atlas map for the latest daily data is being built. The chart appears when it is published.${when}`;
+    case 'pending': return `The Atlas map for the latest daily data is being built. The chart appears when it is published.${progressText(st)}${when}`;
     case 'ready': return 'A newer Atlas map has been published and is loading.';
-    case 'stale': case 'failed': return `The Atlas map for the latest daily data could not be built (${st.detail || 'unknown reason'}).${when}`;
+    case 'stale': case 'failed': return `The Atlas map for the latest daily data could not be built (${st.detail || 'unknown reason'}).${retry}${when}`;
     case 'unavailable': return 'The server did not report the Atlas map’s status, so R is unavailable.';
-    default: return 'No Atlas map is published yet, so R is unavailable. It is built after the latest daily data is in.';
+    default: return `No Atlas map is published yet, so R is unavailable. It is built after the latest daily data is in.${progressText(st)}`;
   }
 }
 
