@@ -38,11 +38,12 @@ class Charges(unittest.TestCase):
         self.assertAlmostEqual(c.gst, 0.18 * (40 + 0.0000183 * 2_010_000 + 2.01))
         self.assertEqual(c.dp, 0)
 
-    def test_an_earlier_trade_uses_its_own_era_and_says_it_is_unverified(self):
+    def test_an_earlier_trade_uses_its_own_verified_era(self):
         c = costs.charges("futures", 1_000_000, 1_010_000, day=date(2025, 6, 2))
-        self.assertAlmostEqual(c.stt, 0.0002 * 1_010_000)
+        self.assertAlmostEqual(c.stt, 0.0002 * 1_010_000)                # 0.02% before 1 Apr 2026
+        self.assertAlmostEqual(c.exchange, 0.0000183 * 2_010_000)        # Rs 173 + Rs 10 IPFT per crore (plan B7)
         self.assertEqual(c.era, "2024-10-01")
-        self.assertFalse(c.verified)
+        self.assertTrue(c.verified)
         with self.assertRaises(ValueError):
             costs.charges("futures", 1, 1, day=date(2024, 9, 30))
 
@@ -61,6 +62,63 @@ class Charges(unittest.TestCase):
             costs.charges("options", 1, 1, day=DAY)
         with self.assertRaises(ValueError):
             costs.charges("delivery", -1, 1, day=DAY)
+
+
+class Eras(unittest.TestCase):
+    """Plan B7 acceptance: every cost era is marked verified with its source date."""
+
+    def test_every_era_is_verified_with_its_source_date(self):
+        for e in costs.table()["eras"]:
+            with self.subTest(era=e["from"]):
+                self.assertIs(e["verified"], True)
+                checked = date.fromisoformat(e["verified_on"])
+                self.assertGreaterEqual(checked, date.fromisoformat(e["from"]))
+                self.assertGreater(len(e["_source"]), 40)
+
+    def test_exchange_charges_include_the_ipft_contribution_in_every_era(self):
+        # Rs 297 + Rs 10 IPFT = Rs 307 per crore cash, Rs 173 + Rs 10 = Rs 183 futures (NSE/FA/73061, 27 Feb 2026)
+        for e in costs.table()["eras"]:
+            with self.subTest(era=e["from"]):
+                self.assertEqual(e["exchange"], {"delivery": 0.00307, "intraday": 0.00307, "futures": 0.00183})
+
+    def test_a_2025_delivery_trade_costs_the_ipft_part_more_than_before(self):
+        c = costs.charges("delivery", 100_000, 110_000, day=date(2025, 6, 2))
+        self.assertAlmostEqual(c.exchange, 0.0000307 * 210_000)
+        before = 0.0000297 * 210_000
+        self.assertAlmostEqual(c.exchange - before, 0.21)               # Rs 10 per crore of Rs 2.1 lakh turnover
+
+
+class Slippage(unittest.TestCase):
+    """Plan B7: slippage by order size, half spread + k x daily volatility x sqrt(order / ADV), per leg."""
+
+    def test_worked_by_hand(self):
+        s = costs.slippage(1_000_000, adv_rupees=1e9, daily_vol_pct=2.0)
+        # 3 bps + 0.5 x 200 bps x sqrt(0.001) = 3 + 3.1623 bps
+        self.assertAlmostEqual(s.impact_bps, 100 * 0.001 ** 0.5)
+        self.assertAlmostEqual(s.bps, 3 + 100 * 0.001 ** 0.5)
+        self.assertAlmostEqual(s.rupees, s.bps / 1e4 * 1_000_000)
+        self.assertEqual(s.model, "spread + impact")
+
+    def test_impact_grows_with_the_square_root_of_order_size(self):
+        small = costs.slippage(250_000, adv_rupees=5e8, daily_vol_pct=1.5)
+        big = costs.slippage(1_000_000, adv_rupees=5e8, daily_vol_pct=1.5)
+        self.assertAlmostEqual(big.impact_bps, 2 * small.impact_bps)    # 4x the order, 2x the impact per rupee
+        self.assertAlmostEqual(big.half_spread_bps, small.half_spread_bps)
+        self.assertGreater(big.rupees, 4 * small.rupees)
+
+    def test_without_liquidity_only_the_half_spread_is_charged_and_it_says_so(self):
+        for adv, vol in ((None, 2.0), (1e9, None), (float("nan"), 2.0), (0.0, 2.0), (1e9, -1.0), ("x", 2.0)):
+            with self.subTest(adv=adv, vol=vol):
+                s = costs.slippage(100_000, adv_rupees=adv, daily_vol_pct=vol)
+                self.assertEqual((s.model, s.impact_bps, s.bps), ("half spread only", 0.0, 3.0))
+
+    def test_the_model_is_an_assumption_until_measured(self):
+        block = costs.table()["slippage"]
+        self.assertIs(block["verified"], False)
+        self.assertIn("_measure", block)
+        self.assertFalse(costs.slippage(1, adv_rupees=1e9, daily_vol_pct=1).verified)
+        with self.assertRaises(ValueError):
+            costs.slippage(-1)
 
 
 class Tax(unittest.TestCase):

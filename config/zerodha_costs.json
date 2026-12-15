@@ -1,13 +1,14 @@
 {
-  "_help": "Zerodha charges and Indian taxes for backtests only (tracker item 21). The app itself never deducts costs. Rates are percentages of traded value unless named otherwise. Each era applies to trades on or after its 'from' date. Check https://zerodha.com/charges before trusting an era marked verified: false.",
+  "_help": "Zerodha charges and Indian taxes for backtests only (tracker item 21). The app itself never deducts costs. Rates are percentages of traded value unless named otherwise. Each era applies to trades on or after its 'from' date; a trade before the first era is refused. Every era lists its dated sources (plan B7). Exchange charges are NSE's total per side including the IPFT contribution, as Zerodha's contract notes show them under exchange transaction charges. Slippage (block 'slippage') is a model, not a charge: it is an assumption until measured.",
   "eras": [
     {
       "from": "2024-10-01",
-      "verified": false,
-      "_source": "SEBI true-to-label exchange charges from 1 Oct 2024 and futures STT 0.02% from 1 Oct 2024 (Finance Act 2024). Exchange rates in this era are not checked against a dated Zerodha page.",
+      "verified": true,
+      "verified_on": "2026-12-15",
+      "_source": "Checked on 15 Dec 2026 against dated sources. Exchange: NSE 0.00297% cash and 0.00173% futures from 1 Oct 2024 (Zerodha bulletin 28 Sep 2024; Zerodha Z-Connect 1 Oct 2024) plus NSE's IPFT contribution of Rs 10 per crore per side, which Zerodha includes in exchange transaction charges: totals Rs 307 and Rs 183 per crore (NSE circular NSE/FA/73061, 27 Feb 2026, 'existing' columns; Zerodha support, IPFT charges). Before this check the era left out the IPFT part. Futures STT 0.02% on the sell side from 1 Oct 2024 (Finance (No. 2) Act 2024; Zerodha Z-Connect 1 Oct 2024). Stamp duty 0.015% delivery, 0.003% intraday, 0.002% futures on the buy side since 1 Jul 2020 (Zerodha bulletin 1 Jul 2020). DP Rs 13 + 18% GST = Rs 15.34 per scrip sold (Rs 9.50 Zerodha + Rs 3.50 CDSL: Zerodha's cut from Rs 13.50 from 1 Jun 2024 on TradingQnA, 13 May 2024; CDSL uniform Rs 3.50 tariff from 1 Oct 2024). Brokerage unchanged on 1 Oct 2024 (Zerodha Z-Connect 1 Oct 2024: delivery stays free). STT on equity delivery and intraday, the SEBI fee of Rs 10 per crore and GST 18% are as on zerodha.com/charges (14 Dec 2026); neither the 2024 nor the 2026 Finance Act changed them (both changed F&O STT only).",
       "brokerage": {"delivery": {"pct": 0.0, "cap_rupees": 0.0}, "intraday": {"pct": 0.03, "cap_rupees": 20.0}, "futures": {"pct": 0.03, "cap_rupees": 20.0}},
       "stt": {"delivery": {"buy": 0.1, "sell": 0.1}, "intraday": {"buy": 0.0, "sell": 0.025}, "futures": {"buy": 0.0, "sell": 0.02}},
-      "exchange": {"delivery": 0.00297, "intraday": 0.00297, "futures": 0.00173},
+      "exchange": {"delivery": 0.00307, "intraday": 0.00307, "futures": 0.00183},
       "sebi_per_crore": 10.0,
       "stamp_buy": {"delivery": 0.015, "intraday": 0.003, "futures": 0.002},
       "gst_pct": 18.0,
@@ -16,7 +17,8 @@
     {
       "from": "2026-04-01",
       "verified": true,
-      "_source": "zerodha.com/charges as read on 14 Dec 2026; futures STT 0.05% on the sell side from 1 Apr 2026 (Union Budget 2026). DP charge includes GST (3.5 CDSL + 9.5 Zerodha + 2.34 GST).",
+      "verified_on": "2026-12-14",
+      "_source": "zerodha.com/charges as read on 14 Dec 2026; futures STT 0.05% on the sell side from 1 Apr 2026 (Union Budget 2026; Business Today 26 Mar 2026: futures 0.02% to 0.05%). Exchange 0.00307% cash and 0.00183% futures: from 1 Mar 2026 NSE moved Rs 9.99 per crore from the IPFT contribution into the transaction charge, total unchanged (NSE circular NSE/FA/73061, 27 Feb 2026). DP charge includes GST (3.5 CDSL + 9.5 Zerodha + 2.34 GST; Zerodha support, DP charges).",
       "brokerage": {"delivery": {"pct": 0.0, "cap_rupees": 0.0}, "intraday": {"pct": 0.03, "cap_rupees": 20.0}, "futures": {"pct": 0.03, "cap_rupees": 20.0}},
       "stt": {"delivery": {"buy": 0.1, "sell": 0.1}, "intraday": {"buy": 0.0, "sell": 0.025}, "futures": {"buy": 0.0, "sell": 0.05}},
       "exchange": {"delivery": 0.00307, "intraday": 0.00307, "futures": 0.00183},
@@ -26,6 +28,13 @@
       "dp_per_scrip_sold": 15.34
     }
   ],
+  "slippage": {
+    "verified": false,
+    "_model": "Per leg, in basis points of the order value: half_spread_bps + impact_k x daily volatility (bps) x sqrt(order value / average daily traded value). The square-root impact form is standard; the two numbers are assumptions, not measurements. Without the stock's average traded value or volatility only the half spread is charged, and the result says so.",
+    "_measure": "To be measured on the laptop from Kite one-minute bars: the official open (the B3 execution price) against the first minutes' traded prices after 09:15, by order size relative to the day's traded value.",
+    "half_spread_bps": 3.0,
+    "impact_k": 0.5
+  },
   "tax": {
     "_source": "Income Tax Act as amended by the Finance (No. 2) Act 2024, for transfers on or after 23 Jul 2024. Listed equity held over 12 months is long term. Intraday equity is speculative business income; futures are non-speculative business income; both are taxed at the person's slab rate.",
     "stcg_pct": 20.0,
