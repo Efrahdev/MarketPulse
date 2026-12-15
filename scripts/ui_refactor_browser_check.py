@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -112,6 +113,20 @@ def check_note(page, tag, button_js, pop_js, label):
       return {{closed: !({pop_js}).matches(':popover-open'), focus: a === ({button_js})}}; }}""")
     check(after["closed"], f"{tag}: {label} closes on Esc")
     check(after["focus"], f"{tag}: focus returns to the {label} button after Esc")
+    # the same note opened from a button scrolled to the bottom edge, then followed through a further scroll: still inside
+    page.evaluate(f"() => {{ const b = {button_js}; b.scrollIntoView({{block: 'end'}}); b.focus({{preventScroll: true}}); }}")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(150)
+    edge = page.evaluate(f"() => {{ const r = ({pop_js}).getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1; }}")
+    check(edge, f"{tag}: {label} stays inside the viewport when opened from a button at the bottom edge")
+    page.evaluate("() => window.scrollBy(0, 120)")
+    page.wait_for_timeout(150)
+    moved = page.evaluate(f"""() => {{ const p = {pop_js}, r = p.getBoundingClientRect();
+      return !p.matches(':popover-open') || (r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1); }}""")
+    check(moved, f"{tag}: {label} stays inside the viewport after the page scrolls while it is open")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    page.evaluate("() => window.scrollTo(0, 0)")
 
 
 HOME_READY = "() => { const r = document.querySelector('.approved-pulse-host')?.shadowRoot; return !!(r && r.querySelector('#plotMomentum svg *') && r.querySelector('#sectorBody *')); }"
@@ -148,6 +163,24 @@ def timed_load(browser, url, ready, n=5):
     return round(times[len(times) // 2], 1), [round(t, 1) for t in times]
 
 
+OI_SUMMARY_JS = "() => document.querySelector('.approved-pulse-host')?.shadowRoot?.getElementById('sectorSummarySub')?.textContent.trim() ?? ''"
+
+
+def settle_oi_summary(page, timeout_s=60):
+    """Wait until the Home OI summary has finished loading: not empty, not a 'Waiting for ...' line, and the same text
+    on three reads 400 ms apart. Returns the settled text (or the last text and False if it never settled)."""
+    last, same, end = None, 0, time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        txt = page.evaluate(OI_SUMMARY_JS)
+        done = bool(txt) and not txt.startswith("Waiting")
+        same = same + 1 if done and txt == last else (1 if done else 0)
+        last = txt
+        if same >= 3:
+            return {"text": txt, "settled": True}
+        page.wait_for_timeout(400)
+    return {"text": last, "settled": False}
+
+
 def parity(browser, base, main_url):
     """Numbers and timings on this branch against main, both previews reading the same offline data copy."""
     out = {}
@@ -156,7 +189,7 @@ def parity(browser, base, main_url):
         page = ctx.new_page()
         page.goto(url + "/#pulse", wait_until="domcontentloaded")
         page.wait_for_function(HOME_READY, timeout=60000)
-        page.wait_for_timeout(800)
+        out.setdefault("oi_summary_settled", {})[name] = settle_oi_summary(page)
         home = page.evaluate(READINGS_JS)
         page.goto(url + "/#atlas", wait_until="domcontentloaded")
         page.locator(".atlas #ladder .lr").first.wait_for(timeout=60000)
@@ -166,6 +199,8 @@ def parity(browser, base, main_url):
         out[name]["home_ms"] = timed_load(browser, url + "/#pulse", HOME_READY)
         out[name]["atlas_ms"] = timed_load(browser, url + "/#atlas", "() => !!document.querySelector('.atlas #ladder .lr')")
     b, m = out["branch"], out["main"]
+    for name, st in out["oi_summary_settled"].items():
+        check(st["settled"], f"parity: the {name} OI summary finished loading before it was compared ({st['text']!r})")
     for key in m["home"]:
         check(b["home"][key] == m["home"][key], f"parity: Home {key} reads the same on main and the branch ({m['home'][key]!r} vs {b['home'][key]!r})")
     check(b["atlas"] == m["atlas"], f"parity: Atlas lists the same sectors with the same drift ({len(m['atlas'])} vs {len(b['atlas'])})")

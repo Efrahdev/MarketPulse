@@ -201,20 +201,51 @@ export function infoBlocks(content) {
     : c.ul ? h('ul', {}, ...c.ul.map(item => h('li', {}, ...infoRuns(item))))
     : h('p', {}, ...infoRuns(c.p ?? '')));
 }
-/* Keep the open note beside its button and inside the viewport, wherever the button sits (page or shadow root). */
+/* Where an open note goes, as plain geometry so it can be tested: btn is the button's rectangle, vw x vh the viewport,
+   h the note's natural height, cap the stylesheet's own max-height (Infinity if none). The note keeps EDGE px clear of
+   every viewport edge. It opens below the button if it fits, else above, else on the roomier side with its height
+   bounded to that room (the content scrolls); with almost no room on either side it may cover the button. */
+export const INFO_EDGE = 8, INFO_GAP = 6, INFO_W = 360;
+export function infoPlacement(btn, vw, vh, h, cap = Infinity) {
+  const E = INFO_EDGE, G = INFO_GAP, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const w = Math.max(0, Math.min(INFO_W, vw - 2 * E));
+  const left = clamp(btn.right - w, E, Math.max(E, vw - w - E));
+  const top0 = clamp(btn.top, E, vh - E), bot0 = clamp(btn.bottom, E, vh - E);   // a button scrolled out of view counts as at the edge
+  const below = vh - E - (bot0 + G), above = top0 - G - E;
+  let maxH = Math.max(0, Math.min(cap, vh - 2 * E)), ht = Math.min(h, maxH), top;
+  if (ht <= below) top = bot0 + G;
+  else if (ht <= above) top = top0 - G - ht;
+  else if (Math.max(below, above) >= 120) {
+    if (below >= above) { maxH = ht = below; top = bot0 + G; } else { maxH = ht = above; top = top0 - G - ht; }
+  } else top = vh - E - ht;
+  return { left, top: clamp(top, E, Math.max(E, vh - E - ht)), width: w, maxHeight: maxH };
+}
+/* Keep the open note beside its button and inside the viewport, wherever the button sits (page or shadow root).
+   Inline styles win over any stylesheet placement: the page's position-area rule anchors the note to its button in
+   newer Chrome, which made these left/top offsets land off screen, so it is switched off on the note itself. */
 export function placeInfo(button, pop) {
-  const r = button.getBoundingClientRect(), vw = innerWidth, vh = innerHeight, w = Math.min(360, vw - 16);
-  pop.style.position = 'fixed'; pop.style.margin = '0'; pop.style.inset = 'auto';
-  pop.style.left = Math.max(8, Math.min(vw - w - 8, r.right - w)) + 'px';
-  const below = r.bottom + 6, ph = Math.min(pop.scrollHeight || 240, vh * .7);
-  pop.style.top = (below + ph > vh - 8 && r.top - 6 - ph > 8 ? r.top - 6 - ph : Math.min(below, vh - ph - 8)) + 'px';
+  const de = document.documentElement, vw = (de && de.clientWidth) || innerWidth, vh = (de && de.clientHeight) || innerHeight, st = pop.style;
+  st.setProperty('position-area', 'none'); st.setProperty('position-try-fallbacks', 'none');
+  st.position = 'fixed'; st.margin = '0'; st.inset = 'auto'; st.boxSizing = 'border-box'; st.overflowY = 'auto';
+  st.maxHeight = ''; const cap = parseFloat(getComputedStyle(pop).maxHeight) || Infinity;   // 'none' reads as no cap
+  const w0 = Math.max(0, Math.min(INFO_W, vw - 2 * INFO_EDGE)); st.width = st.maxWidth = w0 + 'px';
+  st.maxHeight = Math.max(0, Math.min(cap, vh - 2 * INFO_EDGE)) + 'px';
+  const h = pop.getBoundingClientRect().height || 240;   // not laid out yet (before it opens): a first guess, corrected on toggle
+  const p = infoPlacement(button.getBoundingClientRect(), vw, vh, h, cap);
+  st.width = st.maxWidth = p.width + 'px'; st.maxHeight = p.maxHeight + 'px'; st.left = p.left + 'px'; st.top = p.top + 'px';
 }
 export function pulseInfo(id, label, ...content) {
   const button = h('button', { type: 'button', class: 'pulse-info-btn', popovertarget: id, 'aria-label': label, title: label, onclick: e => e.stopPropagation() }, 'i');
   const pop = h('div', { id, popover: 'auto', class: 'pulse-info-pop', role: 'note', 'aria-label': label, onclick: e => e.stopPropagation() },
     h('strong', { text: label }), ...infoBlocks(content));
   pop.addEventListener('beforetoggle', e => { button.setAttribute('aria-expanded', String(e.newState === 'open')); if (e.newState === 'open') placeInfo(button, pop); });
-  pop.addEventListener('toggle', e => { if (e.newState === 'open') placeInfo(button, pop); });
+  // follow the button while open: a scroll of the page or any panel, or a resize, places the note again
+  const follow = () => { if (pop.isConnected) placeInfo(button, pop); };
+  pop.addEventListener('toggle', e => {
+    const open = e.newState === 'open', how = open ? 'addEventListener' : 'removeEventListener';
+    window[how]('scroll', follow, { capture: true, passive: true }); window[how]('resize', follow);
+    if (open) placeInfo(button, pop);
+  });
   button.setAttribute('aria-expanded', 'false');
   return h('span', { class: 'pulse-info' }, button, pop);
 }
