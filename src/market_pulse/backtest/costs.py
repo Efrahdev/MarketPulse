@@ -14,10 +14,22 @@ Rates live in config/zerodha_costs.json, in dated eras (a trade uses the era in 
     DP          a flat charge per scrip sold out of the demat (delivery only)
 
 Nothing is rounded: contract notes round some items to the rupee, which a backtest does not need.
+
+Every era names its dated sources and the day it was checked (plan B7). Exchange charges are NSE's total per side
+including the IPFT contribution (Rs 10 per crore), as Zerodha's contract notes show them.
+
+Slippage (`slippage`, plan B7) is not a charge: it is the adverse gap between the price a backtest assumes (the
+official open, nse/execution.py) and the price a real order gets, per leg, in basis points of the order value:
+
+    half_spread_bps + impact_k x daily volatility (bps) x sqrt(order value / average daily traded value)
+
+The square-root form makes the cost grow with order size relative to the stock's liquidity. Its two numbers are
+assumptions until measured (config block 'slippage', verified: false), and every result says which form was used.
 """
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, asdict
 from datetime import date
 from functools import lru_cache
@@ -107,6 +119,47 @@ def round_trip(segment: str, entry: float, exit_: float, quantity: float, *, day
     """Charges for opening and closing `quantity` at `entry` and `exit_` (one order each way). A short sells first."""
     buy, sell = (entry, exit_) if long else (exit_, entry)
     return charges(segment, buy * quantity, sell * quantity, day=day, rates=rates)
+
+
+def _positive(x) -> float | None:
+    """x as a positive finite float, or None (missing, NaN, pandas NA, zero or negative)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v > 0 else None
+
+
+@dataclass(frozen=True)
+class Slippage:
+    rupees: float
+    bps: float
+    half_spread_bps: float
+    impact_bps: float
+    model: str                                       # "spread + impact" or "half spread only"
+    verified: bool
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def slippage(order_value: float, *, adv_rupees: float | None = None, daily_vol_pct: float | None = None,
+             rates: dict | None = None) -> Slippage:
+    """Adverse slippage on one order (one leg), in rupees and basis points of `order_value`.
+
+    adv_rupees: the stock's average daily traded value in rupees; daily_vol_pct: the standard deviation of its daily
+    returns, in percent (2.0 means 2%). Both must be known as of the decision (the signal close). Without either,
+    only the half spread is charged and `model` says so: the impact part is never guessed."""
+    if order_value < 0:
+        raise ValueError("order value cannot be negative")
+    s = (rates or table())["slippage"]
+    half = float(s["half_spread_bps"])
+    adv, vol = _positive(adv_rupees), _positive(daily_vol_pct)
+    known = adv is not None and vol is not None
+    impact = s["impact_k"] * vol * 100 * math.sqrt(order_value / adv) if known else 0.0
+    bps = half + impact
+    return Slippage(bps / 1e4 * order_value, bps, half, impact, "spread + impact" if known else "half spread only",
+                    bool(s.get("verified")))
 
 
 def tax_on_year(*, stcg: float = 0.0, ltcg: float = 0.0, business: float = 0.0, slab_pct: float | None = None,

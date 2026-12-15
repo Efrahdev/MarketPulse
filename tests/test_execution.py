@@ -285,22 +285,38 @@ class NetExpectancy(unittest.TestCase):
     """Costs belong to the backtest: net R deducts dated delivery charges per leg and slippage."""
 
     def trade(self, entry_day="2026-06-01", exit_day="2026-06-10", exit_price=110.0, side="long", result="win"):
-        return {"signal_date": pd.Timestamp(entry_day) - pd.Timedelta(days=1), "execution_date": pd.Timestamp(entry_day),
+        return {"symbol": "ABC", "signal_date": pd.Timestamp(entry_day) - pd.Timedelta(days=1),
+                "execution_date": pd.Timestamp(entry_day),
                 "exit_date": pd.Timestamp(exit_day), "entry": 100.0, "stop": 95.0, "exit_price": exit_price,
                 "r_multiple": (exit_price - 100.0) / 5.0, "result": result, "side": side, "playbook": "coiled_breakout"}
 
     def test_one_trade(self):
-        r = BX.net_r(self.trade(), notional_rupees=100000)
+        r = BX.net_r(self.trade(), notional_rupees=100000, slippage_bps=0)
         rt = costs.round_trip("delivery", 100.0, 110.0, 1000, day=date(2026, 6, 1))    # one era: same total
         self.assertEqual(r["shares"], 1000)
         self.assertAlmostEqual(r["charges"], rt.total)
         self.assertAlmostEqual(r["net_r"], 2.0 - rt.total / (1000 * 5.0))
+        self.assertEqual(r["slippage_model"], "fixed 0 bps")
         self.assertTrue(r["verified"])
+
+    def test_by_default_each_leg_pays_slippage_by_its_order_size(self):
+        t = {**self.trade(), "adv_rupees": 5e8, "daily_vol_pct": 2.0}
+        r = BX.net_r(t, notional_rupees=100000)
+        legs = [costs.slippage(v, adv_rupees=5e8, daily_vol_pct=2.0) for v in (100_000.0, 110_000.0)]
+        self.assertAlmostEqual(r["slippage"], legs[0].rupees + legs[1].rupees)
+        self.assertEqual(r["slippage_model"], "spread + impact")
+        rt = costs.round_trip("delivery", 100.0, 110.0, 1000, day=date(2026, 6, 1))
+        self.assertAlmostEqual(r["net_r"], 2.0 - (rt.total + r["slippage"]) / (1000 * 5.0))
+        thin = BX.net_r({**t, "adv_rupees": 5e6}, notional_rupees=100000)            # the order is 2% of a day
+        self.assertGreater(thin["slippage"], r["slippage"])
+        bare = BX.net_r(self.trade(), notional_rupees=100000)                          # no liquidity known
+        self.assertEqual(bare["slippage_model"], "half spread only")
+        self.assertAlmostEqual(bare["slippage"], 3 / 1e4 * 210_000)
 
     def test_each_leg_uses_its_own_era(self):
         r = BX.net_r(self.trade("2026-03-30", "2026-04-02"), notional_rupees=100000)
         self.assertEqual(r["eras"], ["2024-10-01", "2026-04-01"])
-        self.assertFalse(r["verified"])
+        self.assertTrue(r["verified"])                                              # plan B7: both eras checked
         buy = costs.charges("delivery", 100000.0, 0.0, day=date(2026, 3, 30))
         sell = costs.charges("delivery", 0.0, 110000.0, day=date(2026, 4, 2))
         self.assertAlmostEqual(r["charges"], buy.total + sell.total)
@@ -309,7 +325,7 @@ class NetExpectancy(unittest.TestCase):
         small = BX.net_r(self.trade(), notional_rupees=10000)["net_r"]
         big = BX.net_r(self.trade(), notional_rupees=1000000)["net_r"]
         self.assertLess(small, big)                                                 # the DP charge is fixed
-        base = BX.net_r(self.trade(), notional_rupees=100000)["net_r"]
+        base = BX.net_r(self.trade(), notional_rupees=100000, slippage_bps=0)["net_r"]
         slip = BX.net_r(self.trade(), notional_rupees=100000, slippage_bps=10)["net_r"]
         self.assertAlmostEqual(base - slip, 0.001 * (100 + 110) / 5.0)
 
@@ -331,6 +347,27 @@ class NetExpectancy(unittest.TestCase):
         self.assertAlmostEqual(x["gross"]["per_signal"], (2.0 - 1.6) / 3)
         self.assertLess(x["net"]["per_signal"], x["gross"]["per_signal"])
         self.assertLess(x["net"]["per_trade"], x["gross"]["per_trade"])
+        self.assertEqual((x["slippage"], x["slippage_verified"], x["half_spread_only"]), ("order-size model", False, 2))
+        liq = pd.DataFrame({"symbol": ["ABC"], "signal_date": [pd.Timestamp("2026-05-31")], "adv_rupees": [5e6],
+                            "daily_vol_pct": [3.0]})
+        y = BX.expectancy_net(g, notional_rupees=100000, liquidity=liq)
+        self.assertEqual(y["half_spread_only"], 1)                                  # the June trade is now modelled
+        self.assertLess(y["net"]["per_signal"], x["net"]["per_signal"])
+        self.assertEqual(y["gross"], x["gross"])
+        z = BX.expectancy_net(g, notional_rupees=100000, slippage_bps=0)
+        self.assertEqual((z["slippage"], z["slippage_verified"]), ("fixed 0 bps", None))
+        self.assertGreater(z["net"]["per_signal"], x["net"]["per_signal"])
+
+    def test_liquidity_is_known_at_the_signal_close(self):
+        days = pd.bdate_range("2026-01-01", periods=30)
+        rets = [((i * 7) % 5 - 2) * 0.8 for i in range(30)]
+        f = pd.DataFrame({"symbol": "ABC", "trade_date": days, "ret_1d_pct": rets, "cash_turnover_avg_cr": 12.5})
+        liq = BX.liquidity(f)
+        self.assertTrue((liq["adv_rupees"] == 12.5e7).all())
+        self.assertTrue(liq["daily_vol_pct"].iloc[:9].isna().all())                 # fewer than 10 returns
+        cut = BX.liquidity(f[f.trade_date <= days[24]])
+        self.assertAlmostEqual(cut["daily_vol_pct"].iloc[-1], liq["daily_vol_pct"].iloc[24])
+        self.assertAlmostEqual(liq["daily_vol_pct"].iloc[24], pd.Series(rets[5:25]).std())
 
 
 if __name__ == "__main__":
