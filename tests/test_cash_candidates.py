@@ -4,9 +4,7 @@ Four nested states (observed, qualified, hypothetical, authorised); the F&O ban 
 flags, never cash vetoes; whole-share cash sizing applies only to hypothetical execution; no candidate disappears
 because of lot size or portfolio limits; a banned stock with valid cash data stays observed."""
 import copy
-import json
 import sys
-import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -275,25 +273,8 @@ class EndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import rotation_fixture as F
-        from market_pulse.nse import settings as S, strategy
-        cls.tmp = tempfile.TemporaryDirectory()
-        state = Path(cls.tmp.name)
-        real_path = S.path
-        cls.db = db = F.database(count=60)
-        pipeline.init(db)
-        db.execute("""INSERT INTO ref.instrument (symbol, is_fno, is_nifty500, excluded, tv_sector, tv_industry)
-                      SELECT symbol, bool_or(symbol IN (SELECT symbol FROM clean.fno_stock_1d)), true, false,
-                             'Information Technology', 'IT - Software'
-                      FROM clean.stock_eod_1d GROUP BY symbol""")
-        db.execute("UPDATE clean.fno_stock_1d SET in_ban = true")
-        with mock.patch.object(S, "path", lambda key: state / key if key == "pipeline_state" else real_path(key)):
-            cls.rc = strategy.run(db)
-        cls.snap = json.loads((state / "pipeline_state" / "strategy_latest.json").read_text(encoding="utf-8"))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        from strategy_run import banned_run
+        cls.db, cls.rc, cls.snap, _ = banned_run()
 
     def test_banned_stocks_are_still_candidates_and_cases(self):
         self.assertEqual(self.rc, 0)

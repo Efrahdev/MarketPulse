@@ -12,6 +12,7 @@ report is refreshed with it.
 Intraday clock: during a regular session, once per completed 15-minute slot (and when Kite history changes
 today's minutes), only when yesterday's NSE files are in (otherwise the 1-day return would be wrong).
 Failures publish nothing; the previous generation stays and the status says why (21.2).
+Each published reading is written to the decision journal (journal.py, plan B1) with what the workspace serves.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import json
 import time as clock_time
 import traceback
 
+from market_pulse import journal
 from market_pulse.admission import ADMISSION
 from market_pulse.revisions import REVISIONS
 
@@ -218,7 +220,7 @@ class Engine:
             WHERE clock='daily' AND model_version=? GROUP BY as_of_session""", [result.model_version]).fetchall()}
         now = self.clock()
         published = 0
-        latest_snap = None
+        latest_snap = latest_sel = None
         quality.store(conn, result.coverage, result.issues)
         universe.store(conn, result.inputs.panel, result.eligible, result.reason,
                        sessions=None if not stored else set(sessions[-5:]))
@@ -232,26 +234,30 @@ class Engine:
                 continue
             if stored.get(day) == fp and last:
                 latest_snap = snapshots.build(result, t, clock="daily", fpi=fpi)
-                snapshots.attach_selection(latest_snap, selection.evaluate(result, t))
+                latest_sel = selection.evaluate(result, t)
+                snapshots.attach_selection(latest_snap, latest_sel)
                 latest_snap.snapshot_id = conn.execute("""SELECT max(snapshot_id) FROM intel.snapshot
                     WHERE clock='daily' AND as_of_session=? AND input_fingerprint=?""", [day, fp]).fetchone()[0]
                 continue
             replayed = now >= availability.daily_decision_time(day)
             snap = snapshots.build(result, t, clock="daily", replayed=replayed, fpi=fpi if last else None,
                                    full_stocks=last)
-            snapshots.attach_selection(snap, selection.evaluate(result, t))
+            sel = selection.evaluate(result, t)
+            snapshots.attach_selection(snap, sel)
             if not last:  # an earlier session written in a catch-up: stock rows keep their scores only
                 snap = snapshots.slim(snap)
             signal_rows = snapshots.signal_rows(result, sessions) if last else ()
             snapshots.publish(conn, snap, signal_rows, make_current=last)
             published += 1
             if last:
-                latest_snap = snap
+                latest_snap, latest_sel = snap, sel
             ADMISSION.pause()
         report = research.run(result)
-        journal = self.journal(conn)
+        events = self.journal(conn)
         self.daily_result = result
-        self.daily_bundle = api.Bundle(latest_snap, result, journal, report, self.candidate_history(conn, sessions))
+        self.daily_bundle = api.Bundle(latest_snap, result, events, report, self.candidate_history(conn, sessions))
+        self.daily_bundle.selected[latest_snap.row] = latest_sel   # the selection the snapshot recorded, not a rerun
+        self.record_decision(conn, "daily", self.daily_bundle, latest_snap.row, now)
         # The previous Atlas map is refused before this bundle is visible, with no map commit in between.
         self.atlas.daily_gate(lambda: self.atlas_target(session, self.published.generation + 1),
                               lambda: self.published.put(self.daily_bundle))
@@ -465,6 +471,7 @@ class Engine:
         bundle.selected[t] = strict
         if self.daily_bundle is not None:  # the pre-market reading is the daily generation's last row
             bundle.selected[t - 1] = self.daily_bundle.selection_at(self.daily_bundle.snap.row)
+        self.record_decision(conn, "intraday", bundle, t, now)
         self.published.put(bundle)
         self.warm(bundle, [t])
         self.intraday_key = key
@@ -491,6 +498,31 @@ class Engine:
         new = [{k: v for k, v in e.items() if k != "session"} for e in self.live.events]
         transitions.save(conn, self.live, snapshot_id, selection_versions(cfg))
         self.live_journal.extend(new)
+
+    def record_decision(self, conn, clock, bundle, t, now):
+        """Plan B1: write this reading's candidates to the decision journal, with the counts the workspace serves
+        (selection at row t and the live list beside it). A failure is logged in intel.engine_run and never
+        blocks the reading."""
+        try:
+            from market_pulse import perf
+            sel, live, snap = bundle.selection_at(t), bundle._extras_at(t)["live"], bundle.snap
+            cfg = selection.config()
+            versions = {"model": version(), **{b: selection.block_version(b, cfg) for b in ("selection", "transitions")}}
+            journal.record(
+                conn, product="rotation", session=bundle.result.inputs.panel.sessions[t], decided_at=now,
+                candidates=journal.rotation_candidates(sel, live), screen_counts=journal.rotation_screen_counts(sel, live),
+                screen=journal.rotation_screen(sel, live), data_cutoff=snap.as_of_time,
+                feed_revision=f"snapshot {snap.snapshot_id} inputs {snap.fingerprint}",
+                calc_version=", ".join(f"{k} {v}" for k, v in versions.items()),
+                settings_hash=journal.sha256({"model": model(), "selection": cfg})[:16],
+                build=perf.IDENTITY.get("build"), commit=perf.IDENTITY.get("commit"),
+                detail={"clock": clock, "snapshot_id": snap.snapshot_id, "decision_time": snap.decision_time,
+                        "provisional": bool(snap.provisional), "replayed": bool(snap.replayed),
+                        "funnel": {f["stage"]: f["count"] for f in sel["funnel"]},
+                        "observed": sel["counts"].get("early_observation", 0)},
+                decision_key=["rotation", clock, snap.snapshot_id, snap.fingerprint])
+        except Exception as exc:  # noqa: BLE001  the journal never blocks a reading; the failure is on record
+            self._log("journal", "failed", 0, f"{clock} {type(exc).__name__}: {exc}"[:500], conn)
 
     def _log(self, clock, status, count, detail, conn=None):
         try:
