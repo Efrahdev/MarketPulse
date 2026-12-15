@@ -256,5 +256,13 @@ def checks(con) -> list[str]:
         out.append(f"{d}: {detail}")
         con.execute("INSERT INTO meta.data_check (trade_date, check_name, severity, detail) VALUES (?, ?, 'warn', ?)",
                     [d, "build_unregistered_adjustment", detail])
+    # A move beyond 25% the register does not record: the price kernel blocks it, and every return window across
+    # it, until it is recorded (market_pulse/price_kernel.py).
+    for symbol, d, move in adjust.unrecorded_moves(con):
+        detail = (f"{symbol}: {100 * move:+.1f}% with no register entry, so its return windows are blocked; add a "
+                  f"verified_extreme (a real move) or a share_count (a split or bonus) to {adjust.REGISTER.name}")
+        out.append(f"{d}: {detail}")
+        con.execute("INSERT INTO meta.data_check (trade_date, check_name, severity, detail) VALUES (?, ?, 'warn', ?)",
+                    [d, "build_unrecorded_move", detail])
     return out
 
