@@ -28,14 +28,14 @@
 
   /* Every older font variable now points at the same two faces. */
   --I: var(--mp-font); --IT: var(--mp-font); --M: var(--mp-font);
-  --NUM: var(--mp-font); --l9-num: var(--mp-font);
+  --NUM: var(--mp-font);
   --su-sans: var(--mp-font); --su-mono: var(--mp-font); --su-serif: var(--mp-font);
   --ledger-sans: var(--mp-font); --ledger-mono: var(--mp-font); --ledger-display: var(--mp-font);
   --x-font: var(--mp-font); --pulse-home-font: var(--mp-font);
 }
 /* The same remap where a tab re-declares the variables on its own container. */
-:is(.atlas, .view-setup, .view-strategy, .view-scan, .view-momentum, .view-last90, .view-rotation, .oc-pulse, .rs-desk, [class*="view-"]) {
-  --I: var(--mp-font); --IT: var(--mp-font); --M: var(--mp-font); --NUM: var(--mp-font); --l9-num: var(--mp-font);
+:is(.atlas, .view-setup, .view-strategy, .view-scan, .view-momentum, .view-rotation, .oc-pulse, .rs-desk, [class*="view-"]) {
+  --I: var(--mp-font); --IT: var(--mp-font); --M: var(--mp-font); --NUM: var(--mp-font);
   --su-sans: var(--mp-font); --su-mono: var(--mp-font); --su-serif: var(--mp-font);
   --sans: var(--mp-font); --head: var(--mp-font); --mono: var(--mp-font);
   --ledger-sans: var(--mp-font); --ledger-mono: var(--mp-font); --ledger-display: var(--mp-font); --x-font: var(--mp-font);
@@ -52,7 +52,7 @@ html body :is(code, kbd, samp, pre, .hash, .mono-code) { font-family: var(--mp-f
 
 /* Page headings: one size, weight, height and intensity on every tab. */
 html body :is(.page-h h1, .page-h.tight h1, .sx-ttl h1, .sx-head.v2 h1, .mhead h1, .st-h1, .mq-h1, .view-setup .su-mast h1,
-  .l9-ph h1, .view-scan .page-h h1, .empty h1, .atlas .rhead h1, .atlas .changed h1, .rs-desk h1) {
+  .view-scan .page-h h1, .empty h1, .atlas .rhead h1, .atlas .changed h1, .rs-desk h1) {
   font-size: var(--mp-size-h1) !important;
   font-weight: var(--mp-weight-h1) !important;
   line-height: var(--mp-lh-tight) !important;

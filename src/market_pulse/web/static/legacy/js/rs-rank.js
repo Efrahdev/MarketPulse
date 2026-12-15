@@ -2,8 +2,8 @@
 // rs-model.js builds; nothing here fetches, caches market data or changes a record. Presentation state (sort, pins,
 // the reference peer) lives in rotation.js's rvState and is passed in.
 //
-// Units, as published: RS 5D / RS 20D are equal-weight-market-relative LOG returns in percent (rs5_pct, rs20_pct;
-// sectors rs5, x). A difference of two of them is a difference of log returns, in percentage points of log return
+// Units, as published: RS 5D / RS 20D are equal-weight-market-relative LOG returns in percent (Atlas map x5, x20;
+// sectors the members' median). A difference of two of them is a difference of log returns, in percentage points of log return
 // ("log pp"), never an ordinary percentage return. Atlas R (H40 expected-loss episode resilience) is a robust,
 // MAD-scaled score with no unit; R above 0 is the published R+ gate (atlas.py: "R+ needs a supported score above
 // zero"), so 0 is the only boundary drawn on that axis.

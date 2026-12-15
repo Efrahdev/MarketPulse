@@ -98,7 +98,8 @@ def fixture_inputs(args):
     assumed = (membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
                if args.assume_current_reference else None)
     session = date.fromisoformat(args.through)
-    with duckdb.connect(str(db), read_only=True) as conn:
+    from market_pulse.storage import research
+    with research.connect(db) as conn:
         ev = atlas_warmstart.snapshot(conn, session, assumed=assumed)
     m, report = atlas_warmstart.inputs_from(ev)          # no database handle from here on
     pre = atlas_warmstart.load_prefix(cfg["manifest"], cfg["zip_dir"])

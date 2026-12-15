@@ -1,6 +1,6 @@
 """The Market Pulse short-term strategy engine (STRATEGY_SPEC.md), on end-of-day data.
 
-Stages: gate (tide, vetoes) -> setup (phase, playbook, levels) -> evidence (five ingredients, conviction)
+Stages: gate (tide, vetoes) -> setup (phase, playbook, levels) -> evidence (four ingredients, conviction)
 -> odds and payoff (past cases, shrinkage, R:R, expected value) -> decision, size and the three buckets.
 Every number comes from strategy_config.json. A reading with no data is NULL and its weight is shared out.
 """
@@ -15,8 +15,13 @@ import pandas as pd
 
 from .common import cfg, log
 from .signals import own_rank, per_symbol
+from .. import stats
 
 SIDES = ("long", "short")
+# Fuel (the "trapped" side's cost basis, days to cover, crowding), the trapped-short squeeze, Algo Trail and the Last 90
+# lens were removed on 15 Dec 2026 (tracker 19): the data cannot identify who is trapped or which flow is an algorithm,
+# and nothing wrote the two intraday tables, so those readings were always empty.
+INGREDIENTS = ("energy", "absorption", "sponsorship", "ignition")
 
 
 # ----------------------------------------------------------------------------- percentiles
@@ -52,14 +57,6 @@ def wmean(parts: dict, weights: dict) -> tuple[pd.Series, pd.Series]:
 
 
 # ----------------------------------------------------------------------------- readings and ingredients
-def intraday_inputs(con) -> tuple[pd.DataFrame, pd.DataFrame]:
-    at = con.execute("SELECT * FROM sig.stock_algo_trail_1d").df()
-    l90 = con.execute("SELECT trade_date, symbol, side, score, qualifies FROM sig.stock_last90_1d "
-                      "WHERE scan_time = (SELECT max(scan_time) FROM sig.stock_last90_1d x "
-                      "WHERE x.trade_date = sig.stock_last90_1d.trade_date AND x.symbol = sig.stock_last90_1d.symbol)").df()
-    return at, l90
-
-
 def steady_inputs(con) -> pd.DataFrame:
     """Module 3: the day's steady build-up per stock (sig.stock_steady_buildup_1d), empty before the first run."""
     try:
@@ -86,7 +83,7 @@ def attach_steady(f: pd.DataFrame, sb: pd.DataFrame | None) -> pd.DataFrame:
     return f
 
 
-def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: pd.DataFrame | None = None) -> dict:
+def readings(f: pd.DataFrame, c: dict, sb: pd.DataFrame | None = None) -> dict:
     """All readings 0-100 for both sides. Returns {side: {ingredient: {reading: Series}}}."""
     g = c["ingredients"]
     s = c["signals"]
@@ -106,32 +103,6 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         "inside_days_weeks": (inside10 * g["inside_day_points"] + f["inside_week"].astype(float) * g["inside_week_points"]).clip(0, 100),
         "iv_rank": pd.Series(np.nan, index=f.index),   # NSE's file has no implied volatility yet
     }
-    # intraday lookups (empty until the 15-minute history is loaded)
-    # one vectorised lookup per column (was one Python lookup per row: about 45 s per run)
-    def keyed(df):
-        if df is None or not len(df):
-            return None
-        d = df.copy()
-        d["trade_date"] = pd.to_datetime(d["trade_date"]).astype("datetime64[ns]")
-        return d.drop_duplicates(["trade_date", "symbol"], keep="last").set_index(["trade_date", "symbol"])
-    key = pd.MultiIndex.from_arrays([pd.to_datetime(f["trade_date"]).astype("datetime64[ns]"), f["symbol"]])
-    at_i, l90_i = keyed(at), keyed(l90)
-
-    def at_val(col):
-        if at_i is None or col not in at_i.columns:
-            return pd.Series(np.nan, index=f.index)
-        return pd.Series(at_i[col].reindex(key).values, index=f.index)
-
-    def as_float(s):  # True/False/NA/None -> 1.0/0.0/NaN
-        return s.map(lambda v: np.nan if v is None or v is pd.NA or (isinstance(v, float) and np.isnan(v)) else float(v))
-
-    trail_side, trail_conf = at_val("trail_side"), at_val("trail_confirmed")
-    trail_score = as_float(at_val("trail_score"))
-    trail_side = trail_side.map(lambda v: v if isinstance(v, str) else np.nan)
-    low_impact_share = as_float(at_val("low_impact"))
-    l90_side, l90_q, l90_score = (pd.Series(l90_i[x].reindex(key).values, index=f.index).astype(object) if l90_i is not None
-                                  else pd.Series(np.nan, index=f.index) for x in ("side", "qualifies", "score"))
-    l90_score = pd.to_numeric(l90_score, errors="coerce")
     # Module 3, steady build-up (one row per stock per day; NaN where there were no 15-minute scans that day)
     if "sb_side" not in f.columns:
         f_sb = attach_steady(f[["trade_date", "symbol"]].copy(), sb)
@@ -161,17 +132,13 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "delivery_weighted_close": blended_pct(f, f"_dwcl_{side}", c),
             "effort_vs_result": blended_pct(f, f"_evr_{side}", c),
             "dry_up_days": (f[f"_dry_{side}"] * g["dry_up_points_per_day"]).clip(0, 100),
-            "algo_low_impact": (low_impact_share.astype(float) * 100).where(trail_side.notna()),
         }
-        bu = "long_buildup_days_20" if L else "short_buildup_days_20"
+        bu = "price_up_oi_up_days_20" if L else "price_down_oi_up_days_20"
         # The app's one RS (market_pulse/relative_strength.py): against the equal-weight F&O market and against peers.
         rs = (blended_pct(f, "rs_market_20", c).fillna(50) + blended_pct(f, "rs_peer_20", c).fillna(50)) / 2
         rs = rs.where(f["rs_market_20"].notna())
         roll = blended_pct(f, "rollover_vs_usual", c)
         prem = f["basis_rank_60d"] if L else 100 - f["basis_rank_60d"]
-        l90_tend = f.groupby("symbol", group_keys=False)[["symbol"]].apply(
-            lambda x: ((l90_side.loc[x.index] == side) & (l90_q.loc[x.index] == True)).astype(float)  # noqa: E712
-            .where(l90_side.loc[x.index].notna()).rolling(10, min_periods=1).mean() * 100)
         sb_same = (f["sb_side"] == side)
         sb_today = f["sb_score"].where(sb_same, 0).where(have_sb)
         strong_same = (f["sb_strong"] & sb_same).astype(float).where(have_sb)
@@ -179,40 +146,20 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
         sponsorship = {
             "steady_buildup": sb_today,
             "steady_tendency": sb_tend,
-            "algo_trail": trail_score.where(trail_side == side, 0).where(trail_side.notna()),
-            "last90_tendency": l90_tend,
             "buildup_persistence": blended_pct(f, bu, c),
             "relative_strength": rs if L else 100 - rs,
             "red_day_resilience": blended_pct(f, "red_day_resilience_60d" if L else "green_day_failure_60d", c),
             "rollover_premium": pd.concat([roll, prem], axis=1).mean(axis=1, skipna=True),
             "oi_carried_to_close": pd.Series(np.nan, index=f.index),  # from the 15-minute scans, later
         }
-        trap = (f["short_trap_atr"] if L else f["long_trap_atr"])
-        held = (f["short_held_share"] if L else f["long_held_share"])
-        dtc = (f["short_dtc"] if L else f["long_dtc"])
-        f[f"_trapv_{side}"] = trap.clip(lower=0) * held
-        trapped = (trap > 0) & (held > 0)
-        wall = f["top_call_oi_strike"] if L else f["top_put_oi_strike"]
-        near_wall = ((wall - f["close"]) if L else (f["close"] - wall)).between(0, g["option_wall_atr"] * f["atr_14"])
-        wall_move = (f["call_wall_change"] > 0) if L else (f["put_floor_change"] < 0)
-        f[f"_dtc_{side}"] = dtc.where(trapped)
-        fuel = {
-            "trapped_opposite": blended_pct(f, f"_trapv_{side}", c).where(f[f"_trapv_{side}"] > 0, 0).where(trap.notna()),
-            "days_to_cover": blended_pct(f, f"_dtc_{side}", c).where(trapped, 0).where(trap.notna()),
-            "crowding_when_trapped": f["mwpl_used_pct"].clip(0, 100).where(trapped, 0).where(f["mwpl_used_pct"].notna()),
-            "option_wall_giving_way": (near_wall.astype(float) * 50 + (near_wall & wall_move).astype(float) * 50).where(wall.notna()),
-        }
-        f[f"crowded_in_profit_{side}"] = (trap < 0) & (f["mwpl_used_pct"] >= 60)
         edge = f["prior_high_20d"] if L else f["prior_low_20d"]
         broke = (f["close"] > edge) if L else (f["close"] < edge)
         bo = np.where(broke & (f["rvol_20"] >= g["breakout_rvol"]), 100,
                       np.where(broke & (f["rvol_20"] >= g["breakout_partial_rvol"]), 50, 0))
         ds = np.where((f["deliv_rvol_20"] >= c["signals"]["delivery_spike_ratio"]) & agree, 100,
                       np.where((f["deliv_rvol_20"] >= c["signals"]["delivery_spike_partial_ratio"]) & agree, 60, 0))
-        want_bu = "long_buildup" if L else "short_buildup"
+        want_bu = "price_up_oi_up" if L else "price_down_oi_up"
         oiw = np.where(f["buildup"] == want_bu, np.where(f["oi_chg_1d_pct"] >= g["oi_rising_strong_pct"], 100, 60), 0)
-        l90_today = np.where(l90_side.isna(), np.nan, np.where((l90_side == side) & (l90_q == True), 100,  # noqa: E712
-                                                               np.where(l90_side == side, l90_score, 0)))
         wb = ((f["call_wall_change"] > 0) if L else (f["put_floor_change"] < 0)).astype(float) * 100
         ignition = {
             "steady_buildup_today": pd.Series(np.where(f["sb_strong"] & sb_same, 100.0,
@@ -221,13 +168,10 @@ def readings(f: pd.DataFrame, c: dict, at: pd.DataFrame, l90: pd.DataFrame, sb: 
             "breakout_on_rvol": pd.Series(bo, index=f.index, dtype=float).where(edge.notna()),
             "delivery_spike": pd.Series(ds, index=f.index, dtype=float).where(f["deliv_rvol_20"].notna()),
             "oi_rising_with_price": pd.Series(oiw, index=f.index, dtype=float).where(f["buildup"].notna() | f["oi_chg_1d_pct"].notna()),
-            "last90_same_side": pd.Series(l90_today, index=f.index, dtype=float),
             "call_wall_bought_back": wb.where((f["call_wall_change"] if L else f["put_floor_change"]).notna()),
         }
-        out[side] = {"energy": energy, "absorption": absorption, "sponsorship": sponsorship, "fuel": fuel,
-                     "ignition": ignition}
-        f[f"_first_{side}"] = f["first_long_buildup" if L else "first_short_buildup"].fillna(False)
-        f[f"_trail_block_{side}"] = (trail_conf == True) & (trail_side.notna()) & (trail_side != side)  # noqa: E712
+        out[side] = {"energy": energy, "absorption": absorption, "sponsorship": sponsorship, "ignition": ignition}
+        f[f"_first_{side}"] = f["first_price_up_oi_up" if L else "first_price_down_oi_up"].fillna(False)
     return out
 
 
@@ -270,9 +214,9 @@ def phases(f: pd.DataFrame, c: dict) -> pd.DataFrame:
         g["base_days"] = run.groupby((run != run.shift()).cumsum()).cumsum() * run
         r20, d20 = g["rvol_20"], g["deliv_rvol_20"]
         g["ign_up"] = (g["close"] > g["prior_high_20d"]) & (r20 >= ph["ignition_rvol"]) & (
-            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "long_buildup"))
+            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "price_up_oi_up"))
         g["ign_dn"] = (g["close"] < g["prior_low_20d"]) & (r20 >= ph["ignition_rvol"]) & (
-            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "short_buildup"))
+            (d20 >= c["signals"]["delivery_spike_ratio"]) | (g["buildup"] == "price_down_oi_up"))
         k = ph["shakeout_reclaim_days"]
         below = (g["close"] < g["prior_low_20d"]) & (d20 < 1)
         above = (g["close"] > g["prior_high_20d"]) & (d20 < 1)
@@ -306,7 +250,7 @@ def phases(f: pd.DataFrame, c: dict) -> pd.DataFrame:
         g["distribution"] = ((g["dist_to_high_60d_pct"] <= ph["distribution_near_high_pct"])
                              & (g["evr_rank_60d"] >= ph["distribution_evr_rank"])
                              & (g["close_location"].rolling(5, min_periods=3).mean() < ph["distribution_weak_close"])
-                             & (g["short_buildup_days_20"] >= g["long_buildup_days_20"]) & (rs5 < 0))
+                             & (g["price_down_oi_up_days_20"] >= g["price_up_oi_up_days_20"]) & (rs5 < 0))
         return g
     f = per_symbol(f, per)
     f["phase"] = np.select(
@@ -382,34 +326,7 @@ def playbook_rows(f: pd.DataFrame, c: dict, only_date=None) -> pd.DataFrame:
                     rows.append(_row(r, side, "shakeout_reclaim", "setup", None, None, None, sr["time_stop_sessions"],
                                      trigger=f"close back {'above' if L else 'below'} {lvl:,.2f} within "
                                              f"{c['phases']['shakeout_reclaim_days']} sessions, with OI steady"))
-                # 3. trapped squeeze (long = trapped shorts; short = trapped longs)
-                sq = pb["trapped_short_squeeze"]
-                trap, held, dtcr = ((r["short_trap_atr"], r["short_held_share"], r["short_dtc_rank"]) if L else
-                                    (r["long_trap_atr"], r["long_held_share"], r["long_dtc_rank"]))
-                ptrap = None
-                if p is not None:
-                    ptrap = ((p["short_trap_atr"], p["short_held_share"], p["short_dtc_rank"]) if L else
-                             (p["long_trap_atr"], p["long_held_share"], p["long_dtc_rank"]))
-
-                def sq_ok(t):
-                    return t is not None and all(pd.notna(x) for x in t) and t[0] >= sq["min_atr_in_profit"] \
-                        and t[1] >= sq["min_oi_still_open"] and t[2] >= sq["dtc_top_rank"]
-                swing = r["swing_high_10d"] if L else r["swing_low_10d"]
-                if sq_ok(ptrap) and pd.notna(swing):
-                    trig = ((r["close"] > swing) if L else (r["close"] < swing)) and r["rvol_20"] >= sq["trigger_rvol"] \
-                        and pd.notna(r["oi_chg_1d_pct"]) and r["oi_chg_1d_pct"] < 0
-                    if trig:
-                        stop = r["low"] if L else r["high"]
-                        t1 = r["close"] + sgn * sq["target_atr_low"] * atr
-                        hi3 = r["close"] + sgn * sq["target_atr_high"] * atr
-                        prior = r["high_60d"] if L else r["low_60d"]
-                        t2 = prior if pd.notna(prior) and (prior - t1) * sgn > 0 and (hi3 - prior) * sgn >= 0 else hi3
-                        rows.append(_row(r, side, "trapped_short_squeeze", "triggered", stop, t1, t2, sq["time_stop_sessions"]))
-                if sq_ok((trap, held, dtcr)) and pd.notna(swing):
-                    rows.append(_row(r, side, "trapped_short_squeeze", "setup", None, None, None, sq["time_stop_sessions"],
-                                     trigger=f"close {'above' if L else 'below'} {swing:,.2f} on {sq['trigger_rvol']}x volume "
-                                             f"while OI starts falling (the trapped {'shorts' if L else 'longs'} covering)"))
-                # 4. markup pullback
+                # 3. markup pullback (the trapped-short squeeze was removed on 15 Dec 2026, tracker 19)
                 mp = pb["markup_pullback"]
                 lb = mp["dip_lookback"]
                 if i >= lb + 1:
@@ -506,8 +423,6 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
             reasons.append("conflict: strong absorption but relative strength collapsing, wait")
         if not L and r["absorption_short"] >= j["conflict_absorption_min"] and pd.notna(rs_pct) and rs_pct >= 100 - j["conflict_rs_max_pct"]:
             reasons.append("conflict: strong distribution but relative strength rising, wait")
-        if bool(r.get(f"_trail_block_{side}", False)):
-            reasons.append("block rule: a confirmed Algo Trail on the other side")
         wk = r.get("weekly_category")
         if isinstance(wk, str):
             against = wk in (("Bearish", "Strong bearish") if L else ("Bullish", "Strong bullish"))
@@ -515,8 +430,6 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
                 reasons.append(f"the weekly picture is against this side ({wk})")
             elif against:
                 notes.append(f"the weekly picture is {wk}: this trade goes against last week")
-        if bool(r.get(f"crowded_in_profit_{side}", False)):
-            notes.append("crowded and in profit on the other side: that crowd is a risk, not fuel")
         if bool(r.get("arbitrage_day", False)):
             notes.append("arbitrage discount applied to today's delivery (flat price, rising OI, rich premium)")
         t = ti.loc[k["trade_date"]] if k["trade_date"] in ti.index else None
@@ -525,7 +438,7 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
         out.append({"veto": "; ".join(reasons) or None, "notes": "; ".join(notes) or None, "tide": tide_s,
                     "side_threshold": thr, "conviction": r[f"conviction_rank_{side}"],
                     "conviction_raw": r[f"conviction_raw_{side}"],
-                    **{ing: r[f"{ing}_{side}"] for ing in ("energy", "absorption", "sponsorship", "fuel", "ignition")},
+                    **{ing: r[f"{ing}_{side}"] for ing in INGREDIENTS},
                     "phase": r["phase"], "sector": r.get("tv_sector"), "lot_size": r.get("lot_size")})
     res = pd.concat([cands.reset_index(drop=True), pd.DataFrame(out)], axis=1)
     for col in ("veto", "notes", "trigger_text"):  # keep "nothing" as None, never NaN
@@ -596,50 +509,80 @@ def play_forward(trig: pd.DataFrame, f: pd.DataFrame, c: dict) -> pd.DataFrame:
     return pd.DataFrame(res)
 
 
+def independent(g: pd.DataFrame) -> tuple[int, float]:
+    """(independent cases, wins counted once per case) for finished past trades. Trades whose holding windows
+    overlap in time (signal date to exit date, any stock) ride one market move, so together they are one case,
+    and it counts as a win in proportion to its wins. Tracker 16."""
+    if not len(g):
+        return 0, 0.0
+    d = g.sort_values("signal_date")
+    starts = pd.to_datetime(d["signal_date"]).to_numpy()
+    ends = pd.to_datetime(d["exit_date"]).fillna(pd.to_datetime(d["signal_date"])).to_numpy()
+    won = (d["result"] == "win").to_numpy()
+    n, wins, end, cw, cn = 0, 0.0, None, 0, 0
+    for s, e, w in zip(starts, ends, won):
+        if end is not None and s > end:
+            n, wins, cw, cn = n + 1, wins + cw / cn, 0, 0
+            end = None
+        end = e if end is None else max(end, e)
+        cw, cn = cw + int(w), cn + 1
+    return n + 1, wins + cw / cn
+
+
 def odds_table(outc: pd.DataFrame, as_of, c: dict) -> pd.DataFrame:
+    """Past win rates per playbook and side (tide "all") and per tide and score band, from finished trades only.
+    `independent` / `independent_wins` count overlapping trades once (see `independent`); p is the Jeffreys
+    posterior mean and p_low / p_high its equal-tailed interval (level `odds.interval`), with no prior: the
+    break-even prior is added per trade in `lookup_odds`, because it depends on the trade's reward to risk."""
     o = c["odds"]
-    k, z = o["prior_strength"], o["range_z_80"]
+    level = o["interval"]
     done = outc[outc.result.isin(["win", "loss", "timeout"])] if len(outc) else outc
     if len(done) and "exit_date" in done:
         done = done[pd.to_datetime(done["exit_date"]) <= pd.Timestamp(as_of)]
-    rows = []
+    cols = ["as_of", "playbook", "side", "tide", "score_band", "cases", "wins", "timeouts", "playbook_cases",
+            "playbook_rate", "p", "p_low", "p_high", "provisional", "independent", "independent_wins"]
     if not len(done):
-        return pd.DataFrame(columns=["as_of", "playbook", "side", "tide", "score_band", "cases", "wins", "timeouts",
-                                     "playbook_cases", "playbook_rate", "p", "p_low", "p_high", "provisional"])
+        return pd.DataFrame(columns=cols)
+    rows = []
+
+    def row(tide, band, b, n_pb, rate_pb):
+        n_i, w_i = independent(b)
+        lo, hi = stats.jeffreys_interval(w_i, n_i, level)
+        return {"as_of": as_of, "playbook": pbk, "side": side, "tide": tide, "score_band": band, "cases": len(b),
+                "wins": int((b.result == "win").sum()), "timeouts": int((b.result == "timeout").sum()),
+                "playbook_cases": n_pb, "playbook_rate": rate_pb, "p": (w_i + 0.5) / (n_i + 1), "p_low": lo,
+                "p_high": hi, "provisional": n_pb < o["min_independent_cases"], "independent": n_i,
+                "independent_wins": w_i}
     for (pbk, side), g in done.groupby(["playbook", "side"]):
-        n_all, w_all = len(g), int((g.result == "win").sum())
-        rate = w_all / n_all
+        n_pb, w_pb = independent(g)
+        rate_pb = (w_pb + 0.5) / (n_pb + 1)
         for (tide, band), b in g.groupby(["tide", "score_band"]):
-            n, w = len(b), int((b.result == "win").sum())
-            p = (w + k * rate) / (n + k)
-            half = z * math.sqrt(max(p * (1 - p), 1e-9) / (n + k))
-            rows.append({"as_of": as_of, "playbook": pbk, "side": side, "tide": tide, "score_band": band, "cases": n,
-                         "wins": w, "timeouts": int((b.result == "timeout").sum()), "playbook_cases": n_all,
-                         "playbook_rate": rate, "p": p, "p_low": max(0.0, p - half), "p_high": min(1.0, p + half),
-                         "provisional": n_all < o["min_cases_for_proven"]})
-        rows.append({"as_of": as_of, "playbook": pbk, "side": side, "tide": "all", "score_band": "all", "cases": n_all,
-                     "wins": w_all, "timeouts": int((g.result == "timeout").sum()), "playbook_cases": n_all,
-                     "playbook_rate": rate, "p": rate,
-                     "p_low": max(0.0, rate - z * math.sqrt(max(rate * (1 - rate), 1e-9) / max(n_all, 1))),
-                     "p_high": min(1.0, rate + z * math.sqrt(max(rate * (1 - rate), 1e-9) / max(n_all, 1))),
-                     "provisional": n_all < o["min_cases_for_proven"]})
-    return pd.DataFrame(rows)
+            rows.append(row(tide, band, b, n_pb, rate_pb))
+        rows.append(row("all", "all", g, n_pb, rate_pb))
+    return pd.DataFrame(rows, columns=cols)
 
 
-def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, c: dict) -> dict:
-    k, z = c["odds"]["prior_strength"], c["odds"]["range_z_80"]
-    base = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == "all")]
+def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, rr, c: dict) -> dict:
+    """The win probability for one trade: the playbook's independent past cases on top of a prior centred on the
+    trade's break-even win rate 1 / (1 + R:R), worth `odds.prior_strength` cases. With few cases the answer stays
+    near break-even (no edge assumed); only evidence moves it. The bucket (tide, score band) is shown, not used:
+    slicing a few dozen cases into buckets finds patterns in noise."""
+    o = c["odds"]
+    be = 1 / (1 + rr) if rr is not None and rr > 0 else 0.5
+    base = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == "all")] if len(odds) else odds
+    b = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == tide) & (odds.score_band == band)] \
+        if len(odds) else odds
+    nb, wb = (int(b.cases.iloc[0]), int(b.wins.iloc[0])) if len(b) else (0, 0)
     if not len(base):
-        return {"p": None, "p_low": None, "p_high": None, "cases": 0, "playbook_cases": 0, "playbook_rate": None,
-                "provisional": True, "bucket_cases": 0, "bucket_wins": 0}
-    rate, n_all = float(base.p.iloc[0]), int(base.cases.iloc[0])
-    b = odds[(odds.playbook == playbook) & (odds.side == side) & (odds.tide == tide) & (odds.score_band == band)]
-    n, w = (int(b.cases.iloc[0]), int(b.wins.iloc[0])) if len(b) else (0, 0)
-    p = (w + k * rate) / (n + k)
-    half = z * math.sqrt(max(p * (1 - p), 1e-9) / (n + k))
-    return {"p": p, "p_low": max(0.0, p - half), "p_high": min(1.0, p + half), "cases": n, "bucket_cases": n,
-            "bucket_wins": w, "playbook_cases": n_all, "playbook_rate": rate,
-            "provisional": n_all < c["odds"]["min_cases_for_proven"]}
+        return {"p": None, "p_low": None, "p_high": None, "break_even": be, "independent": 0, "playbook_cases": 0,
+                "playbook_rate": None, "provisional": True, "bucket_cases": nb, "bucket_wins": wb}
+    n, w = int(base.independent.iloc[0]), float(base.independent_wins.iloc[0])
+    k = o["prior_strength"]
+    a, bb = w + 0.5 + k * be, n - w + 0.5 + k * (1 - be)
+    tail = (1 - o["interval"]) / 2
+    return {"p": a / (a + bb), "p_low": stats.beta_ppf(tail, a, bb), "p_high": stats.beta_ppf(1 - tail, a, bb),
+            "break_even": be, "independent": n, "playbook_cases": n, "playbook_rate": float(base.playbook_rate.iloc[0]),
+            "provisional": n < o["min_independent_cases"], "bucket_cases": nb, "bucket_wins": wb}
 
 
 # ----------------------------------------------------------------------------- decision and size
@@ -653,8 +596,8 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         risk = (entry - stop) if L else (stop - entry)
         reward = (t1 - entry) if L else (entry - t1)
         band = band_of(k["conviction"], o["score_bands"])
-        od = lookup_odds(odds, k["playbook"], k["side"], k["tide"], band, c)
         rr = reward / risk if risk and risk > 0 else None
+        od = lookup_odds(odds, k["playbook"], k["side"], k["tide"], band, rr, c)
         ev = passes = None
         why_reject = []
         if k["veto"]:
@@ -665,15 +608,18 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
             why_reject.append("the target is not beyond the entry, or the stop is on the wrong side")
         if od["p"] is None:
             why_reject.append("no past cases of this playbook yet: odds unknown")
+        elif od["independent"] < o["min_independent_cases"]:
+            why_reject.append(f"only {od['independent']} independent past cases of this playbook: "
+                              f"acting needs {o['min_independent_cases']}")
         if rr and rr > 0 and od["p"] is not None:
-            costs_r = (o["costs_pct_roundtrip"] / 100 * entry) / risk
-            ev = od["p"] * rr - (1 - od["p"]) - costs_r
-            passes = ev >= o["min_expected_value_r"] and od["p_low"] > 1 / (1 + rr)
+            ev = od["p"] * rr - (1 - od["p"])           # gross: costs belong to the backtest (backtest/costs.py)
+            passes = ev >= o["min_expected_value_r"] and od["p_low"] > od["break_even"]
             if not passes:
                 why_reject.append(f"expected value {ev:+.2f}R or the low end of the range ({od['p_low']:.0%}) "
-                                  f"does not beat {1 / (1 + rr):.0%}")
+                                  f"does not beat break-even {od['break_even']:.0%}")
         rows.append({**k.to_dict(), "score_band": band, "risk_per_share": risk if risk and risk > 0 else None, "rr": rr,
-                     **{x: od[x] for x in ("p", "p_low", "p_high", "playbook_rate", "provisional")},
+                     **{x: od[x] for x in ("p", "p_low", "p_high", "playbook_rate", "provisional", "break_even",
+                                           "independent")},
                      "cases": od["bucket_cases"], "bucket_wins": od["bucket_wins"], "playbook_cases": od["playbook_cases"],
                      "ev_r": ev, "passes": bool(passes) and not why_reject, "reject_reason": "; ".join(why_reject) or None})
     d = pd.DataFrame(rows)
@@ -714,14 +660,24 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         used_risk += risk_r
         per_sector[k["sector"]] = per_sector.get(k["sector"], 0) + 1
         d.at[i, "lots"], d.at[i, "risk_rupees"], d.at[i, "decision"] = lots, risk_r, "act"
+    if o.get("act_frozen", True):
+        # Tracker 17: no "act" until a backtest on real data shows evidence for the playbook (backtest/evidence.py).
+        # A plan that would have been acted on stays on the watch list, without a size.
+        frozen = d["decision"] == "act"
+        d.loc[frozen, "decision"] = "frozen"
+        d.loc[frozen, ["lots", "risk_rupees"]] = None
+        d.loc[frozen, "reject_reason"] = FROZEN
     return d
 
 
+FROZEN = "act is frozen until a backtest shows evidence for this playbook; kept on the watch list"
+
+
 NAMES = {"coiled_breakout": "Coiled breakout", "shakeout_reclaim": "Shakeout reclaim",
-         "trapped_short_squeeze": "Trapped-short squeeze", "markup_pullback": "Markup pullback",
+         "markup_pullback": "Markup pullback",
          "steady_buildup": "Steady long build-up"}
 MIRROR = {"coiled_breakout": "Coiled breakdown", "shakeout_reclaim": "Upthrust failure",
-          "trapped_short_squeeze": "Trapped-long squeeze", "markup_pullback": "Markdown rally",
+          "markup_pullback": "Markdown rally",
           "steady_buildup": "Steady short build-up"}
 
 
@@ -733,14 +689,15 @@ def why_chain(k: dict, R: dict | None) -> dict:
     """The 'why' chain: base rate -> this bucket -> probability, plus the evidence and the notes."""
     parts = []
     if k.get("playbook_rate") is not None:
-        parts.append(f"base rate {k['playbook_rate']:.0%} ({playbook_name(k['playbook'], k['side'])}, "
-                     f"{k['playbook_cases']} past cases)")
+        parts.append(f"{playbook_name(k['playbook'], k['side'])}: {k['playbook_rate']:.0%} wins over "
+                     f"{k['playbook_cases']} independent past cases")
         if k.get("p") is not None:
-            delta = k["p"] - k["playbook_rate"]
+            be = k.get("break_even")
+            parts.append(f"with a prior at break-even{'' if be is None else f' ({be:.0%})'}: {k['p']:.0%} "
+                         f"(range {k['p_low']:.0%}-{k['p_high']:.0%})")
             parts.append(f"{k['tide'].replace('_', '-')} tide and score {k['score_band']}: "
-                         f"{k.get('bucket_wins', 0)} wins in {k['cases']} cases, {delta * 100:+.0f}")
-            parts.append(f"giving {k['p']:.0%} (range {k['p_low']:.0%}-{k['p_high']:.0%})")
-    ev = [f"{ing.title()} {k[ing]:.0f}" for ing in ("energy", "absorption", "sponsorship", "fuel", "ignition")
+                         f"{k.get('bucket_wins', 0)} wins in {k['cases']} trades (shown, not used)")
+    ev = [f"{ing.title()} {k[ing]:.0f}" for ing in INGREDIENTS
           if pd.notna(k.get(ing))]
     return {"odds": "; ".join(parts) or "no past cases yet", "evidence": ", ".join(ev), "notes": k.get("notes"),
             "readings": R}

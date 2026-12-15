@@ -66,7 +66,7 @@ export const LABEL = {
 };
 const REASON = {
   eligible: 'Eligible and valid today', not_eligible: 'Not eligible, in the F&O ban or invalid data today',
-  confidence: 'Confidence ≥ 80', not_confidence: 'Confidence below 80',
+  data_coverage: 'Data coverage ≥ 80', not_data_coverage: 'Data coverage below 80',
   sector_not_weakening: 'Sector not weakening', not_sector_not_weakening: 'Sector confirmed weakening',
   participation: 'Participation ≥ 55 (or not valid)', not_participation: 'Participation below 55',
   entry_quality_and_risk: 'Entry quality ≥ 65 and risk < 60', not_entry_quality_and_risk: 'Entry quality below 65, or risk 60+ or unknown',

@@ -10,7 +10,7 @@ const CAT = {
 const n = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? '–' : Number(x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
 const sg = (x, d = 1) => (x === null || x === undefined ? '–' : `${x > 0 ? '+' : ''}${n(x, d)}`);
 const yes = (b, t, f) => (b === null || b === undefined ? h('span', { class: 'muted', text: '–' }) : h('span', { class: b ? 'up' : 'down', text: b ? t : f }));
-const BUILD = { long_buildup: ['Long BU', 'up', 'Long build-up: price up, OI up'], short_buildup: ['Short BU', 'down', 'Short build-up: price down, OI up'], short_covering: ['Covering', 'up', 'Short covering: price up, OI down'], long_unwinding: ['Unwinding', 'down', 'Long unwinding: price down, OI down'] };
+const BUILD = { price_up_oi_up: ['Long BU', 'up', 'Long build-up: price up, OI up'], price_down_oi_up: ['Short BU', 'down', 'Short build-up: price down, OI up'], price_up_oi_down: ['Covering', 'up', 'Short covering: price up, OI down'], price_down_oi_down: ['Unwinding', 'down', 'Long unwinding: price down, OI down'] };
 
 let current = null, currentTv = null;
 export async function renderTray(sym, el, head, {standalone=false}={}) {
@@ -41,7 +41,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
     parts.push(h('div', { class: 'mpt-reads' }, ...Object.entries(w.readings).map(([k, v]) => dbar(k.replace('_', '-'), v))));
     parts.push(h('div', { class: 'eyebrow', text: 'Day by day' }));
     parts.push(h('div', { class: 'mpt-tw' }, h('table', { class: 'mq-table mpt-t' },
-      h('thead', {}, h('tr', {}, ...[['Day'], ['Close'], ['%', 'Change on the day'], ['VWAP', 'Close against the day’s VWAP'], ['20d', 'Close against the 20-day average'], ['Delivery', 'Delivery % and against its 20-day normal'], ['OI %', 'Futures OI change'], ['Futures', 'Build-up type'], ['Steady', 'Steady OI build-up: side and score (★ = strong)'], ['L90', 'Last 90: side and score']].map(([t, ti]) => h('th', { text: t, title: ti || '' })))),
+      h('thead', {}, h('tr', {}, ...[['Day'], ['Close'], ['%', 'Change on the day'], ['VWAP', 'Close against the day’s VWAP'], ['20d', 'Close against the 20-day average'], ['Delivery', 'Delivery % and against its 20-day normal'], ['OI %', 'Futures OI change'], ['Futures', 'Build-up type'], ['Steady', 'Steady OI build-up: side and score (★ = strong)']].map(([t, ti]) => h('th', { text: t, title: ti || '' })))),
       h('tbody', {}, ...w.days.slice().reverse().map((r) => {
         const b = BUILD[r.buildup] || null;
         return h('tr', {},
@@ -51,8 +51,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
           h('td', { title: 'Delivery % (and against its 20-day normal)', text: r.delivery_pct === null ? '–' : `${n(r.delivery_pct, 0)}% · ${n(r.deliv_vs_normal, 1)}x` }),
           h('td', { text: sg(r.oi_chg_pct, 1) }),
           h('td', {}, b ? h('span', { class: b[1], title: b[2], text: b[0] }) : '–'),
-          h('td', {}, r.steady ? h('span', { class: r.steady.strong ? (r.steady.side === 'long' ? 'up' : 'down') : 'muted', text: r.steady.side ? `${r.steady.side === 'long' ? 'L' : 'S'} ${n(r.steady.score)}${r.steady.strong ? '★' : ''}` : '–' }) : '–'),
-          h('td', {}, r.last90 && r.last90.side ? h('span', { class: r.last90.qualifies ? (r.last90.side === 'long' ? 'up' : 'down') : 'muted', text: `${r.last90.side === 'long' ? 'L' : 'S'} ${n(r.last90.score)}` }) : '–'));
+          h('td', {}, r.steady ? h('span', { class: r.steady.strong ? (r.steady.side === 'long' ? 'up' : 'down') : 'muted', text: r.steady.side ? `${r.steady.side === 'long' ? 'L' : 'S'} ${n(r.steady.score)}${r.steady.strong ? '★' : ''}` : '–' }) : '–'));
       })))));
   }
   // today so far
@@ -84,7 +83,7 @@ export async function renderTray(sym, el, head, {standalone=false}={}) {
     parts.push(h('div', { class: 'eyebrow mpt-gap', text: 'Strategy signals today' }));
     parts.push(h('ul', { class: 'mpt-why' }, ...d.signals.map((k) => h('li', {},
       h('b', { text: `${k.playbook_name} (${k.side})` }), ` · conviction rank ${n(k.conviction)} · `,
-      h('span', { class: 'muted', text: k.decision === 'act' ? 'ACT' : k.reject_reason || k.trigger_text || '' })))));
+      h('span', { class: 'muted', text: k.decision === 'act' ? 'ACT' : k.decision === 'frozen' ? 'Watch (act frozen)' : k.reject_reason || k.trigger_text || '' })))));
   }
   parts.push(h('div', { class: 'mpt-foot' },
     h('span', { class: 'muted small', text: 'Weekly picture: rebuilt every night from the last 5 sessions. Provisional. “Full page” at the top opens the stock’s own page.' })));

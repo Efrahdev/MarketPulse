@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 import requests
-from market_pulse import market_calendar, perf
+from market_pulse import forward_log, market_calendar, perf
 from market_pulse.connectors.kite import collector, history
 from market_pulse.control.instance import session_lock
 from market_pulse.control.services import ControlError, LiveConnection, Services  # noqa: F401  (LiveConnection kept here too)
@@ -99,6 +99,10 @@ def backup_after_close(db, nightly=None):
     day = now.date()
     if not history.regular_day(day) or now < history.session_time(day, history.regular_close(day, futures=True)):
         return None
+    try:                                       # forward log first, so the day's backup holds it (tracker 23)
+        forward_log.freeze_day(db, day, now)
+    except Exception as exc:
+        print("Forward log failed (" + type(exc).__name__ + "). The backup goes ahead.", flush=True)
     try:
         return backup.nightly_backup(db, day, lock=nightly.lock if nightly else None,
                                      busy=(lambda: nightly.worker is not None) if nightly else (lambda: False))

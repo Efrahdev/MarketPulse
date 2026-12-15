@@ -3,7 +3,7 @@
   "selection": {
     "version": "selection-1.0",
     "common": {
-      "min_confidence": 80, "min_entry_quality": 65, "max_risk": 60, "min_participation": 55,
+      "min_data_coverage": 80, "min_entry_quality": 65, "max_risk": 60, "min_participation": 55,
       "require_setup": true, "sector_veto_states": ["weakening"]
     },
     "emerging": {
@@ -23,7 +23,7 @@
     "version": "transitions-1.0",
     "confirm_minutes": 15,
     "remove_minutes": 15,
-    "exit_margin": {"momentum": 3, "entry_quality": 3, "risk": 3, "participation": 3, "confidence": 5},
+    "exit_margin": {"momentum": 3, "entry_quality": 3, "risk": 3, "participation": 3, "data_coverage": 5},
     "strengthening_points": 5,
     "deteriorating_points": -5
   },

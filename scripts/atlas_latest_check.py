@@ -89,8 +89,8 @@ def fetch(base, timeout=30):
 
 def live_file(path):
     """True for the app's operating database (data/database/market_pulse.duckdb), which --db never opens."""
-    p = Path(path)
-    return p.name.lower() == "market_pulse.duckdb" and p.parent.name.lower() == "database"
+    from market_pulse.storage import research
+    return research.is_live(path)
 
 
 ROSTER = ("universe.json", "stock_reference.csv", "nse_industries.csv", "nse_macro_sectors.csv")
@@ -113,7 +113,8 @@ def from_db(path, through, manifest=None, zips=None):
     if not cfg["manifest"] or not cfg["zip_dir"]:
         cfg = None                                     # as the app: no warm-start configured, database alone
     assumed = membership_history.runtime_observation(lambda: datetime.now(timezone.utc))
-    with duckdb.connect(str(path), read_only=True) as conn:
+    from market_pulse.storage import research
+    with research.connect(path) as conn:
         m, _ = atlas_warmstart.inputs(conn, through, assumed=assumed, cfg=cfg)
     prepared = atlas_latest.prepare(m, effective=atlas_inputs.effective_time, session=through)
     return prepared.body_at(datetime.now(timezone.utc))

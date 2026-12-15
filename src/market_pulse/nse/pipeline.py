@@ -5,12 +5,34 @@ from decimal import Decimal, InvalidOperation
 from threading import RLock, Thread
 import json
 
+from market_pulse import oi_states
 from market_pulse.revisions import REVISIONS
 
 from . import build_clean, download, inbox, load_raw, settings as S, strategy
 
 
+# Columns renamed in place (tracker 20: neutral price-OI state names, market_pulse/oi_states.py). Run before the
+# schema files so their views and indexes see the new names; rows are kept.
+RENAMED = tuple(("sig", "stock_oi_1d", f"{old}_days_20", f"{new}_days_20") for old, new in oi_states.FORMER.items()) + tuple(
+    ("sig", "stock_setup_1d", f"first_{old}", f"first_{new}") for old, new in oi_states.FORMER.items()
+    if new in (oi_states.PRICE_UP_OI_UP, oi_states.PRICE_DOWN_OI_UP))
+
+
+def migrate(db):
+    """Rename old columns and stored state values to the neutral names. Idempotent: a renamed column or a
+    rewritten value is left alone, and a database without the tables is untouched."""
+    cols = {(s, t, c) for s, t, c in db.execute(
+        "SELECT table_schema, table_name, column_name FROM information_schema.columns").fetchall()}
+    for schema, table, old, new in RENAMED:
+        if (schema, table, old) in cols and (schema, table, new) not in cols:
+            db.execute(f'ALTER TABLE {schema}.{table} RENAME COLUMN "{old}" TO "{new}"')
+    if ("sig", "stock_oi_1d", "buildup") in cols:
+        for old, new in oi_states.FORMER.items():
+            db.execute("UPDATE sig.stock_oi_1d SET buildup = ? WHERE buildup = ?", [new, old])
+
+
 def init(db):
+    migrate(db)
     for key in ("schema_sql", "strategy_schema_sql"):
         db.execute(S.path(key).read_text(encoding="utf-8"))
     S.path("inbox").mkdir(parents=True, exist_ok=True)

@@ -156,8 +156,9 @@ def python_join(P, R):
             why = "r_contradictory"
         else:
             Rv = a[col["R"]]
-        x5 = s.get("rs5_pct") if isinstance(s, dict) else None
-        x20 = s.get("rs20_pct") if isinstance(s, dict) else None
+        # X from the same Atlas run as R (tracker item 14): the map's x5 / x20 columns, never the workspace RS
+        x5 = a[col["x5"]] if isinstance(a, list) and "x5" in col else None
+        x20 = a[col["x20"]] if isinstance(a, list) and "x20" in col else None
         stocks[sym] = {"x5": x5 if is_num(x5) else None, "x20": x20 if is_num(x20) else None, "R": Rv, "why": why,
                        "sector": s.get("sector") if isinstance(s, dict) else None, "r_state": state,
                        "both": isinstance(s, dict) and isinstance(a, list)}
@@ -193,7 +194,7 @@ def python_join(P, R):
             why = "no_support"
         else:
             Rv = pt["R"]
-        x5, x20 = (g or {}).get("rs5"), (g or {}).get("x")
+        x5, x20 = (pt or {}).get("x5"), (pt or {}).get("x20")
         sectors[gid] = {"name": (g or {}).get("name") or names.get(gid) or gid, "x5": x5 if is_num(x5) else None,
                         "x20": x20 if is_num(x20) else None, "R": Rv, "why": why,
                         "cov": {kk: (pt or {}).get(kk) for kk in ("elig", "rk", "inel")}, "valid": (g or {}).get("valid"),

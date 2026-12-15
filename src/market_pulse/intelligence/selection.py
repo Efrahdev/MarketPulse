@@ -16,7 +16,7 @@ Buckets, in precedence order (each stock gets at most one primary bucket, plus s
               an "emerging recovery", which also needs RS5 and acceleration scores >= 70 and positive directional
               volume.
   early_observation  passes every emerging test except the setup: shown, never shortlisted.
-Common gates: eligible and valid today, not in the F&O ban, confidence >= 80, entry quality >= 65, risk < 60
+Common gates: eligible and valid today, not in the F&O ban, data coverage >= 80, entry quality >= 65, risk < 60
 (unknown risk fails), participation >= 55 when valid, a qualifying setup, sector not confirmed weakening.
 
 Primary group: the industry; the sector only when the industry is structurally too small (fewer than the
@@ -44,7 +44,7 @@ FUNNEL = ("tracked", "eligible", "valid", "sector_context", "group_context", "st
           "entry_risk", "setup", "monitoring", "caps", "shortlist")
 FUNNEL_LABEL = {
     "tracked": "Tracked universe", "eligible": "Eligible (price, liquidity, history)",
-    "valid": "Valid data today and confidence", "sector_context": "Sector not weakening",
+    "valid": "Valid data today and data coverage", "sector_context": "Sector not weakening",
     "group_context": "Industry (or sector) qualifies", "strength": "Relative strength and momentum",
     "participation": "Participation", "entry_risk": "Entry quality and risk", "setup": "Qualifying setup",
     "monitoring": "Not fading or extended", "caps": "Sector and industry caps", "shortlist": "Shortlist (maximum)",
@@ -151,7 +151,7 @@ def evaluate(result, t, cfg=None, settings=None):
     p = result.inputs.panel
     ss, fv = result.stock, result.feats.values
     N = p.N
-    M, P, Q, R, C = (ss[k][t] for k in ("momentum", "participation", "entry_quality", "risk", "confidence"))
+    M, P, Q, R, C = (ss[k][t] for k in ("momentum", "participation", "entry_quality", "risk", "data_coverage"))
     rs5, rs20 = fv["rs_market_5"][t], fv["rs_market_20"][t]
     peer5, peer20 = fv["rs_peer_5"][t], fv["rs_peer_20"][t]
     acc, abs5, abs20 = fv["acceleration"][t], fv["abs_ret_5"][t], fv["abs_ret_20"][t]
@@ -202,7 +202,7 @@ def evaluate(result, t, cfg=None, settings=None):
     setups = [r["setups"] for r in ranked]
     has_setup = np.array([bool(s) for s in setups])
     eligible = result.eligible[t] & result.valid[t] & ~p.in_ban[t]
-    valid = eligible & _ge(C, com["min_confidence"])
+    valid = eligible & _ge(C, com["min_data_coverage"])
     p_ok = np.isnan(P) | _ge(P, com["min_participation"])
     entry_risk = _ge(Q, com["min_entry_quality"]) & (_gt(com["max_risk"] - R, 0))  # unknown risk fails
     setup_ok = has_setup if com["require_setup"] else np.ones(N, dtype=bool)
@@ -288,7 +288,7 @@ def evaluate(result, t, cfg=None, settings=None):
             "group_name": gName[j], "group_fallback": fallback, "group_state": gState[j],
             "group_emergence": _num(gE[j]), "group_momentum": _num(gM[j]),
             "momentum": _num(M[j]), "participation": _num(P[j]), "entry_quality": _num(Q[j]), "risk": _num(R[j]),
-            "confidence": _num(C[j]), "rs5_pct": _pct(rs5[j]), "rs20_pct": _pct(rs20[j]),
+            "data_coverage": _num(C[j]), "rs5_pct": _pct(rs5[j]), "rs20_pct": _pct(rs20[j]),
             "peer_rs20_pct": _pct(peer20[j]), "acceleration_pct": _pct(acc[j]), "extension_atr": _num(ext[j], 2),
             "setups": setups[j],
             "reasons": reasons(j, locals()),
@@ -313,7 +313,7 @@ def reasons(j, scope):
     """Short reason codes for one stock: what passed and what failed."""
     s = scope
     out = []
-    checks = (("eligible", s["eligible"]), ("confidence", s["valid"]), ("sector_not_weakening", s["sector_ok"]),
+    checks = (("eligible", s["eligible"]), ("data_coverage", s["valid"]), ("sector_not_weakening", s["sector_ok"]),
               ("participation", s["p_ok"]), ("entry_quality_and_risk", s["entry_risk"]), ("setup", s["setup_ok"]),
               ("group_emerging", s["g_em"]), ("group_leading", s["g_ld"]),
               ("stock_emerging", s["s_em"]), ("stock_leading", s["s_ld"]))

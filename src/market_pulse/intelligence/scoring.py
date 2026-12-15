@@ -1,4 +1,7 @@
-"""L5 scores: Momentum (M), Emergence (E), Participation (P), Entry quality (Q), Risk (R), Confidence (C).
+"""L5 scores: Momentum (M), Emergence (E), Participation (P), Entry quality (Q), Risk (R), Data coverage (D).
+
+Data coverage is the share of a stock's inputs that are present and fresh (times the calibration
+bootstrap). It was called Confidence until 15 Dec 2026 (tracker item 18): it is not a win probability.
 
 Weights and critical inputs: config/rotation_model.json ("weights", "critical"). A composite reweights
 missing non-critical components and publishes Coverage (normalisation.weighted); a missing critical input
@@ -116,7 +119,7 @@ def stock_scores(panel, feats, eligible, median_turnover, settings=None, rows=No
     for t in rows:
         if cals["rs_market_20"][t].method != "history":
             bootstrap[t] = 0.85
-    s["confidence"] = 100.0 * ok * np.nan_to_num(s["momentum_coverage"]) * freshness[:, None] * bootstrap[:, None]
+    s["data_coverage"] = 100.0 * ok * np.nan_to_num(s["momentum_coverage"]) * freshness[:, None] * bootstrap[:, None]
     for key in ("momentum", "participation", "entry_quality", "risk"):
         s[key] = np.where(eligible, s[key], np.nan)
     return s, cals
@@ -178,7 +181,7 @@ def group_scores(ev, provisional=False, settings=None, rows=None, bootstrap_rows
         if cals["acceleration"][t].method != "history" or (bootstrap_rows is not None and t in bootstrap_rows):
             calibration[t] = 0.85
     coverage = np.nan_to_num(v["coverage"]) * np.nan_to_num(s["momentum_coverage"])
-    s["confidence"] = np.where(thin, np.nan, 100.0 * coverage * freshness[:, None] * calibration[:, None])
+    s["data_coverage"] = np.where(thin, np.nan, 100.0 * coverage * freshness[:, None] * calibration[:, None])
     s["thin"] = thin
     s["_parts"] = {"momentum": m_parts, "emergence": e_parts, "participation": p_parts}
     return s, cals

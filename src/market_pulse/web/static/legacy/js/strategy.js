@@ -1,5 +1,5 @@
-// The strategy tabs' shared data and parts: the cache, the cards and the trade journal. The Short-term page is
-// drawn by shortterm.js, Last 90 by last90.js and Setup by setup.js, all from the parts exported below.
+// The strategy data and parts: the cache, the cards and the trade journal. Setup (setup.js), the alert banner and
+// the session runs use the parts exported below; the Short-term and Last 90 pages were removed on 15 Dec 2026.
 // Each fetches its own data from the local server and redraws itself; nothing here changes the other tabs.
 import { api, h, toast, state, hooks, openStock } from './core.js';
 
@@ -59,13 +59,12 @@ export function alertBanner() {
     h('a', { href: '#strategy', class: 'mq-alert-a', text: 'Open trades' }));
 }
 
-// ============================================================ LAST 90 and SETUP
-// Moved out on 1 Dec 2026 (Arhaan): Last 90 is drawn by last90.js, Setup (with everything the old Data tab held) by
-// setup.js. The previous code is kept in data/backups/code_2026-12-01_last90/static/js/strategy.js.
+// ============================================================ SETUP
+// Setup (with everything the old Data tab held) is drawn by setup.js.
 
 export const kv = (k, v) => h('div', { class: 'mq-kv' }, h('span', { text: k }), h('b', { text: v }));
 
-// ============================================================ SHORT-TERM STRATEGY: parts shared with shortterm.js
+// ============================================================ SHORT-TERM STRATEGY: shared parts
 export function swingCard(k, bucket) {
   const why = k.why || {};
   return h('div', { class: 'card mq-card ' + bucket },
@@ -73,13 +72,13 @@ export function swingCard(k, bucket) {
       h('span', { class: 'mq-score', title: `Conviction rank (0-100, against every F&O stock-day of the last 60 sessions). The bar for this side is ${n(k.side_threshold)}.`, text: n(k.conviction) })),
     k.intraday ? h('div', { class: 'note warn mq-confirm', text: k.confirm || 'Intraday trigger: confirm it holds into the close' }) : null,
     h('div', { class: 'muted small', text: `${k.sector || ''} · phase ${k.phase || '–'} · tide ${(k.tide || '').replace('_', '-')}` }),
-    h('div', { class: 'mq-bars' }, bar('Energy', k.energy), bar('Absorption', k.absorption), bar('Sponsorship', k.sponsorship), bar('Fuel', k.fuel), bar('Ignition', k.ignition)),
+    h('div', { class: 'mq-bars' }, bar('Energy', k.energy), bar('Absorption', k.absorption), bar('Sponsorship', k.sponsorship), bar('Ignition', k.ignition)),
     bucket === 'watch'
       ? h('div', { class: 'mq-trig' }, h('span', { class: 'eyebrow', text: 'What would trigger it' }), h('div', { text: k.trigger_text || '–' }))
       : h('div', {},
         h('div', { class: 'mq-plan' }, kv('Entry', `${n(k.entry, 2)} (reference: tonight's close)`), kv('Stop', n(k.stop, 2)), kv('Target 1', n(k.target1, 2)),
           k.target2 ? kv('Target 2', n(k.target2, 2)) : null, kv('Time stop', `${k.time_stop_sessions} sessions`), kv('R:R', n(k.rr, 2)),
-          kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, ${k.cases} cases in bucket, ${k.playbook_cases} in playbook)` : 'no history'),
+          kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, break-even ${pct(k.break_even)}, ${k.playbook_cases} independent past cases)` : 'no history'),
           kv('Expected value', k.ev_r !== null && k.ev_r !== undefined ? `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R` : '–'),
           kv('Size', k.lots ? `${k.lots} lot${k.lots === 1 ? '' : 's'} (risk ₹${n(k.risk_rupees)})` : 'set capital')),
         h('div', { class: 'mq-plan-r' }, takeButton({ symbol: k.symbol, side: k.side, playbook: k.playbook, entry: k.entry, stop: k.stop, target: k.target1, lots: k.lots, time_exit: `${k.time_stop_sessions} sessions` }))),
@@ -115,7 +114,7 @@ export function openTrades(data) {
   return box;
 }
 async function post(body, okText) {
-  try { await api('/api/trade', body); toast(okText); refresh('strategy'); refresh('last90'); hooks.render(); } catch (e) { toast(`Not saved: ${e.message}`); }
+  try { await api('/api/trade', body); toast(okText); refresh('strategy'); hooks.render(); } catch (e) { toast(`Not saved: ${e.message}`); }
 }
 function takeButton(p) {
   return h('button', { type: 'button', class: 'btn sm primary', onclick: () => {
