@@ -512,7 +512,8 @@ test('A/B: pins from the ledger fill the comparison with signed differences from
   assert.ok(refRow.classList.contains('rsv-ref'), 'the first pin is the reference');
   const hdfc = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'HDFCBANK');
   assert.match(hdfc.textContent, /Δ \+5\.50 log pp/, 'RS 20D difference 3.5 − (−2.0), in log percentage points');
-  assert.match(by('rsv-cmp-note').textContent, /log percentage points \(log pp\), not a % return/);
+  assert.match(by('rsv-cmp-note').textContent, /^All values from daily snapshot .+ against the equal-weight market\.$/);  // provenance stays in view
+  assert.match(by('rsv-cmp-foot').textContent, /log percentage points \(log pp\), not a % return/);    // the definitions sit in its (i) note
   await click(hdfc.all().find((n) => n.classList.contains('rsv-mkref')));
   assert.equal(R.rvState().ref.stocks, 'HDFCBANK');
   const icici = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'ICICIBANK');
@@ -604,4 +605,57 @@ test('A/B: sector points carry their group for the Leadership card, and a point 
   const dot = main.all().find((n) => n.tagName === 'circle' && n.classList.contains('rsx-dot') && n.attrs['data-key'] === 'sector:sector:banks');
   assert.ok(dot, 'the Banks point is drawn');
   assert.equal(dot.dataset.group, 'sector:banks', 'the card finds the point by data-group');
+});
+
+// ---------------------------------------------------------------- 8. row actions (owner, 15 Dec 2026)
+// Open chart and Open stock card sit on every stock row. Both open a new tab from the row itself, so the chart need
+// not be scrolled to; this page keeps its sort, pins, selection and scroll, nothing is redrawn and the server is not
+// asked. + stays the pin alone, and the name still selects the stock on the chart (its radar highlight).
+test('Stocks ranked: Chart and Stock card open from the row, change nothing on the page; + only pins', async () => {
+  await start(); await toStocks();
+  const opened = [], charts = [], open0 = window.open;
+  window.open = (url, target) => { opened.push([String(url), target]); return null; };
+  window.mpChartMark = { open: (sym) => { charts.push(sym); return true; } };
+  loc.href = 'http://127.0.0.1:8768/';              // rotationStock builds the address from the page's own
+  try {
+    const row = (id) => by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === id);
+    const act = (id, label) => row(id).all().find((n) => n.tagName === 'button' && n.classList.contains('rsv-act') && n.textContent === label);
+    for (const id of ledgerIds()) {
+      assert.ok(act(id, 'Chart') && act(id, 'Stock card'), 'both actions on ' + id);
+      assert.equal(act(id, 'Chart').attrs['aria-label'], `Open ${id} chart in a new tab`);
+    }
+    await click(sortBtn('RS 5D'));
+    await pinRow('SBIN');
+    const before = JSON.stringify(R.rvState()), ids = ledgerIds(), calls = asked.length, drawn = renders;
+    await click(act('ICICIBANK', 'Chart'));
+    assert.deepEqual(charts, ['ICICIBANK'], 'the chart opens for that row');
+    await click(act('ICICIBANK', 'Stock card'));
+    assert.equal(opened.length, 1, 'one new tab for the stock card');
+    assert.equal(opened[0][1], '_blank');
+    assert.match(opened[0][0], /#stock\?.*sym=ICICIBANK/);
+    assert.match(opened[0][0], /day=live%7C2026-12-11/, 'the card opens on the reading\'s own stored day, never today');
+    assert.equal(JSON.stringify(R.rvState()), before, 'sort, pins, scope and selection are unchanged');
+    assert.deepEqual(ledgerIds(), ids, 'the order is unchanged');
+    assert.equal(renders, drawn, 'nothing is redrawn');
+    assert.equal(asked.length, calls, 'the server is not asked');
+    assert.equal(R.rvState().sym, null, 'neither action selects the stock on the chart');
+    // + is the pin and nothing else
+    await pinRow('ICICIBANK');
+    assert.deepEqual(R.rvState().pins.stocks, ['SBIN', 'ICICIBANK']);
+    assert.equal(opened.length, 1); assert.deepEqual(charts, ['ICICIBANK']);
+    // the name still selects the stock, which highlights it on the chart
+    await click(row('HDFCBANK').all().find((n) => n.classList.contains('rsv-name')));
+    assert.equal(R.rvState().sym, 'HDFCBANK');
+    // a chart the app does not know says so instead of opening a blank tab
+    const note = h('div', { id: 'toast' }); doc.body.append(note);
+    window.mpChartMark = { open: () => false };
+    await click(act('ONGC', 'Chart'));
+    assert.equal(opened.length, 1);
+    assert.equal(note.textContent, 'No chart is available for ONGC right now.');
+    note.remove();
+    // sectors have no stock card or chart: no actions on their rows
+    await click(main.all().find((n) => n.tagName === 'button' && n.textContent === 'Sectors'));
+    assert.ok(!by('rsv-ledger-table').all().some((n) => n.classList.contains('rsv-act')));
+    assert.deepEqual(errors, []);
+  } finally { window.open = open0; delete window.mpChartMark; delete loc.href; }
 });

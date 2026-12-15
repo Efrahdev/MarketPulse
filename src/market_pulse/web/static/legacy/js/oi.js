@@ -48,6 +48,7 @@ export function renderOI(el, later) {
  * more than one card. Every card folds away, long cards show the first PAT_LIM rows, and every column sorts. */
 const PAT_DEF = { shock_min: 200, shock_max_bars: 2, steady_min_bars: 3, steady_min_share: 0.3, window_candles: 4, window_min_bars: 2, div_price_min: 2, div_oi_max: 0.5 };
 const PAT_NAME = { shock: 'Big spike', steady: 'Steady build-up', conv: 'Recent build-up', div: 'OI–price divergence', unw: 'Recent reductions' };
+const WINDOWED = new Set(['conv', 'unw']);
 const PAT_LIM = 8;
 /** Columns: header label, width on a wide card, the row's sort value, right-aligned or not. */
 const OC_COL = {
@@ -362,9 +363,17 @@ function patternCards(later, order, onPulse = false, rotation = null) {
       h('header', { class: 'oc-h', onclick: (e) => { if (!e.target.closest('.oc-sh, .pulse-info')) toggle(); } },
         h('div', { class: 'oc-t' }, h('h2', { text: PAT_NAME[id] }),
           countBadge,
-          h('p', { class: 'oc-lede', text: M.lede })),
-        h('div', { class: 'oc-hr' }, h('p', { class: 'oc-rule', text: M.rule }),
-          onPulse ? pulseInfo(id === order[0] ? 'pulse-buildup-info' : 'pulse-buildup-info-'+id, 'Telemetry specification', M.rule, 'Evidence counts qualifying candles out of candles assessed. RS5 / RS20: relative to the tracked-universe equal-weight index. RVOL: cumulative volume relative to its 20-session same-time average; bar uses a logarithmic scale, not a percentile.', rotation?.label || 'Rotation unavailable') : null,
+          // On Pulse the card face keeps only status (the candle window); the reading and the rule sit in the (i) note.
+          !onPulse || WINDOWED.has(id) ? h('p', { class: 'oc-lede', text: M.lede }) : null),
+        h('div', { class: 'oc-hr' }, onPulse ? null : h('p', { class: 'oc-rule', text: M.rule }),
+          onPulse ? pulseInfo(id === order[0] ? 'pulse-buildup-info' : 'pulse-buildup-info-'+id, 'Telemetry specification',
+            ...(WINDOWED.has(id) ? [] : [{ p: [{ b: M.lede }] }]),
+            { h: 'Rule' }, M.rule,
+            { h: 'Columns' },
+            { p: [{ b: 'Evidence' }, ' counts qualifying candles out of candles assessed.'] },
+            { p: [{ b: 'RS5 / RS20' }, ': relative to the tracked-universe equal-weight index.'] },
+            { p: [{ b: 'RVOL' }, ': cumulative volume relative to its 20-session same-time average; the bar uses a ', { u: 'logarithmic scale' }, ', not a percentile.'] },
+            { h: 'Rotation' }, rotation?.label || 'Rotation unavailable') : null,
           h('button', { type: 'button', class: 'oc-x' + (closed ? '' : ' open'), 'aria-expanded': closed ? 'false' : 'true', 'aria-controls': `oc-b-${id}`,
             title: closed ? `Show ${PAT_NAME[id]}` : `Fold ${PAT_NAME[id]} away`, onclick: (e) => { e.stopPropagation(); toggle(); } }, icon(ICON.chevD, 15)))),
       closed ? null : onPulse ? pulseLedger() : h('div', { class: 'oc-b', id: `oc-b-${id}` },
@@ -407,7 +416,10 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     h('span', {}, h('i', { class: 'sq off' }), 'Read, not qualifying'), h('span', {}, h('i', { class: 'sq miss' }), 'Not uploaded'),
     h('span', {}, h('i', { class: 'ln' }), '100% = its own average'),
     h('span', { class: 'oc-dvk' }, h('i', { class: 'pl' }), 'Divergence: price', h('i', { class: 'ol' }), 'net OI', h('i', { class: 'bd' }), `OI within ±${PAT_DEF.div_oi_max}%`),
-    h('span', { class: 'oc-lnote', text: 'Peak, Latest and OV are % of their own average · Open → close is today\'s open to this candle\'s close · Patterns may overlap, so the counts do not add up · Click a column to sort, a title to fold the card, a row to open the stock card' }));
+    pulseInfo('oi-legend-info', 'Reading these cards',
+      { ul: [[{ b: 'Peak, Latest and OV' }, ' are % of their own average.'], [{ b: 'Open → close' }, ' is today\'s open to this candle\'s close.'],
+        ['Patterns may overlap, so the counts do not add up.']] },
+      { h: 'Using them' }, { ul: [['Click a column to sort.'], ['Click a title to fold the card.'], ['Click a row to open the stock card.']] }));
   return h('div', { class: 'oc-stack' }, ...order.map(card), legend || null);
 }
 

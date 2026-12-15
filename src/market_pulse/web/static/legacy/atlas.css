@@ -53,8 +53,8 @@
 .atlas .rmeta b{color:var(--ink);font-weight:600}
 .atlas .mix{display:flex;height:6px;width:220px;border-radius:2px;overflow:hidden;margin-top:5px;background:var(--bg3)}
 .atlas .mix i{display:block}
-.atlas .rgrid{display:grid;grid-template-columns:minmax(0,1fr) 440px;gap:0;margin-top:0}
-.atlas .fwrap{padding:12px 20px 0 0;border-right:1px solid var(--line);position:relative}
+.atlas .rgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;margin-top:0;align-items:stretch}
+.atlas .fwrap{padding:12px 20px 0 0;border-right:1px solid var(--line);position:relative;display:flex;flex-direction:column;min-width:0}
 .atlas .fbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
 .atlas .seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .atlas .seg button{padding:5px 11px;font-size:12.5px;font-weight:600;color:var(--muted)}
@@ -70,7 +70,8 @@
 .atlas .fzd button[aria-current=true] i{background:var(--ink);height:20px}
 .atlas .fzd button:hover i{background:var(--muted)}
 .atlas .fzl{min-width:106px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
-.atlas .field{width:100%;display:block;aspect-ratio:1.18;max-height:calc(100vh - 210px);min-height:360px;touch-action:manipulation;user-select:none}
+/* Side by side, the map takes the height of Sectors by stage, so the two share top and bottom edges (brief 19). */
+.atlas .field{width:100%;display:block;flex:1 1 0;min-height:clamp(360px,54vh,600px);touch-action:manipulation;user-select:none}
 .atlas .field .qf{opacity:.55}
 .atlas .field text{font-family:var(--sans);fill:var(--ink)}
 .atlas .field .ql{font:600 12px var(--head);letter-spacing:.1px}
@@ -99,22 +100,22 @@
 .atlas .sh{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
 .atlas .sh h2{font:600 14px var(--head);letter-spacing:-.1px}
 .atlas .sh .s{font-size:11.5px;color:var(--muted);margin-left:auto}
-.atlas .lad{display:grid}
-.atlas .lr{display:grid;grid-template-columns:96px 1fr 70px;gap:4px 10px;align-items:center;padding:7px 6px;margin:0 -6px;border-radius:4px;text-align:left;width:calc(100% + 12px)}
+/* Every sector at once, as small cards in as many columns as fit: no inner scroll either way (brief 22 to 24). */
+.atlas .lad{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:6px}
+.atlas .lr{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr) 46px;gap:3px 8px;align-items:center;padding:6px 8px;margin:0;border:1px solid var(--line);border-radius:6px;text-align:left;min-width:0}
 .atlas .lr:hover,.atlas .lr.ax-hov{background:var(--bg2)}
 .atlas .lr.on{background:var(--bg3)}
-.atlas .lr .nm{font:600 13.5px var(--head);display:flex;flex-direction:column;line-height:1.15}
-.atlas .lr .nm small{font:600 11px var(--sans);margin-top:2px}
-.atlas .rib{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;height:14px}
+.atlas .lr .nm{font:600 12.5px var(--head);display:flex;flex-direction:column;line-height:1.15}
+.atlas .lr .nm small{font:500 10.5px var(--sans);margin-top:2px}
+.atlas .rib{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;height:11px}
 .atlas .rib i{border-radius:1px}
 .atlas .rib i.cur{outline:1.5px solid var(--ink);outline-offset:1px}
-.atlas .lr .mb{grid-column:2;display:flex;height:5px;border-radius:1px;overflow:hidden;background:var(--bg3)}
+.atlas .lr .mb{grid-column:2;display:flex;height:4px;border-radius:1px;overflow:hidden;background:var(--bg3)}
 .atlas .lr .mb i{display:block}
-.atlas .lr .dir{font-size:11.5px;color:var(--muted);text-align:right;line-height:1.2}
-.atlas .lr .dir b{display:block;font-size:15px;color:var(--ink);font-weight:500;line-height:1}
-.atlas .lr .rb{grid-column:1/-1;font-size:11px;color:var(--muted);display:flex;gap:10px}
-.atlas .ribh{display:grid;grid-template-columns:96px 1fr 70px;gap:10px;font-size:10.5px;color:var(--faint);padding:0 0 2px}
-.atlas .ribh span:nth-child(2){display:flex;justify-content:space-between}
+.atlas .lr .dir{font-size:11px;color:var(--muted);text-align:right;line-height:1.2}
+.atlas .lr .dir b{display:block;font-size:13px;color:var(--ink);font-weight:500;line-height:1}
+.atlas .lr .rb{grid-column:1/-1;font-size:10.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:0 8px;min-width:0}
+.atlas .ribh{display:flex;justify-content:space-between;gap:10px;font-size:11px;color:var(--faint);padding:0 0 6px}
 .atlas .cx{display:grid;gap:1px}
 .atlas .cr{display:grid;grid-template-columns:72px 1fr auto;gap:8px;align-items:center;padding:5px 6px;margin:0 -6px;border-radius:4px;text-align:left;font-size:12.5px}
 .atlas .cr:hover{background:var(--bg2)}
@@ -147,7 +148,6 @@
 .atlas .btn:hover{opacity:.88}
 .atlas .btn2{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);font-weight:600;font-size:12.5px;padding:7px 11px;border-radius:4px}
 .atlas .empty{font-size:12.5px;color:var(--muted)}
-.atlas .rfoot{font-size:11.5px;color:var(--muted);padding-top:12px;display:flex;gap:18px;flex-wrap:wrap}
 .atlas /* EVIDENCE */
 .bar{background:var(--bg2);border-bottom:1px solid var(--line);padding:9px 20px 8px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 22px;align-items:center;position:sticky;top:48px;z-index:20}
 .atlas .asof .lbl{font-size:11px;color:var(--muted)}
@@ -359,7 +359,12 @@ dialog.atlas-dlg::backdrop{background:rgba(5,7,15,.45)}
 .atlas .db td{padding:3px 0;border-bottom:1px solid var(--line2)}
 .atlas .db td:first-child{width:46%;white-space:nowrap}
 .atlas [hidden]{display:none!important}
-@media(max-width:1200px){.atlas .rgrid{grid-template-columns:minmax(0,1fr) 360px}
+/* Below 1200px the two stack: the map first, slightly compressed, then every sector card across the full width. */
+@media(max-width:1199px){.atlas .rgrid{grid-template-columns:1fr}
+.atlas .fwrap{border-right:0;padding-right:0}
+.atlas .side>section{padding-left:0}
+.atlas .field{flex:none;height:auto;min-height:340px;aspect-ratio:1.45;max-height:68vh}}
+@media(max-width:1200px){
 .atlas .desk{grid-template-columns:minmax(0,1fr) 370px}
 .atlas .secs{grid-template-columns:repeat(3,minmax(0,1fr))}
 .atlas .sec:nth-child(3){border-right:0}
@@ -404,8 +409,9 @@ dialog.atlas-dlg::backdrop{background:rgba(5,7,15,.45)}
 .atlas .kv{grid-template-columns:repeat(2,minmax(0,1fr))}
 .atlas .search{margin-left:0;width:100%}
 .atlas .search input{width:100%}
-.atlas .lr{grid-template-columns:84px 1fr 60px}
-.atlas .ribh{grid-template-columns:84px 1fr 60px}
+.atlas .lr{grid-template-columns:minmax(60px,auto) minmax(0,1fr) 44px}
+.atlas .rlow{grid-template-columns:1fr}
+.atlas .rlow>section,.atlas .rlow>#pickSec:not([hidden])+section{padding-left:0;padding-right:0;border-left:0}
 
 }
 @media(prefers-reduced-motion:reduce){.atlas,.atlas *{transition:none!important;scroll-behavior:auto!important}}
@@ -426,8 +432,8 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .field .lbl{cursor:pointer}
 .atlas .field .ldr{stroke:var(--faint);stroke-width:1;fill:none}
 .atlas .field .ldr.dim{opacity:.35}
-/* desktop: only the ladder scrolls, sized so the side column matches the map (set from the field's height) */
-@media(min-width:901px){.atlas #ladder{max-height:var(--lad-max,none);overflow-y:auto;overscroll-behavior:contain}}
+/* Sectors by stage never scrolls inside itself, at any width. */
+.atlas #ladder{max-height:none;overflow:visible}
 .atlas .lr .nm{white-space:normal;overflow-wrap:break-word;min-width:0}
 /* Real sector count (13 to 22): the approved rows of tiles stay, and the rest scroll sideways inside them, so the
    stock tape and inspector keep their approved height. Intraday breadth is one note above, not one per tile. */
@@ -451,6 +457,24 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .ctl button{height:30px}
 .atlas .sub{gap:2px 12px}}
 .atlas .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* Owner brief, 15 Dec 2026: the map's controls, the panel below the map and Sectors by stage, and the expanded map. */
+.atlas .finfo{display:inline-flex;align-items:center}
+.atlas .fx{display:inline-grid;place-items:center;width:28px;height:28px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}
+.atlas .fx:hover,.atlas .fx:focus-visible{color:var(--ink);border-color:var(--ink)}
+.atlas .fx svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.atlas .stagep>section{border-bottom:0}
+.atlas .rlow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid var(--line)}
+.atlas .rlow>section{padding:12px 20px 12px 0;min-width:0}
+.atlas .rlow>#pickSec:not([hidden])+section{padding-left:20px;padding-right:0;border-left:1px solid var(--line)}
+.atlas .rlow:has(>#pickSec[hidden]){grid-template-columns:1fr}
+.atlas .rlow:has(>#crossSec[hidden]){grid-template-columns:1fr}
+dialog.atlas-dlg.radar-dlg{width:90vw;height:90vh;max-width:none;max-height:none}
+dialog.atlas-dlg.radar-dlg[open]{display:flex;flex-direction:column}
+.atlas .rdb{flex:1 1 auto;min-height:0;display:flex;padding:0 16px 8px}
+.atlas .fwrap.expanded{flex:1 1 auto;padding:10px 0 0;border:0}
+.atlas .fwrap.expanded .field{flex:1 1 0;height:auto;min-height:0;max-height:none;aspect-ratio:auto}
+.atlas .fwrap.expanded .fx{display:none}
+
 /* Containment (PC review of 9818582): nothing in a sector tile or the inspector may reach past its own box.
    The scroller and each tile are the containing blocks for absolutely placed text; tile children take the tile's
    width; long unavailable text and check labels wrap. Nothing is hidden. */
@@ -478,3 +502,4 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
    does not. Scoped to the tile header; wide tiles are unchanged; nothing is hidden or clipped. */
 .atlas .secs .sec .hd{flex-wrap:wrap;row-gap:1px}
 .atlas .secs .sec .hd .q{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+
