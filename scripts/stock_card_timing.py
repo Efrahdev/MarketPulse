@@ -21,12 +21,21 @@ Entry points:
 A stock opened by one entry point is not used again by the next, so every first open is a first open on both instances.
 Milestones, measured the same way on any build (an init script in the page; nothing is sent anywhere):
   painted       the stock card (#stock-card) is on the page
-  usable        painted, and the stock's /api/oic, /api/oic_daily, /api/daily and stock-intel replies have arrived and
-                nothing on the card still reads "Loading"
+  headers       the last response headers of the stock's /api/oic, /api/oic_daily, /api/daily and stock-intel replies
+                (the measure used in the Windows check; not usable by itself)
+  usable        painted, those four replies have arrived and none of the stock's own placeholders is left (the three
+                tiles' "Loading…" and "Loading the last 20 sessions…"). The Rotation group header is not counted: it
+                follows the rotation workspace (its "Loading published group reading" is timed apart, as group)
   full          the card drawn again from the day's full metrics (when the day first came as today's overview)
-Split of each stock read (Server-Timing): wait (lane or shared build), lock, sql (database), json, py (calculation),
-and network (the rest of the request as the browser saw it). Render tail: from the last of the four replies to usable.
-p50 and p95 per milestone with the sample count. A JSON receipt goes under runtime/performance/stock_card/ (git-ignored).
+  group         the Rotation group header shows its published reading
+Split of each stock read: issued (when the page asked, from the click), queued (held in the browser before it was
+sent: at most six connections per host), then Server-Timing wait (lane or shared build), lock, sql (database), json,
+py (calculation), and network (the rest of the request as the browser saw it). Render tail: from the last of the four
+replies to usable. Before the paint: when /api/meta and the day were asked, held in the browser and answered.
+p50 and p95 per milestone with the sample count, then the slowest opens with the read that came
+last and its split. A JSON receipt goes under runtime/performance/stock_card/ (git-ignored).
+An open that fails (an exception, or no usable card within --timeout) is kept with its reason, the page's state (which
+reads arrived, which placeholders were left), page errors and /api replies of 400 or more; any failure exits with 1.
 """
 from __future__ import annotations
 
@@ -50,8 +59,11 @@ PROBE = r"""(() => {
   const raw = (q.get('sym') || '').trim().toUpperCase();
   if (!location.hash.startsWith('#stock') || !raw) return;
   const now = () => performance.timeOrigin + performance.now();
-  const P = window.__cardProbe = {sym: raw, origin: performance.timeOrigin, painted: null, usable: null, full: null,
-                                  overview: false, fullDay: null, res: []};
+  const P = window.__cardProbe = {sym: raw, origin: performance.timeOrigin, painted: null, usable: null, full: null, group: null,
+                                  overview: false, fullDay: null, res: [], errors: []};
+  const note = (kind, text) => { if (P.errors.length < 20) P.errors.push({kind, at: now(), text: String(text).slice(0, 300)}); };
+  window.addEventListener('error', (e) => note('error', e.message || e.type));
+  window.addEventListener('unhandledrejection', (e) => note('rejection', (e.reason && (e.reason.message || e.reason)) || 'rejected'));
   const esc = (s) => encodeURIComponent(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const want = {oic: new RegExp(`/api/oic\\?sym=${esc(raw)}&`), oic_daily: new RegExp(`/api/oic_daily\\?sym=${esc(raw)}&`),
                 daily: new RegExp(`/api/daily\\?sym=${esc(raw)}&`), intel: new RegExp(`/api/rotation/stock-intel/${esc(raw)}\\?`)};
@@ -61,25 +73,45 @@ PROBE = r"""(() => {
     for (const e of list.getEntries()) {
       const name = e.name.replace(location.origin, '');
       if (!name.startsWith('/api/')) continue;
-      const r = {name, start: P.origin + e.startTime, first_byte: P.origin + e.responseStart, end: P.origin + e.responseEnd,
+      const r = {name, start: P.origin + e.startTime, request_start: e.requestStart ? P.origin + e.requestStart : null,
+                 first_byte: P.origin + e.responseStart, end: P.origin + e.responseEnd, status: e.responseStatus || null,
                  server: Object.fromEntries((e.serverTiming || []).map((t) => [t.name, t.duration]))};
       P.res.push(r);
+      if (r.status >= 400) note('http', `${r.status} ${name}`);
       for (const [k, re] of Object.entries(want)) if (re.test(name) && !got[k]) got[k] = r;
       if (name.startsWith('/api/day?')) { if (/overview=1/.test(name)) P.overview = true; else if (!P.fullDay) P.fullDay = r.end; }
     }
   }).observe({type: 'resource', buffered: true});
+  // Only the stock's own placeholders count: the Rotation group header has its own 'Loading published group reading',
+  // which follows the rotation workspace, not the four stock reads (it is timed apart, as group).
+  const PLACEHOLDERS = [['.sc2-intel-body', 'Loading…'], ['.si-h .bx-hs', 'Loading…']];
+  const SESSIONS = 'Loading the last 20 sessions…', GROUP = 'Loading published group reading';
+  const waitingOn = (frame) => {
+    const left = [];
+    for (const [sel, text] of PLACEHOLDERS) for (const el of frame.querySelectorAll(sel)) if (el.textContent.trim() === text) left.push(sel);
+    if (frame.textContent.includes(SESSIONS)) left.push('20 sessions');
+    return left;
+  };
+  const frameOf = (card) => card.closest('.sc2-frame') || card;
+  window.__cardProbeState = () => {
+    const card = document.getElementById('stock-card');
+    return {card: !!card, reads: READS.filter((k) => got[k]), missing: READS.filter((k) => !got[k]),
+            waiting_on: card ? waitingOn(frameOf(card)) : null, overview: P.overview, full_day: !!P.fullDay,
+            api: P.res.length, errors: P.errors};
+  };
   let firstCard = null;
   const tick = () => {
     const card = document.getElementById('stock-card');
     if (card) {
       if (P.painted == null) { P.painted = now(); firstCard = card; }
-      const frame = card.closest('.sc2-frame') || card;
-      if (P.usable == null && READS.every((k) => got[k]) && !frame.textContent.includes('Loading')) {
+      const frame = frameOf(card);
+      if (P.usable == null && READS.every((k) => got[k]) && !waitingOn(frame).length) {
         P.usable = now(); P.reads = Object.fromEntries(READS.map((k) => [k, got[k]]));
       }
+      if (P.group == null && !frame.textContent.includes(GROUP)) P.group = now();
       if (P.usable != null && P.full == null && (!P.overview || (P.fullDay && card !== firstCard))) P.full = now();
     }
-    if (P.usable == null || P.full == null) requestAnimationFrame(tick);
+    if (P.usable == null || P.full == null || P.group == null) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
 })();"""
@@ -108,26 +140,52 @@ def plan(base, first):
     return day, picks
 
 
-def sample(base, label, kind, entry, probe, click):
-    """One open's milestones and split, in milliseconds from the click."""
+def sample(base, label, kind, entry, probe, click, reason=None, state=None):
+    """One open's milestones and split, in milliseconds from the click. A failed open keeps why it failed."""
     if not probe or probe.get("usable") is None:
-        return {"base": label, "kind": kind, "entry": entry, "ok": False, "probe": probe}
+        why = reason or ("no probe on the page" if not probe else "usable not reached")
+        out = {"base": label, "kind": kind, "entry": entry, "ok": False, "reason": why,
+               "sym": (probe or {}).get("sym"), "state": state}
+        if probe:
+            for name in ("painted", "group"):
+                out[name] = round(probe[name] - click, 1) if probe.get(name) else None
+        return out
     out = {"base": label, "kind": kind, "entry": entry, "ok": True, "sym": probe["sym"], "overview_first": probe["overview"]}
-    for name in ("painted", "usable", "full"):
+    for name in ("painted", "usable", "full", "group"):
         out[name] = round(probe[name] - click, 1) if probe.get(name) else None
     reads = probe.get("reads") or {}
     out["first_read_start"] = round(min(r["start"] for r in reads.values()) - click, 1)
+    # the measure Dot used on Windows: the last of the four replies' response headers, from the click
+    last = max(reads, key=lambda k: reads[k]["first_byte"])
+    out["headers"] = round(reads[last]["first_byte"] - click, 1)
+    out["last_read"] = last
     out["render_tail"] = round(probe["usable"] - max(r["end"] for r in reads.values()), 1)
     for name, r in reads.items():
         server = r.get("server") or {}
         total = server.get("total")
         seen = r["end"] - r["start"]
+        out[f"{name}.issued"] = round(r["start"] - click, 1)  # when the page asked, from the click
+        if r.get("request_start"):
+            out[f"{name}.queued"] = round(r["request_start"] - r["start"], 1)  # held in the browser (connection limit)
         out[f"{name}.request"] = round(seen, 1)
         for stage in ("wait", "lock", "sql", "json", "py", "total"):
             if stage in server:
                 out[f"{name}.{stage}"] = round(server[stage], 1)
         if total is not None:
             out[f"{name}.network"] = round(max(0.0, seen - total), 1)
+    # the two reads the first paint waits for: /api/meta, then the day (today's overview first, where it applies)
+    for label_, test in (("meta", lambda n: n.startswith("/api/meta")), ("day", lambda n: n.startswith("/api/day?"))):
+        r = next((r for r in probe.get("res") or [] if test(r["name"])), None)
+        if r:
+            out[f"boot.{label_}.issued"] = round(r["start"] - click, 1)
+            if r.get("request_start"):
+                out[f"boot.{label_}.queued"] = round(r["request_start"] - r["start"], 1)
+            out[f"boot.{label_}.request"] = round(r["end"] - r["start"], 1)
+            for stage in ("wait", "py", "total"):
+                if stage in (r.get("server") or {}):
+                    out[f"boot.{label_}.{stage}"] = round(r["server"][stage], 1)
+    if probe.get("errors"):
+        out["errors"] = probe["errors"]
     return out
 
 
@@ -183,24 +241,78 @@ def open_rs_row(context, base, sym):
 
 
 def measure(context, base, label, kind, entry, day, sym, timeout):
-    if entry == "link":
-        page, click = open_link(context, base, day, sym)
-    else:
-        page, click = open_rs_row(context, base, sym)
-        if page is None:
-            return None
+    """One open. Never raises: an exception or a timeout becomes a failed sample with its reason and the page's state."""
+    seen = []  # page errors, console errors and failed /api replies, as the browser reported them
+    page = None
+    hook = lambda opened: watch(opened, seen)  # noqa: E731 - every page this open makes, from its first request
+    context.on("page", hook)
     try:
-        page.wait_for_function("window.__cardProbe && window.__cardProbe.usable != null", timeout=timeout)
-        page.wait_for_function("window.__cardProbe.full != null", timeout=timeout)
-    except Exception:  # noqa: BLE001 - recorded as a failed sample, never dropped
-        pass
-    probe = page.evaluate("window.__cardProbe || null")
-    probe_card = page.evaluate("window.mpCardTiming || null")  # the candidate's own record (built, each read), if any
-    page.close()
-    out = sample(base, label, kind, entry, probe, click)
-    if probe_card:
-        out["card_records"] = probe_card
+        if entry == "link":
+            page, click = open_link(context, base, day, sym)
+        else:
+            page, click = open_rs_row(context, base, sym)
+            if page is None:
+                return None
+        reason = None
+        try:
+            page.wait_for_function("window.__cardProbe && window.__cardProbe.usable != null", timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - kept as a failed sample with its reason, never dropped
+            reason = f"usable not reached in {timeout} ms ({type(exc).__name__})"
+        if reason is None:
+            try:
+                page.wait_for_function("window.__cardProbe.full != null", timeout=timeout)
+            except Exception:  # noqa: BLE001 - usable stands; full is reported as not reached (None)
+                pass
+        probe = page.evaluate("window.__cardProbe || null")
+        state = page.evaluate("window.__cardProbeState ? window.__cardProbeState() : null") if reason else None
+        records = page.evaluate("window.mpCardTiming || null")  # the candidate's own record (built, each read), if any
+        out = sample(base, label, kind, entry, probe, click, reason, state)
+    except Exception as exc:  # noqa: BLE001 - the open itself failed: report it rather than an empty result
+        out = {"base": label, "kind": kind, "entry": entry, "ok": False, "sym": sym,
+               "reason": f"{type(exc).__name__}: {str(exc).splitlines()[0][:300] if str(exc) else ''}"}
+        records = None
+    finally:
+        context.remove_listener("page", hook)
+        if page is not None:
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001 - the page is already gone
+                pass
+    out["sym"] = out.get("sym") or sym
+    if seen:
+        out["browser"] = seen[:20]
+    if records:
+        out["card_records"] = records
     return out
+
+
+def watch(page, seen):
+    """Page errors, console errors and /api replies of 400 or more, kept on the sample."""
+    page.on("pageerror", lambda exc: seen.append(f"pageerror: {str(exc)[:300]}"))
+    page.on("console", lambda msg: msg.type == "error" and seen.append(f"console: {msg.text[:300]}"))
+    page.on("response", lambda r: r.status >= 400 and "/api/" in r.url and seen.append(f"http {r.status}: {r.url[:200]}"))
+    page.on("requestfailed", lambda r: "/api/" in r.url and seen.append(f"failed: {r.url[:200]} {r.failure or ''}"))
+
+
+MILESTONES = ("painted", "headers", "usable", "full", "group")
+STAGES = ("issued", "queued", "request", "wait", "sql", "py", "json", "network")
+
+
+def slowest(samples, count=5):
+    """The slowest usable opens per instance, entry and kind: which read came last and where its time went."""
+    groups = defaultdict(list)
+    for s in samples:
+        if s["ok"]:
+            groups[(s["base"], s["entry"], s["kind"])].append(s)
+    rows = []
+    for key, items in sorted(groups.items()):
+        for s in sorted(items, key=lambda x: -x["usable"])[:count]:
+            last = s["last_read"]
+            rows.append({"base": key[0], "entry": key[1], "kind": key[2], "sym": s["sym"], "usable": s["usable"],
+                         "headers": s["headers"], "painted": s.get("painted"), "render_tail": s["render_tail"],
+                         "last_read": last, **{f"last.{st}": s.get(f"{last}.{st}") for st in STAGES},
+                         **{k: v for k, v in s.items() if k.startswith("boot.")}})
+    return rows
 
 
 def summarise(samples):
@@ -211,13 +323,45 @@ def summarise(samples):
     for (base, entry, kind), items in sorted(groups.items()):
         good = [s for s in items if s["ok"]]
         names = sorted({k for s in good for k, v in s.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-                       | {"painted", "usable", "full"})  # a milestone never reached still shows, with n=0
+                       | set(MILESTONES))  # a milestone never reached still shows, with n=0
         row = {"base": base, "entry": entry, "kind": kind, "n": len(items), "failed": len(items) - len(good)}
         for name in names:
             values = [s[name] for s in good if s.get(name) is not None]
             row[name] = {"n": len(values), "p50": percentile(values, .5), "p95": percentile(values, .95)}
         rows.append(row)
     return rows
+
+
+def report(receipt):
+    """The summary, the slowest opens and every failed open with its reason, on the console."""
+    failed = [x for x in receipt["samples"] if not x["ok"]]
+    print("\nfrom the click, ms (p50 / p95, n):")
+    for row in receipt["summary"]:
+        cells = [f"{name} {row[name]['p50']}/{row[name]['p95']} n={row[name]['n']}"
+                 for name in MILESTONES + ("first_read_start", "render_tail") if name in row]
+        print(f"  {row['base']:9} {row['entry']:6} {row['kind']:6} samples {row['n']} failed {row['failed']}: " + "; ".join(cells))
+        for read in READS:
+            stages = [f"{stage} {row[f'{read}.{stage}']['p50']}/{row[f'{read}.{stage}']['p95']}"
+                      for stage in STAGES if f"{read}.{stage}" in row]
+            if stages:
+                print(f"      {read:9} " + "; ".join(stages))
+    print("\nslowest usable opens (the read that came last, and its split):")
+    for row in receipt["slowest"]:
+        split = "; ".join(f"{st} {row[f'last.{st}']}" for st in STAGES if row.get(f"last.{st}") is not None)
+        print(f"  {row['base']:9} {row['entry']:6} {row['kind']:6} {row['sym']:12} usable {row['usable']} headers {row['headers']} "
+              f"painted {row['painted']} tail {row['render_tail']} | last {row['last_read']}: {split}")
+        boot = "; ".join(f"{k[5:]} {v}" for k, v in row.items() if k.startswith("boot.") and v is not None)
+        if boot:
+            print(f"      before the paint: {boot}")
+    if failed:
+        print(f"\n{len(failed)} open(s) failed:")
+        for x in failed:
+            state = x.get("state") or {}
+            detail = (f" | card {state.get('card')}, missing {state.get('missing')}, waiting on {state.get('waiting_on')}"
+                      if state else "")
+            print(f"  {x['base']:9} {x['entry']:6} {x['kind']:6} {x.get('sym') or '':12} {x['reason']}{detail}")
+            for line in (x.get("browser") or [])[:5] + [f"{e['kind']}: {e['text']}" for e in state.get("errors") or []][:5]:
+                print(f"      {line}")
 
 
 def main():
@@ -270,27 +414,21 @@ def main():
                             print(f"{label} {entry}: no Stock card button for {sym} on this build; skipped")
                             break
                         receipt["samples"].append(s)
-                        print(f"{label:9} {entry:6} {kind:6} {sym:12} usable "
-                              f"{s.get('usable', 'failed')} ms  painted {s.get('painted')}  full {s.get('full')}")
+                        shown = (f"usable {s['usable']} ms  headers {s['headers']}  painted {s.get('painted')}  "
+                                 f"full {s.get('full')}  last {s['last_read']}") if s["ok"] else f"FAILED: {s['reason']}"
+                        print(f"{label:9} {entry:6} {kind:6} {sym:12} {shown}")
                     context.close()
         browser.close()
     receipt["summary"] = summarise(receipt["samples"])
+    receipt["slowest"] = slowest(receipt["samples"])
+    failed = [x for x in receipt["samples"] if not x["ok"]]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"stock_card_{time.strftime('%Y%m%d_%H%M%S')}.json"
     path.write_text(json.dumps(receipt, indent=1), encoding="utf-8")
-    print("\nclick to usable, ms (p50 / p95, n):")
-    for row in receipt["summary"]:
-        cells = [f"{name} {row[name]['p50']}/{row[name]['p95']} n={row[name]['n']}"
-                 for name in ("painted", "usable", "full", "first_read_start", "render_tail") if name in row]
-        print(f"  {row['base']:9} {row['entry']:6} {row['kind']:6} samples {row['n']} failed {row['failed']}: " + "; ".join(cells))
-        for read in READS:
-            stages = [f"{stage} {row[f'{read}.{stage}']['p50']}/{row[f'{read}.{stage}']['p95']}"
-                      for stage in ("request", "wait", "sql", "py", "json", "network") if f"{read}.{stage}" in row]
-            if stages:
-                print(f"      {read:9} " + "; ".join(stages))
+    report(receipt)
     print(f"\nreceipt: {path}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

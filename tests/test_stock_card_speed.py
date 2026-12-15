@@ -15,6 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from market_pulse.web import shared_reads
 from market_pulse.web.shared_reads import STOCK_LANE_SLOTS, SharedBuilds, SharedReads
 
 
@@ -53,6 +54,40 @@ class SharedBuildTests(TestCase):
         self.assertEqual(builds.get("k", lambda: 1), 1)
         builds.invalidate()
         self.assertEqual(builds.get("k", lambda: 2), 2)
+
+    def test_a_request_waiting_on_the_shared_build_does_not_count_as_foreground(self):
+        """Admission (admission.py): a request blocked on another's build must not hold back background work."""
+        from time import monotonic, sleep
+        from market_pulse.admission import ADMISSION
+
+        builds = SharedBuilds()
+        started, release = Event(), Event()
+
+        def build():
+            started.set()
+            self.assertTrue(release.wait(5))
+            return "built"
+
+        def ask():
+            with ADMISSION.request():
+                return builds.get("k", build)
+
+        shared = Event()
+        real_note = shared_reads.note
+        before = ADMISSION.state()["active"]["foreground"]
+        with patch.object(shared_reads, "note", lambda what, how: (how == "shared" and shared.set(), real_note(what, how))), \
+                ThreadPoolExecutor(2) as pool:
+            owner = pool.submit(ask)
+            self.assertTrue(started.wait(5))
+            waiter = pool.submit(ask)
+            self.assertTrue(shared.wait(5))  # the second request found the build under way
+            deadline = monotonic() + 5
+            while ADMISSION.state()["active"]["foreground"] != before + 1 and monotonic() < deadline:
+                sleep(0.01)
+            self.assertEqual(ADMISSION.state()["active"]["foreground"], before + 1)  # only the building request
+            release.set()
+            self.assertEqual((owner.result(5), waiter.result(5)), ("built", "built"))
+        self.assertEqual(ADMISSION.state()["active"]["foreground"], before)
 
     def test_a_build_overtaken_by_invalidation_is_not_kept(self):
         builds = SharedBuilds()
@@ -169,9 +204,13 @@ class TimingScriptTests(TestCase):
         self.timing = stock_card_timing
 
     def probe(self, usable=1900.0, full=2500.0):
-        read = lambda start, end, total: {"start": start, "first_byte": end - 1, "end": end,  # noqa: E731
+        read = lambda start, end, total: {"start": start, "request_start": start + 10, "first_byte": end - 1, "end": end,  # noqa: E731
                                          "server": {"wait": 300.0, "sql": 200.0, "py": 100.0, "json": 5.0, "total": total}}
-        return {"sym": "TECHM", "overview": True, "painted": 1400.0, "usable": usable, "full": full,
+        boot = [{"name": "/api/meta", "start": 1050.0, "request_start": 1080.0, "first_byte": 1100.0, "end": 1110.0,
+                 "server": {"total": 5.0}},
+                {"name": "/api/day?dataset=live&date=2026-12-15&overview=1", "start": 1110.0, "request_start": 1111.0,
+                 "first_byte": 1390.0, "end": 1395.0, "server": {"wait": 200.0, "total": 260.0}}]
+        return {"sym": "TECHM", "overview": True, "painted": 1400.0, "usable": usable, "full": full, "group": 2600.0, "res": boot,
                 "reads": {"oic": read(1200.0, 1800.0, 550.0), "oic_daily": read(1210.0, 1500.0, 250.0),
                           "daily": read(1220.0, 1850.0, 600.0), "intel": read(1230.0, 1300.0, 50.0)}}
 
@@ -184,10 +223,22 @@ class TimingScriptTests(TestCase):
         self.assertEqual(s["daily.request"], 630.0)
         self.assertEqual(s["daily.network"], 30.0)  # 630 seen by the browser, 600 in the server
         self.assertEqual(s["daily.sql"], 200.0)
+        self.assertEqual(s["headers"], 849.0)  # the last response headers: daily's, at 1849
+        self.assertEqual(s["last_read"], "daily")
+        self.assertEqual((s["daily.issued"], s["daily.queued"]), (220.0, 10.0))
+        self.assertEqual(s["group"], 1600.0)
+        self.assertEqual((s["boot.meta.issued"], s["boot.meta.queued"], s["boot.meta.request"]), (50.0, 30.0, 60.0))
+        self.assertEqual((s["boot.day.issued"], s["boot.day.wait"]), (110.0, 200.0))
 
     def test_a_card_that_never_became_usable_is_kept_as_failed(self):
-        s = self.timing.sample("x", "baseline", "first", "link", self.probe(usable=None), click=1000.0)
+        state = {"card": True, "missing": ["intel"], "waiting_on": [".sc2-intel-body"], "errors": []}
+        s = self.timing.sample("x", "baseline", "first", "link", self.probe(usable=None), click=1000.0,
+                               reason="usable not reached in 90000 ms (TimeoutError)", state=state)
         self.assertFalse(s["ok"])
+        self.assertEqual(s["reason"], "usable not reached in 90000 ms (TimeoutError)")
+        self.assertEqual(s["state"]["missing"], ["intel"])
+        self.assertEqual(s["painted"], 400.0)
+        self.assertEqual(self.timing.sample("x", "baseline", "first", "link", None, 1000.0)["reason"], "no probe on the page")
         rows = self.timing.summarise([s, self.timing.sample("x", "baseline", "first", "link", self.probe(), 1000.0)])
         self.assertEqual((rows[0]["n"], rows[0]["failed"], rows[0]["usable"]["n"]), (2, 1, 1))
 
@@ -197,6 +248,52 @@ class TimingScriptTests(TestCase):
         row = self.timing.summarise(samples)[0]
         self.assertEqual(row["usable"], {"n": 20, "p50": 1000.0, "p95": 1900.0})
         self.assertEqual(row["full"]["n"], 0)
+
+    def test_an_open_that_raises_is_a_failed_sample_with_its_reason(self):
+        class Context:
+            def __init__(self):
+                self.hooks = []
+
+            def on(self, event, hook):
+                self.hooks.append(hook)
+
+            def remove_listener(self, event, hook):
+                self.hooks.remove(hook)
+
+            def new_page(self):
+                raise RuntimeError("Target page, context or browser has been closed")
+
+        context = Context()
+        s = self.timing.measure(context, "x", "candidate", "first", "link", "live|2026-12-15", "TECHM", 1000)
+        self.assertEqual((s["ok"], s["sym"]), (False, "TECHM"))
+        self.assertEqual(s["reason"], "RuntimeError: Target page, context or browser has been closed")
+        self.assertEqual(context.hooks, [])  # the listener is removed again
+
+    def test_the_slowest_opens_name_the_read_that_came_last(self):
+        rows = self.timing.slowest([self.timing.sample("x", "candidate", "first", "link", self.probe(usable=1000.0 + ms), 1000.0)
+                                    for ms in (900.0, 2900.0, 1900.0)], count=2)
+        self.assertEqual([r["usable"] for r in rows], [2900.0, 1900.0])
+        self.assertEqual((rows[0]["last_read"], rows[0]["last.sql"], rows[0]["last.queued"]), ("daily", 200.0, 10.0))
+
+    def test_the_console_report_names_each_failure_and_the_slowest_opens(self):
+        import contextlib
+        import io
+        good = self.timing.sample("x", "candidate", "first", "link", self.probe(), 1000.0)
+        bad = self.timing.sample("x", "baseline", "first", "link", self.probe(usable=None), 1000.0,
+                                 reason="usable not reached in 90000 ms (TimeoutError)",
+                                 state={"card": True, "missing": ["intel"], "waiting_on": [], "errors": [{"kind": "http", "text": "503 /api/x"}]})
+        bad["browser"] = ["console: boom"]
+        samples = [good, bad]
+        receipt = {"samples": samples, "summary": self.timing.summarise(samples), "slowest": self.timing.slowest(samples)}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.timing.report(receipt)
+        text = out.getvalue()
+        self.assertIn("usable not reached in 90000 ms (TimeoutError) | card True, missing ['intel']", text)
+        self.assertIn("console: boom", text)
+        self.assertIn("http: 503 /api/x", text)
+        self.assertIn("last daily: issued 220.0; queued 10.0", text)
+        self.assertIn("before the paint: meta.issued 50.0", text)
 
     def test_the_live_ports_are_refused(self):
         with self.assertRaises(SystemExit):

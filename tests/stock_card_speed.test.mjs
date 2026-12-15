@@ -66,8 +66,8 @@ test('the card records painted, each read and usable, without sending anything',
   assert.match(card, /const timing = cardTiming\(m\.sym\);/);
   assert.match(card, /intel\.snapshot\.then\(\(\) => timing\('intel'\), \(\) => timing\('intel', false\)\);/);
   for (const part of ['oic', 'oic_daily', 'daily']) assert.match(card, new RegExp(`timing\\('${part}', false\\)`));
-  assert.match(card, /drawDay\(\);\n    timing\('painted'\);/);
-  assert.match(card, /timing\('built'\);\n  return h\('div', \{ class: 'sc2-frame' \}/);
+  assert.match(card, /drawDay\(\);\r?\n    timing\('painted'\);/);
+  assert.match(card, /timing\('built'\);\r?\n  return h\('div', \{ class: 'sc2-frame' \}/);
 });
 
 test('the recorder keeps the last 40 cards and marks usable once all four reads have settled', () => {
@@ -94,38 +94,49 @@ test('the recorder keeps the last 40 cards and marks usable once all four reads 
   assert.equal(win.mpCardTiming.length, 40);
 });
 
-test('the timing script’s page probe: painted, usable only after all four reads and no Loading text, full after the redraw', () => {
+test('the timing script’s page probe: painted, usable once the four reads are in and the stock’s own placeholders are gone, full after the redraw', () => {
   const src = fs.readFileSync(path.resolve(root, '../../../../../scripts/stock_card_timing.py'), 'utf8');
   const probe = between(src, 'PROBE = r"""', '})();"""').slice('PROBE = r"""'.length) + '})();';
   let t = 0, observer = null, frame = null, card = null;
-  const win = {};
+  const win = { addEventListener() {} };
   const doc = { getElementById: (id) => (id === 'stock-card' ? card : null) };
   const run = new Function('window', 'location', 'performance', 'PerformanceObserver', 'document', 'requestAnimationFrame', probe);
   run(win, { hash: '#stock?day=live|2026-12-15&sym=m%26m', origin: 'http://127.0.0.1:8768' }, { timeOrigin: 1000, now: () => t },
     class { constructor(cb) { observer = cb; } observe() {} }, doc, (f) => { frame = f; });
   const P = win.__cardProbe;
   assert.equal(P.sym, 'M&M');
-  const entry = (name, end) => ({ name: 'http://127.0.0.1:8768' + name, startTime: end - 5, responseStart: end - 1, responseEnd: end,
-    serverTiming: [{ name: 'sql', duration: 2 }, { name: 'total', duration: 3 }] });
+  const entry = (name, end, status = 200) => ({ name: 'http://127.0.0.1:8768' + name, startTime: end - 5, requestStart: end - 4,
+    responseStart: end - 1, responseEnd: end, responseStatus: status, serverTiming: [{ name: 'sql', duration: 2 }, { name: 'total', duration: 3 }] });
   const step = (at) => { t = at; const f = frame; frame = null; f && f(); };
+  // a card whose text and three tiles can be changed; the Rotation group header's text is part of textContent
+  const makeCard = (text, tiles) => ({ get textContent() { return text(); }, closest: () => null,
+    querySelectorAll: (sel) => (sel === '.sc2-intel-body' ? tiles.map((x) => ({ textContent: x })) : []) });
+  let body = 'Loading the last 20 sessions… Loading published group reading';
+  const tiles = ['Loading…', 'Loading…', 'Loading…'];
   observer({ getEntries: () => [entry('/api/meta', 10), entry('/api/day?dataset=live&date=2026-12-15&overview=1', 20)] });
-  const first = { textContent: 'Loading the last 20 sessions…', closest: () => null };
+  const first = makeCard(() => body, tiles);
   card = first; step(30);
   assert.equal(P.painted, 1030);
   observer({ getEntries: () => ['/api/oic?sym=M%26M&date=x', '/api/oic_daily?sym=M%26M&date=x', '/api/daily?sym=M%26M&date=x'].map((n, i) => entry(n, 40 + i)) });
   step(50);
   assert.equal(P.usable, null);                     // the rotation tiles have not answered
+  assert.deepEqual(win.__cardProbeState().missing, ['intel']);
   observer({ getEntries: () => [entry('/api/rotation/stock-intel/M%26M?clock=auto', 60)] });
   step(70);
-  assert.equal(P.usable, null);                     // still reads Loading
-  first.textContent = 'M&M drawn'; step(80);
-  assert.equal(P.usable, 1080);
+  assert.equal(P.usable, null);                     // the 20 sessions and the tiles still read Loading
+  assert.deepEqual(win.__cardProbeState().waiting_on, ['.sc2-intel-body', '.sc2-intel-body', '.sc2-intel-body', '20 sessions']);
+  tiles.splice(0, 3, '12.3', '0.8', '71'); body = 'M&M drawn · Loading published group reading'; step(80);
+  assert.equal(P.usable, 1080);                     // the group header is not the stock's: it does not hold usable back
+  assert.equal(P.group, null);
   assert.equal(P.reads.oic.server.sql, 2);
+  assert.equal(P.reads.oic.request_start, 1000 + 36);
   assert.equal(P.full, null);                       // the day came as the overview: wait for the full redraw
-  observer({ getEntries: () => [entry('/api/day?dataset=live&date=2026-12-15', 90)] });
+  observer({ getEntries: () => [entry('/api/day?dataset=live&date=2026-12-15', 90), entry('/api/rotation/workspace', 92, 503)] });
+  assert.deepEqual(P.errors.map((e) => [e.kind, e.text]), [['http', '503 /api/rotation/workspace']]);
   step(95);
   assert.equal(P.full, null);                       // the same card element: not redrawn yet
-  card = { textContent: 'M&M full', closest: () => null }; step(100);
+  card = makeCard(() => 'M&M full · Published group reading', []); step(100);
   assert.equal(P.full, 1100);
-  assert.equal(frame, null);                        // stops watching once both are known
+  assert.equal(P.group, 1100);
+  assert.equal(frame, null);                        // stops watching once all are known
 });

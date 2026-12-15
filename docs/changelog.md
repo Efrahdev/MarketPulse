@@ -2,6 +2,14 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026: PR #49 follow-up after the Windows release check (draft, not merged)
+
+- Windows check (Dot, real data, direct stock links, five symbols, against PR #49's base; time to all four response headers, not click-to-usable): first-open median 6.69 s → 4.69 s, repeat median 5.66 s → 4.80 s, but TECHM repeat 2.99 s → 4.80 s and HDFCBANK first open 6.69 s → 8.10 s. One sample per symbol and kind.
+- `scripts/stock_card_timing.py` gave 20 empty results. Cause: "usable" waited for no "Loading" text anywhere on the card, and the Rotation group header reads "Loading published group reading" until the rotation workspace arrives, which is not one of the stock's reads; failures were swallowed without a reason. Now usable waits only for the stock's own placeholders (the three tiles and the 20 sessions); the header is timed apart as `group`; `headers` is the Windows measure; each read is split into issued, queued in the browser and the server stages, with /api/meta and the day before the paint; every failed open keeps its reason, the page's state, page errors and failed /api replies, and the run exits 1.
+- Slow tail, from the code (not yet measured): the stock-intel read is asked only after the first paint, which waits for /api/meta and the day; the three early stock reads now start beside them, and in a fresh browser /api/meta is the seventh request at a time when Chrome sends six per host (HTTP/1.0 here), while the early builds share the Python interpreter with the day's. Either can move the paint, and so the last header. The new split shows which; no change is made until it does.
+- `tests/stock_card_speed.test.mjs`: two source-text assertions accept CRLF (`\r?\n`); behaviour unchanged.
+- `docs/pr49_read_path_contract.md`: how PR #49's server.py and shared_reads.py pieces go into the live tree (lane, shared build, cache key and invalidation, admission order, checks). A test now covers that a request waiting on the shared build is not counted as foreground.
+
 ## 15 December 2026: four owner-approved fixes, Home, Relative Strength and the stock card (draft, not merged)
 
 Branch `fix/owner-four-home-rs-stockcard`, stacked on the live regression fixes below (PR 48), because the live build is a port of PR 36 and PR 48 already changes the Home Price card.
