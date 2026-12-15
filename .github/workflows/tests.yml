@@ -15,9 +15,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Linux and Windows (plan step A6): the laptop runs Windows, so every test also runs there. Python's UTF-8 mode is
+  # left off on purpose, as on the laptop's launcher, so an encoding bug shows here first.
   python:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,8 +38,15 @@ jobs:
         run: python -m unittest discover -s tests
 
   pages:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
