@@ -80,7 +80,7 @@ export function swingCard(k, bucket) {
           k.target2 ? kv('Target 2', n(k.target2, 2)) : null, kv('Time stop', `${k.time_stop_sessions} sessions`), kv('R:R', n(k.rr, 2)),
           kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, break-even ${pct(k.break_even)}, ${k.playbook_cases} independent past cases)` : 'no history'),
           kv('Expected value', k.ev_r !== null && k.ev_r !== undefined ? `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R` : '–'),
-          kv('Size', k.lots ? `${k.lots} lot${k.lots === 1 ? '' : 's'} (risk ₹${n(k.risk_rupees)})` : 'set capital')),
+          kv('Size', k.shares ? `${k.shares} shares, paper (risk ₹${n(k.risk_rupees)}, value ₹${n(k.notional_rupees)})` : (k.not_executed || 'not sized'))),
         h('div', { class: 'mq-plan-r' }, takeButton({ symbol: k.symbol, side: k.side, playbook: k.playbook, entry: k.entry, stop: k.stop, target: k.target1, lots: k.lots, time_exit: `${k.time_stop_sessions} sessions` }))),
     h('details', { class: 'mq-det' }, h('summary', { text: 'Why: the chain' }),
       h('div', { class: 'mq-chain', text: why.odds || '' }), h('div', { class: 'mq-chain', text: why.evidence || '' }),
