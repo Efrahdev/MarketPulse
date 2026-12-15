@@ -61,7 +61,7 @@ export function takeaway(V, D) {
   return parts.join(' ');
 }
 
-export function createDesk({ openStock, dashboardDay = () => null }) {
+export function createDesk({ openStock, openChart = () => false, dashboardDay = () => null }) {
   const cache = {};
   const root = h('section', { class: 'rsx rsx-a rsv rsv-b', 'aria-labelledby': 'rsx-a-title' });
   const search = createSearch('rsx-a-search');
@@ -151,7 +151,14 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
         return h('td', { class: `rsv-num rsv-c-${k}` + (isNum(c.v) ? '' : ' rsv-na'), title: isNum(c.v) ? null : c.why },
           isNum(c.v) ? h('span', { class: 'rsx-mono' + (k === 'R' ? '' : ' rsx-' + signClass(c.v)), text: fmtOf(k)(c.v) }) : h('span', { class: 'rsv-na-v' }, NA, h('span', { class: 'rsx-sr', text: `: ${c.why}` })));
       });
-      const tr = h('tr', { class: 'rsv-row', 'data-id': r.id }, h('th', { scope: 'row', class: 'rsv-first' }, pinBtn, name), ...tds);
+      // Open chart and Open stock card on every stock row (owner, 15 Dec 2026): both open a new tab straight from the
+      // row, so this page keeps its sort, scope, pins, selection and scroll, and nothing here is redrawn. + stays the
+      // pin alone; the name still selects the stock on the chart. Each action reads the newest view (V) when pressed,
+      // so a row kept from an earlier reading never opens a stale day.
+      const acts = r.kind === 'stock' ? h('td', { class: 'rsv-open' },
+        h('button', { type: 'button', class: 'rsx-btn rsx-btn-quiet rsv-act', 'aria-label': `Open ${r.id} chart in a new tab`, title: `Open ${r.id} chart`, onclick: (e) => { e.stopPropagation(); openChart(r.id); } }, 'Chart'),
+        h('button', { type: 'button', class: 'rsx-btn rsx-btn-quiet rsv-act', 'aria-label': `Open ${r.id} stock card in a new tab`, title: `Open ${r.id} stock card`, onclick: (e) => { e.stopPropagation(); openStock(r.id, V); } }, 'Stock card')) : null;
+      const tr = h('tr', { class: 'rsv-row', 'data-id': r.id }, h('th', { scope: 'row', class: 'rsv-first' }, pinBtn, name), ...tds, acts);
       tr.addEventListener('pointerenter', () => plot.highlight(r.id, true));
       tr.addEventListener('pointerleave', () => plot.highlight(r.id, false));
       out.set(r.id, { tr, pinBtn, r });
@@ -171,7 +178,8 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
     const s = cleanSort(V.sort), n = D.rows.length;
     put(ledgerHead, h('h3', { id: 'rsv-ledger-title', text: V.scope === 'stocks' ? (V.group ? `${V.groupLabel} constituents` : 'Stocks ranked') : 'Sectors ranked' }),
       h('span', { class: 'rsv-sec-note', text: `${n} · ${sortLabel(s)} · N/A last` }));
-    put(thead, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first' }, h('span', { text: V.scope === 'stocks' ? 'Stock' : 'Sector' })), ...SORTABLE.map((k) => sortHead(k, s, V.horizon === (k === 'rs5' ? 5 : k === 'rs20' ? 20 : 0) ? ' rsv-hz' : ''))));
+    put(thead, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first' }, h('span', { text: V.scope === 'stocks' ? 'Stock' : 'Sector' })), ...SORTABLE.map((k) => sortHead(k, s, V.horizon === (k === 'rs5' ? 5 : k === 'rs20' ? 20 : 0) ? ' rsv-hz' : '')),
+      V.scope === 'stocks' ? h('th', { scope: 'col', class: 'rsv-open' }, h('span', { class: 'rsx-sr', text: 'Open' })) : null));
     if (setsModel !== V.model) { sets.clear(); setsModel = V.model; cur = null; }
     const sk = V.scope + '|' + (V.groupId || '');
     let S = sets.get(sk);

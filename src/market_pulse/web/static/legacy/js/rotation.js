@@ -374,7 +374,7 @@ function drawTab(el) {
   page.append(demo);
   el.append(page);
   const entering = !RS.chart || !RS.chart.root.isConnected;
-  if (!RS.chart) RS.chart = createDesk({ openStock: (sym, V) => V.openStock(sym), dashboardDay });
+  if (!RS.chart) RS.chart = createDesk({ openStock: (sym, V) => V.openStock(sym), openChart: rotationChart, dashboardDay });
   const rail = railBlock();
   demo.append(h('div', { class: 'row orb-brand' }, h('div', {}, h('strong', { text: 'Market Pulse' }), ' ', h('span', { class: 'muted', text: ' / ' }), h('strong', { class: 'blue', text: 'Relative Strength' }))),
     h('div', { class: 'two orb-workspace' }, RS.chart.root, rail.node));
@@ -445,6 +445,12 @@ export function chartView(railGroups = null) {
   };
 }
 
+/** A stock's chart in a new tab, as its chart mark opens it (perf.js mpChartMark): /chart, 3 minutes, live. */
+function rotationChart(sym) {
+  if (window.mpChartMark?.open?.(sym)) return true;
+  toast(`No chart is available for ${sym} right now.`);
+  return false;
+}
 /** The newest stored dashboard day (demo data aside), or null. */
 function newestDay() {
   let best = null;

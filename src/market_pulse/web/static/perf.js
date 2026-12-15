@@ -333,9 +333,10 @@ if (document.getElementById('main') && document.getElementById('tabbar') && !win
   const queue = () => { if (!queued) { queued = true; queueMicrotask(sweep); } };
   function open(m) {
     const id = ids && ids.get(m.dataset.sym);
-    if (!id) return;
+    if (!id) return false;
     const w = window.open('/chart?' + new URLSearchParams({ instrument: id, interval: '3' }), '_blank');
     if (w) { try { w.opener = null; } catch (e) { /* nothing to clear */ } }
+    return true;
   }
   // Capture phase on the document: runs before the row, tile or button the name sits in, so only the chart opens.
   for (const type of ['pointerdown', 'mousedown', 'click']) {
@@ -370,7 +371,8 @@ if (document.getElementById('main') && document.getElementById('tabbar') && !win
     if (!ids) setTimeout(load, 5000);   // before Kite sign-in the list is empty: try again
   }
   new MutationObserver(queue).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window.mpChartMark = { sweep: queue };
+  // open(sym): the same chart from an explicit button (Relative Strength rows); false when the chart does not know the stock
+  window.mpChartMark = { sweep: queue, open: (sym) => open({ dataset: { sym: String(sym || '').replace(/^NSE:/i, '').trim().toUpperCase() } }) };
   load();
 })();
 
