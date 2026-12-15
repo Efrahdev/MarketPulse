@@ -76,7 +76,7 @@ test('compact chart axis labels retain matching drawing and pointer gutters',()=
   assert.ok(approvedCSS.includes('.plot-area > .plot-svg {position:absolute'));
   assert.ok(js.includes('label.getBBox()'));
   assert.ok(approvedMastCSS.includes('font-family:var(--pulse-home-font) !important;font-size:12px !important'));
-  assert.ok(js.includes('bottom=H-(k===4?24:12)'));                                   // hour labels sit under the last card
+  assert.ok(js.includes('bottom=H-(k===4||k===3&&priceBig()?24:12)'));               // hour labels sit under the last card, and under the expanded Price chart
   assert.ok(js.includes("class:'pulse-axis-number'"));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,w,tf,PL,PR)'));
   assert.ok(js.includes('slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)'));
@@ -302,4 +302,33 @@ test('Home explanations sit behind (i) notes, and the footer is status only',()=
   assert.ok(js.includes("setText('footerStatus',t!=null?'Preview · '+scan(t):picked?'Snapshot · '+picked.size+' picked':scan(i));"));
   assert.ok(!approvedMarkup.includes('kbd-hint'));
   assert.ok(js.includes("shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popOpen()){"));   // Esc closes a note without resetting Home
+});
+
+test('Price card expands like Atlas: same chart element in a 75% dialog, no new fetch, Escape and X close and restore',()=>{
+  // The Atlas expand mark, a dialog sized to about three quarters of a desktop viewport, and a full-width phone size.
+  assert.ok(js.includes("'M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9'"));
+  assert.ok(js.includes("'aria-haspopup':'dialog','aria-controls':'priceDlg','aria-expanded':'false'"));
+  assert.ok(approvedCSS.includes('dialog.price-dlg{width:75vw;height:75vh;'));
+  assert.ok(approvedCSS.includes('@media(max-width:900px){dialog.price-dlg{width:96vw;height:86vh;}}'));
+  assert.ok(approvedCSS.includes('@media(prefers-reduced-motion:reduce){dialog.price-dlg[open]'));
+  // One chart element moves in and back, so data, interval and interactions are the card's own.
+  const open=js.slice(js.indexOf('  function openPrice('),js.indexOf('  function closePrice('));
+  assert.ok(open.includes('priceBody.append(pricePlot)'));
+  assert.ok(open.includes('priceDlg.showModal()'));
+  assert.ok(!/api\(|fetch\(|setInterval|setTimeout|EventSource|WebSocket|addEventListener/.test(open));   // reopening adds no request, subscription, timer or listener
+  const restore=js.slice(js.indexOf('  function restorePrice('),js.indexOf("  expandBtn.addEventListener('click'"));
+  assert.ok(restore.includes('priceCard.append(pricePlot)'));
+  assert.ok(restore.includes('expandBtn.focus({preventScroll:true});window.scrollTo({top:UI.priceScroll});'));
+  assert.ok(restore.includes('if(!root.isConnected)return;'));
+  // Close: the X, the backdrop, Escape on the dialog (cancel) and Escape on the focused chart; Home's own Escape waits.
+  assert.ok(js.includes("priceX.addEventListener('click',closePrice);"));
+  assert.ok(js.includes("priceDlg.addEventListener('cancel',e=>{e.preventDefault();closePrice();});"));
+  assert.ok(js.includes("priceDlg.addEventListener('click',e=>{if(e.target===priceDlg)closePrice();});"));
+  assert.ok(js.includes("if(e.key==='Escape'&&plot===pricePlot&&priceDlg.open){e.preventDefault();e.stopPropagation();closePrice();return;}"));
+  assert.ok(js.includes('const popOpen=()=>{if(priceDlg.open)return true;'));
+  // A data render while open reopens it without animation; leaving Home forgets it.
+  assert.ok(js.includes('if(!activeHost?.isConnected)UI.priceOpen=false;'));
+  assert.ok(js.includes('if(UI.priceOpen)openPrice(true);'));
+  // The card's heading is reused as is (cloned), not rewritten.
+  assert.ok(js.includes("priceHead.querySelector('.card-title-wrap').cloneNode(true)"));
 });
