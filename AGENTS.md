@@ -227,3 +227,17 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Unchanged: kernels, gates, `atlas.code_version()`, publication, routes, ladder, Not plotted list, Evidence.
 - Open: the live overlay's own `atlas.js` was not in the repository; confirm on the PC that it matches the branch
   base before applying.
+
+### Claude candidate 26: Home RVOL, Price expand and Stocks ranked row actions (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, after Dot's copied-data Windows run of PR #49 with the PR #50 harness): a narrow release candidate for
+  RVOL, the NIFTY Price expand and the Stocks ranked Chart and Stock card actions, apart from the unproven stock-card
+  speed change, with the patch, prerequisite and object hashes, a validation checklist and rollback steps.
+- Change: branch `release/owner-three-rc` = PR 48's head `d701361` + PR #49's first three commits + docs. Files:
+  `market_view.py`, `approved-pulse.js`, `approved-pulse-style.js`, `rotation.js`, `rs-desk.js`,
+  `rotation-desk.css`, `perf.js`, new `scripts/rvol_trace.py`, and their tests.
+- Unchanged: `server.py`, `shared_reads.py`, `stocks.js`, `stockcharts.js`, `app.js`, Setup, Atlas, headings and type.
+  The stock-card speed change stays in draft (PR #49 and #50).
+- Apply only where each changed file's live blob equals its `d701361` blob; otherwise a three-way merge and review.
+  The build id changes, so stored finished days rebuild once (again on rollback). Rollback: the reverse patch or the
+  backed-up files, then the usual restart. Production apply, restart and validation are Dot's.
