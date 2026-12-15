@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS strategy.candidate_state (
     shares INTEGER, notional_rupees DOUBLE, risk_rupees DOUBLE, not_executed VARCHAR,
     PRIMARY KEY (run_id, symbol, side, playbook)
 );
+-- Plan B4 (15 Dec 2026): the results event state (detected | verified_none | unknown), the share of the ingredients
+-- the conviction covers and the blend weights it really used (JSON).
+ALTER TABLE strategy.candidate_state ADD COLUMN IF NOT EXISTS event_state VARCHAR;
+ALTER TABLE strategy.candidate_state ADD COLUMN IF NOT EXISTS conviction_coverage DOUBLE;
+ALTER TABLE strategy.candidate_state ADD COLUMN IF NOT EXISTS conviction_weights VARCHAR;
 
 CREATE TABLE IF NOT EXISTS strategy.trade_plan (
     run_id BIGINT NOT NULL, as_of DATE NOT NULL, symbol VARCHAR NOT NULL, side VARCHAR NOT NULL,

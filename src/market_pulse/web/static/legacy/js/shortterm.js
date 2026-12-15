@@ -3,7 +3,7 @@
 // that sorts on any column and filters by side, playbook and name. The page only reads /api/strategy (the same
 // cache as the alert banner); it changes no data and does not follow the Pulse time window.
 import { api, h, toast, hooks, store, v, mixc, isNum, hover, icon, ICON } from './core.js';
-import { cache, load, refresh, n, pct, symLink, sideTag, prov, swingCard, readingsTable, openTrades } from './strategy.js';
+import { cache, load, refresh, n, pct, symLink, sideTag, prov, swingCard, readingsTable, openTrades, EVENT, coverageText } from './strategy.js';
 
 // ---------------------------------------------------------------- page state (kept across redraws and reloads)
 const VIEWS = [['live', 'Live now'], ['close', 'From the close'], ['trades', 'Trades'], ['odds', 'Odds and limits']];
@@ -144,6 +144,7 @@ function setupDetail(k) {
         k.stop ? fact('Stop', n(k.stop, 2)) : null, k.target1 ? fact('Target', n(k.target1, 2)) : null, k.rr ? fact('R:R', n(k.rr, 2)) : null,
         fact('Odds', isNum(k.p) ? `${pct(k.p)} (${pct(k.p_low)}–${pct(k.p_high)})` : 'no past cases yet'),
         isNum(k.ev_r) ? fact('Expected value', `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R`) : null,
+        fact('State', k.state || 'observed'), fact('Coverage', coverageText(k)), fact('Results', EVENT[k.event_state] || '–'),
         fact('Size', isNum(k.shares) ? `${k.shares} shares (paper)` : (k.not_executed || '–')), fact('Time stop', k.time_stop_sessions ? `${k.time_stop_sessions} sessions` : '–'))),
     h('div', { class: 'st-det-b' },
       why.evidence ? h('p', { class: 'st-chain', text: why.evidence }) : null,

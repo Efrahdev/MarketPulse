@@ -1,10 +1,13 @@
 {
   "_note": "Candidate selection, live shortlist, Rotation Impulse and radar settings. Research heuristics, not calibrated: every number here is a starting point to be tested by replay. The core scoring model (rotation_model.json) is not changed by this file. Each block has its own version; the hash of the block is published with every snapshot.",
   "selection": {
-    "version": "selection-1.1",
+    "version": "selection-1.2",
     "common": {
       "min_data_coverage": 80, "min_entry_quality": 65, "max_risk": 60, "min_participation": 55,
-      "require_setup": true, "sector_veto_states": ["weakening"]
+      "require_setup": true,
+      "min_confirming_peers": 3,
+      "_peers": "Plan B4 (15 Dec 2026): a stock's group breadth tests (leadership breadth, emerging breadth change) count its peers only, never the stock itself, and need at least this many peers; the group's own breadth keeps every member.",
+      "sector_veto_states": ["weakening"]
     },
     "emerging": {
       "min_momentum": 60, "min_group_emergence": 70, "min_group_breadth_change_pp": 10, "min_group_participation": 50,

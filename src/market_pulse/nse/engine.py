@@ -11,7 +11,6 @@ whole-share cash execution (`execute`).
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import math
 
@@ -198,9 +197,57 @@ def readings(f: pd.DataFrame, c: dict, sb: pd.DataFrame | None = None) -> dict:
     return out
 
 
+def coverage_of(parts: dict, weights: dict) -> pd.Series:
+    """The share of the positive weights in `weights` whose part in `parts` has a value (0 to 1), per row."""
+    total, have = 0.0, None
+    for k, s in parts.items():
+        w = float(weights.get(k, 0))
+        if w <= 0:
+            continue
+        total += w
+        h = s.notna().astype(float) * w
+        have = h if have is None else have + h
+    return have / total if total else have * np.nan
+
+
+def real_weights(row: dict, side: str, c: dict) -> dict:
+    """The blend weights conviction really used for one stock-day: the ingredients with a score, renormalised."""
+    blend = {k: float(v) for k, v in c["ingredients"]["blend"].items() if float(v) > 0}
+    have = {k: v for k, v in blend.items() if pd.notna(row.get(f"{k}_{side}"))}
+    total = sum(have.values())
+    return {k: round(have.get(k, 0.0) / total, 4) if total else 0.0 for k in blend}
+
+
+def rolling_rank(values: pd.Series, pool: pd.Series, dates: pd.Series, sessions: int) -> pd.Series:
+    """Each value's mid-rank percentile (0-100) against the pool values of the last `sessions` sessions, its own
+    session included. Values outside the pool (incomplete scores) are ranked against it, never added to it."""
+    ranks = pd.Series(np.nan, index=values.index)
+    have = values.notna()
+    in_pool = pool.fillna(False).astype(bool) & have
+    by_day = {d: g.to_numpy(dtype=float) for d, g in values[in_pool].groupby(dates[in_pool])}
+    rows = {d: g for d, g in values[have].groupby(dates[have])}
+    window: list = []
+    for d in sorted(dates.unique()):                       # every session moves the window, even an empty one
+        window = (window + [by_day.get(d, np.empty(0))])[-sessions:]
+        g = rows.get(d)
+        if g is None:
+            continue
+        ordered = np.sort(np.concatenate(window))
+        if not len(ordered):
+            continue
+        x = g.to_numpy(dtype=float)
+        left, right = ordered.searchsorted(x, side="left"), ordered.searchsorted(x, side="right")
+        ranks.loc[g.index] = 50.0 * (left + right + in_pool.loc[g.index].to_numpy(dtype=float)) / len(ordered)
+    return ranks.clip(0, 100)
+
+
 def score(f: pd.DataFrame, c: dict, R: dict) -> pd.DataFrame:
-    """Ingredients and conviction for both sides; writes columns <ingredient>_<side> and conviction_<side>."""
+    """Ingredients and conviction for both sides; writes columns <ingredient>_<side>, conviction_<side>, its coverage
+    conviction_coverage_<side> (plan B4: the share of the blend weight whose ingredient has a score) and
+    conviction_rank_<side> (against complete scores of eligible stocks over the last
+    percentile.conviction_rank_sessions sessions)."""
     w = c["ingredients"]
+    sessions = int(c["percentile"].get("conviction_rank_sessions", 60))
     for side in SIDES:
         ing_scores = {}
         for ing, parts in R[side].items():
@@ -210,19 +257,12 @@ def score(f: pd.DataFrame, c: dict, R: dict) -> pd.DataFrame:
             f[f"{ing}_{side}"] = sc
             ing_scores[ing] = sc
         f[f"conviction_{side}"], _ = wmean(ing_scores, w["blend"])
-        # Rank against eligible readings from the same session and earlier sessions.
+        cov = coverage_of(ing_scores, w["blend"])
+        f[f"conviction_coverage_{side}"] = cov
         f[f"conviction_raw_{side}"] = f[f"conviction_{side}"]
-        values = f[f"conviction_{side}"]
         eligible = f["eligible"] if "eligible" in f else pd.Series(True, index=f.index)
-        past = []
-        ranks = pd.Series(np.nan, index=f.index)
-        for _, group in values[eligible & values.notna()].groupby(f["trade_date"], sort=True):
-            past.extend(group.tolist())
-            ordered = np.sort(past)
-            left = ordered.searchsorted(group.to_numpy(), side="left")
-            right = ordered.searchsorted(group.to_numpy(), side="right")
-            ranks.loc[group.index] = 50.0 * (left + right + 1) / len(ordered)
-        f[f"conviction_rank_{side}"] = ranks
+        complete = eligible.fillna(False).astype(bool) & (cov >= 1 - 1e-9)
+        f[f"conviction_rank_{side}"] = rolling_rank(f[f"conviction_{side}"], complete, f["trade_date"], sessions)
     return f
 
 
@@ -409,6 +449,27 @@ def _row(r, side, playbook, stage, stop, t1, t2, tstop, trigger=None, flags=None
 
 
 # ----------------------------------------------------------------------------- gate: tide, vetoes, judgement
+EVENT_STATES = ("detected", "verified_none", "unknown")
+
+
+def event_state(k, results: pd.DataFrame | None) -> tuple[str, str | None]:
+    """Plan B4: one of three states for company results in a candidate's holding window, with its text.
+    detected: a result inside the window. verified_none: none inside, and the calendar lists the stock's next result
+    after the window, so the calendar covers it. unknown: an empty calendar, or no later result date for the stock
+    (absence of a row is not evidence of no result)."""
+    if results is None or not len(results):
+        return "unknown", "results: coverage unknown (the results calendar is empty)"
+    day = pd.Timestamp(k["trade_date"])
+    end = day + pd.Timedelta(days=int(math.ceil((k["time_stop_sessions"] or 10) * 7 / 5)) + 1)
+    when = pd.to_datetime(results.loc[results.symbol == k["symbol"], "result_date"])
+    hit = when[(when > day) & (when <= end)]
+    if len(hit):
+        return "detected", f"results on {hit.min().date()} inside the holding window"
+    if (when > end).any():
+        return "verified_none", None
+    return "unknown", "results: coverage unknown (the calendar has no later result date for this stock)"
+
+
 def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, results: pd.DataFrame | None) -> pd.DataFrame:
     v = c["vetoes"]
     j = c["judgement"]
@@ -434,13 +495,16 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
             futures.append("fno_ban")
         if pd.isna(r["fut_turnover_avg_cr"]) or r["fut_turnover_avg_cr"] < v["min_avg_futures_turnover_cr"]:
             futures.append("thin_futures")
-        if results is None:
-            notes.append("results date not checked: no results calendar yet")
-        else:
-            hit = results[(results.symbol == k["symbol"]) & (results.result_date > k["trade_date"]) &
-                          (results.result_date <= k["trade_date"] + dt.timedelta(days=int(math.ceil((k["time_stop_sessions"] or 10) * 7 / 5)) + 1))]
-            if len(hit):
-                reasons.append(f"results on {hit.result_date.iloc[0]} inside the holding window")
+        cov = r.get(f"conviction_coverage_{side}")
+        need = float(v.get("min_conviction_coverage", 1.0))
+        if not (pd.notna(cov) and cov >= need - 1e-9):
+            reasons.append(f"incomplete conviction: its scores cover {0 if pd.isna(cov) else cov:.0%} of the ingredients "
+                           f"(a decision needs {need:.0%})")
+        event, event_note = event_state(k, results)
+        if event == "detected":
+            reasons.append(event_note)
+        elif event == "unknown":
+            notes.append(event_note)
         both = r["conviction_long"] >= j["conflict_both_sides_min"] and r["conviction_short"] >= j["conflict_both_sides_min"]
         if both:
             reasons.append("conflict: strong cases on both sides, wait")
@@ -464,7 +528,8 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
         out.append({"veto": "; ".join(reasons) or None, "notes": "; ".join(notes) or None,
                     "futures_flags": ",".join(futures) or None, "tide": tide_s,
                     "side_threshold": thr, "conviction": r[f"conviction_rank_{side}"],
-                    "conviction_raw": r[f"conviction_raw_{side}"],
+                    "conviction_raw": r[f"conviction_raw_{side}"], "conviction_coverage": cov,
+                    "conviction_weights": json.dumps(real_weights(r, side, c)), "event_state": event,
                     **{ing: r[f"{ing}_{side}"] for ing in INGREDIENTS},
                     "phase": r["phase"], "sector": r.get("tv_sector"), "lot_size": r.get("lot_size")})
     res = pd.concat([cands.reset_index(drop=True), pd.DataFrame(out)], axis=1)
@@ -731,7 +796,10 @@ def execute(d: pd.DataFrame, open_trades: list, c: dict) -> pd.DataFrame:
         d.at[i, "state"], d.at[i, "shares"] = "hypothetical", shares
         d.at[i, "notional_rupees"], d.at[i, "risk_rupees"] = shares * k["entry"], risk_r
     if not frozen:
-        d.loc[d["state"] == "hypothetical", "state"] = "authorised"
+        unknown = (d["event_state"] == "unknown") if "event_state" in d else pd.Series(False, index=d.index)
+        hold = (d["state"] == "hypothetical") & unknown            # plan B4: an unknown event is never authorised
+        d.loc[hold, "not_executed"] = "not authorised: results coverage unknown"
+        d.loc[(d["state"] == "hypothetical") & ~unknown, "state"] = "authorised"
     # the legacy decision column: act only when authorised
     d["decision"] = np.select([d["state"] == "authorised", d["state"].isin(["qualified", "hypothetical"])],
                               ["act", "frozen" if frozen else "watch"], "rejected").astype(object)

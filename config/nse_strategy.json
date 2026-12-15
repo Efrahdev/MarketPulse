@@ -1,6 +1,6 @@
 {
   "_help": "Every threshold and weight of the Market Pulse short-term strategy. Each number is a STARTING VALUE to tune, taken from the agreed spec (STRATEGY_SPEC.md). Change a number here, then press 'Run strategy only' on the Setup tab. Keys starting with _ are notes.",
-  "version": "1.3-provisional",
+  "version": "1.4-provisional",
   "universe": {
     "_help": "Only F&O stocks are scored. The exclusion rule is the one used since workbook v8.",
     "score_only_fno": true,
@@ -19,6 +19,8 @@
     "_help": "Every reading is a percentile against the stock's own recent past and against its F&O peers. The two are averaged with these weights.",
     "own_window_days": 60,
     "own_min_days": 10,
+    "conviction_rank_sessions": 60,
+    "_conviction_rank": "Plan B4 (15 Dec 2026): conviction is ranked against the complete scores (every ingredient present) of eligible F&O stocks over a fixed window of the last conviction_rank_sessions sessions, today included. Before, the pool grew with every stored session.",
     "own_weight": 0.5,
     "peer_weight": 0.5
   },
@@ -67,8 +69,10 @@
     "min_avg_futures_turnover_cr": 25,
     "futures_turnover_days": 20,
     "_futures": "Plan B2 (15 Dec 2026): cash is the execution instrument. The F&O ban and futures turnover below min_avg_futures_turnover_cr are futures flags on a candidate (fno_ban, thin_futures), never vetoes.",
+    "min_conviction_coverage": 1.0,
+    "_coverage": "Plan B4: the share of the four ingredients (by blend weight) that have a score. A conviction blended from fewer ingredients is flagged and vetoed below this share; it is never treated as equal to a complete one.",
     "results_calendar_file": "config/results_calendar.csv",
-    "_results": "NSE results dates are not downloaded yet. Fill results_calendar.csv (symbol,result_date) by hand; until then every card says 'check the results date'."
+    "_results": "NSE results dates are not downloaded yet. Fill results_calendar.csv (symbol,result_date) by hand. Plan B4: each candidate has one of three event states: detected (a result inside the holding window: veto), verified_none (the calendar lists the stock's next result after the window), unknown (no later result date for the stock, or an empty calendar). Unknown is shown on the card, and it keeps a plan from being authorised."
   },
   "ingredients": {
     "_help": "Weights inside each ingredient. A missing reading's weight is shared among the others. The conviction score blends the four ingredients with these starting weights (to be re-earned monthly).",
