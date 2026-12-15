@@ -3505,6 +3505,12 @@ html .cm:focus-visible { opacity: 1; outline: 2px solid var(--focus); outline-of
 .mp-light .mp-terminal .st-row { background:#ffffff; box-shadow:inset 0 -1px 0 rgba(32,42,42,.055), inset 0 1px 0 #ffffff; }
 .mp-light .mp-terminal .st-row:hover,.mp-light .mp-terminal .st-row:focus-within { background:#ffffff; box-shadow:inset 0 1px 3px rgba(32,42,42,.07),inset 0 -1px 0 rgba(32,42,42,.08); }
 .mp-terminal .st-row:hover,.mp-terminal .st-row:focus-within { background:var(--mp-hover); }
+/* Neutral surfaces on All Stocks only; market and interaction colours stay unchanged. */
+.mp-light #all-stocks.mp-terminal { --mp-row:#fff; --mp-row-alt:#fff; --mp-head:#f1f1f1; --mp-rule:#dedede; --mp-hover:#f5f5f5; }
+.mp-dark #all-stocks.mp-terminal { --mp-row:#151515; --mp-row-alt:#1a1a1a; --mp-head:#222; --mp-rule:#333; --mp-hover:#252525; }
+.mp-light #all-stocks.mp-terminal .st-row { box-shadow:inset 0 -1px 0 rgba(0,0,0,.055), inset 0 1px 0 #fff; }
+.mp-light #all-stocks.mp-terminal .st-row:hover,.mp-light #all-stocks.mp-terminal .st-row:focus-within { box-shadow:inset 0 1px 3px rgba(0,0,0,.07), inset 0 -1px 0 rgba(0,0,0,.08); }
+#all-stocks.mp-terminal .st-row:hover > :first-child,#all-stocks.mp-terminal .st-row.sel > :first-child { background:inherit; }
 .mp-terminal .st-row > * { min-width:0; }
 .mp-terminal .st-row > :is(:nth-child(2),:nth-child(3),:nth-child(11),:nth-child(13)) { display:flex; justify-content:center; align-items:center; text-align:center; }
 .mp-terminal .st-row > :is(:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9),:nth-child(10)) { justify-self:stretch; text-align:right; font-variant-numeric:tabular-nums lining-nums; white-space:nowrap; }
