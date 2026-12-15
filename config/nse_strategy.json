@@ -1,6 +1,6 @@
 {
   "_help": "Every threshold and weight of the Market Pulse short-term strategy. Each number is a STARTING VALUE to tune, taken from the agreed spec (STRATEGY_SPEC.md). Change a number here, then press 'Run strategy only' on the Setup tab. Keys starting with _ are notes.",
-  "version": "1.2-provisional",
+  "version": "1.3-provisional",
   "universe": {
     "_help": "Only F&O stocks are scored. The exclusion rule is the one used since workbook v8.",
     "score_only_fno": true,
@@ -188,6 +188,11 @@
     "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice).",
     "act_frozen": true,
     "_act_frozen": "Tracker 17 (15 Dec 2026): no act decision until a backtest on real data (backtest/evidence.py, after the data vendor is chosen) shows evidence for the playbook. Plans that pass every test are kept on the watch list; their whole-share cash size is a hypothetical (paper) execution only (plan B2), and the authorised state stays empty."
+  },
+  "execution": {
+    "rule": "B3 execution rule v1",
+    "_rule": "Plan B3 (15 Dec 2026). The evening plan (entry reference = the signal close, stop, target, time stop) is fixed from data up to the close. The morning execution record is made at the first observable price, the next session's official NSE open (the pre-open auction's equilibrium price, known before 09:15): the order is decided once that price is known and sent as a market order at 09:15; a skipped plan is never sent. Fill assumption: the whole planned quantity at the official open (the gap to a real 09:15 fill is slippage, plan B7). No fill when there is no open price, the open is at or through the stop, the open is at or beyond the target, or the reward to risk at the open is below min_rr_at_entry (close 100, stop 95, target 110, open 108: 2 / 13 = 0.154R, skipped).",
+    "min_rr_at_entry": 1.0
   },
   "sizing": {
     "capital_rupees": 200000.0,

@@ -18,6 +18,7 @@ import math
 import numpy as np
 import pandas as pd
 
+from . import execution as X
 from .common import cfg, log
 from .signals import own_rank, per_symbol
 from .. import stats
@@ -481,9 +482,12 @@ def band_of(x: float, bands: list) -> str:
 
 # ----------------------------------------------------------------------------- outcomes and odds
 def play_forward(trig: pd.DataFrame, f: pd.DataFrame, c: dict) -> pd.DataFrame:
-    """Each past trigger, entered at the next session's open, then followed on daily bars."""
+    """Each past trigger: its evening plan, the morning execution record at the next session's open under the B3
+    execution rule (execution.py: no fill on a missing open, an open through the stop or beyond the target, or a
+    reward to risk at the open below `execution.min_rr_at_entry`), then the filled trade followed on daily bars."""
     o = c["odds"]
     by = {s: g.sort_values("trade_date").reset_index(drop=True) for s, g in f.groupby("symbol")}
+    nxt = X.next_sessions(f["trade_date"])
     res = []
     for _, k in trig.iterrows():
         g = by[k["symbol"]]
@@ -496,16 +500,12 @@ def play_forward(trig: pd.DataFrame, f: pd.DataFrame, c: dict) -> pd.DataFrame:
         n = int(k["time_stop_sessions"])
         fut = g.iloc[i + 1:i + 1 + n]
         result, exit_p, exit_d, held = "open", None, None, 0
-        if len(fut):
-            entry = float(fut.iloc[0]["open"])
-        else:
-            entry = float(k["entry"])
+        rec = X.execute(X.evening_plan(k), X.morning_bar(fut, nxt.get(pd.Timestamp(k["trade_date"]))), c)
+        entry, risk = rec["entry"], rec["risk_per_share"] or 0.0
         direction = 1 if L else -1
-        risk = (entry - stop) * direction
-        if len(fut) and (not np.isfinite(entry) or risk <= 0 or (tgt - entry) * direction <= 0):
-            result, exit_d = "unfilled", fut.iloc[0]["trade_date"]
-            entry = None
-        elif len(fut):
+        if rec["execution_date"] is not None and not rec["filled"]:
+            result, exit_d = "unfilled", rec["execution_date"]
+        elif rec["filled"]:
             for m, (_, b) in enumerate(fut.iterrows(), start=1):
                 hit_s = (b["low"] <= stop) if L else (b["high"] >= stop)
                 hit_t = (b["high"] >= tgt) if L else (b["low"] <= tgt)
@@ -531,7 +531,8 @@ def play_forward(trig: pd.DataFrame, f: pd.DataFrame, c: dict) -> pd.DataFrame:
                     "tide": k["tide"], "score_band": band_of(k["conviction"], o["score_bands"]),
                     "conviction": k["conviction"], "entry": entry, "stop": stop, "target": tgt,
                     "time_stop_sessions": n, "exit_date": exit_d, "exit_price": exit_p, "result": result,
-                    "r_multiple": r_mult, "sessions_held": held})
+                    "r_multiple": r_mult, "sessions_held": held, "execution_date": rec["execution_date"],
+                    "rr_at_entry": rec["rr_at_entry"], "skip_reason": None if rec["filled"] else rec["reason"]})
     return pd.DataFrame(res)
 
 
@@ -612,8 +613,24 @@ def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, rr, c: dict) -> 
 
 
 # ----------------------------------------------------------------------------- decision and size
-def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -> pd.DataFrame:
+def known_outcomes(outcomes: pd.DataFrame | None, as_of) -> pd.DataFrame:
+    """Past cases whose result was known by `as_of`: finished trades and no-fills (by their exit or execution date)."""
+    if outcomes is None or not len(outcomes):
+        return pd.DataFrame(columns=["playbook", "side", "result", "r_multiple", "signal_date", "exit_date"])
+    done = outcomes[outcomes["result"].isin(X.FINISHED + ("unfilled",))]
+    if as_of is not None and "exit_date" in done:
+        done = done[pd.to_datetime(done["exit_date"]) <= pd.Timestamp(as_of)]
+    return done
+
+
+def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict, outcomes: pd.DataFrame | None = None,
+           as_of=None) -> pd.DataFrame:
+    """Each triggered plan's tests and state. The expected value is the realised mean R per signal of the playbook's
+    past cases known by `as_of` (plan B3: no-fills count 0 R, time and gap exits keep their real R), not
+    p x R:R - (1 - p), which counted every non-win as -1R and priced the plan at the close it never filled at."""
     o = c["odds"]
+    known = known_outcomes(outcomes, as_of)
+    realised = {}
     rows = []
     for _, k in trig.iterrows():
         L = k["side"] == "long"
@@ -636,17 +653,26 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
         elif od["independent"] < o["min_independent_cases"]:
             why_reject.append(f"only {od['independent']} independent past cases of this playbook: "
                               f"acting needs {o['min_independent_cases']}")
+        key = (k["playbook"], k["side"])
+        if key not in realised:
+            realised[key] = X.expectancy(known[(known["playbook"] == key[0]) & (known["side"] == key[1])])
+        ex = realised[key]
         if rr and rr > 0 and od["p"] is not None:
-            ev = od["p"] * rr - (1 - od["p"])           # gross: costs belong to the backtest (backtest/costs.py)
-            passes = ev >= o["min_expected_value_r"] and od["p_low"] > od["break_even"]
-            if not passes:
-                why_reject.append(f"expected value {ev:+.2f}R or the low end of the range ({od['p_low']:.0%}) "
-                                  f"does not beat break-even {od['break_even']:.0%}")
+            ev = ex["per_signal"]                          # gross: costs belong to the backtest (backtest/expectancy.py)
+            if ev is None:
+                why_reject.append("no finished past cases of this playbook: realised expectancy unknown")
+            else:
+                passes = ev >= o["min_expected_value_r"] and od["p_low"] > od["break_even"]
+                if not passes:
+                    why_reject.append(f"realised expectancy {ev:+.2f}R per signal or the low end of the win range "
+                                      f"({od['p_low']:.0%}) does not beat break-even {od['break_even']:.0%}")
         rows.append({**k.to_dict(), "score_band": band, "risk_per_share": risk if risk and risk > 0 else None, "rr": rr,
                      **{x: od[x] for x in ("p", "p_low", "p_high", "playbook_rate", "provisional", "break_even",
                                            "independent")},
                      "cases": od["bucket_cases"], "bucket_wins": od["bucket_wins"], "playbook_cases": od["playbook_cases"],
-                     "ev_r": ev, "passes": bool(passes) and not why_reject, "reject_reason": "; ".join(why_reject) or None})
+                     "ev_r": ev, "ev_per_trade": ex["per_trade"], "ev_low": ex["low"], "ev_high": ex["high"],
+                     "ev_signals": ex["signals"], "ev_filled": ex["filled"],
+                     "passes": bool(passes) and not why_reject, "reject_reason": "; ".join(why_reject) or None})
     d = pd.DataFrame(rows)
     if not len(d):
         return d

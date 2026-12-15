@@ -60,14 +60,16 @@ def cand(symbol, side="long", entry=100.0, stop=95.0, target=110.0):
 class Base(unittest.TestCase):
     def setUp(self):
         self.c = cfg()
-        self.odds = E.odds_table(history(90, 10), D0 + timedelta(days=2000), self.c)  # every test but act passes
+        h = history(90, 10)                                           # 81 wins in 90: every test but act passes
+        self.odds = E.odds_table(h, D0 + timedelta(days=2000), self.c)
+        self.outcomes = h.assign(r_multiple=[2.0 if r == "win" else -1.0 for r in h.result])
 
     def run_day(self, rows, cands, c=None, open_trades=()):
         c = c or self.c
         f = pd.DataFrame(rows)
         tide = pd.DataFrame([{"trade_date": DAY, "tide": "neutral", "long_threshold": 60.0, "short_threshold": 60.0}])
         g = E.gate(pd.DataFrame(cands), f, tide, c, None)
-        return g, E.decide(g, self.odds, list(open_trades), c).set_index("symbol")
+        return g, E.decide(g, self.odds, list(open_trades), c, self.outcomes, DAY).set_index("symbol")
 
 
 class FuturesFlags(Base):
