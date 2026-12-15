@@ -34,6 +34,7 @@ from market_pulse.calculations.main_oi import EMA_LENGTH, Average, finish_sessio
 from market_pulse.focus import FOCUS
 from market_pulse.live_minutes import LIVE
 from market_pulse.perf import RECORDER, note, stage
+from market_pulse import price_kernel
 from market_pulse.revisions import REVISIONS
 
 INTERVALS = (3, 15, 75)
@@ -389,6 +390,10 @@ class BarStore:
                 latest = json.loads(days[recent[0]].bar(len(days[recent[0]].times) - 1))
                 previous = (json.loads(days[recent[1]].bar(len(days[recent[1]].times) - 1))[4]
                             if len(recent) > 1 else None)
+                if previous is not None:
+                    # the previous close in today's share terms (price kernel): a split is not a crash
+                    factor = price_kernel.live_factor(entry.spec.symbol, recent[0])
+                    previous = None if factor is None else previous * factor
                 live = quotes.get(key)
                 if live is None or live["as_of"] < latest[0]:
                     quotes[key] = {"price": latest[4], "previous_close": previous, "as_of": latest[0]}

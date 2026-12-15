@@ -32,7 +32,9 @@ def frame(seed=7):
         for day in DAYS:
             r = rng.normal(0.0005, 0.015)
             previous, close = close, close * (1 + r)
-            rows.append({"trade_date": day, "symbol": symbol, "close": close, "prev_close": previous, "is_fno": fno})
+            # `ret` is what signals.load_inputs takes from the price kernel (here every basis is plain)
+            rows.append({"trade_date": day, "symbol": symbol, "close": close, "prev_close": previous,
+                         "ret": close / previous - 1, "is_fno": fno})
     p = pd.DataFrame(rows)
     inst = pd.DataFrame([{"symbol": s, "tv_sector": v[0], "tv_industry": v[1]} for s, v in STOCKS.items()])
     return p, inst

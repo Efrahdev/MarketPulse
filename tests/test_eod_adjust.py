@@ -12,6 +12,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from market_pulse import price_kernel  # noqa: E402
 from market_pulse.intelligence.corporate_actions import Event, REGISTER, Registry  # noqa: E402
 from market_pulse.intelligence import atlas_inputs  # noqa: E402
 from market_pulse.nse import adjust, readings, settings as nse_settings, signals  # noqa: E402
@@ -73,13 +74,26 @@ class Restating(TestCase):
         self.assertAlmostEqual(float(before["near_close"].iloc[0]), 100.0 * 1.01 ** 19 * 0.5)
 
     def test_strategy_price_signals_see_no_crash(self):
-        raw = signals.price_signals(prices(), cfg())
-        eod, _ = adjust.apply(prices(), fno(), TEST_REGISTER)
+        raw = prices()
+        aaa = raw[raw.symbol == "AAA"].reset_index(drop=True)
+        self.assertLess(100 * (aaa["close"][20] / aaa["close"][19] - 1), -49)   # the bug: raw closes read a crash
+        eod = signals.with_returns(raw, kernel(raw, TEST_REGISTER))           # returns: the one price kernel
+        eod, _ = adjust.apply(eod, fno(), TEST_REGISTER)
         adjusted = signals.price_signals(eod, cfg())
         on = lambda frame: frame[(frame.symbol == "AAA") & (frame.trade_date == SPLIT)].iloc[0]
-        self.assertLess(on(raw)["ret_1d_pct"], -49)                  # the bug: a split read as a crash
         self.assertAlmostEqual(on(adjusted)["ret_1d_pct"], 1.0, places=6)
+        self.assertAlmostEqual(on(adjusted)["ret_5d_pct"], 100 * (1.01 ** 5 - 1), places=6)
         self.assertGreater(on(adjusted)["close_vs_sma20_pct"], 0)    # still above its rising average
+
+
+def kernel(frame, registry):
+    """price_kernel.compute on a frame whose days are all analysis sessions."""
+    days = sorted(frame["trade_date"].unique())
+    symbols = sorted(frame["symbol"].unique())
+    grid = {name: frame.pivot(index="trade_date", columns="symbol", values=name).reindex(index=days, columns=symbols)
+            .to_numpy(float) for name in ("open", "high", "low", "close", "prev_close", "volume")}
+    return price_kernel.compute(days, days, symbols, grid["open"], grid["high"], grid["low"], grid["close"],
+                                grid["prev_close"], grid["volume"], registry)
 
 
 class Readings(TestCase):

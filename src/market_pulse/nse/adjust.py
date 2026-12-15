@@ -1,15 +1,18 @@
-"""Split- and bonus-adjusted daily history for the end-of-day strategy (tracker item 15).
+"""Split- and bonus-adjusted daily history for the end-of-day strategy (tracker item 15, plan step A2).
 
 The register of corporate actions is the one Atlas uses (intelligence/corporate_actions.py, REGISTER): explicit,
-evidence-backed events, never inferred from prices.
+evidence-backed events, never inferred from prices. Returns come from the one price kernel
+(market_pulse/price_kernel.py); this module restates levels and quantities with the kernel's rules.
 
-- share_count (split, bonus): every row of the stock before the ex-date is restated in today's share terms.
-  Prices (open, high, low, close, last, previous close, VWAP, near futures close, option walls) are multiplied by
-  the price factor (1:2 split = 1/2); quantities (volume, delivery, open interest, futures volume, MWPL) are
-  divided by it. Turnover, percentages and ratios do not change. On the ex-date the futures OI change is unknown
-  (NSE may report it against the old share count), so it is left empty for that one day.
-- complex (demerger and the like): the stock's rows before the ex-date are dropped, so no look-back spans an
-  action that cannot be restated. The stock starts again like a new listing.
+- share_count (split, bonus): every row of the stock before the ex-date is restated in the share terms of the
+  cut-off (default: the last day of the data). Prices (open, high, low, close, last, previous close, VWAP, near
+  futures close, option walls) are multiplied by the price factor (1:2 split = 1/2); quantities (volume, delivery,
+  open interest, futures volume, MWPL) are divided by it. Turnover, percentages and ratios do not change. On the
+  ex-date the futures OI change is unknown (NSE may report it against the old share count), so it is left empty
+  for that one day. An action after the cut-off is not applied: a replay sees the prices of its own day.
+- complex (demerger and the like), and a basis break the kernel found (an unknown previous-close basis): the
+  stock's rows before that day are dropped, so no look-back spans prices that cannot be compared. The stock
+  starts again like a new listing.
 - verified_extreme: a real price move, nothing to restate.
 
 `unexplained(con)` lists previous-close jumps with no register entry, for the pipeline's checks.
@@ -17,10 +20,10 @@ evidence-backed events, never inferred from prices.
 from __future__ import annotations
 
 from datetime import date
-from functools import lru_cache
 
 import pandas as pd
 
+from market_pulse import price_kernel
 from market_pulse.intelligence.corporate_actions import REGISTER, Registry
 
 PRICES = ("open", "high", "low", "close", "last", "prev_close", "vwap")
@@ -33,14 +36,8 @@ TOLERANCE = 0.02  # a previous-close jump this large with no register entry is r
 
 
 def register(path=REGISTER) -> Registry:
-    """The register, read again only when its file changes."""
-    stat = path.stat()
-    return _load(str(path), stat.st_mtime_ns, stat.st_size)
-
-
-@lru_cache(maxsize=4)
-def _load(path, _mtime, _size):
-    return Registry.load(path)
+    """The register, read again only when its file changes (price_kernel.register)."""
+    return price_kernel.register(path)
 
 
 def share_count_events(registry: Registry | None = None) -> dict:
@@ -93,22 +90,31 @@ def _restate(frame, f, prices, quantities):
     return frame
 
 
-def _drop_before_complex(frame, events):
-    if frame.empty:
+def _drop_before(frame, restart):
+    if frame.empty or not restart:
         return frame
     days = pd.to_datetime(frame["trade_date"]).dt.date
     keep = pd.Series(True, index=frame.index)
-    for e in events:
-        if e.kind == "complex":
-            keep &= ~((frame["symbol"] == e.symbol) & (days < e.ex_date))
+    for symbol, day in restart.items():
+        keep &= ~((frame["symbol"] == symbol) & (days < day))
     return frame[keep]
 
 
-def apply(eod: pd.DataFrame, fno: pd.DataFrame, registry: Registry | None = None):
-    """(eod, fno) restated in today's share terms. Rows keep their order and columns."""
-    events = (registry or register()).events
-    eod = _drop_before_complex(eod, events)
-    fno = _drop_before_complex(fno, events)
+def _last_day(*frames):
+    days = [pd.Timestamp(f["trade_date"].max()).date() for f in frames if not f.empty]
+    return max(days) if days else date.max
+
+
+def apply(eod: pd.DataFrame, fno: pd.DataFrame, registry: Registry | None = None, cutoff: date | None = None,
+          breaks: dict | None = None):
+    """(eod, fno) restated in the share terms of `cutoff` (default: the last day of the data). Rows keep their
+    order and columns. `breaks`: {symbol: [days]} basis breaks from the price kernel (Returns.break_days)."""
+    registry = registry or register()
+    cutoff = cutoff or _last_day(eod, fno)
+    events = tuple(e for e in registry.events if e.ex_date <= cutoff)
+    restart = price_kernel.restart_dates(cutoff, registry, breaks)
+    eod = _drop_before(eod, restart)
+    fno = _drop_before(fno, restart)
     eod = _restate(eod, factors(eod, events), PRICES, QUANTITIES)
     fno = _restate(fno, factors(fno, events), FNO_PRICES, FNO_QUANTITIES)
     if not fno.empty:
@@ -138,3 +144,20 @@ def unexplained(con, registry: Registry | None = None, since: date | None = None
           AND trade_date >= ?
         ORDER BY trade_date, symbol""", [since or date.min]).fetchall()
     return [r for r in rows if (r[0], r[1]) not in known]
+
+
+def unrecorded_moves(con, sessions: int = 90, registry: Registry | None = None) -> list[tuple]:
+    """(symbol, day, move) of F&O stocks over the last `sessions` analysis sessions whose move beyond 25% has no
+    register entry: the price kernel keeps it out of every calculation (a split NSE did not re-base looks the same
+    as a crash) until the register records it."""
+    days = [r[0] for r in con.execute("""SELECT trade_date FROM ref.trading_day WHERE use_in_analysis
+                                         ORDER BY trade_date DESC LIMIT ?""", [sessions]).fetchall()]
+    if not days:
+        return []
+    symbols = [r[0] for r in con.execute("""
+        SELECT DISTINCT symbol FROM clean.stock_eod_1d
+        WHERE trade_date >= ? AND (is_fno OR symbol IN (SELECT DISTINCT symbol FROM clean.fno_stock_1d))
+        ORDER BY symbol""", [min(days)]).fetchall()]
+    k = price_kernel.load(con, symbols, min(days), max(days), registry or register())
+    return [(k.symbols[j], k.sessions[i], float(k.move[i, j]))
+            for i, j in zip(*((k.reason == "unverified_extreme").nonzero()))]

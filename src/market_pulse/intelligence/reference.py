@@ -6,10 +6,10 @@
   config/stock_reference.csv + config/nse_industries.csv + config/nse_macro_sectors.csv. Changes are
   recorded with dates in `classification_history`, so a past session is grouped as it was then known.
   Sessions before the first record use the first record; that assumption is labelled in every snapshot.
-- Price adjustments: `ref.corporate_action` is used when it has rows. NSE also states each session's
-  previous close already adjusted for splits and bonuses; a previous close that differs from the stored
-  close of the session before by more than ADJUSTMENT_TOLERANCE is recorded as a detected adjustment.
-  Returns are always close / NSE previous close - 1, so an adjustment never shows as a fake crash.
+- Price adjustments: `ref.corporate_action` is used when it has rows. A previous close that differs from
+  the stored close of the session before by more than ADJUSTMENT_TOLERANCE is recorded here as a detected
+  difference, for reference only: returns come from the one price kernel (market_pulse/price_kernel.py),
+  which applies only the corporate-action register and blocks a day whose previous-close basis it cannot state.
 """
 from __future__ import annotations
 
