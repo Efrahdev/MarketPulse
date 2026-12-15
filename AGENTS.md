@@ -227,3 +227,13 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Unchanged: kernels, gates, `atlas.code_version()`, publication, routes, ladder, Not plotted list, Evidence.
 - Open: the live overlay's own `atlas.js` was not in the repository; confirm on the PC that it matches the branch
   base before applying.
+
+### Claude candidate 29: Home RVOL only (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, after the independent review): an RVOL-only draft branch, without the ranked-row actions.
+- Change: `release/rvol-only` = `d701361` + `e05e3a7` (`market_view.py`, `scripts/rvol_trace.py`, `tests/test_rvol.py`
+  as at `d3bbbf2`; CLAUDE.md RVOL line). Contract 2 (PR #53) not included.
+- Receipts: `tests/test_rvol.py` 14/14; against `d701361`'s `market_view.py` on 400 seeded histories every defined legacy
+  value equal and every other field identical. Base and new blobs, validation and rollback in the changelog entry.
+- Production apply, restart and validation are Dot's. The 14 Dec Atlas 503 and the stock-card speed work are separate.
+
