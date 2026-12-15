@@ -15,7 +15,7 @@ const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--po
 const n=v=>isNum(v)?String(v):'—';
 const percent=v=>isNum(v)?fmtSigned(v,2,'%'):'—';
 const sign=v=>isNum(v)?fmtSigned(v,0):'—';
-const UI={day:null,mode:'steady',filter:null,search:'',sort:{key:'share',dir:-1},expanded:{steady:new Set(),unusual:new Set()}};
+const UI={day:null,mode:'steady',filter:null,search:'',sort:{key:'share',dir:-1},expanded:{steady:new Set(),unusual:new Set()},priceOpen:false,priceScroll:0};
 let activeObserver=null, activeHost=null, activePaletteCallback=null;
 function node(tag,attrs={},...children){
   const el=document.createElement(tag);
@@ -196,6 +196,8 @@ export function sectorDisplayIndex(raw,selected,ready){
 
 export function approvedPulse(a,later,{keyRows}){
   activeObserver?.disconnect();
+  // The expanded Price chart survives a data render of Home (it reopens at once), never a visit to another tab.
+  if(!activeHost?.isConnected)UI.priceOpen=false;
   const raw=RD(),selected=RA(),group=raw.groups.market[state.scope]||raw.groups.market.all;
   const tf=raw.scans[selected]?.tf||raw.tf,picks=winPicks(),picked=picks?new Set(picks):null;
   const selScan=raw.scans[selected],explicitPicks=!!picks&&picks===state.win.picks&&picks.length>0;
@@ -226,6 +228,45 @@ export function approvedPulse(a,later,{keyRows}){
   const body=$('syncStack'),ledger=$('sectorBody'),sectorScroll=$('sectorScroll'),search=$('sectorSearch');
   const bands=[{plot:$('plotMomentum')},{plot:$('plotParticipation')},{plot:$('plotPrice')},{plot:$('plotOiRvol')}];
   let geometry=[],hovered=null,frame=0,currentRight=undefined;
+  /* Expanded NIFTY 50 Price chart (owner, 15 Dec 2026), the Atlas expand pattern: the same #plotPrice element moves
+     into a dialog of about 75% of the viewport and back. Its data, 15-minute interval, hover, click and arrow keys
+     are the card's own, and opening it fetches nothing and adds no subscription or timer. A data render while it is
+     open draws it again already open, with no animation. Close, Escape or the backdrop close it; focus returns to
+     the expand button and the page to where it was. */
+  const pricePlot=$('plotPrice'),priceCard=pricePlot.parentNode,priceHead=priceCard.querySelector('.card-head');
+  const expandBtn=node('button',{type:'button',class:'fx price-expand','aria-haspopup':'dialog','aria-controls':'priceDlg','aria-expanded':'false','aria-label':'Expand the NIFTY 50 chart',title:'Expand the NIFTY 50 chart'});
+  s('path',{d:'M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9'},s('svg',{viewBox:'0 0 16 16','aria-hidden':'true'},expandBtn));
+  const priceTitle=priceHead.querySelector('.card-title-wrap').cloneNode(true);priceTitle.setAttribute('id','priceDlgT');
+  const priceX=node('button',{type:'button',class:'price-dlg-x','aria-label':'Close the expanded chart',text:'Close'});
+  const priceBody=node('div',{class:'price-dlg-body'});
+  const priceDlg=node('dialog',{id:'priceDlg',class:'price-dlg','aria-labelledby':'priceDlgT'},node('div',{class:'card-head price-dlg-head'},priceTitle,priceX),priceBody);
+  priceHead.append(expandBtn);shadow.append(priceDlg);
+  let priceClosing=0;
+  const priceBig=()=>pricePlot.parentNode===priceBody;
+  function openPrice(again=false){
+    if(priceDlg.open)return;
+    if(!again)UI.priceScroll=window.scrollY;
+    UI.priceOpen=true;priceDlg.classList.toggle('instant',again);
+    priceBody.append(pricePlot);expandBtn.setAttribute('aria-expanded','true');
+    priceDlg.showModal();pricePlot.focus({preventScroll:true});draw();
+  }
+  function closePrice(){
+    if(!priceDlg.open||priceClosing)return;
+    UI.priceOpen=false;
+    if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){priceDlg.close();return;}
+    priceDlg.classList.add('closing');priceClosing=setTimeout(()=>priceDlg.close(),140);
+  }
+  function restorePrice(){
+    clearTimeout(priceClosing);priceClosing=0;priceDlg.classList.remove('closing','instant');
+    if(!root.isConnected)return;   // replaced by a newer render, which owns the chart now
+    UI.priceOpen=false;priceCard.append(pricePlot);expandBtn.setAttribute('aria-expanded','false');draw();
+    expandBtn.focus({preventScroll:true});window.scrollTo({top:UI.priceScroll});
+  }
+  expandBtn.addEventListener('click',()=>openPrice());
+  priceX.addEventListener('click',closePrice);
+  priceDlg.addEventListener('cancel',e=>{e.preventDefault();closePrice();});
+  priceDlg.addEventListener('close',restorePrice);
+  priceDlg.addEventListener('click',e=>{if(e.target===priceDlg)closePrice();});   // the dimmed backdrop
   const cache=new Map();
   const sectorModel=t=>{const key=t??'selected';if(!cache.has(key))cache.set(key,pulseSectorDatasets(a,t));return cache.get(key);};
   const getPalette=key=>{
@@ -311,7 +352,7 @@ export function approvedPulse(a,later,{keyRows}){
     if(!root.isConnected)return;
     geometry=bands.map(({plot},index)=>{const k=index+1;
       const w=plot.clientWidth,H=plot.clientHeight;if(w<=PL+PR||H<20)return null;
-      const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=12,bottom=H-(k===4?24:12),ht=Math.max(1,bottom-top);
+      const x=t=>slotPixel(raw.xs[t],open,close,w,tf,PL,PR),pitch=(w-PL-PR)*tf/Math.max(tf,close-open),top=12,bottom=H-(k===4||k===3&&priceBig()?24:12),ht=Math.max(1,bottom-top);
       const svg=s('svg',{class:'plot-svg',width:w,height:H,viewBox:'0 0 '+w+' '+H,'aria-hidden':'true'}),el=(tag,attrs)=>s(tag,attrs,svg);
       if(!pts.length){el('text',{x:w/2,y:H/2,'text-anchor':'middle',fill:muted,'font-size':12,text:'Intraday readings unavailable'});plot.replaceChildren(svg);return null;}
       const text=(xx,yy,txt,col=muted,anchor='end')=>el('text',{x:xx,y:yy,fill:col,class:'pulse-axis-number','dominant-baseline':'central','text-anchor':anchor,text:txt});
@@ -344,6 +385,8 @@ export function approvedPulse(a,later,{keyRows}){
         if(lastK){const yy=Math.max(top+7,Math.min(bottom-7,y(lastK.c))),col=lastK.up?CUP:CDN,tagV=lastK.c;
           el('rect',{x:w-PR+2,y:yy-8,width:PR-4,height:16,rx:2,fill:col});
           el('text',{x:w-PR/2,y:yy,fill:'#fff','font-weight':600,class:'pulse-axis-number price-tag','dominant-baseline':'central','text-anchor':'middle',text:fmt(tagV,2)});}
+        if(priceBig()){const hourStep=60*Math.max(1,Math.ceil(38*(close-open)/(60*(w-PL-PR))));
+          for(let t=Math.ceil(open/60)*60;t<close;t+=hourStep)text(PL+(t-open)/(close-open)*(w-PL-PR),H-9,hhmm(t),muted,'middle');}
       }else{
         const max=Math.max(.25,...pts.map(p=>p.q.oi_med).filter(isNum).map(Math.abs)),bound=Math.ceil(max*1.12*4)/4,y=scale(-bound,bound);
         const rvals=pts.map(p=>p.q.rvol_med).filter(isNum).map(v=>v/100),rlo=Math.max(0,Math.floor(Math.min(1,...rvals)*2)/2-.25),rhi=Math.ceil(Math.max(1,...rvals)*2)/2+.25,yr=scale(rlo,rhi);
@@ -538,16 +581,17 @@ export function approvedPulse(a,later,{keyRows}){
     plot.tabIndex=0;plot.setAttribute('aria-label','Time-series chart; use arrow keys to select a candle.');
     plot.addEventListener('pointermove',e=>{const t=nearest(e);if(t===hovered)return;hovered=t;if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(root.isConnected)readings(hovered);});});
     plot.addEventListener('click',e=>{const t=nearest(e);if(t!=null){noteSelect();hooks.setAsof(t);}});
-    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;readings(null);return;}const i=ts.indexOf(hovered??last),t=ts[Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))];if(t!=null){noteSelect();hooks.setAsof(t);}});
+    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;if(e.key==='Escape'&&plot===pricePlot&&priceDlg.open){e.preventDefault();e.stopPropagation();closePrice();return;}e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;readings(null);return;}const i=ts.indexOf(hovered??last),t=ts[Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))];if(t!=null){noteSelect();hooks.setAsof(t);}});
   }
-  body.addEventListener('pointerleave',()=>{hovered=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
-  const popOpen=()=>{try{return !!shadow.querySelector(':popover-open');}catch{return false;}};
+  for(const area of [body,priceBody])area.addEventListener('pointerleave',()=>{hovered=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
+  const popOpen=()=>{if(priceDlg.open)return true;try{return !!shadow.querySelector(':popover-open');}catch{return false;}};   // the expanded chart closes itself on Escape
   shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popOpen()){hovered=null;UI.search='';search.value='';readings(null);renderSectors(null);}});
   applyPulseNumbers(shadow);
   readings(null);
   later.push(()=>{
     ensureMasthead(root,getPalette);draw();
     if(typeof ResizeObserver!=='undefined'){activeObserver=new ResizeObserver(()=>{if(root.isConnected)draw();});for(const {plot} of bands)activeObserver.observe(plot);}
+    if(UI.priceOpen)openPrice(true);
   });
   return root;
 }
