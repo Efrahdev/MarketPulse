@@ -19,7 +19,7 @@ from market_pulse.connectors.kite.collector import trade_rank
 from market_pulse.nse import inbox, pipeline, readings
 from market_pulse.storage import delivery_upload
 from market_pulse.web.bar_store import BarStore, cutoff as bar_cutoff
-from market_pulse.web.shared_reads import ReadBusy, SharedReads
+from market_pulse.web.shared_reads import ReadBusy, SharedBuilds, SharedReads
 from market_pulse import perf
 from market_pulse.admission import ADMISSION
 from market_pulse.live_minutes import LIVE
@@ -334,6 +334,9 @@ def add_export(rows, cash, futures, months, month_key):
 
 # Dashboard products kept until their inputs change (latency plan Phase 3), and how long at most.
 SNAPSHOTS = legacy_view.DAY_DATA | {"/api/market", "/api/scan", "/api/stock", "/api/strategy", "/api/export.csv"}
+# One stock's own products (the stock card). STOCK_BUILDS share one built DashboardData per stock, day and inputs.
+STOCK_DATA = {"/api/daily", "/api/oic", "/api/oic_daily", "/api/card"}
+STOCK_BUILDS = {"/api/daily", "/api/oic", "/api/card"}
 SNAPSHOT_SECONDS = 3600
 # Chart event stream (/api/stream): checked for new bars every STREAM_WAIT seconds (the bar store re-reads
 # today's minutes at most every 0.7 s, and only when something changed); a stream lasts STREAM_SECONDS.
@@ -393,6 +396,7 @@ def collector_status():
 
 def serve(db, port, day_folder=None):
     reads = SharedReads()
+    stock_builds = SharedBuilds()
     chart_results = ChartResults()
     database_path = db.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchone()[0]
     cache_file = history.collector.ROOT / "runtime/market_history_15m.parquet"
@@ -415,6 +419,24 @@ def serve(db, port, day_folder=None):
     with db.cursor() as conn:
         REVISIONS.load(conn)  # the newest stored minute, once; the version is then built from counters only
 
+    def built_from(path, args, now, counters, held=True):
+        """What a dashboard product is built from (its cache key's inputs), or None for other replies."""
+        if path not in SNAPSHOTS:
+            return None
+        try:
+            day = date.fromisoformat((args.get("day") or args.get("date") or [str(now.date())])[0])
+        except ValueError:
+            return None  # read_data answers 400
+        if path in legacy_view.DAILY_ONLY:
+            return ("eod", counters.eod, counters.delivery, counters.instruments, counters.process)
+        if day == now.date():
+            version = legacy_view.version(db, now, nightly.revision, counters)
+            return ("today", prebuild.shown(version) if held else version)
+        if day < now.date():
+            return ("past", counters.history_through(day), counters.eod, counters.delivery,
+                    counters.instruments, counters.process)
+        return None
+
     def plan(path, args, now, counters, held=True):
         """Cache key, lane and lifetime of one reply.
 
@@ -435,20 +457,9 @@ def serve(db, port, day_folder=None):
             lane = "overview"
         elif day_store.product(path, args, now.date()):
             lane = "past"  # an earlier day from the date menu: never queued behind today's board
-        inputs = None
-        if path in SNAPSHOTS:
-            try:
-                day = date.fromisoformat((args.get("day") or args.get("date") or [str(now.date())])[0])
-            except ValueError:
-                day = None  # read_data answers 400
-            if path in legacy_view.DAILY_ONLY:
-                inputs = ("eod", counters.eod, counters.delivery, counters.instruments, counters.process)
-            elif day == now.date():
-                version = legacy_view.version(db, now, nightly.revision, counters)
-                inputs = ("today", prebuild.shown(version) if held else version)
-            elif day is not None and day < now.date():
-                inputs = ("past", counters.history_through(day), counters.eod, counters.delivery,
-                          counters.instruments, counters.process)
+        elif path in STOCK_DATA and args.get("sym", [""])[0]:
+            lane = "stock"  # one stock's card: never queued behind the market-wide board (15 Dec 2026)
+        inputs = built_from(path, args, now, counters, held)
         if inputs is not None:
             ttl = SNAPSHOT_SECONDS
             # `revision` (the version the page last saw) does not change the reply: `inputs` already holds what
@@ -500,6 +511,13 @@ def serve(db, port, day_folder=None):
                 overview = path == "/api/day" and day == now.date() and args.get("overview") == ["1"]
                 if path in legacy_view.DAILY_ONLY:
                     data = DailyData(conn, listing, day, now, symbols=[symbol] if symbol else [])
+                elif path in STOCK_BUILDS and symbol:
+                    # /api/daily, /api/oic and /api/card build the same one-stock DashboardData: build it once
+                    # (15 Dec 2026). Keyed by the data's own inputs, as a kept reply is, so it is never staler.
+                    built = (day, symbol, nightly.revision, built_from(path, args, now, counters, held=False))
+                    data = stock_builds.get(built, lambda: DashboardData(
+                        conn, listing, day, now, symbols=[symbol], include_open_slot=False, overview=False,
+                        compact_history=False, market_history=market_history, counters=counters))
                 else:
                     data = DashboardData(conn, listing, day, now, symbols=[symbol] if symbol else [],
                                          include_open_slot=path == "/api/day", overview=overview, compact_history=path == "/api/day", market_history=market_history,
@@ -891,6 +909,7 @@ def serve(db, port, day_folder=None):
                 with db.cursor() as conn:
                     entries = [row for row in watchlist(list_instruments(conn)) if not row["benchmark"]]
                 reads.invalidate()
+                stock_builds.invalidate()
                 self.json(200, {"stocks": len(entries), "sectors": len({row["sector"] for row in entries}), "overrides": 0})
                 return
             if path in {"/api/ingest", "/api/delete-snapshot", "/api/delete-dataset", "/api/reset-all",
@@ -916,6 +935,7 @@ def serve(db, port, day_folder=None):
                         result = delivery_upload.ingest(conn, body, name, datetime.now(history.IST))
                     REVISIONS.saved_delivery()
                     reads.invalidate()
+                    stock_builds.invalidate()
                     inbox.stage_delivery(body, result["day"])
                 self.json(200, result)
             except (ValueError, TimeoutError) as exc:
@@ -1036,6 +1056,7 @@ def serve(db, port, day_folder=None):
     server.prebuild = prebuild
     server.past_fold = past_fold
     server.reads = reads
+    server.stock_builds = stock_builds
     server.day_store = days
     server.fill_days = fill_days
     prebuild.idle = fill_days

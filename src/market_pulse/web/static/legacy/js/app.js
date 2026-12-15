@@ -7,7 +7,7 @@ import {
 import { LOC_LONG } from './util.js';
 import { renderPulse } from './pulse.js';
 import { renderSectors } from './sectors.js';
-import { renderStocks, renderStockPage } from './stocks.js';
+import { renderStocks, renderStockPage, askStockEarly } from './stocks.js';
 import { display, fmtDay } from './data.js';
 import { alertBanner } from './strategy.js';
 import { renderSetup, focusSetupGroup } from './setup.js';
@@ -852,6 +852,8 @@ function landOnSetup(group) {
   }
   const route = parseHash();
   if (route.tab) state.tab = route.tab;
+  // a stock card opened from a link: its own reads start now, beside /api/meta and the day (15 Dec 2026)
+  if (route.tab === 'stock') askStockEarly(route.q.get('sym'), String(route.q.get('day') || '').split('|')[1]);
   if (route.focus) focusSetupGroup(route.focus);
   try {
     display.apply();

@@ -1,6 +1,6 @@
 // Stocks: the conviction map (Price % against RVOL), the stock detail, and the signal tables.
 import {
-  state, D, A, cfg, st, val, realOf, isMulti, winPicks, mNow, evCount, idxs, xsNow, present, pill, groupOf, signal, eventCells, evText, evThr, candleLabel, buildType, TYPE_COLOR, hasOV, hasOIK, fmtK, capsule, ocPct,
+  state, D, RD, A, cfg, st, val, realOf, isMulti, winPicks, mNow, evCount, idxs, xsNow, present, pill, groupOf, signal, eventCells, evText, evThr, candleLabel, buildType, TYPE_COLOR, hasOV, hasOIK, fmtK, capsule, ocPct,
   section, pageHead, seg, code, arrow, ladder, rvBar, goSector, go, openStock, hooks, store, api,
   h, s, v, mixc, isNum, fmtSigned, rawSigned, fmtAdapt, fmtPx, fmt, pcs, hhmm, hover, icon, ICON,
 } from './core.js';
@@ -217,6 +217,48 @@ function dailyData(sym, date) {
   if (!dailyCache.has(key)) dailyCache.set(key, api(`/api/daily?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`).catch((e) => { dailyCache.delete(key); throw e; }));
   return dailyCache.get(key);
 }
+// ---------------------------------------------------------------- a stock card opened from a link (15 Dec 2026)
+// A new tab on '#stock?day=…&sym=…' asks for the stock's own reads at once, beside /api/meta and the day, instead of
+// after both and the first paint. The OIC caches are keyed by state.version, known only after /api/meta, so they take
+// the early reply the first time they are called for that stock and day, and only within a minute of asking: the server
+// answers today's products by the version it shows, so an early reply is as fresh as one asked a moment later.
+const early = new Map();
+const EARLY_MS = 60000;
+export function askStockEarly(sym, date) {
+  sym = String(sym || '').trim().toUpperCase();
+  if (!sym || !/^\d{4}-\d{2}-\d{2}$/.test(date || '') || window.MP_SNAPSHOT) return false;
+  dailyData(sym, date);
+  for (const kind of ['oic', 'oic_daily']) {
+    const p = api(`/api/${kind}?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date)}`);
+    p.catch(() => {});   // a failed early ask is asked again by the card, with its own error message
+    early.set(`${kind}|${sym}|${date}`, { p, at: Date.now() });
+  }
+  return true;
+}
+function takeEarly(kind, sym, date) {
+  const key = `${kind}|${sym}|${date}`, hit = early.get(key);
+  early.delete(key);
+  return hit && Date.now() - hit.at < EARLY_MS ? hit.p : null;
+}
+// Click-to-usable timing of each stock card drawn (scripts/stock_card_timing.py reads window.mpCardTiming; nothing is
+// sent anywhere). Times are epoch milliseconds, so the tab a click came from and the new tab can be compared. Usable:
+// the card is on the page and its intraday OIC, 20-session charts and rotation tiles have their data (or their error).
+function cardTiming(sym) {
+  const now = () => performance.timeOrigin + performance.now();
+  const list = window.mpCardTiming || (window.mpCardTiming = []);
+  const rec = { sym, overview: !!RD()?.overview, version: state.version, start: now(), built: null, painted: null, parts: {}, usable: null };
+  list.push(rec);
+  if (list.length > 40) list.shift();
+  const need = new Set(['oic', 'oic_daily', 'daily', 'intel']);
+  return (part, ok = true) => {
+    if (part === 'built' || part === 'painted') { if (rec[part] == null) rec[part] = now(); return; }
+    if (rec.parts[part]) return;
+    rec.parts[part] = { at: now(), ok };
+    need.delete(part);
+    if (!need.size && rec.usable == null) rec.usable = now();
+  };
+}
+
 // ---------------------------------------------------------------- the OIC on the intraday chart
 // /api/oic (sdash/oic.py through momentum.stock_oic): one developing OIC over the 3 sessions before the day and the day
 // itself (the Momentum window, so the day opens at the board's OIC), with its state after every step. Cached per stock,
@@ -226,7 +268,7 @@ function oicData(sym, date) {
   const key = `${sym}|${date}|${state.version}`;
   if (!oicCache.has(key)) {
     if (oicCache.size > 40) oicCache.clear();
-    oicCache.set(key, api(`/api/oic?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`).catch((e) => { oicCache.delete(key); throw e; }));
+    oicCache.set(key, (takeEarly('oic', sym, date) || api(`/api/oic?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`)).catch((e) => { oicCache.delete(key); throw e; }));
   }
   return oicCache.get(key);
 }
@@ -236,7 +278,7 @@ function oicDaily(sym, date) {
   const key = `${sym}|${date}|${state.version}`;
   if (!oicDayCache.has(key)) {
     if (oicDayCache.size > 40) oicDayCache.clear();
-    oicDayCache.set(key, api(`/api/oic_daily?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`).catch((e) => { oicDayCache.delete(key); throw e; }));
+    oicDayCache.set(key, (takeEarly('oic_daily', sym, date) || api(`/api/oic_daily?sym=${encodeURIComponent(sym)}&date=${encodeURIComponent(date || '')}`)).catch((e) => { oicDayCache.delete(key); throw e; }));
   }
   return oicDayCache.get(key);
 }
@@ -319,7 +361,9 @@ function detailCard(m, later) {
   const tone = (x, up = 'c-up', dn = 'c-down') => (!isNum(x) ? 'muted' : x > 0 ? up : x < 0 ? dn : '');
   // Six tiles: price with open-to-current-close, rotation quality, net OI; momentum, RS5/RS20,
   // steady OI build-up. Rotation tiles use the published session snapshot, not a selected candle.
+  const timing = cardTiming(m.sym);
   const intel = compactIntelTiles(m.sym);
+  intel.snapshot.then(() => timing('intel'), () => timing('intel', false));
   const tiles = [
     h('div', { class: 'bx kpi k-p', title: 'Price change against the previous session close; open-to-close is the change from today’s open to the selected reading.' },
       h('span', { class: 'bx-l', text: 'Price' }),
@@ -531,11 +575,12 @@ function detailCard(m, later) {
   for (const k of ['dlv', 'px']) dBox[k].append(h('span', { class: 'muted small', text: 'Loading the last 20 sessions…' }));
   later.push(() => {
     drawDay();
-    oicData(m.sym, d.date).then((j) => { oicJ = j; }).catch(() => { oicJ = null; })
+    timing('painted');
+    oicData(m.sym, d.date).then((j) => { oicJ = j; timing('oic'); }).catch(() => { oicJ = null; timing('oic', false); })
       .finally(() => { if (cA.isConnected) drawDay(); });
-    oicDaily(m.sym, d.date).then((j) => { oicD = j; drawDaily(); }).catch(() => { oicD = null; });
-    dailyData(m.sym, d.date).then((r) => { daily = r; drawDaily(); })
-      .catch((e) => { for (const k of ['dlv', 'px']) dBox[k].replaceChildren(h('span', { class: 'muted small', text: `The last 20 sessions could not be loaded: ${e.message}` })); });
+    oicDaily(m.sym, d.date).then((j) => { oicD = j; drawDaily(); timing('oic_daily'); }).catch(() => { oicD = null; timing('oic_daily', false); });
+    dailyData(m.sym, d.date).then((r) => { daily = r; drawDaily(); timing('daily'); })
+      .catch((e) => { for (const k of ['dlv', 'px']) dBox[k].replaceChildren(h('span', { class: 'muted small', text: `The last 20 sessions could not be loaded: ${e.message}` })); timing('daily', false); });
   });
   // the note under the chart separates the two kinds of blank: no scan for the candle, or a scan whose ΔOI was not valid
   const unread = noScan, pl = (n, one, many) => (n === 1 ? one : many);
@@ -556,6 +601,7 @@ function detailCard(m, later) {
         h('div', { class: 'det-t' }, h('h2', { text: m.sym }), h('span', { text: m.desc }))),
       rotationHeader(m, a)),
     grid);
+  timing('built');
   return h('div', { class: 'sc2-frame' }, card, warn,
     h('div', { class: 'det-links' },
       bucketCapsule(m.sym),

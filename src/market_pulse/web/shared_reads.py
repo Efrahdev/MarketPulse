@@ -15,6 +15,9 @@ class ReadBusy(Exception):
 # Seconds a build waits for its lane before the request is answered "busy" (503). An earlier day picked in the date
 # menu has its own lane and waits its turn: it is built once and then kept on disk (day_store.py).
 LANE_WAIT = {"past": 120}
+# One stock's own reads (/api/daily, /api/oic, /api/oic_daily, /api/card: the stock card) have their own lane: before
+# 15 Dec 2026 they shared the one "dashboard" slot with today's market-wide board and queued behind its builds.
+STOCK_LANE_SLOTS = 3
 
 
 class SharedReads:
@@ -29,7 +32,7 @@ class SharedReads:
         self.generation = 0
         self.slots = {name: BoundedSemaphore(count) for name, count in
                       {"navigation": 3, "price": 1, "chart": 1, "scan": 1, "eod": 1, "overview": 1, "dashboard": 1,
-                       "setup": 1, "past": 1}.items()}
+                       "setup": 1, "past": 1, "stock": STOCK_LANE_SLOTS}.items()}
 
     def invalidate(self):
         with self.lock:
@@ -96,3 +99,55 @@ class SharedReads:
         finally:
             with self.lock:
                 del self.pending[key]
+
+
+class SharedBuilds:
+    """A few recent built objects, each built once even when several requests ask at the same time.
+
+    The stock card asks /api/daily, /api/oic and /api/card for one stock together; each reply used to build the same
+    DashboardData (100 sessions of that stock's minutes) on its own. Keyed by what the object is built from (the same
+    inputs as the reply cache), so a kept object is exactly as fresh as a kept reply."""
+
+    def __init__(self, max_entries=6):
+        self.max_entries = max_entries
+        self.kept = OrderedDict()
+        self.pending = {}
+        self.lock = Lock()
+        self.generation = 0
+
+    def invalidate(self):
+        with self.lock:
+            self.generation += 1
+            self.kept.clear()
+
+    def get(self, key, build):
+        with self.lock:
+            key = (self.generation, key)
+            if key in self.kept:
+                self.kept.move_to_end(key)
+                note("stock_data", "kept")
+                return self.kept[key]
+            future = self.pending.get(key)
+            owner = future is None
+            if owner:
+                future = self.pending[key] = Future()
+        if not owner:
+            note("stock_data", "shared")
+            with stage("wait"), ADMISSION.waiting():
+                return future.result(timeout=60)
+        note("stock_data", "built")
+        try:
+            value = build()
+        except BaseException as exc:
+            with self.lock:
+                del self.pending[key]
+            future.set_exception(exc)
+            raise
+        with self.lock:
+            del self.pending[key]
+            if key[0] == self.generation:
+                self.kept[key] = value
+                while len(self.kept) > self.max_entries:
+                    self.kept.popitem(last=False)
+        future.set_result(value)
+        return value

@@ -1,0 +1,204 @@
+"""The stock card's own reads (15 Dec 2026).
+
+Opening a stock card asks /api/daily, /api/oic and /api/oic_daily for one stock (and /api/card when the stock has no
+observation). Before, those replies shared the one "dashboard" slot with today's market-wide board, so they queued behind
+its builds, and /api/daily, /api/oic and /api/card each built the same one-stock DashboardData (100 sessions of that
+stock's minutes) on their own. Now they have their own lane, and the one-stock build is shared, keyed by exactly what a
+kept reply is keyed by, so nothing is served staler than before."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+from threading import Event
+from unittest import TestCase
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from market_pulse.web.shared_reads import STOCK_LANE_SLOTS, SharedBuilds, SharedReads
+
+
+class SharedBuildTests(TestCase):
+    def test_built_once_while_several_requests_ask_together(self):
+        builds = SharedBuilds()
+        started, release = Event(), Event()
+        calls = []
+
+        def build():
+            calls.append(1)
+            started.set()
+            self.assertTrue(release.wait(5))
+            return {"built": True}
+
+        with ThreadPoolExecutor(4) as pool:
+            jobs = [pool.submit(builds.get, ("SBIN", "v1"), build) for _ in range(4)]
+            self.assertTrue(started.wait(5))
+            release.set()
+            values = [job.result(5) for job in jobs]
+        self.assertEqual(calls, [1])
+        self.assertTrue(all(value is values[0] for value in values))
+        self.assertIs(builds.get(("SBIN", "v1"), lambda: self.fail("kept, not built again")), values[0])
+
+    def test_new_inputs_build_again_and_old_ones_are_dropped(self):
+        builds = SharedBuilds(max_entries=2)
+        first = builds.get(("SBIN", "v1"), lambda: ["v1"])
+        self.assertEqual(builds.get(("SBIN", "v2"), lambda: ["v2"]), ["v2"])
+        builds.get(("INFY", "v2"), lambda: ["infy"])
+        self.assertIsNot(builds.get(("SBIN", "v1"), lambda: ["v1 again"]), first)  # the oldest was dropped
+
+    def test_a_failed_build_is_not_kept_and_invalidation_clears(self):
+        builds = SharedBuilds()
+        with self.assertRaises(ValueError):
+            builds.get("k", lambda: int("bad"))
+        self.assertEqual(builds.get("k", lambda: 1), 1)
+        builds.invalidate()
+        self.assertEqual(builds.get("k", lambda: 2), 2)
+
+    def test_a_build_overtaken_by_invalidation_is_not_kept(self):
+        builds = SharedBuilds()
+
+        def superseded():
+            builds.invalidate()
+            return "old"
+
+        self.assertEqual(builds.get("k", superseded), "old")
+        self.assertEqual(builds.get("k", lambda: "new"), "new")
+
+    def test_the_stock_lane_is_its_own(self):
+        reads = SharedReads()
+        self.assertGreaterEqual(STOCK_LANE_SLOTS, 2)
+        self.assertTrue(reads.slots["dashboard"].acquire(timeout=1))  # today's board is being built
+        try:
+            self.assertEqual(reads.get("SBIN daily", "stock", 15, lambda: b"daily"), b"daily")
+        finally:
+            reads.slots["dashboard"].release()
+
+
+try:
+    import duckdb  # noqa: F401  (the server tests need the real database engine)
+except ImportError:  # pragma: no cover - CI installs requirements.txt
+    duckdb = None
+
+if duckdb is not None:
+    import json
+
+    from market_pulse.web import server as web_server
+    import test_day_store as day_store_tests  # a module name, so its own tests are not collected here again
+    from test_phase3 import TODAY, at
+
+    class StockCardServer(day_store_tests.DayStoreServer):
+        def stock(self, path, sym="SBIN", day=TODAY):
+            return self.get(f"{path}?sym={sym}&date={day}")
+
+        def one_stock_builds(self, calls, sym="SBIN"):
+            return sum(1 for args, kwargs in calls if kwargs.get("symbols") == [sym])
+
+        def counting(self):
+            calls, real = [], web_server.DashboardData
+
+            def build(*args, **kwargs):
+                calls.append((args, kwargs))
+                return real(*args, **kwargs)
+
+            return calls, patch.object(web_server, "DashboardData", side_effect=build)
+
+        def test_daily_oic_and_card_share_one_build_with_the_same_replies(self):
+            calls, counted = self.counting()
+            with counted:
+                shared = {path: self.stock(path)[0] for path in ("/api/daily", "/api/oic", "/api/card")}
+            self.assertEqual(self.one_stock_builds(calls), 1)
+            # The same replies as three separate builds (the code before 15 Dec 2026).
+            self.server.reads.invalidate()
+            self.server.stock_builds.get = lambda key, build: build()
+            calls, counted = self.counting()
+            with counted:
+                separate = {path: self.stock(path)[0] for path in ("/api/daily", "/api/oic", "/api/card")}
+            self.assertEqual(self.one_stock_builds(calls), 3)
+            self.assertEqual(shared, separate)
+            self.assertTrue(json.loads(shared["/api/daily"])["days"])
+
+        def test_new_minutes_build_the_stock_again(self):
+            self.stock("/api/oic")
+            calls, counted = self.counting()
+            self.minutes_today(140, bump=3.0)  # the next refresh steps close with new prices
+            self.now = at(TODAY, 11, 40)
+            with counted:
+                self.stock("/api/oic")
+                self.stock("/api/daily")
+            self.assertEqual(self.one_stock_builds(calls), 1)  # built again for the new version, then shared
+
+        def test_an_earlier_day_and_another_stock_are_built_on_their_own(self):
+            calls, counted = self.counting()
+            with counted:
+                self.stock("/api/daily")
+                self.stock("/api/daily", sym="INFY")
+                self.stock("/api/daily", day=self.days[-3])
+            self.assertEqual(self.one_stock_builds(calls), 2)
+            self.assertEqual(self.one_stock_builds(calls, "INFY"), 1)
+
+        def test_a_stock_card_does_not_wait_behind_todays_board(self):
+            slot = self.server.reads.slots["dashboard"]
+            self.assertTrue(slot.acquire(timeout=1))  # today's board is being built
+            try:
+                for path in ("/api/daily", "/api/oic", "/api/oic_daily", "/api/card"):
+                    body, how = self.stock(path)
+                    self.assertEqual(how, "built", path)
+            finally:
+                slot.release()
+            self.assertIn("days", json.loads(self.stock("/api/daily")[0]))
+
+        def test_the_board_itself_still_uses_its_own_lane(self):
+            slot = self.server.reads.slots["stock"]
+            held = [slot.acquire(timeout=1) for _ in range(STOCK_LANE_SLOTS)]
+            try:
+                self.assertTrue(all(held))
+                body, how = self.get(f"/api/day?dataset=live&date={TODAY}")
+                self.assertEqual(how, "built")
+            finally:
+                for _ in held:
+                    slot.release()
+            self.assertEqual(json.loads(body)["date"], TODAY.isoformat())
+
+
+class TimingScriptTests(TestCase):
+    """scripts/stock_card_timing.py: each open is measured from its click, split per read, and summed up as p50/p95."""
+
+    def setUp(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import stock_card_timing
+        self.timing = stock_card_timing
+
+    def probe(self, usable=1900.0, full=2500.0):
+        read = lambda start, end, total: {"start": start, "first_byte": end - 1, "end": end,  # noqa: E731
+                                         "server": {"wait": 300.0, "sql": 200.0, "py": 100.0, "json": 5.0, "total": total}}
+        return {"sym": "TECHM", "overview": True, "painted": 1400.0, "usable": usable, "full": full,
+                "reads": {"oic": read(1200.0, 1800.0, 550.0), "oic_daily": read(1210.0, 1500.0, 250.0),
+                          "daily": read(1220.0, 1850.0, 600.0), "intel": read(1230.0, 1300.0, 50.0)}}
+
+    def test_a_sample_is_split_from_the_click(self):
+        s = self.timing.sample("x", "candidate", "first", "rs-row", self.probe(), click=1000.0)
+        self.assertTrue(s["ok"])
+        self.assertEqual((s["painted"], s["usable"], s["full"]), (400.0, 900.0, 1500.0))
+        self.assertEqual(s["first_read_start"], 200.0)
+        self.assertEqual(s["render_tail"], 50.0)  # usable 1900 after the last read at 1850
+        self.assertEqual(s["daily.request"], 630.0)
+        self.assertEqual(s["daily.network"], 30.0)  # 630 seen by the browser, 600 in the server
+        self.assertEqual(s["daily.sql"], 200.0)
+
+    def test_a_card_that_never_became_usable_is_kept_as_failed(self):
+        s = self.timing.sample("x", "baseline", "first", "link", self.probe(usable=None), click=1000.0)
+        self.assertFalse(s["ok"])
+        rows = self.timing.summarise([s, self.timing.sample("x", "baseline", "first", "link", self.probe(), 1000.0)])
+        self.assertEqual((rows[0]["n"], rows[0]["failed"], rows[0]["usable"]["n"]), (2, 1, 1))
+
+    def test_percentiles_are_nearest_rank_with_their_counts(self):
+        samples = [self.timing.sample("x", "candidate", "repeat", "link", self.probe(usable=1000.0 + ms, full=None), 1000.0)
+                   for ms in range(100, 2100, 100)]  # 20 samples, usable 100..2000 ms
+        row = self.timing.summarise(samples)[0]
+        self.assertEqual(row["usable"], {"n": 20, "p50": 1000.0, "p95": 1900.0})
+        self.assertEqual(row["full"]["n"], 0)
+
+    def test_the_live_ports_are_refused(self):
+        with self.assertRaises(SystemExit):
+            self.timing.refuse_production("http://127.0.0.1:8766", False)
+        self.timing.refuse_production("http://127.0.0.1:8768", False)
