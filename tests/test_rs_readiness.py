@@ -192,6 +192,107 @@ class BulkWait(unittest.TestCase):
                 release.set(); th.join(5)
         self.assertGreater(w, 0.0)
 
+    # Mixed workloads (independent review, 15 Dec 2026): the bulk budget is charged only for the stretches when
+    # nothing but history or warm is active, re-read as work starts and stops during one pause.
+    def later(self, delay, fn):
+        th = threading.Timer(delay, fn)
+        th.start()
+        return th
+
+    def one_pause(self, adm):
+        out = {}
+
+        def run():
+            with adm.background("atlas"):
+                t0 = time.monotonic()
+                out["waited"] = adm.pause()
+                out["at"] = time.monotonic() - t0
+                out["bulk"] = adm.local.bulk
+        th = threading.Thread(target=run)
+        th.start()
+        return th, out
+
+    def test_urgent_then_bulk_charges_only_the_bulk_stretch(self):
+        # a user's request and history together; the request ends at 0.15 s, history goes on: 0.15 s uncharged,
+        # then 0.2 s of bulk budget. The first cut decided once at the start and waited out the 10 s pause.
+        adm = Admission()
+        with mock.patch.object(admission, "ATLAS_BULK_WAIT", 0.2):
+            stop_h, stop_f = threading.Event(), threading.Event()
+            h, f = self.hold(adm, "history", stop_h), self.hold(adm, "foreground", stop_f)
+            try:
+                t = self.later(0.15, stop_f.set)
+                th, out = self.one_pause(adm)
+                th.join(5); t.join()
+            finally:
+                stop_h.set(); stop_f.set(); h.join(5); f.join(5)
+        self.assertGreater(out["waited"], 0.3)
+        self.assertLess(out["waited"], 0.6)
+        self.assertAlmostEqual(out["bulk"], 0.2, delta=0.03)
+
+    def test_bulk_then_urgent_is_not_charged_and_still_holds_the_build(self):
+        # history alone for 0.05 s, then a request joins until 0.30 s: the build waits for the request (the first cut
+        # stopped at the 0.2 s bulk cap while the request was still running) and charges only the history-only time
+        adm = Admission()
+        with mock.patch.object(admission, "ATLAS_BULK_WAIT", 0.2):
+            stop_h, stop_f, ended = threading.Event(), threading.Event(), {}
+            h = self.hold(adm, "history", stop_h)
+
+            def request():
+                with adm.working("foreground"):
+                    stop_f.wait(10)
+                ended["at"] = time.monotonic()
+            try:
+                started = time.monotonic()
+                th, out = self.one_pause(adm)
+                time.sleep(0.05)
+                r = threading.Thread(target=request); r.start()
+                t = self.later(0.25, stop_f.set)
+                th.join(5); r.join(5); t.join()
+            finally:
+                stop_h.set(); stop_f.set(); h.join(5)
+        self.assertGreaterEqual(started + out["at"], ended["at"] - 0.01)   # returned only after the request ended
+        self.assertAlmostEqual(out["bulk"], 0.2, delta=0.04)               # 0.05 before + 0.15 after the request
+        self.assertLess(out["waited"], 0.7)
+
+    def test_collector_and_prebuild_are_never_charged(self):
+        for kind in ("ingest", "snapshot"):
+            adm = Admission()
+            with mock.patch.dict(admission.BUDGET, {"atlas": (0.15, float("inf"))}), \
+                    mock.patch.object(admission, "ATLAS_BULK_WAIT", 0.05):
+                stop_h, stop_k = threading.Event(), threading.Event()
+                h, k = self.hold(adm, "history", stop_h), self.hold(adm, kind, stop_k)
+                try:
+                    th, out = self.one_pause(adm)
+                    th.join(5)
+                finally:
+                    stop_h.set(); stop_k.set(); h.join(5); k.join(5)
+            self.assertGreaterEqual(out["waited"], 0.14, kind)   # held the whole pause, past the bulk budget
+            self.assertEqual(out["bulk"], 0.0, kind)
+
+    def test_one_pause_still_waits_at_most_its_single_limit(self):
+        # the per-pause limit is unchanged: a long request holds each pause point for at most that long
+        adm, release = Admission(), threading.Event()
+        with mock.patch.dict(admission.BUDGET, {"atlas": (0.1, float("inf"))}):
+            f = self.hold(adm, "foreground", release)
+            try:
+                th, out = self.one_pause(adm)
+                th.join(5)
+            finally:
+                release.set(); f.join(5)
+        self.assertAlmostEqual(out["waited"], 0.1, delta=0.05)
+
+    def test_budget_is_kept_across_pauses_and_spent_once(self):
+        adm, release = Admission(), threading.Event()
+        with mock.patch.dict(admission.BUDGET, {"atlas": (0.08, float("inf"))}), \
+                mock.patch.object(admission, "ATLAS_BULK_WAIT", 0.2):
+            h = self.hold(adm, "history", release)
+            try:
+                waits = self.build(adm, 6)
+            finally:
+                release.set(); h.join(5)
+        self.assertAlmostEqual(sum(waits), 0.2, delta=0.05)
+        self.assertEqual(waits[-1], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

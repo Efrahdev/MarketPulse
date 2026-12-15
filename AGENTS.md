@@ -260,4 +260,8 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
   full read, so it could show older data as current) and loosening the gate.
 - Branch `fix/rs-ranked-readiness` on `release/owner-three-rc` (`d3bbbf2`); code commit `53bf60f`. Files:
   `admission.py`, `intelligence/atlas.py`, `rs-model.js`, `rs-desk.js`, tests. Receipts and rollback in the changelog.
+- Review follow-up (independent review, 15 Dec): the bulk budget is now charged per stretch of the wait, re-read as
+  work starts and stops (the first cut classified a pause once). The per-pause 10 s limit behind requests, pre-builds
+  and the collector is unchanged and is now stated as such. Five mixed-workload tests added. Whether this delay caused
+  the 14 Dec 503 stays unproven until the preview's refusal body is read.
 
