@@ -10,9 +10,10 @@ Wire format of one bar (a JSON array, so replies stay small):
 time is Unix seconds of the bar start; flags bit 1 = closed, bit 2 = provisional
 (WebSocket minutes not yet replaced by Kite history). Missing values are null.
 Cash and index charts take open interest from the near + next monthly futures (same roll rule as before).
-doi is the bar's open-interest change (the MAIN pane's rule: per futures leg, close minus the previous
-close that session, or minus the session's first OI print for the first bar; a leg move over a quarter
-of the previous session's OI is a bad print and blanks the bar).
+doi is the bar's open-interest change (the MAIN pane's rule, calculations/main_oi.leg_changes): per futures leg,
+close minus its close in the previous bar, or minus its own first print in this bar for the session's first bar
+and the first bar after a gap. Every leg must print, or the bar has no change; a leg move over a quarter of the
+previous session's OI is a bad print that blanks the bar and moves no leg (plan step A3).
 doi_avg and ov_avg are the MAIN pane's averages as they stood when the bar's session opened (a step line):
 EMA of the positive bar OI changes, and EMA of their OV ratio (100 x change / futures volume, kept when
 0 < ratio <= 100), each updated once per completed session (main_oi.finish_session), length 750 bars at
@@ -29,7 +30,7 @@ from time import monotonic, perf_counter, sleep
 
 from market_pulse.connectors.kite import history
 from market_pulse.admission import ADMISSION
-from market_pulse.calculations.main_oi import EMA_LENGTH, Average, finish_session
+from market_pulse.calculations.main_oi import EMA_LENGTH, Average, finish_session, leg_changes
 from market_pulse.focus import FOCUS
 from market_pulse.live_minutes import LIVE
 from market_pulse.perf import RECORDER, note, stage
@@ -187,19 +188,9 @@ def sessions(spec, ids, first_day, last_day):
 
 
 def oi_change(prints, same_day, opening_total):
-    """One bar's open-interest change from (close, first) per futures leg, as the MAIN pane did."""
-    delta = count = 0
-    for role, (close, first) in enumerate(prints):
-        if not close or close <= 0:
-            continue
-        before = same_day.get(role)
-        change = close - (before if before is not None else first or close)
-        same_day[role] = close
-        if opening_total and abs(change) * 4 > opening_total:
-            return None
-        delta += change
-        count += 1
-    return delta if count else None
+    """One bar's open-interest change from (close, first) per futures leg: MAIN's rule (calculations/main_oi.py,
+    leg_changes), all legs moving as one."""
+    return leg_changes(prints, same_day, opening_total)
 
 
 class Carry:
@@ -232,6 +223,7 @@ def assemble(spec, rows, now, carry=None):
         state = (carry or {}).get(interval) or Carry()
         length = AVG_LENGTH[interval]
         day = None
+        step, last_stamp = interval * 60, None
 
         def finish():
             # MAIN updates its averages only with sessions that have ended.
@@ -255,6 +247,7 @@ def assemble(spec, rows, now, carry=None):
                 day, day_pv, day_volume, vwap_ok = bar_day, 0.0, 0, stamp == opening
                 legs = spec.oi_legs(bar_day) if not spec.contract else ()
                 opening_total, same_day, additions, ratios = state.level, {}, [], []
+                last_stamp = None
                 add_avg, ov_avg = state.value(state.add), state.value(state.ov)
             # Session VWAP (typical price x volume), stopped for the day once a minute is missing.
             if pv is not None:
@@ -276,6 +269,9 @@ def assemble(spec, rows, now, carry=None):
                 legs_volume = sum(volumes) if volumes else None
                 levels = [close for close, _ in prints]
                 bar_level = sum(levels) if len(levels) == 2 and all(v and v > 0 for v in levels) else None
+            if last_stamp is not None and stamp - last_stamp != step:
+                same_day.clear()  # a missing bar: no leg has an adjacent print
+            last_stamp = stamp
             delta = oi_change(prints, same_day, opening_total)
             ov = 100 * delta / legs_volume if delta is not None and legs_volume else None
             if delta is not None and delta > 0:

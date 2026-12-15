@@ -1,0 +1,19 @@
+# Line endings (plan step A6, 15 Dec 2026). The repository stores text with LF. Without this file, Git for Windows
+# checks text out with CRLF: the pinned Atlas files then differ from their tested blob hashes, and tests that read
+# source text fail. Windows command files keep CRLF, which cmd.exe needs.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Pinned research files: byte-identical to their source commit on every platform.
+src/market_pulse/intelligence/atlas_pinned/** -text
+
+# Binary files: never converted.
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.gz binary
+*.zip binary
+*.pdf binary
+*.duckdb binary
+*.parquet binary

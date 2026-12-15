@@ -207,17 +207,18 @@ class ChartBarTests(TestCase):
             rows.setdefault((key, stamp.astimezone(history.IST).date()), []).append((int(stamp.timestamp()), oi))
 
         def change(legs, start, interval):
+            # Plan step A3: every leg must print; a leg's base is its close in the previous bar, else its own first
+            # print in this bar (this fixture has no bad prints).
             day = datetime.fromtimestamp(start, history.IST).date()
-            total, printed = 0, False
+            step, total = interval * 60, 0
             for leg in legs:
                 prints = rows.get((leg, day), [])
-                inside = [oi for t, oi in prints if start <= t < start + interval * 60]
+                inside = [oi for t, oi in prints if start <= t < start + step]
                 if not inside:
-                    continue
-                before = [oi for t, oi in prints if t < start]
+                    return None
+                before = [oi for t, oi in prints if start - step <= t < start]
                 total += inside[-1] - (before[-1] if before else inside[0])
-                printed = True
-            return total if printed else None
+            return total
 
         spec = self.store.spec(CASH)
         for key in (NEAR, CASH):
