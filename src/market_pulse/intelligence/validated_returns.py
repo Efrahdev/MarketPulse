@@ -406,21 +406,12 @@ def load_research(conn, panel, *, allow_unverified_history=False,
 
     factor = blocked = verified = None
     if corporate_actions is not None:
-        factor, verified, blocked = corporate_actions.project(
-            exchange, symbols, c, data["prev_close"]
-        )
-        # Evaluate the comparable return before applying the outlier gate.
-        # The register's verified extreme is bound to exact raw prices.
-        candidate = C.reconcile(
-            c, data["prev_close"], confirmed_factor=factor,
-            allow_unadjusted_reference=True
-        ).accepted
-        anchor = quality.price_anchor_mask(o, h, l, c, v)
-        # A direct conflict with corroborated price evidence also disqualifies
-        # the current anchor until investigated.
-        anchor &= blocked != "extreme_evidence_mismatch"
-        q = (anchor & np.isfinite(candidate)
-             & ((np.abs(candidate) <= quality.EXTREME_RETURN) | verified))
+        # The app's one price kernel holds these rules (market_pulse/price_kernel.py): the register projected on
+        # the exchange axis, the comparable return before the outlier gate (a verified extreme is bound to exact
+        # raw prices), and an anchor that also fails on a direct conflict with corroborated price evidence.
+        from market_pulse import price_kernel
+        e = price_kernel.evidence(exchange, symbols, o, h, l, c, data["prev_close"], v, corporate_actions)
+        factor, verified, blocked, anchor, q = e.factor, e.verified, e.blocked, e.anchor, e.quality_ok
 
     indexes = {
         name: np.full(len(exchange), np.nan)

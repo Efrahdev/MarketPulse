@@ -47,28 +47,55 @@ class Slot:
         return value if value is not None and 0 < value <= 100 else None
 
 
+def leg_changes(prints, prior, opening_total):
+    """One slot's or bar's open-interest change summed over its futures legs, moved as one (plan step A3).
+
+    prints: (close, first) per expected leg, close None when the leg did not print. prior: {leg: close} from the
+    previous slot or bar of this session, only when that one printed and was accepted; updated in place. A leg's
+    change is its close minus that prior close, or minus its own first print here when it has none (the session's
+    first bar, or the first after a gap): a move across a gap was not observed and is never put on one candle.
+
+    Returns None when
+    - any leg did not print: the combined change cannot be observed. Legs that printed keep their close as the next
+      base; the silent leg starts again from its next first print.
+    - any leg moves more than a quarter of the previous session's total OI (a bad print): no leg advances, and every
+      leg restarts from its next first print, so neither the jump nor the other leg's stale base reaches a candle.
+    """
+    moves = []
+    for role, (close, first) in enumerate(prints):
+        if close is None or close <= 0:
+            continue
+        base = prior.get(role)
+        if base is None:
+            base = first if first is not None and first > 0 else close
+        moves.append((role, close, close - base))
+    prior.clear()
+    if opening_total and any(abs(change) * 4 > opening_total for _, _, change in moves):
+        return None
+    prior.update({role: close for role, close, _ in moves})
+    if not prints or len(moves) < len(prints):
+        return None
+    return sum(change for _, _, change in moves)
+
+
 def aligned_slot(cash, legs, same_day_oi, last_oi, opening_total):
-    delta = prints = 0
-    volumes = []
-    bad = False
+    """One three-minute slot. same_day_oi is the session's {leg: close} base for leg_changes; last_oi keeps each
+    leg's last accepted close for the next session's bad-print check."""
+    volumes, prints = [], []
     provisional = cash is None or cash.provisional or cash.coverage < cash.expected
-    for role, leg in enumerate(legs):
+    for leg in legs:
         if leg is None or not leg.closed:
+            prints.append((None, None))
             continue
         provisional |= leg.provisional
         if leg.volume is not None:
             volumes.append(leg.volume)
-        close = oi_of(leg)
-        if close is None:
-            continue
-        prints += 1
-        previous = same_day_oi[role]
-        change = close - (previous if previous is not None else leg.oi_open or close)
-        same_day_oi[role] = last_oi[role] = close
-        bad |= opening_total > 0 and abs(change) * 4 > opening_total
-        delta += change
-    return Slot(delta if prints and not bad else None, sum(volumes) if volumes else None,
-                prints, provisional or prints < 2 or len(volumes) < 2)
+        prints.append((oi_of(leg), leg.oi_open))
+    delta = leg_changes(prints, same_day_oi, opening_total)
+    for role, close in same_day_oi.items():
+        last_oi[role] = close
+    printed = sum(close is not None and close > 0 for close, _ in prints)
+    return Slot(delta, sum(volumes) if volumes else None, printed, provisional or printed < 2 or len(volumes) < 2)
 
 
 def candle_values(bar, slots, size, need, oi_avg, ov_avg, pd_vwap):
@@ -113,7 +140,7 @@ def main_indicator(cash_slots, futures, schedule, chart_bars, interval, now, *, 
         scheduled = schedule(day)
         near, next_month = (lookups.get(key, {}) for key in scheduled)
         opening_total = sum(value or 0 for value in last_oi)
-        same_day_oi = [None, None]
+        same_day_oi = {}
         oi_avg, ov_avg = avg_oi.ready(ema_length), avg_ov.ready(ema_length)
         buckets = defaultdict(list)
         additions, reductions, ratios = [], [], []

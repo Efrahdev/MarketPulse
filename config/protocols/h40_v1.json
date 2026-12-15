@@ -1,0 +1,53 @@
+{
+  "_about": "Pre-registered research protocol (plan step B5). Frozen: any edit changes its fingerprint and the test that pins it fails, so a changed idea needs a new file and a new name (h40_v2). Read by src/market_pulse/backtest/protocols.py; registered in the evidence ledger by scripts/register_protocols.py. Nothing here is a trading instruction: act stays frozen.",
+  "name": "H40 resilience, top 7, long-only cash, v1",
+  "version": 1,
+  "question": "Do the stocks with the highest supported Atlas resilience R (H40) at a daily freeze beat the equal-weight F&O market over the next five sessions, held long in cash?",
+  "instrument": "NSE cash equity, delivery. Futures data is evidence only; no futures, options or short sales.",
+  "universe": {
+    "rule": "The stocks Atlas marks eligible at the freeze, from its dated reference timeline (causal membership: a stock later removed or delisted stays in the history it belonged to).",
+    "fixed_at": "each freeze; never today's list applied to the past"
+  },
+  "signal": {
+    "source": "Atlas R (supported H40 expected-loss episode resilience) at the freeze, from the price kernel's returns (price-kernel/1 or later)",
+    "candidates": "eligible stocks whose r_state is positive",
+    "rank": "R descending; ties by L descending, then by symbol",
+    "names": 7,
+    "fewer_than_seven": "hold only the positives; the unused share of the tranche stays in cash"
+  },
+  "execution": {
+    "rule": "B3 execution rule v1",
+    "evening_plan": "the signal, stock list and planned size are fixed from data up to the freeze close; no field uses a later price",
+    "entry": "the next session's official NSE open (the first observable price); no fill when the stock has no open price that session",
+    "skip": "none: a time-exit basket has no stop or target, so no gap rule applies",
+    "exit": "the official close of the fifth session after entry (time exit only)",
+    "fill_assumption": "the whole planned quantity at the official open and close"
+  },
+  "capital": {
+    "rule": "finite capital in five equal tranches, one per entry day",
+    "tranche": "each freeze deploys one tranche equally across its names; a tranche is reused only after its basket has exited",
+    "overlap": "at most five baskets are open; a stock held in two baskets counts in both, within each tranche's own capital",
+    "sizing": "whole shares: floor(tranche / names / open price); the remainder stays in cash"
+  },
+  "measure": {
+    "outcome": "each basket's return from entry to exit against the same tranche held equal-weight in every eligible stock over the same window (excess log return)",
+    "cases": "every freeze; independent cases are every fifth freeze (non-overlapping windows), as the evidence ledger counts them",
+    "statistic": "mean excess per independent case, with the ledger's 90% interval, permutation p-value, first and second half, and grade",
+    "costs": "reported gross and net of backtest/costs.py, using only cost eras marked verified (plan step B7)"
+  },
+  "baselines": [
+    {"name": "equal weight", "rule": "every eligible stock, same tranches and dates"},
+    {"name": "20-day momentum", "rule": "top 7 by the one RS kernel's 20-session RS (Atlas x20), same execution"},
+    {"name": "sector-matched", "rule": "for each chosen stock, one other eligible stock of the same sector drawn at random (fixed seed 7), same execution"},
+    {"name": "sector-neutral", "rule": "top 7 by R after subtracting each sector's median R at the freeze, same execution"},
+    {"name": "volatility-matched", "rule": "for each chosen stock, the eligible stock outside the selection with the nearest 60-session volatility, same execution"},
+    {"name": "leadership alone", "rule": "top 7 by Atlas L (H20 peer strength) with l_state positive, same execution"},
+    {"name": "immediate versus delayed entry", "rule": "the same selection entered at the freeze close (a bound only: not tradable), at the next open (the protocol) and at the open two sessions later"}
+  ],
+  "evidence_window": {
+    "development": "every session on or before 15 Dec 2026, the day this protocol was written (the history Atlas and this protocol were designed on, including the audit's 36 development dates), is development data and never counts as evidence",
+    "first_observation": "the first freeze computed by a release that passes plan step A2 (one price kernel), and after the development window",
+    "tuning": "no parameter of this file may change after any outcome has been seen; a change is a new protocol with a new name"
+  },
+  "data_source": "forward observations frozen at each freeze by the app (insert-only), or the data vendor's history once chosen; never a back-filled replay presented as observed"
+}
