@@ -244,3 +244,20 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - RVOL follow-up (owner, mixed reference history): the legacy value is kept wherever defined; only a scan blank
   because of an earlier gap today gets a coverage-matched value (`rvol_recovered`); OI unchanged. Supersedes the
   per-bucket RVOL in PR #49's first commit; the patch and hashes of the first cut of this candidate are void.
+
+### Claude candidate 28: RVOL forming-bucket contract, versioned and opt-in (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner): keep the MPZ-verified RVOL candidate `d3bbbf2` as it is; separately design and test a durable
+  forming-bucket contract that tells an in-progress bucket from a historical gap and keeps the current session out of
+  historical references; report exact differences and propose a versioned migration rather than change the metric.
+- Cause: contract 1 counts any short newest bucket by the minute (`bar is bars[-1]`), also after its slot ended or the
+  session closed, and its forming reference reads `volumes[slot - 1]`, which already ends with today's own value.
+- Design: `rvol_contract()` (config `"rvol_contract"`, default 1, unchanged). Contract 2 counts by the minute only
+  while the slot is open in the live session, blanks other short buckets, and drops today's entry from the forming
+  reference; RVOL only. A non-default contract joins the day-store fingerprint (`day_store.build_parts`).
+- Branch `fix/rvol-forming-bucket` on `d3bbbf2`; code commit `3539f6b`. Tests: `tests/test_rvol_contract.py` 13/13,
+  `tests/test_rvol.py` 14/14; the related suites' DuckDB-only errors are the same 44 before and after.
+- Migration and rollback: merge with contract 1 (no value changes); Dot runs `scripts/rvol_trace.py --backup
+  --contracts` on a backup copy; with the owner's approval set the key to 2 and restart (stored days rebuild once);
+  roll back by removing the key and restarting. Production apply, restart and validation are Dot's.
+
