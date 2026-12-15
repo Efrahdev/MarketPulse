@@ -269,6 +269,7 @@ def combined_oi(levels):
 
 
 CLOSE_KEY = "close"  # volumes[CLOSE_KEY]: each finished session's whole-day cash volume
+BUCKETS_KEY = "buckets"  # volumes[BUCKETS_KEY]: each earlier session's whole buckets, a tuple of volumes by slot
 
 
 def expected_slots(day):
@@ -277,41 +278,53 @@ def expected_slots(day):
 
 
 def rvol_reference(volumes, slot, minutes, last):
-    """The usual cash volume of one 15-minute bucket: the mean of up to 20 earlier sessions' whole buckets.
+    """The usual cumulative cash volume by this minute of the session: the mean of up to 20 earlier sessions.
 
-    volumes[slot] holds earlier sessions' volume in that one bucket (whole buckets only: all 15 minutes, volume
-    known). A bucket with `minutes` of its 15 so far is compared with that share of the usual (linear within the
-    slot). The last slot of the day, while fewer than 5 sessions have it, falls back to the whole-day volume
-    (volumes[CLOSE_KEY]) less the usual volume of every earlier bucket: the 15:15-15:30 slot did not exist before
-    the 7 Dec 2026 closing-time change. None when fewer than 5 sessions."""
-    own = volumes.get(slot, [])[-20:]
-    if len(own) >= 5:
-        usual = fmean(own)
-    elif last:
-        whole_day = volumes.get(CLOSE_KEY, [])[-20:]
-        earlier = [volumes.get(b, [])[-20:] for b in range(slot)]
-        if len(whole_day) < 5 or any(len(values) < 5 for values in earlier):
-            return None
-        usual = max(0.0, fmean(whole_day) - sum(fmean(values) for values in earlier))
-    else:
+    volumes[slot] holds each earlier session's volume from 09:15 to the end of that slot (whole buckets
+    only). A bucket with `minutes` of its 15 so far is compared with the volume through the previous slot
+    plus that share of the slot's usual volume (linear within the slot). The last slot of the day falls
+    back to whole-day volumes (volumes[CLOSE_KEY]) while fewer than 5 sessions have it: the 15:15-15:30
+    slot did not exist before the 7 Dec 2026 closing-time change. None when fewer than 5 sessions."""
+    end = volumes.get(slot, [])[-20:]
+    if len(end) < 5 and last:
+        end = volumes.get(CLOSE_KEY, [])[-20:]
+    if len(end) < 5:
         return None
-    return usual * min(minutes, INTERVAL) / INTERVAL
-
-
-def rvol_point(observed, slot):
-    """RVOL of one scan from the buckets of the day that were really observed (15 Dec 2026, owner's brief).
-
-    `observed` maps slot -> (volume, usual) for each bucket so far that has a known volume and a usual reference.
-    RVOL = 100 * the day's volume in those buckets / the usual volume in the same buckets: like is compared with
-    like and nothing is filled in. With every bucket observed this is the cash volume from 09:15 to the scan over
-    the usual volume to the same point, as before. A bucket that was not observed (a missed or short minute, a
-    volume the feed could not count, no reference yet) leaves only its own scan blank; before this fix it
-    blanked every later scan of the day as well."""
-    if slot not in observed:
+    usual_end = fmean(end)
+    if minutes >= INTERVAL:
+        return usual_end or None
+    before = volumes.get(slot - 1, [])[-20:] if slot > 0 else []
+    if slot > 0 and len(before) < 5:
         return None
-    volume = sum(v for v, _ in observed.values())
-    usual = sum(u for _, u in observed.values())
-    return 100 * volume / usual if usual > 0 else None
+    usual_before = fmean(before) if before else 0
+    usual = usual_before + max(0.0, usual_end - usual_before) * minutes / INTERVAL
+    return usual or None
+
+
+def session_buckets(bars):
+    """One session's whole 15-minute buckets (all 15 minutes, volume known) as a tuple by slot; None where not."""
+    whole = {b.slot: b.volume for b in bars if b.minutes == INTERVAL and b.volume is not None}
+    return tuple(whole.get(slot) for slot in range(max(whole) + 1)) if whole else ()
+
+
+def rvol_recovered(records, seen, slot, minutes):
+    """The usual volume of the buckets a gap left today, for RVOL after the gap (15 Dec 2026, owner's brief).
+
+    Used only where the legacy RVOL is blank because an earlier bucket of today is missing, short or of unknown
+    volume while this scan's own bucket is valid. `seen` maps slot -> volume for today's whole buckets before this
+    one; this bucket has `minutes` of its 15. Coverage-matched: only earlier sessions in which every one of those
+    buckets and this one is whole count (the same sessions for every bucket, as the legacy cumulative reference
+    takes only sessions whole from 09:15), at most the newest 20, and each contributes its own volume in exactly
+    today's buckets (this one by the minute). `records` holds earlier sessions only (session_buckets, appended
+    after each session's walk), never today. None when fewer than 5 sessions qualify; the missing bucket itself is
+    never given a value."""
+    need = (*seen, slot)
+    matched = [r for r in records if all(b < len(r) and r[b] is not None for b in need)][-20:]
+    if len(matched) < 5:
+        return None
+    share = min(minutes, INTERVAL) / INTERVAL
+    usual = fmean(sum(r[b] for b in seen) + r[slot] * share for r in matched)
+    return usual or None
 
 
 def covered_volume(bars, last_slot):
@@ -628,8 +641,7 @@ class DashboardData:
             prev_bar = None
             previd = None
             last_slot = expected_slots(day) - 1
-            observed = {}      # slot -> (volume, usual) of today's buckets with a known volume and reference
-            whole_buckets = []  # (slot, volume) joining the reference after this day, so a day never meets itself
+            seen = {}  # today's whole buckets so far (slot -> volume), for RVOL after a gap (rvol_recovered)
             for bar in bars:
                 start = previd is None
                 # RVOL (8 Dec 2026): the newest bucket of a day may be short (the forming candle while the
@@ -657,17 +669,14 @@ class DashboardData:
                         day_ov.append(100 * delta / future_volume)
                 if delta is not None and delta < 0:
                     day_reductions.append(-delta)
-                whole = bar.minutes == INTERVAL and bar.volume is not None
-                if whole:
-                    whole_buckets.append((bar.slot, bar.volume))
                 if full_metrics:
-                    # A bucket counts when its volume is known and it is whole, or it is the newest bucket (forming,
-                    # or a final candle missing its last minutes, compared by the minute).
-                    if bar.volume is not None and (whole or bar is bars[-1]):
-                        usual = rvol_reference(volumes, bar.slot, bar.minutes, bar.slot == last_slot)
-                        if usual is not None:
-                            observed[bar.slot] = (bar.volume, usual)
-                    rvol = rvol_point(observed, bar.slot)
+                    reference = rvol_reference(volumes, bar.slot, min(bar.minutes, INTERVAL), bar.slot == last_slot)
+                    rvol = 100 * cumulative / reference if counted and reference else None
+                    if not counted and bar.volume is not None and (bar.minutes == INTERVAL or bar is bars[-1]):
+                        # the legacy value is blank only because an earlier bucket of today is missing, short or
+                        # uncounted: compare the buckets really observed with the same buckets of earlier sessions
+                        usual = rvol_recovered(volumes[BUCKETS_KEY], seen, bar.slot, bar.minutes)
+                        rvol = 100 * (sum(seen.values()) + bar.volume) / usual if usual else None
                     sessions = ([*closes, bar.close]) if closes else [bar.close]
                     sma20 = fmean(sessions[-20:]) if len(sessions) >= 20 else None
                     sma50 = fmean(sessions[-50:]) if len(sessions) >= 50 else None
@@ -696,9 +705,12 @@ class DashboardData:
                                     "avg_oi_added_k": yard / 1000 if yard else None,
                                     "vwap": weighted / cumulative if complete_so_far and cumulative else None, "pd_close": last_close,
                                     "fut_volume": future_volume, "avg_ov_ratio_pct": ov_yard})
+                if complete_so_far:
+                    volumes[bar.slot].append(cumulative)
+                if bar.minutes == INTERVAL and bar.volume is not None:
+                    seen[bar.slot] = bar.volume
                 prev_bar, previd = bar, bar.slot
-            for slot, volume in whole_buckets:
-                volumes[slot].append(volume)
+            volumes[BUCKETS_KEY].append(session_buckets(bars))
             self.candles[stamp][sym] = candles
             self.points[sym][stamp] = points
             self.intraday[sym, day] = snapshots

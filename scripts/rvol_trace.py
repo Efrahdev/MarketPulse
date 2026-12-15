@@ -10,9 +10,10 @@ Two modes, both read-only:
   python scripts/rvol_trace.py --backup [--db PATH] [--date YYYY-MM-DD]
       Read the newest verified nightly backup (storage/research.py, never the live file) and print, for every
       15-minute bucket of the day, how many stocks have it whole, short (fewer than 15 minutes), with a volume the
-      feed could not count, or missing, and the sources of its minutes. Then the RVOL count per scan under the
-      rule before 15 Dec 2026 (a scan needs every bucket from 09:15 whole) and under the current rule
-      (market_view.fill_stock: only the scan's own bucket must be observed).
+      feed could not count, or missing, and the sources of its minutes. Then the RVOL count per scan as the app
+      computes it (market_view.fill_stock) beside the scans whose buckets are all whole from 09:15: there the
+      legacy value is kept unchanged; any other scan with RVOL got a coverage-matched value after a gap
+      (market_view.rvol_recovered, 15 Dec 2026).
 
 The first mode answers "what does the page get"; the second answers "why".
 """
@@ -96,7 +97,7 @@ def backup(db_path, day):
         print(f"{s:6d}  {market_view.slot_end(day, s):%H:%M}  {c['whole']:5d}  {c['short']:5d}  {c['volume unknown']:4d}"
               f"  {c['missing']:7d}  {'; '.join(by_source.get(s, []))}")
 
-    # RVOL per scan: the current rule (fill_stock as the app runs it) beside the chain the old rule needed.
+    # RVOL per scan as the app computes it, beside the whole chain from 09:15 (where the legacy value is kept).
     data = market_view.DashboardData.__new__(market_view.DashboardData)
     data.day, data.now, data.slot = day, history.session_time(day + timedelta(days=1), history.OPEN), None
     data.include_open_slot, data.compact_history = True, True
@@ -115,7 +116,7 @@ def backup(db_path, day):
         for s in range(slots):
             if all(b in today and today[b].volume is not None and today[b].minutes == market_view.INTERVAL for b in range(s + 1)):
                 chain[s] += 1
-    print("scan  ends   RVOL now  whole chain from 09:15 (the rule before 15 Dec needed this)")
+    print("scan  ends   RVOL now  whole chain from 09:15 (legacy value kept; the rest of RVOL now is recovered)")
     for s in range(slots):
         print(f"{s:4d}  {market_view.slot_end(day, s):%H:%M}  {now_rule[s]:8d}  {chain[s]:8d}")
 

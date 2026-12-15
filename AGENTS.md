@@ -241,3 +241,6 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
 - Apply only where each changed file's live blob equals its `d701361` blob; otherwise a three-way merge and review.
   The build id changes, so stored finished days rebuild once (again on rollback). Rollback: the reverse patch or the
   backed-up files, then the usual restart. Production apply, restart and validation are Dot's.
+- RVOL follow-up (owner, mixed reference history): the legacy value is kept wherever defined; only a scan blank
+  because of an earlier gap today gets a coverage-matched value (`rvol_recovered`); OI unchanged. Supersedes the
+  per-bucket RVOL in PR #49's first commit; the patch and hashes of the first cut of this candidate are void.
