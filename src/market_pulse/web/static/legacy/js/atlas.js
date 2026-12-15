@@ -64,7 +64,7 @@ const SHELL = `
  </div>
  <div class="rlow">
   <section id="pickSec"><div id="pick"></div></section>
-  <section><div class="sh"><h2 id="crossT">Crossed this week</h2><span class="s" id="crossS"></span></div><div class="cx" id="cross"></div></section>
+  <section id="crossSec"><div class="sh"><h2 id="crossT">Crossed this week</h2><span class="s" id="crossS"></span></div><div class="cx" id="cross"></div></section>
  </div>
 </section>
 <section id="vEv" role="tabpanel" aria-labelledby="tEv" hidden>
@@ -249,6 +249,10 @@ function renderLadder() {
      <span class="rb"><span>${p.q ? since(M.secSince(s.id, i)) : esc(M.secWhy(p))}</span><span>${p.mix.lead} of ${tot} names in Leadership</span><span style="margin-left:auto" title="${COVT}">${cov(p)}</span></span></button>`; }).join('');
 }
 function renderCross() {
+  // A latest-only release can never show a crossing, so the panel is hidden rather than left as an empty block, and the
+  // row under the map goes too when nothing is picked (owner, 15 Dec 2026). The map's one notice says why.
+  $('#crossSec').hidden = M.latestOnly; $('.rlow').hidden = $('#pickSec').hidden && M.latestOnly;
+  if (M.latestOnly) { $('#cross').replaceChildren(); return; }
   const i = rot.i, list = [];
   for (const sym of poolAt(i)) { const c = M.crossOf(sym, i); if (c) list.push({ sym, sec: M.secOf(sym, i), ...c }); }
   list.sort((u, v) => v.k - u.k || QORD[u.b] - QORD[v.b] || (u.sym < v.sym ? -1 : 1));
@@ -296,7 +300,7 @@ function renderBar() {
   const un = unplotted(), dot = q => `<svg viewBox="-7 -7 14 14"><circle r="5" style="fill:${COL[q]}"/></svg>`;
   // The reading guide (bubbles, rings, trails, the usual order of a rotation) lives in the map's (i) note.
   // Data that is missing stays on the surface: what the latest-only release cannot show, and what is not plotted.
-  const gaps = M.latestOnly ? ['Trail: unavailable (latest freeze only)', ...(rot.mode === 'stocks' || rot.sec ? ['Crossed this week: unavailable'] : [])] : [];
+  const gaps = M.latestOnly ? ['Latest freeze only: no trails or crossings'] : [];
   $('#fleg').innerHTML = gaps.map(g => `<span>${g}</span>`).join('') + (un.length ? `<span>Not plotted: ${un.map(u => u.sec ? `<button class="btnl" data-rsec="${esc(u.sec)}">${esc(u.name)}</button> (${esc(u.why)})` : `<button class="btnl" data-rsym="${esc(u.sym)}">${esc(u.sym)}</button> (${esc(u.why)})`).join(', ')}</span>` : '');
 }
 function renderFoot() {
@@ -545,6 +549,7 @@ function mapNotes() {
     { p: ['Usual order: ' + Q.none + ' → ' + Q.emer + ' → ' + Q.lead + ' → ' + Q.frag + '. A reading guide, ', { b: 'not a rule' }, '.'] },
     { h: 'Source' },
     'Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.',
+    'A release that holds only the latest completed freeze has no trails, replay, drift or crossings: those need an earlier freeze, so they are marked unavailable or left out.',
     { p: ['Select a sector to see its stocks; ', { k: 'Esc' }, ' goes back to sectors.'] }));
   $('#ladInfo').replaceChildren(pulseInfo('atlas-ladder-info', 'Reading Sectors by stage',
     { ul: [[{ b: 'Ribbon' }, ': the sector’s stage on each of the last 10 freezes, oldest on the left.'], [{ b: 'Drift' }, ': how the sector point moved over the last 5 freezes.'], [{ b: 'Bar' }, ': its eligible names by stage.'], [{ b: 'Coverage' }, ': ' + COVT]] },

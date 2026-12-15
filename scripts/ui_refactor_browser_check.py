@@ -13,9 +13,9 @@ narrow viewports in both themes it opens the real app and records:
   Type   computed family, size, weight, line height and letter spacing of headings, chrome, labels and numbers on
          Home, Atlas, Relative Strength, Sectors, Stocks and Setup, and which installed font actually renders them
          (from Chrome's own font report)
-  Price  the compact Price card draws NIFTY 50's own 15-minute candles (or says plainly that they are unavailable)
-         with the median stock line
-  Parity with --compare <main preview>: Home's readings (badges, legends, PD % and changes, median price) and
+  Price  the compact Price card draws only NIFTY 50's own 15-minute candles (or says plainly that they are
+         unavailable): no median line, badge or legend
+  Parity with --compare <main preview>: Home's readings (badges, legends, PD % and changes) and
          Atlas's sector list and drift read the same on this branch and on main, over the same offline data copy;
          and time to a drawn Home and a drawn Atlas (median of 5 loads each) is within 10% + 50 ms of main's
 It writes full-page screenshots, the expanded map, and a JSON receipt under runtime/performance/ui-refactor/
@@ -134,7 +134,6 @@ HOME_READY = "() => { const r = document.querySelector('.approved-pulse-host')?.
 READINGS_JS = """() => { const r = document.querySelector('.approved-pulse-host').shadowRoot, t = id => r.getElementById(id)?.textContent.trim() ?? null;
   const ids = ['momBadge','lgRose','lgFell','lgAD','lgStreak','partBadge','lgAdded','lgReduced','lgOiUp','convBadge','lgOi','lgRvol','locBadge','sectorSummarySub'];
   const out = Object.fromEntries(ids.map(id => [id, t(id)]));
-  out.medianPrice = t('lgPrice') ?? t('lgMed');
   const pct = [...r.querySelectorAll('.level-pct, .pd-value')].map(e => e.textContent.trim());
   const chg = [...r.querySelectorAll('.level-right .delta-pill, .pd-delta')].map(e => e.textContent.trim().replace(/^\\((.*)\\)$/, '$1'));
   out.pd = pct.map((p, i) => p + ' ' + chg[i]);
@@ -258,11 +257,13 @@ def main():
                 check(home["strips"] == 1 and home["items"] == 4, f"{tag}: exactly one PD strip with four items")
                 check(home["decorative"] == 0, f"{tag}: the PD strip has no bars or graphics")
                 check(all("(" in t and "%" in t or "—" in t for t in home["itemText"]), f"{tag}: each PD item shows label, % and (change) {home['itemText']}")
-                price = page.evaluate("""() => { const r = document.querySelector('.approved-pulse-host').shadowRoot;
-                  return {candles: r.querySelectorAll('#plotPrice .idx-candle').length, nifty: r.getElementById('lgIdx')?.textContent.trim(),
-                    median: r.getElementById('lgMed')?.textContent.trim(), sub: r.querySelector('.band-price .card-sub')?.textContent.trim()}; }""")
+                price = page.evaluate("""() => { const r = document.querySelector('.approved-pulse-host').shadowRoot, card = r.querySelector('.band-price');
+                  return {candles: r.querySelectorAll('#plotPrice .idx-candle').length, unavailable: (r.querySelector('#plotPrice text')?.textContent || '').includes('candles unavailable'),
+                    lines: r.querySelectorAll('#plotPrice polyline, #plotPrice polygon').length, legend: card.querySelectorAll('.card-legend, .status-chip').length,
+                    sub: card.querySelector('.card-sub')?.textContent.trim()}; }""")
                 run["price"] = price
-                check(price["candles"] > 0 or price["nifty"] == "unavailable", f"{tag}: Price card draws NIFTY 50 candles, or says they are unavailable {price}")
+                check(price["candles"] > 0 or price["unavailable"], f"{tag}: Price card draws NIFTY 50 candles, or says they are unavailable {price}")
+                check(price["lines"] == 0 and price["legend"] == 0, f"{tag}: Price card has no median line, badge or legend {price}")
                 run["home_type"] = record_type(page, cdp, HOME_TYPE, True)
                 run["chrome_type"] = record_type(page, cdp, PAGE_TYPE, False)
                 run["fonts_loaded"] = page.evaluate("""async () => { await document.fonts.ready;

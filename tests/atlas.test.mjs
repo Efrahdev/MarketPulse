@@ -841,9 +841,16 @@ test('latest-only: the view disables replay and shows time-dependent panels as u
   assert.match(view, /function togglePlay\(\) \{ if \(rot\.play\) return stopPlay\(\); if \(M\.latestOnly\) return;/);
   assert.match(view, /earlier: 'this release shows only the latest completed EOD freeze'/);
   assert.match(view, /if \(M\.latestOnly\) return `Unavailable: \$\{NA\.earlier\}, so no stage change can be seen\.`/);
-  assert.match(view, /Trail: unavailable \(latest freeze only\)/);
+  assert.match(view, /const gaps = M\.latestOnly \? \['Latest freeze only: no trails or crossings'\] : \[\];/);   // one concise notice
+  assert.doesNotMatch(view, /Trail: unavailable \(latest freeze only\)|Crossed this week: unavailable/);
   assert.match(view, /5-day drift: unavailable/);
-  assert.match(view, /Crossed this week: unavailable/);
+  // the crossings panel can never fill in a latest-only release, so it is hidden, and the row under the map with it
+  // when nothing is picked; Sectors by stage and the picked sector or stock stay
+  assert.match(shell, /<section id="crossSec"><div class="sh"><h2 id="crossT">Crossed this week<\/h2>/);
+  assert.match(view, /\$\('#crossSec'\)\.hidden = M\.latestOnly; \$\('\.rlow'\)\.hidden = \$\('#pickSec'\)\.hidden && M\.latestOnly;/);
+  assert.match(view, /if \(M\.latestOnly\) \{ \$\('#cross'\)\.replaceChildren\(\); return; \}/);
+  assert.match(view, /A release that holds only the latest completed freeze has no trails, replay, drift or crossings/);
+  assert.match(css.replace(/\/\*[\s\S]*?\*\//g, ''), /\.atlas \.rlow:has\(>#crossSec\[hidden\]\)\{grid-template-columns:1fr\}/);   // a picked card alone takes the full row
   assert.match(view, /Fresh union watch unknown: \$\{esc\(NA\.earlier\)\}/);
   assert.match(view, /M\.latestOnly \? 'Latest freeze only' : 'Last five freezes'/);
   assert.match(view, /function setI\(i\) \{ rot\.i = Math\.max\(M\.I0, Math\.min\(M\.IN, i\)\)/);   // arrows clamp to the one freeze

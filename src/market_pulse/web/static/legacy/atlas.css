@@ -467,6 +467,7 @@ html.mp-dark .atlas,html.mp-dark dialog.atlas-dlg{color-scheme:dark}html.mp-ligh
 .atlas .rlow>section{padding:12px 20px 12px 0;min-width:0}
 .atlas .rlow>#pickSec:not([hidden])+section{padding-left:20px;padding-right:0;border-left:1px solid var(--line)}
 .atlas .rlow:has(>#pickSec[hidden]){grid-template-columns:1fr}
+.atlas .rlow:has(>#crossSec[hidden]){grid-template-columns:1fr}
 dialog.atlas-dlg.radar-dlg{width:90vw;height:90vh;max-width:none;max-height:none}
 dialog.atlas-dlg.radar-dlg[open]{display:flex;flex-direction:column}
 .atlas .rdb{flex:1 1 auto;min-height:0;display:flex;padding:0 16px 8px}

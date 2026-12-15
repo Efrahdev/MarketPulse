@@ -29,7 +29,7 @@ test('four cards on the left: Momentum, Participation, the compact Price card, t
 });
 test('approved renderer uses native snapshot and sector data, not demonstration calculations',()=>{
   for(const v of ['const VITALS','const SECTORS','timeScale','price * 2.2'])assert.ok(!js.includes(v),v);
-  for(const v of ['pulseSectorDatasets(a,t)','gNow(mkt(),a)','stockValue(c,t,','keyRows(a)','lineSegments(pp,xs,tf)'])assert.ok(js.includes(v),v);
+  for(const v of ['pulseSectorDatasets(a,t)','gNow(mkt(),a)','stockValue(c,t,','keyRows(a)','lineSegments(pairs,xs,tf)'])assert.ok(js.includes(v),v);
   assert.ok(get('participation-ruler.js').includes('export { datasets as pulseSectorDatasets };'));
 });
 test('the Pulse home view mounts the approved native workspace and retains pattern cards',()=>{
@@ -261,14 +261,20 @@ test('the PD strip shows label, percentage and (change) only, and keeps counts, 
   assert.ok(!/level-track|level-fill|level-was-marker/.test(js));                      // no decorative bars or markers
   assert.ok(approvedCSS.includes('--pd-h:calc(var(--pd-base, 30px) * 1.1);'));          // the region is 10% taller than a card header
 });
-test('the compact Price card draws real NIFTY 50 OHLC candles and keeps the median price reading',()=>{
-  assert.ok(js.includes("badge('priceBadge',percent(q.med),hue(q.med));"));           // header badge: the same median reading
-  assert.ok(js.includes("const pp=pts.map(p=>isNum(p.q.med)?[x(p.t),y(p.q.med)]:null);")); // same median series, now a line over the candles
+test('the compact Price card draws NIFTY 50 15-minute OHLC candles only: no median line, badge or legend',()=>{
+  const price=js.slice(js.indexOf('}else if(k===3){'),js.indexOf('series(getRV,yr,rv,1.75)'));
   assert.ok(js.includes("const candles=indexCandles(raw.benchBy?.NIFTY,ts);"));        // NIFTY 50's existing benchmark record, no new fetch
-  assert.ok(js.includes("const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)'"));
-  assert.ok(approvedMarkup.includes('NIFTY 50 candles · median stock · % on the day'));
-  assert.ok(approvedMarkup.includes('id="lgIdx"')&&approvedMarkup.includes('id="lgMed"'));
-  assert.ok(js.includes("candles.size?'—':'unavailable'"));                          // no candles: said plainly, line only
+  assert.ok(js.includes("const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)';"));
+  assert.ok(price.includes("const vals=[...candles.values()].flatMap(k=>[k.h,k.l]).filter(isNum);"));   // scale from the candles alone
+  assert.ok(!/q\.med|polyline|polygon|lineSegments|series\(/.test(price));             // no other series in this card
+  assert.ok(price.includes("'NIFTY 50 15-minute candles unavailable'"));               // no candles: said plainly, nothing else drawn
+  assert.ok(price.includes("const lastK=[...pts].reverse().map(p=>candles.get(p.t)).find(Boolean);"));  // tag = last candle's close
+  assert.ok(!/priceBadge|lgMed|lgIdx|series-med\)/.test(js));
+  assert.ok(approvedMarkup.includes('NIFTY 50 · 15-minute OHLC · % of previous close'));
+  assert.ok(!/id="priceBadge"|id="lgMed"|id="lgIdx"|Median stock/.test(approvedMarkup));
+  const card=approvedMarkup.slice(approvedMarkup.indexOf('band-price'),approvedMarkup.indexOf('CARD 4'));
+  assert.ok(!card.includes('card-legend')&&!card.includes('status-chip'));
+  assert.ok(js.includes("const read=t=>t>=0?st(group,t):{};"));                      // the median reading is still computed for the rest of Home
   assert.ok(approvedCSS.includes('.band-price .plot-area {flex:none;height:clamp(68px,19.2cqw,175px);min-height:68px;}'));
   // OI and RVOL keep their own series, scales and drill-downs in the fourth card
   assert.ok(js.includes("series(getRV,yr,rv,1.75);series(q=>q.oi_med,y,oi,2);"));

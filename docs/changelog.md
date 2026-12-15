@@ -2,6 +2,13 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026: live regression fixes on the visual refactor (draft, not merged)
+
+- Home Price card: NIFTY 50's own 15-minute OHLC candles only (owner). The median-stock line, the median % badge and the card's two-item legend are gone; the scale comes from the candles alone, and a day without candles says so in the plot. The median stock reading is still computed for everything else that uses it.
+- Atlas under the map, latest-only release: the crossings panel can never fill in a one-freeze release, so it is hidden, and the row under the map goes too when nothing is picked. The two gap lines become one notice ("Latest freeze only: no trails or crossings"); the reason sits in the map's (i) note. Not plotted, Sectors by stage, Leadership Migration and the picked sector or stock card are unchanged.
+- Checks: `tests/approved-pulse.test.mjs` and `tests/atlas.test.mjs` follow; `scripts/ui_refactor_browser_check.py` expects candles only (or the unavailable text) and no line, badge or legend on the Price card. JS tests 303 of 303.
+- Not changed: calculations, API, server, OI data path, models.
+
 ## 15 December 2026: visual refactor from the owner's 25-point brief (draft, not merged)
 
 - Typography: `legacy/type.css` maps every older font variable to one pair, 'MP Digits' for numbers (the Home timeline's existing face: local Arial Bold, digits only) and Rubik for text, with tabular figures, one scale (11, 12, 13, 14, 18 px) and one page-heading token (650, 18 px, 17 px on phones). The Home-only overrides of the tab bar, rail and market bar were removed, so the shared chrome is identical on every tab. Where Arial Bold is not installed, digits fall back to Rubik.

@@ -216,3 +216,14 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
   `progress` (queued, reading, building, failed) into the not-ready status and logs each phase.
 - Tests: `Progress`, the engine order check in `test_atlas_latest`, DuckDB cold test in `EngineOffTheLock`.
 - Unchanged: kernels, gates, `atlas.code_version()`, serving rules, admission order. Finish time is not bounded.
+
+### Claude candidate 25: Atlas under the map in a latest-only release (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, live check of the visual refactor): remove the explanatory text and dead space under the radar, keep
+  the guidance in the existing (i), keep one concise data notice, keep Sectors by stage and Leadership Migration.
+- Change (view and CSS only): `#crossSec` hidden when `M.latestOnly`, `.rlow` hidden when the pick card is also
+  hidden, a lone pick card takes the full row; `#fleg` gap lines become one notice; latest-only reason added to the
+  map's (i) note. Tests in `tests/atlas.test.mjs`.
+- Unchanged: kernels, gates, `atlas.code_version()`, publication, routes, ladder, Not plotted list, Evidence.
+- Open: the live overlay's own `atlas.js` was not in the repository; confirm on the PC that it matches the branch
+  base before applying.
