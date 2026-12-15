@@ -2,6 +2,16 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026: expanded NIFTY chart reads stock futures OI on hover (draft, not merged)
+
+- Owner proposal "Expanded NIFTY chart enhancement", reviewed before building. Built on PR 48's head with only the Price expand commit (no RVOL, no ranked-row change), so it can ship or roll back on its own.
+- Expanded Price chart only: a strip under the chart shows, for the candle under the pointer, Added and Reduced (stocks whose futures OI rose or fell in that 15-minute candle by more than their average 15-minute addition or reduction over the previous 19 sessions, the Participation card's own counts), OI up (stocks with futures OI above the previous close, of those with a reading) and Median OI (median change since the previous close). Values come from that candle's stored scan (`st(group,t)` on the stored day), so a Snapshot of several picked candles never shows the summed window. The figures are F&O stock futures, not NIFTY futures; the strip's (i) note says so and explains each figure.
+- A capsule on the time axis shows the hovered candle's start time (the app's candle-start naming). A slot inside the drawn span with no stored scan reads "No scan" with dashes and no longer snaps to a neighbour; a click there selects nothing, and Left or Right select the candle on that side. A forming candle is marked "Forming"; a candle with OI but no NIFTY prices says "No NIFTY candle". 0 is a reading; a dash is no reading. With the pointer away, the strip rests on the candle the guide rests on, so keys still read it.
+- While the dialog is open, hover no longer re-renders the sector panel hidden behind it; closing puts the panel, guide and legends back on the selected candle.
+- No new listener, request, timer or subscription; the strip is built once per render and updated in the existing animation frame. The compact card is unchanged.
+- Checks: `tests/price_oi_hover.test.mjs` (11 tests: the slot maths against `slotPixel`, the readout's zero, missing, forming and gap cases, and the real render and hover code in a small in-memory DOM for compact, expanded, gap, Snapshot, sector panel, repeated open and a data render while open). JS tests 315 of 315.
+- Not changed: server, API, database, OI maths, RVOL, models.
+
 ## 15 December 2026: live regression fixes on the visual refactor (draft, not merged)
 
 - Home Price card: NIFTY 50's own 15-minute OHLC candles only (owner). The median-stock line, the median % badge and the card's two-item legend are gone; the scale comes from the candles alone, and a day without candles says so in the plot. The median stock reading is still computed for everything else that uses it.
