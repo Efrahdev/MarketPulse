@@ -117,7 +117,7 @@ Browser checks against a running copy: `scripts/rs_browser_check.py`, `scripts/a
 
 ### Relative Strength: isolated QA
 
-Never test against the live checkout, live database, sign-in or orders. Use a fresh clone with a copy of a backup at `data/database/market_pulse.duckdb` (plus `data/atlas/` and `data/nse/daily/cash_bhavcopy/` for the Atlas warm start), on port 8768 (candidate) or 8769 (baseline), never 8766 or 8767. Start it with `python src/market_pulse/session.py --offline --port <port> --no-browser`, then run `scripts/rs_check.py`.
+Never test against the live checkout, live database, sign-in or orders. Use a fresh clone with a copy of a backup at `data/database/market_pulse.duckdb` (plus `data/atlas/` and `data/nse/daily/cash_bhavcopy/` for the Atlas warm start), on port 8768 (candidate) or 8769 (baseline), never 8766 or 8767. Never start a QA session by hand: run each check through `scripts/qa_session.py`, which starts `session.py --offline --port <port> --no-browser --lifeline` in the clone, runs the command and stops the session however the command ends (pass, fail, Ctrl+C, a terminate signal, or the wrapper killed outright, through the closed stdin pipe). For example `python -B scripts/qa_session.py --session 8768 --session 8769=<baseline clone> -- python -B scripts/rs_check.py --base http://127.0.0.1:8768 --legacy-base http://127.0.0.1:8769`. With no command it holds the sessions until Ctrl+C. Stop a leftover with `qa_session.py --stop <port>`.
 
 ## Keeping this file current
 
