@@ -2,6 +2,13 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 15 December 2026: stock card timing under the dashboard's CSP, and the repeat experiment (draft, not merged)
+
+- Windows check of 010a611 (Dot): the timing script stopped on both builds because `page.wait_for_function` compiles its predicate in the page, which the dashboard's Content-Security-Policy (no `unsafe-eval`) refuses with an EvalError, and the script printed it as a timeout. Waits now poll the page probe with `page.evaluate`; the CSP is unchanged; an error is kept as raised (type and message) and only a real timeout says "not reached".
+- With a local polling adapter Dot got 8 paired samples (archive 14 Dec, direct link, PR base, one sample per stock, arm and kind): TECHM first 4.33 → 1.27 s, repeat 2.19 → 0.85 s; HDFCBANK first 3.26 → 2.47 s, repeat 1.26 → 3.68 s. In the slow candidate HDFCBANK repeat, /api/meta was asked at 1.52 s, the day at 1.90 s and took 1.49 s, the first paint came at 3.56 s, and stock-intel was asked at 3.46 s and took 3 ms; the browser held those reads under 2 ms.
+- From the code: both builds load the page's ~40 modules on every open (served `no-store`, one connection each, through the import chain) before /api/meta, and both build the whole archived day before the first paint (only today gets the small overview first). The candidate's only extra work in that window is its three early stock reads. One sample per cell, with both instances sharing one PC (each one's background work is not paused by the other's requests), cannot tell a regression from noise.
+- The script now runs the experiment that can: `--day`, `--symbols`, `--repeats`, `--label`, and `--defer-early`, an arm on the candidate's server whose page holds the stock's three reads until the first paint (the order before PR #49; fetch is wrapped in the page, the app is unchanged). Each sample adds the page's own load time before /api/meta, the day's server stages and size, and the server's own record of the open from `/api/perf` (each reply's cache note, the shared build's note, background waits). No app change in this step; archived dates and cache keys are untouched.
+
 ## 15 December 2026: PR #49 follow-up after the Windows release check (draft, not merged)
 
 - Windows check (Dot, real data, direct stock links, five symbols, against PR #49's base; time to all four response headers, not click-to-usable): first-open median 6.69 s → 4.69 s, repeat median 5.66 s → 4.80 s, but TECHM repeat 2.99 s → 4.80 s and HDFCBANK first open 6.69 s → 8.10 s. One sample per symbol and kind.

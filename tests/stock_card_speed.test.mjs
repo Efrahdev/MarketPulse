@@ -140,3 +140,40 @@ test('the timing script’s page probe: painted, usable once the four reads are 
   assert.equal(P.group, 1100);
   assert.equal(frame, null);                        // stops watching once all are known
 });
+
+test('the experiment arm holds only the stock’s three reads in the page until the first paint', async () => {
+  const src = fs.readFileSync(path.resolve(root, '../../../../../scripts/stock_card_timing.py'), 'utf8');
+  const probe = between(src, 'PROBE = r"""', '})();"""').slice('PROBE = r"""'.length) + '})();';
+  let frame = null, card = null;
+  const sent = [];
+  const win = { addEventListener() {}, __deferEarly: true, fetch: (url) => { sent.push(url); return Promise.resolve(url); } };
+  const doc = { getElementById: (id) => (id === 'stock-card' ? card : null) };
+  const run = new Function('window', 'location', 'performance', 'PerformanceObserver', 'document', 'requestAnimationFrame', probe);
+  run(win, { hash: '#stock?day=live|2026-12-14&sym=HDFCBANK', origin: 'http://127.0.0.1:8768' }, { timeOrigin: 0, now: () => 5 },
+    class { observe() {} }, doc, (f) => { frame = f; });
+  const held = ['/api/oic?sym=HDFCBANK&date=2026-12-14', '/api/oic_daily?sym=HDFCBANK&date=2026-12-14',
+    '/api/daily?sym=HDFCBANK&date=2026-12-14'].map((u) => win.fetch(u));
+  const meta = win.fetch('/api/meta');
+  win.fetch('/api/rotation/stock-intel/HDFCBANK?clock=auto&date=2026-12-14');
+  await meta;
+  assert.deepEqual(sent, ['/api/meta', '/api/rotation/stock-intel/HDFCBANK?clock=auto&date=2026-12-14']);
+  assert.equal(win.__cardProbe.deferred, 3);
+  card = { textContent: '', closest: () => null, querySelectorAll: () => [] };
+  const f = frame; frame = null; f();
+  await Promise.all(held);
+  assert.deepEqual(sent.slice(2), ['/api/oic?sym=HDFCBANK&date=2026-12-14', '/api/oic_daily?sym=HDFCBANK&date=2026-12-14',
+    '/api/daily?sym=HDFCBANK&date=2026-12-14']);
+  win.fetch('/api/oic?sym=HDFCBANK&date=2026-12-14');
+  assert.equal(sent.length, 6);                     // after the paint nothing is held
+});
+
+test('without the experiment flag the probe leaves fetch alone', () => {
+  const src = fs.readFileSync(path.resolve(root, '../../../../../scripts/stock_card_timing.py'), 'utf8');
+  const probe = between(src, 'PROBE = r"""', '})();"""').slice('PROBE = r"""'.length) + '})();';
+  const fetch = () => {};
+  const win = { addEventListener() {}, fetch };
+  const run = new Function('window', 'location', 'performance', 'PerformanceObserver', 'document', 'requestAnimationFrame', probe);
+  run(win, { hash: '#stock?sym=TECHM', origin: 'x' }, { timeOrigin: 0, now: () => 0 }, class { observe() {} },
+    { getElementById: () => null }, () => {});
+  assert.equal(win.fetch, fetch);
+});

@@ -9,6 +9,18 @@ ports 8766 and 8767 are refused unless --allow-production-port is given.
 --base is the candidate, --compare-base the baseline; both are opened in alternating pairs, on the same symbols, in the
 same order. Start both instances fresh just before the run, so their reply caches are empty.
 
+The repeat experiment (one stored day, chosen stocks, several repeats, a third arm that holds the stock's three reads
+until the first paint on the candidate's server, the order before PR #49), one instance running at a time:
+
+  python -B scripts/stock_card_timing.py --base http://127.0.0.1:8768 --day 2026-12-14 --entries link \
+      --symbols HDFCBANK,TECHM,... --repeats 5 --defer-early
+  (stop it, start the baseline alone on the same copy, then the same with --base http://127.0.0.1:8769
+   --label baseline and no --defer-early)
+
+Waits poll the page's own probe through page.evaluate, never page.wait_for_function, which needs eval and is refused
+by the dashboard's Content-Security-Policy (left as it is). After each open the script reads the server's own record
+of it (GET /api/perf: each reply's cache note and stages, and background waits), unless --no-server-log.
+
 Per run, in a fresh browser context (an empty browser cache):
   first open    a stock not opened before on that instance in this run: TECHM first, then other watchlist stocks
   repeat open   the same stock again, in a new tab of the same context (the server's caches are now warm)
@@ -28,10 +40,12 @@ Milestones, measured the same way on any build (an init script in the page; noth
                 follows the rotation workspace (its "Loading published group reading" is timed apart, as group)
   full          the card drawn again from the day's full metrics (when the day first came as today's overview)
   group         the Rotation group header shows its published reading
+Before the paint: the page's own files loaded (HTML, styles, modules) up to /api/meta; /api/meta and the day asked,
+held and answered, with the day's server stages (day store, sql, py) and size.
 Split of each stock read: issued (when the page asked, from the click), queued (held in the browser before it was
 sent: at most six connections per host), then Server-Timing wait (lane or shared build), lock, sql (database), json,
 py (calculation), and network (the rest of the request as the browser saw it). Render tail: from the last of the four
-replies to usable. Before the paint: when /api/meta and the day were asked, held in the browser and answered.
+replies to usable.
 p50 and p95 per milestone with the sample count, then the slowest opens with the read that came
 last and its split. A JSON receipt goes under runtime/performance/stock_card/ (git-ignored).
 An open that fails (an exception, or no usable card within --timeout) is kept with its reason, the page's state (which
@@ -69,12 +83,31 @@ PROBE = r"""(() => {
                 daily: new RegExp(`/api/daily\\?sym=${esc(raw)}&`), intel: new RegExp(`/api/rotation/stock-intel/${esc(raw)}\\?`)};
   const READS = ['oic', 'oic_daily', 'daily', 'intel'];
   const got = {};
+  P.assets = [];
+  if (window.__deferEarly === true) {
+    // Experiment arm only (--defer-early): the stock's own three reads leave the page after the first paint, as
+    // before PR #49, while the server is the candidate's. Nothing in the app changes; fetch is wrapped in this page.
+    const real = window.fetch.bind(window), held = /^\/api\/(oic|oic_daily|daily)\?/;
+    let release = null;
+    const painted = new Promise((r) => { release = r; });
+    P.release = release;
+    P.deferred = 0;
+    window.fetch = (input, init) => {
+      const path = String(typeof input === 'string' ? input : input.url).replace(location.origin, '');
+      if (P.painted == null && held.test(path)) { P.deferred += 1; return painted.then(() => real(input, init)); }
+      return real(input, init);
+    };
+  }
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
       const name = e.name.replace(location.origin, '');
-      if (!name.startsWith('/api/')) continue;
+      if (!name.startsWith('/api/')) {
+        if (P.assets.length < 200) P.assets.push({name, start: P.origin + e.startTime, end: P.origin + e.responseEnd});
+        continue;
+      }
       const r = {name, start: P.origin + e.startTime, request_start: e.requestStart ? P.origin + e.requestStart : null,
                  first_byte: P.origin + e.responseStart, end: P.origin + e.responseEnd, status: e.responseStatus || null,
+                 size: e.encodedBodySize || null,
                  server: Object.fromEntries((e.serverTiming || []).map((t) => [t.name, t.duration]))};
       P.res.push(r);
       if (r.status >= 400) note('http', `${r.status} ${name}`);
@@ -103,7 +136,7 @@ PROBE = r"""(() => {
   const tick = () => {
     const card = document.getElementById('stock-card');
     if (card) {
-      if (P.painted == null) { P.painted = now(); firstCard = card; }
+      if (P.painted == null) { P.painted = now(); firstCard = card; if (P.release) P.release(); }
       const frame = frameOf(card);
       if (P.usable == null && READS.every((k) => got[k]) && !waitingOn(frame).length) {
         P.usable = now(); P.reads = Object.fromEntries(READS.map((k) => [k, got[k]]));
@@ -130,14 +163,50 @@ def get_json(url):
         return json.loads(reply.read())
 
 
-def plan(base, first):
-    """The day key the dashboard opens and the stocks to open: `first` (TECHM), then other watchlist stocks, one per run."""
+def plan(base, first, day=None, symbols=None):
+    """The day key the dashboard opens and the stocks to open. Day: --day when given (a stored session, e.g. the
+    archive's 2026-12-14), else the newest real day. Stocks: --symbols when given, else `first` (TECHM), then the
+    other watchlist stocks, one per run."""
     meta = get_json(base + "/api/meta")
     days = [d for d in meta["days"] if d.get("dataset") != "demo"] or meta["days"]
-    day = f"{days[0]['dataset']}|{days[0]['date']}"
+    if day:
+        match = [d for d in days if day in (d["date"], f"{d['dataset']}|{d['date']}")]
+        if not match:
+            raise SystemExit(f"--day {day} is not a stored day on {base}; newest: "
+                             + ", ".join(d["date"] for d in days[:5]))
+        days = match
+    key = f"{days[0]['dataset']}|{days[0]['date']}"
+    if symbols:
+        return key, symbols
     stocks = [row["symbol"] for row in get_json(base + "/api/watchlist") if not row.get("benchmark") and row.get("resolved")]
-    picks = [first] + [s for s in stocks if s != first]
-    return day, picks
+    return key, [first] + [s for s in stocks if s != first]
+
+
+def server_view(base, click_ms):
+    """What the server itself recorded during one open (GET /api/perf, read-only, asked after the tab closed): each
+    /api reply with its cache note (hit, built, shared, disk), the shared stock build's note and its stages, and the
+    background waits (admission) in the same window. Missing on a build without these notes."""
+    since = max(1.0, time.time() - click_ms / 1000 + 1)
+    out = {}
+    for kind in ("request", "admission"):
+        try:
+            items = get_json(f"{base}/api/perf?raw={kind}&since={since:.1f}&limit=500")["items"]
+        except Exception as exc:  # noqa: BLE001 - an older build or a busy server: say so, keep the sample
+            out[kind] = {"error": said(exc)}
+            continue
+        items = [i for i in items if i["t"] >= click_ms / 1000 - 0.2]
+        if kind == "request":
+            out[kind] = [{"n": i["n"], "ms": i["ms"], **{k: v for k, v in (i.get("x") or {}).items() if k in
+                          ("cache", "stock_data", "reply", "status", "bytes")},
+                          "st": {k: v for k, v in (i.get("st") or {}).items() if v >= 1}}
+                         for i in items if i["n"].startswith("/api/") and not i["n"].startswith("/api/perf")]
+        else:
+            totals = defaultdict(lambda: [0, 0.0])
+            for i in items:
+                totals[i["n"]][0] += 1
+                totals[i["n"]][1] += i["ms"]
+            out[kind] = {name: {"n": n, "ms": round(ms, 1)} for name, (n, ms) in totals.items()}
+    return out
 
 
 def sample(base, label, kind, entry, probe, click, reason=None, state=None):
@@ -181,9 +250,19 @@ def sample(base, label, kind, entry, probe, click, reason=None, state=None):
             if r.get("request_start"):
                 out[f"boot.{label_}.queued"] = round(r["request_start"] - r["start"], 1)
             out[f"boot.{label_}.request"] = round(r["end"] - r["start"], 1)
-            for stage in ("wait", "py", "total"):
+            for stage in ("wait", "day store", "sql", "py", "json", "total"):
                 if stage in (r.get("server") or {}):
-                    out[f"boot.{label_}.{stage}"] = round(r["server"][stage], 1)
+                    out[f"boot.{label_}.{stage.replace(' ', '_')}"] = round(r["server"][stage], 1)
+            if r.get("size"):
+                out[f"boot.{label_}.kb"] = round(r["size"] / 1024, 1)
+    meta = next((r for r in probe.get("res") or [] if r["name"].startswith("/api/meta")), None)
+    before = [a for a in probe.get("assets") or [] if meta is None or a["start"] <= meta["start"]]
+    if before:
+        # the page itself (HTML, styles, the dashboard's modules) up to the moment it asked for /api/meta
+        out["boot.page.files"] = len(before)
+        out["boot.page.loaded"] = round(max(a["end"] for a in before) - click, 1)
+    if probe.get("deferred") is not None:
+        out["deferred_reads"] = probe["deferred"]
     if probe.get("errors"):
         out["errors"] = probe["errors"]
     return out
@@ -240,10 +319,36 @@ def open_rs_row(context, base, sym):
     return tab, click
 
 
-def measure(context, base, label, kind, entry, day, sym, timeout):
+class WaitTimeout(Exception):
+    """A milestone the page did not reach in time (a real timeout, not an error)."""
+
+
+def said(exc):
+    """An exception as its type and the first line of its message, kept on the sample."""
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text.splitlines()[0][:300]}" if text else type(exc).__name__
+
+
+def wait_until(page, expression, timeout_ms, every_ms=50):
+    """Poll `expression` with page.evaluate until it is true.
+
+    Not page.wait_for_function: that compiles its predicate inside the page, which the dashboard's
+    Content-Security-Policy (no 'unsafe-eval') refuses with an EvalError, and the CSP stays as it is. page.evaluate runs
+    through the browser's debugging protocol and needs no eval. The milestones' times come from the page probe itself
+    (performance.now() at the frame), so the poll interval does not change them."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        if page.evaluate(expression):
+            return
+        if time.monotonic() >= deadline:
+            raise WaitTimeout(expression)
+        page.wait_for_timeout(every_ms)
+
+
+def measure(context, base, label, kind, entry, day, sym, timeout, server_log=False):
     """One open. Never raises: an exception or a timeout becomes a failed sample with its reason and the page's state."""
     seen = []  # page errors, console errors and failed /api replies, as the browser reported them
-    page = None
+    page = click = None
     hook = lambda opened: watch(opened, seen)  # noqa: E731 - every page this open makes, from its first request
     context.on("page", hook)
     try:
@@ -253,23 +358,29 @@ def measure(context, base, label, kind, entry, day, sym, timeout):
             page, click = open_rs_row(context, base, sym)
             if page is None:
                 return None
-        reason = None
+        reason = full_error = None
         try:
-            page.wait_for_function("window.__cardProbe && window.__cardProbe.usable != null", timeout=timeout)
-        except Exception as exc:  # noqa: BLE001 - kept as a failed sample with its reason, never dropped
-            reason = f"usable not reached in {timeout} ms ({type(exc).__name__})"
+            wait_until(page, "!!(window.__cardProbe && window.__cardProbe.usable != null)", timeout)
+        except WaitTimeout:
+            reason = f"usable not reached in {timeout} ms"
+        except Exception as exc:  # noqa: BLE001 - kept as a failed sample with its real exception, never dropped
+            reason = said(exc)
         if reason is None:
             try:
-                page.wait_for_function("window.__cardProbe.full != null", timeout=timeout)
-            except Exception:  # noqa: BLE001 - usable stands; full is reported as not reached (None)
-                pass
+                wait_until(page, "!!(window.__cardProbe && window.__cardProbe.full != null)", timeout)
+            except WaitTimeout:
+                pass  # usable stands; full is reported as not reached (None)
+            except Exception as exc:  # noqa: BLE001
+                full_error = said(exc)
         probe = page.evaluate("window.__cardProbe || null")
         state = page.evaluate("window.__cardProbeState ? window.__cardProbeState() : null") if reason else None
         records = page.evaluate("window.mpCardTiming || null")  # the candidate's own record (built, each read), if any
         out = sample(base, label, kind, entry, probe, click, reason, state)
+        if full_error:
+            out["full_error"] = full_error
     except Exception as exc:  # noqa: BLE001 - the open itself failed: report it rather than an empty result
         out = {"base": label, "kind": kind, "entry": entry, "ok": False, "sym": sym,
-               "reason": f"{type(exc).__name__}: {str(exc).splitlines()[0][:300] if str(exc) else ''}"}
+               "reason": said(exc)}
         records = None
     finally:
         context.remove_listener("page", hook)
@@ -279,6 +390,8 @@ def measure(context, base, label, kind, entry, day, sym, timeout):
             except Exception:  # noqa: BLE001 - the page is already gone
                 pass
     out["sym"] = out.get("sym") or sym
+    if server_log and click is not None:
+        out["server"] = server_view(base, click)
     if seen:
         out["browser"] = seen[:20]
     if records:
@@ -296,6 +409,8 @@ def watch(page, seen):
 
 MILESTONES = ("painted", "headers", "usable", "full", "group")
 STAGES = ("issued", "queued", "request", "wait", "sql", "py", "json", "network")
+BOOT = ("boot.page.loaded", "boot.meta.issued", "boot.meta.request", "boot.day.issued", "boot.day.request",
+        "boot.day.day_store", "boot.day.sql", "boot.day.py", "boot.day.kb")
 
 
 def slowest(samples, count=5):
@@ -339,12 +454,15 @@ def report(receipt):
     for row in receipt["summary"]:
         cells = [f"{name} {row[name]['p50']}/{row[name]['p95']} n={row[name]['n']}"
                  for name in MILESTONES + ("first_read_start", "render_tail") if name in row]
-        print(f"  {row['base']:9} {row['entry']:6} {row['kind']:6} samples {row['n']} failed {row['failed']}: " + "; ".join(cells))
+        print(f"  {row['base']:18} {row['entry']:6} {row['kind']:6} samples {row['n']} failed {row['failed']}: " + "; ".join(cells))
         for read in READS:
             stages = [f"{stage} {row[f'{read}.{stage}']['p50']}/{row[f'{read}.{stage}']['p95']}"
                       for stage in STAGES if f"{read}.{stage}" in row]
             if stages:
                 print(f"      {read:9} " + "; ".join(stages))
+        boot = [f"{name[5:]} {row[name]['p50']}/{row[name]['p95']}" for name in BOOT if name in row and row[name]["n"]]
+        if boot:
+            print("      before the paint: " + "; ".join(boot))
     print("\nslowest usable opens (the read that came last, and its split):")
     for row in receipt["slowest"]:
         split = "; ".join(f"{st} {row[f'last.{st}']}" for st in STAGES if row.get(f"last.{st}") is not None)
@@ -368,55 +486,77 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="the isolated candidate instance, e.g. http://127.0.0.1:8768")
     ap.add_argument("--compare-base", default="", help="the isolated baseline instance, e.g. http://127.0.0.1:8769")
+    ap.add_argument("--label", default="candidate", help="the name of --base in the results (baseline, when it is)")
     ap.add_argument("--allow-production-port", action="store_true")
-    ap.add_argument("--runs", type=int, default=15, help="first opens per instance and entry point (one stock each)")
+    ap.add_argument("--runs", type=int, default=15, help="stocks per entry point (one first open each)")
     ap.add_argument("--symbol", default="TECHM", help="the first stock opened")
+    ap.add_argument("--symbols", default="", help="exactly these stocks, in this order (overrides --symbol)")
+    ap.add_argument("--day", default="", help="the stored day to open, e.g. 2026-12-14 (default: the newest)")
+    ap.add_argument("--repeats", type=int, default=1, help="repeat opens after each first open, same browser context")
+    ap.add_argument("--defer-early", action="store_true",
+                    help="add the arm candidate-deferred: the candidate server, with the stock's three reads held in "
+                         "the page until the first paint (the order before PR #49); right after the candidate's opens")
+    ap.add_argument("--no-server-log", action="store_true", help="skip reading /api/perf after each open")
     ap.add_argument("--entries", default="rs-row,link", help="rs-row first, so TECHM is a first open there")
     ap.add_argument("--timeout", type=int, default=90000, help="milliseconds to wait for a usable card")
     ap.add_argument("--out", default="runtime/performance/stock_card")
     ap.add_argument("--channel", default="chrome")
     args = ap.parse_args()
-    bases = [("candidate", args.base.rstrip("/"))]
+    candidate = [(args.label, args.base.rstrip("/"), False)]
+    if args.defer_early:
+        candidate.append((f"{args.label}-deferred", args.base.rstrip("/"), True))
+    units = [candidate]  # the deferred arm always follows the candidate's own opens, so its server is as warm
     if args.compare_base:
-        bases.append(("baseline", args.compare_base.rstrip("/")))
-    for _, base in bases:
-        refuse_production(base, args.allow_production_port)
+        units.append([("baseline", args.compare_base.rstrip("/"), False)])
+    for unit in units:
+        for _, base, _ in unit:
+            refuse_production(base, args.allow_production_port)
     from playwright.sync_api import sync_playwright
 
-    day, picks = plan(bases[0][1], args.symbol.upper())
+    symbols = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    day, picks = plan(args.base.rstrip("/"), args.symbol.upper(), args.day, symbols)
     entries = [e.strip() for e in args.entries.split(",") if e.strip()]
-    receipt = {"bases": dict(bases), "candidate_commit": candidate_commit(), "day": day, "symbols": picks,
-               "entries": entries, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "samples": []}
+    receipt = {"bases": {label: base for unit in units for label, base, _ in unit}, "candidate_commit": candidate_commit(),
+               "day": day, "symbols": picks, "entries": entries, "repeats": args.repeats, "defer_early": args.defer_early,
+               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "samples": []}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=args.channel, headless=True)
         opened = set()  # a stock opened on either instance is no longer a first open for that pair
         for entry in entries:
             if entry == "rs-row":
                 probe_context = browser.new_context(viewport={"width": 1440, "height": 900})
-                shown = rs_symbols(probe_context, bases[0][1])
+                shown = rs_symbols(probe_context, args.base.rstrip("/"))
                 probe_context.close()
                 first = args.symbol.upper()
                 pool = ([first] if first in shown else []) + [sym for sym in shown if sym != first]
+                if symbols:
+                    pool = [sym for sym in symbols if sym in shown]
                 if not shown:
                     print("rs-row: the candidate shows no Stock card buttons on Stocks ranked; skipped")
             else:
                 pool = picks
-            symbols = [sym for sym in pool if sym not in opened][:args.runs]
-            for run, sym in enumerate(symbols):
+            chosen = [sym for sym in pool if sym not in opened][:args.runs]
+            for run, sym in enumerate(chosen):
                 opened.add(sym)
-                order = bases if run % 2 == 0 else bases[::-1]  # alternate which instance goes first
-                for label, base in order:
+                order = [arm for unit in (units if run % 2 == 0 else units[::-1]) for arm in unit]  # alternate
+                for label, base, defer in order:
                     context = browser.new_context(viewport={"width": 1440, "height": 900})
+                    if defer:
+                        context.add_init_script("window.__deferEarly = true;")
                     context.add_init_script(PROBE)
-                    for kind in ("first", "repeat"):
-                        s = measure(context, base, label, kind, entry, day, sym, args.timeout)
+                    # the deferred arm's server already served this stock: its first open is a warm-up, not a first
+                    kinds = ["warmup" if defer else "first"] + ["repeat"] * args.repeats
+                    for kind in kinds:
+                        s = measure(context, base, label, kind, entry, day, sym, args.timeout,
+                                    server_log=not args.no_server_log)
                         if s is None:
                             print(f"{label} {entry}: no Stock card button for {sym} on this build; skipped")
                             break
                         receipt["samples"].append(s)
                         shown = (f"usable {s['usable']} ms  headers {s['headers']}  painted {s.get('painted')}  "
-                                 f"full {s.get('full')}  last {s['last_read']}") if s["ok"] else f"FAILED: {s['reason']}"
-                        print(f"{label:9} {entry:6} {kind:6} {sym:12} {shown}")
+                                 f"meta asked {s.get('boot.meta.issued')}  day {s.get('boot.day.request')}  "
+                                 f"last {s['last_read']}") if s["ok"] else f"FAILED: {s['reason']}"
+                        print(f"{label:18} {entry:6} {kind:6} {sym:12} {shown}")
                     context.close()
         browser.close()
     receipt["summary"] = summarise(receipt["samples"])

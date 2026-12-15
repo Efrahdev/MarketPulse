@@ -96,7 +96,7 @@ A local NSE analytics app for one Windows 11 laptop (i5-1335U, 16 GB RAM, NVMe S
 ## Build identity and timings
 
 - `perf.py` hashes the code at start-up (build id, `X-Market-Pulse-Build` header). `GET /api/build` adds commit, branch, `modified` and release tag. A red bar asks open tabs to reload after a restart with new code.
-- Every `/api/*` reply has a `Server-Timing` header (`wait`, `lock`, `sql`, `json`, `py`, `total`). `GET /api/perf` gives p50/p95/p99 per route; `scripts\perf_baseline.py` makes a repeatable baseline. `scripts/stock_card_timing.py --base <candidate> --compare-base <baseline>` times click to usable stock card (first and repeat opens, link and Relative Strength row), split per read into issued, queued in the browser, wait, sql, py, json and network, p50/p95 with counts and the slowest opens; a failed open is printed with its reason and the run exits 1.
+- Every `/api/*` reply has a `Server-Timing` header (`wait`, `lock`, `sql`, `json`, `py`, `total`). `GET /api/perf` gives p50/p95/p99 per route; `scripts\perf_baseline.py` makes a repeatable baseline. `scripts/stock_card_timing.py --base <candidate> --compare-base <baseline>` times click to usable stock card (first and repeat opens, link and Relative Strength row), split per read into issued, queued in the browser, wait, sql, py, json and network, p50/p95 with counts and the slowest opens; a failed open is printed with its reason and the run exits 1. It waits by polling with `page.evaluate` (the dashboard's CSP refuses `wait_for_function`); `--day`, `--symbols`, `--repeats` and `--defer-early` run the repeat experiment, one instance at a time.
 
 ## How to run
 

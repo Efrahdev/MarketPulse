@@ -269,6 +269,76 @@ class TimingScriptTests(TestCase):
         self.assertEqual(s["reason"], "RuntimeError: Target page, context or browser has been closed")
         self.assertEqual(context.hooks, [])  # the listener is removed again
 
+    def fake(self, answers):
+        """A context and page whose evaluate answers from `answers` (expression -> value, callable or exception)."""
+        test = self
+
+        class Page:
+            closed = False
+
+            def on(self, event, hook):
+                pass
+
+            def goto(self, url, wait_until=None):
+                pass
+
+            def wait_for_timeout(self, ms):
+                pass
+
+            def wait_for_function(self, *args, **kwargs):
+                test.fail("wait_for_function needs eval, which the dashboard's CSP refuses")
+
+            def evaluate(self, expression):
+                for key, value in answers.items():
+                    if key in expression:
+                        if isinstance(value, BaseException):
+                            raise value
+                        return value() if callable(value) else value
+                return None
+
+            def close(self):
+                self.closed = True
+
+        class Context:
+            def __init__(self):
+                self.page = Page()
+
+            def on(self, event, hook):
+                hook(self.page)
+
+            def remove_listener(self, event, hook):
+                pass
+
+            def new_page(self):
+                return self.page
+
+        return Context()
+
+    def test_waiting_polls_with_evaluate_not_an_eval_in_the_page(self):
+        polls = iter([False, False, True])
+        probe = self.probe()
+        context = self.fake({"usable != null": lambda: next(polls), "full != null": True, "performance.timeOrigin": 1000.0,
+                             "__cardProbe ||": probe})
+        s = self.timing.measure(context, "x", "candidate", "first", "link", "live|2026-12-14", "TECHM", 5000)
+        self.assertTrue(s["ok"], s)
+        self.assertEqual(s["usable"], 900.0)  # from the probe's own clock, not the poll
+        self.assertTrue(context.page.closed)
+
+    def test_an_error_while_waiting_is_kept_as_it_was_raised(self):
+        class Error(Exception):
+            pass
+
+        csp = Error("EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' is not allowed")
+        context = self.fake({"usable != null": csp, "performance.timeOrigin": 1000.0, "__cardProbe ||": None})
+        s = self.timing.measure(context, "x", "baseline", "first", "link", "live|2026-12-14", "TECHM", 5000)
+        self.assertFalse(s["ok"])
+        self.assertEqual(s["reason"], "Error: EvalError: Refused to evaluate a string as JavaScript because 'unsafe-eval' is not allowed")
+
+    def test_a_real_timeout_says_so(self):
+        context = self.fake({"usable != null": False, "performance.timeOrigin": 1000.0, "__cardProbe ||": None})
+        s = self.timing.measure(context, "x", "baseline", "first", "link", "live|2026-12-14", "TECHM", 0)
+        self.assertEqual(s["reason"], "usable not reached in 0 ms")
+
     def test_the_slowest_opens_name_the_read_that_came_last(self):
         rows = self.timing.slowest([self.timing.sample("x", "candidate", "first", "link", self.probe(usable=1000.0 + ms), 1000.0)
                                     for ms in (900.0, 2900.0, 1900.0)], count=2)
@@ -294,6 +364,45 @@ class TimingScriptTests(TestCase):
         self.assertIn("http: 503 /api/x", text)
         self.assertIn("last daily: issued 220.0; queued 10.0", text)
         self.assertIn("before the paint: meta.issued 50.0", text)
+
+    def test_the_day_and_stocks_can_be_pinned(self):
+        meta = {"days": [{"dataset": "live", "date": "2026-12-15"}, {"dataset": "live", "date": "2026-12-14"},
+                         {"dataset": "demo", "date": "2026-11-26"}]}
+        with patch.object(self.timing, "get_json", lambda url: meta if url.endswith("/api/meta") else []):
+            self.assertEqual(self.timing.plan("x", "TECHM", "2026-12-14", ["HDFCBANK", "TECHM"]),
+                             ("live|2026-12-14", ["HDFCBANK", "TECHM"]))
+            self.assertEqual(self.timing.plan("x", "TECHM")[0], "live|2026-12-15")
+            with self.assertRaises(SystemExit):
+                self.timing.plan("x", "TECHM", "2026-12-01")
+
+    def test_the_page_load_before_meta_is_split_out(self):
+        probe = self.probe()
+        probe["assets"] = [{"name": "/static/js/app.js", "start": 1001.0, "end": 1020.0},
+                           {"name": "/static/js/stocks.js", "start": 1021.0, "end": 1045.0},
+                           {"name": "/static/js/late.js", "start": 1300.0, "end": 1310.0}]  # after meta: not counted
+        s = self.timing.sample("x", "candidate", "repeat", "link", probe, 1000.0)
+        self.assertEqual((s["boot.page.files"], s["boot.page.loaded"]), (2, 45.0))
+        self.assertEqual(s["boot.day.total"], 260.0)
+
+    def test_the_server_log_keeps_only_this_opens_replies(self):
+        now = 2_000_000.0
+        items = {"request": [{"t": now - 50, "n": "/api/day", "ms": 9.0},
+                             {"t": now - 1, "n": "/api/daily", "ms": 40.0, "x": {"cache": "built", "stock_data": "kept"},
+                              "st": {"sql": 12.0, "send": 0.2}},
+                             {"t": now - 0.5, "n": "/api/perf", "ms": 1.0}],
+                 "admission": [{"t": now - 1, "n": "history", "ms": 300.0}, {"t": now - 0.9, "n": "history", "ms": 200.0}]}
+        asked = []
+
+        def get_json(url):
+            asked.append(url)
+            return {"items": items["request" if "raw=request" in url else "admission"]}
+
+        with patch.object(self.timing, "get_json", get_json), patch.object(self.timing.time, "time", lambda: now):
+            view = self.timing.server_view("http://127.0.0.1:8768", (now - 2) * 1000)
+        self.assertEqual(view["request"], [{"n": "/api/daily", "ms": 40.0, "cache": "built", "stock_data": "kept",
+                                            "st": {"sql": 12.0}}])
+        self.assertEqual(view["admission"], {"history": {"n": 2, "ms": 500.0}})
+        self.assertTrue(all("since=3.0" in url for url in asked))
 
     def test_the_live_ports_are_refused(self):
         with self.assertRaises(SystemExit):
