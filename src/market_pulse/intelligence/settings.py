@@ -27,5 +27,8 @@ def fingerprint(settings=None):
 
 
 def version(settings=None):
+    """Model name + a hash of the settings and of the price kernel's version: returns computed under another
+    kernel are another model, so a snapshot made before it is never served as current."""
+    from market_pulse.price_kernel import VERSION as PRICES
     settings = settings or model()
-    return f"{settings['model_version']}+{fingerprint(settings)}"
+    return f"{settings['model_version']}+{fingerprint({**settings, '_price_kernel': PRICES})}"

@@ -1,6 +1,8 @@
 """Official NSE closes and dated futures OI for the retained dashboard views."""
 from collections import defaultdict
 
+from market_pulse import price_kernel
+
 from . import adjust
 
 PRICE_KEYS = ("open", "high", "low", "c", "prev_close", "vwap")
@@ -48,13 +50,30 @@ def daily_readings(db, symbols, begin, end):
         ORDER BY trade_date, symbol
     """, [begin, end, symbols, symbols, begin, end]).fetchall()
     keys = ("open", "high", "low", "c", "prev_close", "vwap", "v", "dq", "dp", "oi", "doi", "near_expiry", "two_leg_oi")
-    # Splits and bonuses restated in today's share terms, from the corporate-action register (adjust.py); a stock's
-    # rows before an action that cannot be restated are left out.
-    splits, complex_ = adjust.share_count_events(), adjust.complex_dates()
+    # The previous close is the price kernel's reference (market_pulse/price_kernel.py): the previous analysis close
+    # in the row's own share terms, missing when its basis is unknown, so a day change is never a split read as a
+    # crash. Splits and bonuses up to `end` are restated in the share terms of `end` (an action after it is not
+    # applied, so a past day shows that day's prices); a stock's rows before a complex action or a basis break are
+    # left out.
+    registry = adjust.register()
+    stocks = sorted({row[0] for row in stock_rows})
+    try:
+        kernel = price_kernel.load(db, stocks, begin, end, registry)
+    except ValueError as exc:  # fail closed: no day change rather than one on an unknown basis
+        print(f"Price kernel unavailable for the daily rows ({exc}); previous closes left empty.", flush=True)
+        kernel = price_kernel.empty(stocks)
+    where = ({d: i for i, d in enumerate(kernel.sessions)}, {s: j for j, s in enumerate(kernel.symbols)})
+    reference = kernel.reference
+    restart = price_kernel.restart_dates(end, registry, kernel.break_days())
+    splits = {symbol: [(d, f) for d, f in events if d <= end]
+              for symbol, events in adjust.share_count_events(registry).items()}
     for symbol, day, *values in stock_rows:
-        if symbol in complex_ and day < complex_[symbol]:
+        if symbol in restart and day < restart[symbol]:
             continue
         row = dict(zip(keys, values))
+        i, j = where[0].get(day), where[1].get(symbol)
+        previous = reference[i, j] if i is not None and j is not None else float("nan")
+        row["prev_close"] = float(previous) if previous == previous else None
         if symbol in splits:
             f = adjust.factor_on(splits[symbol], day)
             if f != 1.0:

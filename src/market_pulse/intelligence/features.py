@@ -23,6 +23,7 @@ from market_pulse.connectors.kite.history import monthly_expiry
 
 from market_pulse.relative_strength import line as rs_line, relative
 
+from .panel import reference as panel_reference, restated as panel_restated
 from .settings import model
 
 
@@ -293,12 +294,13 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
     down = np.where((market_lr < 0)[:, None] & ~np.isnan(rel), rel, np.nan)
     v["downside_resilience_60"] = window_mean(down, 60, 8)
     # volume participation
-    volume = panel.volume.copy()
+    shares = panel_restated(panel, "volume")  # in the last session's share terms: a split does not double the volume
+    volume = shares.copy()
     if panel.provisional:
         volume[-1] = np.nan
     vol_med = window_reduce(volume, 20, np.nanmedian, include_current=False, min_count=10)
     with np.errstate(invalid="ignore", divide="ignore"):
-        rvol = np.where(vol_med > 0, panel.volume / vol_med, np.nan)
+        rvol = np.where(vol_med > 0, shares / vol_med, np.nan)
     turnover_eff = panel.turnover.copy()
     if panel.provisional:
         tadj = panel.rvol_time_adjusted if panel.rvol_time_adjusted is not None else np.full(N, np.nan)
@@ -321,8 +323,8 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
         share = turnover_eff / universe_turnover[:, None]
         v["turnover_migration"] = np.log(window_mean(share, 5, 4) / window_mean(share, 20, 15))
     # derivatives
-    oi = panel.fut_oi
-    change = panel.fut_oi_change
+    oi = panel_restated(panel, "fut_oi")
+    change = panel_restated(panel, "fut_oi_change")  # missing on a share-count ex-date
     with np.errstate(invalid="ignore", divide="ignore"):
         v["oi_change_5"] = window_sum(change, 5) / lag(oi, 5)
         v["oi_notional_change_5"] = (oi * adj) / (lag(oi, 5) * lag(adj, 5)) - 1.0
@@ -355,7 +357,7 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
         delivery_class = np.where(abnormal & (np.abs(rel) <= flat_band), 3.0, delivery_class)
     # entry and risk
     with np.errstate(invalid="ignore", divide="ignore"):
-        base = panel.prev_close
+        base = panel_reference(panel)  # the previous close in the row's own share terms (price kernel)
         tr = (np.fmax(panel.high, base) - np.fmin(panel.low, base)) / base
         factor = adj / panel.close
     atr = window_reduce(tr, 14, np.nanmean, min_count=10)
@@ -371,7 +373,7 @@ def compute(panel, bench, eligible, median_turnover, settings=None):
         v["invalidation_atr"] = (adj / low10 - 1.0) / atr
         high20_prev = window_reduce(hi_adj, 20, np.max, include_current=False)
         v["breakout_distance"] = adj / high20_prev - 1.0
-        v["gap_atr"] = np.abs(panel.open / panel.prev_close - 1.0) / atr
+        v["gap_atr"] = np.abs(panel.open / base - 1.0) / atr
     v["beta"] = bench.beta
     lagged = set()
     if panel.provisional and T > 1:

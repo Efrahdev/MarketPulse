@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import stats
 from . import normalisation as nz
 from .features import window_sum
 from .settings import model
@@ -29,19 +30,44 @@ def forward(log_rel, h):
 
 
 def spearman(a, b):
-    ok = ~np.isnan(a) & ~np.isnan(b)
-    if ok.sum() < 5:
-        return np.nan
-    ra = np.argsort(np.argsort(a[ok])).astype(float)
-    rb = np.argsort(np.argsort(b[ok])).astype(float)
-    if ra.std() == 0 or rb.std() == 0:
-        return np.nan
-    return float(np.corrcoef(ra, rb)[0, 1])
+    """Rank correlation with tied values sharing their average rank (stats.spearman); no answer (NaN) below five
+    pairs or when either side has no spread. Before 15 Dec 2026 ties were ranked by row order, so six equal
+    scores against rising outcomes gave +1 (plan step A5)."""
+    return stats.spearman(a, b, min_pairs=5)
+
+
+MIN_TERCILE = 2  # names each outer third needs for a spread on that date
+
+
+def terciles(x):
+    """(bottom, top) masks over x: the lowest and highest third (n // 3 names each) by score. Ties stay ties: a run
+    of equal scores that crosses a third's edge is left out of that third, never split by row order. None when a
+    third keeps fewer than MIN_TERCILE names (the spread is unavailable that date)."""
+    x = np.asarray(x, dtype=float)
+    k = x.size // 3
+    if k < MIN_TERCILE:
+        return None
+    s = np.sort(x)
+    low, high = s[k - 1], s[x.size - k]
+    bottom = x <= low if np.count_nonzero(x <= low) == k else x < low
+    top = x >= high if np.count_nonzero(x >= high) == k else x > high
+    if bottom.sum() < MIN_TERCILE or top.sum() < MIN_TERCILE:
+        return None
+    return bottom, top
+
+
+def basket(log_rel):
+    """Relative return of an equal-capital basket: the mean of each name's simple relative return,
+    exp(log_rel) - 1. With one benchmark for every name this is (1 + basket) / (1 + benchmark) - 1. The mean of
+    the logs turned back into a return (the former formula) is a geometric mean, which no basket earns."""
+    return float(np.mean(np.expm1(log_rel)))
 
 
 def evaluate(score, fwd, h):
     """Information coefficient by date, its mean over independent dates (every h-th) and the top-minus-bottom
-    tercile spread, gross: trading costs belong to the backtest (backtest/costs.py), not the app."""
+    tercile spread, gross: trading costs belong to the backtest (backtest/costs.py), not the app. The spread is
+    the top basket's relative return minus the bottom basket's, in percentage points (each basket's growth over
+    the equal-weight market, minus one); dates where ties leave a third too small are skipped."""
     T = score.shape[0]
     ics = np.array([spearman(score[t], fwd[t]) for t in range(T)])
     ok = np.flatnonzero(~np.isnan(ics))
@@ -54,10 +80,10 @@ def evaluate(score, fwd, h):
         m = ~np.isnan(x) & ~np.isnan(y)
         if m.sum() < 6:
             continue
-        q = np.quantile(x[m], [1 / 3, 2 / 3])
-        top, bottom = y[m][x[m] >= q[1]], y[m][x[m] <= q[0]]
-        if top.size and bottom.size:
-            spreads.append(np.expm1(top.mean()) - np.expm1(bottom.mean()))
+        groups = terciles(x[m])
+        if groups is not None:
+            bottom, top = groups
+            spreads.append(basket(y[m][top]) - basket(y[m][bottom]))
     ind = ics[independent]
     t_stat = float(ind.mean() / (ind.std(ddof=1) / np.sqrt(ind.size))) if ind.size > 2 and ind.std(ddof=1) > 0 else None
     spread = float(np.mean(spreads)) if spreads else None

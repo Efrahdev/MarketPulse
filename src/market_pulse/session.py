@@ -6,6 +6,7 @@ Modes
                   started and stopped from the Control Centre page (control/services.py)
   --offline       stored data only, no sign-in at start (the Control Centre can still sign in later)
   --history-only  one authenticated Kite history pass, then exit
+  --lifeline      with --offline, for isolated QA only: stop gracefully when stdin closes (scripts/qa_session.py)
 
 In every mode except --history-only the web server answers /api/control/* (the Control Centre) and a
 graceful stop request closes the process cleanly: live minutes saved, history stopped between requests,
@@ -140,6 +141,23 @@ def wait_until(event, until=None):
             return
 
 
+def stop_when_stdin_closes(services, stream=None):
+    """--lifeline: scripts/qa_session.py holds this process's stdin open. When that wrapper ends, however it ends
+    (even killed outright), the pipe closes and this asks for the same graceful stop as Stop All."""
+    stream = sys.stdin.buffer if stream is None else stream
+
+    def watch():
+        try:
+            stream.read()
+        except (OSError, ValueError):
+            pass
+        services.request_shutdown("QA wrapper ended")
+
+    thread = Thread(target=watch, name="lifeline", daemon=True)
+    thread.start()
+    return thread
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--until", type=time.fromisoformat, default=time(16, 0), help="Live stop time in IST")
@@ -150,7 +168,11 @@ def main():
     parser.add_argument("--symbols", nargs="+", help="Limit to the named underlyings for a pilot")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--lifeline", action="store_true",
+                        help="Isolated QA only (scripts/qa_session.py): stop gracefully when stdin closes")
     args = parser.parse_args()
+    if args.lifeline and not args.offline:
+        parser.error("--lifeline is for isolated offline QA sessions (scripts/qa_session.py) only.")
     now = datetime.now(history.IST)
     if args.until.tzinfo:
         parser.error("Give --until as an IST clock time without an offset.")
@@ -188,6 +210,8 @@ def main():
                                 history_loop=history_loop, backup_after_close=backup_after_close,
                                 resolve_kite=resolve_kite)
             server.control = services  # /api/control/* (web/server.py)
+            if args.lifeline:
+                stop_when_stdin_closes(services)
             chart = Thread(target=server.serve_forever, name="local-chart")
             chart.start()
             lock.update(port=server.server_port, mode=run_mode, build=perf.BUILD)

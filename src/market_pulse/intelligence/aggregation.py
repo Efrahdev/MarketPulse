@@ -28,6 +28,7 @@ import numpy as np
 
 from .benchmarks import Groups
 from .features import lag, window_mean, window_sum
+from .panel import restated
 
 ADDITIVE = ("rs_market_5", "rs_market_20", "acceleration", "abs_ret_20", "directional_volume_10")
 
@@ -225,9 +226,10 @@ def build(level, groups: Groups, panel, bench, feats, stock_scores, eligible, *,
     out["delivered_value"] = _reduce(np.where(eligible & ~np.isnan(delivered), delivered, 0.0), m)
     notional = panel.fut_oi * panel.close
     out["oi_notional"] = _reduce(np.where(eligible & ~np.isnan(notional), notional, 0.0), m)
-    has = eligible & ~np.isnan(panel.fut_oi_change) & ~np.isnan(panel.fut_oi)
-    oi = np.where(has, panel.fut_oi, 0.0)
-    chg = np.where(has, panel.fut_oi_change, 0.0)
+    fut_oi, fut_change = restated(panel, "fut_oi"), restated(panel, "fut_oi_change")  # one share basis
+    has = eligible & ~np.isnan(fut_change) & ~np.isnan(fut_oi)
+    oi = np.where(has, fut_oi, 0.0)
+    chg = np.where(has, fut_change, 0.0)
     reporting = _reduce(has.astype(float), m)
     daily_change = np.where(reporting > 0, _reduce(chg, m), np.nan)  # a session with no futures data stays missing
     with np.errstate(invalid="ignore", divide="ignore"):

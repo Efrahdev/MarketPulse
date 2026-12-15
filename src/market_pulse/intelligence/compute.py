@@ -12,6 +12,7 @@ import time
 
 import numpy as np
 
+from market_pulse import price_kernel
 from market_pulse.admission import ADMISSION
 
 from . import (aggregation, availability, benchmarks, features, panel as panel_mod, quality, reference,
@@ -173,10 +174,10 @@ def _load_temporal_daily(conn, session, assumed_reference=None):
         else []
     )
 
-    adjustments = []
+    adjustments = price_kernel.recorded_days(session)
 
     if reference.has_table(conn, "intel", "price_adjustment"):
-        adjustments = conn.execute(
+        adjustments += conn.execute(
             "SELECT symbol, ex_date FROM intel.price_adjustment "
             "WHERE ex_date <= ?", [session]
         ).fetchall()
@@ -229,9 +230,9 @@ def load_inputs(conn, session: date, clock="daily", as_of: datetime | None = Non
         panel = panel_mod.with_provisional_row(panel, session, as_of, values, rvol)
     classification, assumed = reference.classification_as_of(conn, session) \
         if reference.has_table(conn, "intel", "classification_history") else (reference.taxonomy(), [])
-    adjustments = []
+    adjustments = price_kernel.recorded_days(session)  # the register's actions and verified extremes
     if reference.has_table(conn, "intel", "price_adjustment"):
-        adjustments = [(s, d) for s, d in conn.execute(
+        adjustments += [(s, d) for s, d in conn.execute(
             "SELECT symbol, ex_date FROM intel.price_adjustment").fetchall()]
     return Inputs(panel, classification, assumed, adjustments, session, clock, decision, coverage)
 
