@@ -7,7 +7,9 @@ narrow viewports in both themes it opens the real app and records:
          and hand focus back, and Esc on a note does not reset Home
   Atlas  Sectors by stage lists every published sector with no inner scroll either way; on desktop its top and
          bottom edges match the map's; the expand button opens a dialog of about 90% of the viewport, Esc and Close
-         shut it and focus returns to the button; the map's (i) note opens and closes without leaving the sector
+         shut it and focus returns to the button; the map and Sectors by stage (i) notes, opened inside a selected
+         sector and then a selected stock, close on Esc, hand focus back and leave the sector and stock selected,
+         and Esc with no note open still steps out (stock, then sectors)
   Type   computed family, size, weight, line height and letter spacing of headings, chrome, labels and numbers on
          Home, Atlas, Relative Strength, Sectors, Stocks and Setup, and which installed font actually renders them
          (from Chrome's own font report)
@@ -106,8 +108,10 @@ def check_note(page, tag, button_js, pop_js, label):
     check(info["inView"], f"{tag}: {label} stays inside the viewport")
     page.keyboard.press("Escape")
     page.wait_for_timeout(150)
-    closed = page.evaluate(f"() => !({pop_js}).matches(':popover-open')")
-    check(closed, f"{tag}: {label} closes on Esc")
+    after = page.evaluate(f"""() => {{ let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+      return {{closed: !({pop_js}).matches(':popover-open'), focus: a === ({button_js})}}; }}""")
+    check(after["closed"], f"{tag}: {label} closes on Esc")
+    check(after["focus"], f"{tag}: focus returns to the {label} button after Esc")
 
 
 HOME_READY = "() => { const r = document.querySelector('.approved-pulse-host')?.shadowRoot; return !!(r && r.querySelector('#plotMomentum svg *') && r.querySelector('#sectorBody *')); }"
@@ -121,6 +125,10 @@ READINGS_JS = """() => { const r = document.querySelector('.approved-pulse-host'
   out.pd = pct.map((p, i) => p + ' ' + chg[i]);
   out.sectors = [...r.querySelectorAll('.sector-name')].slice(0, 40).map(e => e.textContent.trim());
   return out; }"""
+# What is selected on the Atlas map: the crumb names the sector; a pressed stock point and the stock panel name the stock.
+ATLAS_SEL_JS = """() => ({crumb: document.querySelector('.atlas #crumb').innerText.trim(),
+  stock: [...document.querySelectorAll(".atlas #field .pt[data-kind='stk'][aria-pressed='true']")].map(n => n.dataset.id).join(','),
+  panel: !document.querySelector('.atlas #pickSec').hidden})"""
 ATLAS_JS = "() => [...document.querySelectorAll('.atlas #ladder .lr')].map(r => (r.querySelector('.nm')?.textContent.trim() || '') + ' | ' + (r.querySelector('.dir b')?.textContent.trim() || ''))"
 
 
@@ -257,6 +265,30 @@ def main():
                 crumb = page.inner_text(".atlas #crumb")
                 check_note(page, tag, "document.querySelector('.atlas #fInfo .pulse-info-btn')", "document.getElementById('atlas-map-info')", "map note")
                 check(page.inner_text(".atlas #crumb") == crumb, f"{tag}: Esc on the map note does not leave the current view")
+                # Esc on an open note inside a selected sector, then inside a selected stock: only the note closes
+                page.focus(".atlas #field .pt[data-kind='sec']")
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                stk = page.evaluate("() => !!document.querySelector(\".atlas #field .pt[data-kind='stk']\")")
+                check(bool(page.inner_text(".atlas #crumb").strip()) and stk, f"{tag}: Enter on a sector opens its stocks")
+                for level in ("sector", "stock"):
+                    if level == "stock":
+                        page.focus(".atlas #field .pt[data-kind='stk']")
+                        page.keyboard.press("Enter")
+                        page.wait_for_timeout(300)
+                    picked = page.evaluate(ATLAS_SEL_JS)
+                    check(level == "sector" or picked["stock"], f"{tag}: Enter on a stock selects it {picked}")
+                    for label, btn, pop in (("map note", "#fInfo", "atlas-map-info"), ("Sectors by stage note", "#ladInfo", "atlas-ladder-info")):
+                        check_note(page, tag, f"document.querySelector('.atlas {btn} .pulse-info-btn')", f"document.getElementById('{pop}')", f"{label} in a selected {level}")
+                        now = page.evaluate(ATLAS_SEL_JS)
+                        check(now == picked, f"{tag}: Esc on the {label} keeps the selected {level} ({picked} -> {now})")
+                page.keyboard.press("Escape")       # with no note open, Esc still steps out: stock first, then sectors
+                page.wait_for_timeout(300)
+                out1 = page.evaluate(ATLAS_SEL_JS)
+                check(not out1["stock"] and out1["crumb"] == picked["crumb"], f"{tag}: Esc with no note open clears the stock and keeps the sector {out1}")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                check(page.inner_text(".atlas #crumb") == crumb, f"{tag}: a second Esc goes back to all sectors")
                 # expand by keyboard, close by Esc; then by click, close by the Close button
                 page.focus(".atlas #fExpand")
                 page.keyboard.press("Enter")

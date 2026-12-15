@@ -522,6 +522,14 @@ function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !
 function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }
 const live = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && !!M;   // keys and resize act only on a shown map
+// An open (i) note owns Esc: close it and give focus back to its button. The view (sector, stock, freeze) is left alone.
+function closeOpenNote(root) {
+  let pop = null; try { pop = root.querySelector('.pulse-info-pop:popover-open'); } catch (x) { return false; }   // no :popover-open, no native popover
+  if (!pop) return false;
+  pop.hidePopover();
+  const b = root.querySelector('[popovertarget="' + pop.id + '"]'); if (b) b.focus();
+  return true;
+}
 
 /* The map's own notes, on demand (owner brief 17): what the axes, bubbles and trails mean, and where the data comes from. */
 function mapNotes() {
@@ -607,6 +615,7 @@ function bind() {
   // capture phase, so the dashboard's own arrow keys (scan stepping) do not also run while Atlas is open
   document.addEventListener('keydown', e => {
     if (!live()) return;
+    if (e.key === 'Escape' && closeOpenNote(ROOT)) { e.preventDefault(); e.stopImmediatePropagation(); return; }   // before the dialog and back-out cases
     const tag = (e.target.tagName || '').toLowerCase(); if (tag === 'input' && e.target.type !== 'checkbox' && e.target.type !== 'range' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
     if ($('#keys').open || document.querySelector('.sheet.open')) return;
     if ($('#radarDlg').open && e.key === 'Escape') return;   // the dialog closes itself and returns focus to its button

@@ -554,6 +554,26 @@ test('the expanded map is an accessible dialog of about 90% of the viewport that
   assert.match(view, /if \(RADAR_HOME && !\$\('#radarDlg'\)\.open\) restoreMap\(false\);/); // leaving the tab never strands the map
 });
 
+test('Esc on an open (i) note closes only the note, before the dialog and back-out cases', () => {
+  const kd = view.slice(view.indexOf("document.addEventListener('keydown'"));
+  const guard = kd.indexOf("if (e.key === 'Escape' && closeOpenNote(ROOT)) { e.preventDefault(); e.stopImmediatePropagation(); return; }");
+  assert.ok(guard > 0, 'the capture-phase key handler checks for an open note');
+  assert.ok(guard < kd.indexOf("if ($('#radarDlg').open && e.key === 'Escape') return;"), 'the note comes before the expanded-map dialog');
+  assert.ok(guard < kd.indexOf("case 'Escape':"), 'the note comes before clearing the stock or going back to sectors');
+  assert.ok(guard < kd.indexOf("ev.sheet) return own("), 'the note comes before closing the Evidence sheet');
+  // run the helper itself against a stand-in root: one open note, its button, and a selection that must not move
+  const src = view.match(/function closeOpenNote\(root\) \{[\s\S]*?\n\}/)[0];
+  const closeOpenNote = new Function(src + '; return closeOpenNote;')();
+  const log = [];
+  const pop = { id: 'atlas-ladder-info', hidePopover: () => log.push('hide') };
+  const btn = { focus: () => log.push('focus') };
+  const root = { querySelector: q => q === '.pulse-info-pop:popover-open' ? pop : q === '[popovertarget="atlas-ladder-info"]' ? btn : null };
+  assert.equal(closeOpenNote(root), true);
+  assert.deepEqual(log, ['hide', 'focus']);
+  assert.equal(closeOpenNote({ querySelector: () => null }), false);                                   // nothing open: Esc goes on as before
+  assert.equal(closeOpenNote({ querySelector: () => { throw new SyntaxError(':popover-open'); } }), false); // older engine
+});
+
 test('Atlas commentary lives in (i) notes, not under the map; data gaps stay visible', () => {
   assert.doesNotMatch(view, /id="rfoot"|\$\('#rfoot'\)/);
   assert.doesNotMatch(view, /<p class="empty">Click a sector to see its stocks/);
