@@ -1,0 +1,235 @@
+/* All Stocks, visual layer (15 Dec 2026, Arhaan: "improve the look ... the content here is fixed").
+   Presentation only. Loaded after app.css and scoped to #all-stocks, so no other view changes and the table's
+   columns, values, order, row height, widths and type sizes stay exactly as stocks.js and app.css set them.
+   Two themes, one idea: a graphite instrument panel at night and a paper-white ledger by day.
+   Market colours keep their meaning (green up, red down, maroon OI reduction); one cobalt accent marks what is
+   active (sort, filters, focus, the Rotation session). Delete this file and its <link> to return to the previous look. */
+
+/* ---------------------------------------------------------------- palettes (6-digit hex: the browser gate reads them) */
+.mp-light #all-stocks.mp-terminal {
+  --mp-row:#ffffff; --mp-row-alt:#ffffff; --mp-head:#f6f7f9; --mp-rule:#e6e8ec; --mp-hover:#f5f8ff;
+  --mp-ink:#101114; --mp-label:#5b5f6a; --mp-positive:#037452; --mp-negative:#c02a3e; --mp-oi-negative:#972c42;
+  --mp-neutral:#8a5a00; --mp-active:#1f4fd1; --mp-missing:#7b808a; --mp-flat:#a9adb5; --mp-oi-soft:.34; --mp-future:#e9ebef;
+  --as-canvas:#ffffff; --as-bar-top:#fbfbfc; --as-bar:#f6f7f9; --as-well:#eef0f3; --as-rule-strong:#d6d9df;
+  --as-raise:0 1px 2px rgba(16,17,20,.08),0 0 0 1px rgba(16,17,20,.07);
+  --as-card:0 0 0 1px rgba(16,17,20,.05),0 1px 2px rgba(16,17,20,.05),0 18px 40px -22px rgba(16,17,20,.22);
+  --as-lift:0 1px 0 #e6e8ec,0 8px 14px -10px rgba(16,17,20,.22);
+  --as-edge:rgba(31,79,209,.55); --as-trough:#f3f4f7; --as-scroll:#c9ccd3;
+}
+.mp-dark #all-stocks.mp-terminal {
+  --mp-row:#101113; --mp-row-alt:#141518; --mp-head:#18191d; --mp-rule:#26282d; --mp-hover:#1b1d23;
+  --mp-ink:#f1f2f4; --mp-label:#9c9fa8; --mp-positive:#3ddba2; --mp-negative:#ff6f7d; --mp-oi-negative:#d07889;
+  --mp-neutral:#e9b65c; --mp-active:#86b3ff; --mp-missing:#8b8f99; --mp-flat:#5d616b; --mp-oi-soft:.36; --mp-future:#24262b;
+  --as-canvas:#0e0f11; --as-bar-top:#1a1b20; --as-bar:#151619; --as-well:#0c0d0f; --as-rule-strong:#34363d;
+  --as-raise:0 1px 0 rgba(255,255,255,.06) inset,0 1px 2px rgba(0,0,0,.55),0 0 0 1px #34363d;
+  --as-card:0 0 0 1px #26282d,0 1px 0 rgba(255,255,255,.05) inset,0 28px 60px -28px rgba(0,0,0,.9);
+  --as-lift:0 1px 0 #26282d,0 10px 16px -10px rgba(0,0,0,.85);
+  --as-edge:rgba(134,179,255,.6); --as-trough:#0b0c0e; --as-scroll:#3a3d44;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ---------------------------------------------------------------- the panel */
+#all-stocks.mp-terminal {
+  position:relative; border:0; border-radius:12px; background:var(--as-canvas); box-shadow:var(--as-card);
+  font-feature-settings:'tnum' 1,'lnum' 1;
+}
+/* A lit top edge in the accent: the panel's one flourish. */
+#all-stocks.mp-terminal::before {
+  content:''; position:absolute; z-index:13; top:0; left:24px; right:24px; height:1px; pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--as-edge) 30%,var(--as-edge) 70%,transparent);
+}
+
+/* ---------------------------------------------------------------- command bar */
+#all-stocks.mp-terminal .mp-terminal-tools {
+  gap:8px; padding:11px 14px; border-top:0; border-bottom:1px solid var(--mp-rule); border-radius:12px 12px 0 0;
+  background:linear-gradient(180deg,var(--as-bar-top),var(--as-bar));
+}
+#all-stocks.mp-terminal .mp-terminal-tools .seg {
+  gap:2px; padding:3px; border:0; border-radius:9px; background:var(--as-well);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.08),inset 0 0 0 1px var(--mp-rule);
+}
+#all-stocks.mp-terminal .mp-terminal-tools .seg button {
+  height:26px; padding:0 11px; gap:7px; border-radius:6px; color:var(--mp-label); font:560 12px/1 var(--I); letter-spacing:.005em;
+  transition:background-color 120ms var(--mp-ease),color 120ms var(--mp-ease),box-shadow 120ms var(--mp-ease);
+}
+#all-stocks.mp-terminal .mp-terminal-tools .seg button:hover { background:transparent; color:var(--mp-ink); }
+#all-stocks.mp-terminal .mp-terminal-tools .seg button.on { background:var(--mp-row); color:var(--mp-ink); box-shadow:var(--as-raise); }
+#all-stocks.mp-terminal .mp-terminal-tools .seg .dot { width:6px; height:6px; }
+#all-stocks.mp-terminal .mp-terminal-tools .seg .n {
+  min-width:20px; padding:2px 5px; border-radius:5px; text-align:center; color:var(--mp-label);
+  font:600 10.5px/1.1 var(--I); font-feature-settings:'tnum' 1; background:color-mix(in oklab,var(--mp-ink) 6%,transparent);
+}
+#all-stocks.mp-terminal .mp-terminal-tools .seg button.on .n { color:var(--mp-active); background:color-mix(in oklab,var(--mp-active) 12%,transparent); }
+
+#all-stocks.mp-terminal .mp-terminal-tools :is(.select,.search),
+#all-stocks.mp-terminal :is(.mp-tool-btn,.mp-terminal-tools > .btn) {
+  border:1px solid var(--mp-rule); border-radius:8px; background-color:var(--mp-row); color:var(--mp-ink);
+  box-shadow:0 1px 0 rgba(0,0,0,.03); transition:border-color 120ms var(--mp-ease),box-shadow 120ms var(--mp-ease);
+}
+#all-stocks.mp-terminal .mp-terminal-tools .search { color:var(--mp-label); }
+/* app.css's terminal rule reset the select's background shorthand and lost its chevron; give it back. */
+#all-stocks.mp-terminal :is(.mp-terminal-tools,.mp-filter-pop) .select {
+  padding-right:28px; background-repeat:no-repeat; background-position:right 9px center; background-size:12px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%238B8F99' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+#all-stocks.mp-terminal .mp-terminal-tools .search input::placeholder { color:var(--mp-label); opacity:.85; }
+#all-stocks.mp-terminal .mp-terminal-tools :is(.select,.search,.mp-tool-btn,.btn):hover:not(:disabled) { border-color:var(--as-rule-strong); }
+#all-stocks.mp-terminal .mp-terminal-tools .search:focus-within,
+#all-stocks.mp-terminal .mp-terminal-tools .select:focus-visible {
+  outline:none; border-color:var(--mp-active); box-shadow:0 0 0 3px color-mix(in oklab,var(--mp-active) 22%,transparent);
+}
+#all-stocks.mp-terminal .mp-terminal-tools .select.set {
+  border-color:color-mix(in oklab,var(--mp-active) 55%,var(--mp-rule)); color:var(--mp-active);
+  background-color:color-mix(in oklab,var(--mp-active) 7%,var(--mp-row)); font-weight:600;
+}
+#all-stocks.mp-terminal .mp-terminal-tools .select:disabled { opacity:.55; box-shadow:none; }
+#all-stocks.mp-terminal .mp-tool-btn { color:var(--mp-ink); font:600 12px/1 var(--I); }
+#all-stocks.mp-terminal :is(.mp-filter-panel,.mp-more)[open] > .mp-tool-btn {
+  border-color:var(--mp-active); color:var(--mp-active); box-shadow:0 0 0 3px color-mix(in oklab,var(--mp-active) 18%,transparent);
+}
+#all-stocks.mp-terminal .mp-terminal-tools > .btn { color:var(--mp-ink); font-weight:600; }
+#all-stocks.mp-terminal .mp-filter-pop {
+  border:1px solid var(--mp-rule); border-radius:12px; padding:14px; background:var(--mp-row);
+  box-shadow:0 1px 2px rgba(0,0,0,.08),0 18px 40px -14px rgba(0,0,0,.35);
+}
+
+/* The two clocks read as a quiet status line: label in grey, value in ink, the Rotation session in the accent. */
+#all-stocks .mp-clocks { gap:4px 16px; }
+#all-stocks .mp-clock { display:inline-flex; align-items:baseline; gap:6px; color:var(--mp-label); font:500 11.5px/1.4 var(--I); letter-spacing:.01em; }
+#all-stocks .mp-clock b { color:var(--mp-ink); font-weight:620; font-feature-settings:'tnum' 1; }
+#all-stocks .mp-clock[data-rotation-session] b { color:var(--mp-active); }
+#all-stocks .mp-clock + .mp-clock { padding-left:16px; border-left:1px solid var(--mp-rule); }
+
+/* Filters in force: accent-tinted tokens. */
+#all-stocks.mp-terminal .fchips { padding:8px 14px; gap:6px; border-bottom:1px solid var(--mp-rule); background:var(--as-bar); }
+#all-stocks.mp-terminal .fchip {
+  min-height:24px; padding:0 9px; border-radius:999px; border:1px solid color-mix(in oklab,var(--mp-active) 35%,transparent);
+  background:color-mix(in oklab,var(--mp-active) 9%,var(--mp-row)); color:var(--mp-active); font:600 11px/1 var(--I);
+}
+
+/* ---------------------------------------------------------------- header: two tiers, quiet until sorted */
+#all-stocks.mp-terminal .mp-ledger-head { background:var(--mp-head); box-shadow:0 1px 0 var(--mp-rule); }
+@supports (animation-timeline: scroll()) {
+  /* The header lifts off the rows only once they scroll under it (no script, no work while still). */
+  #all-stocks.mp-terminal .mp-ledger-head { animation:as-lift linear both; animation-timeline:scroll(nearest block); animation-range:0 28px; }
+  @keyframes as-lift { from { box-shadow:0 1px 0 var(--mp-rule); } to { box-shadow:var(--as-lift); } }
+}
+#all-stocks.mp-terminal .mp-group-head { background:var(--mp-head); border-bottom:1px solid var(--mp-rule); }
+#all-stocks.mp-terminal .mp-group-head > span {
+  border-right:0; color:color-mix(in oklab,var(--mp-label) 86%,var(--mp-head)); font:650 9.5px/1 var(--I); letter-spacing:.14em;
+  background:linear-gradient(var(--as-rule-strong),var(--as-rule-strong)) right center / 1px 12px no-repeat;
+}
+#all-stocks.mp-terminal .mp-group-head > span:last-child { background:none; }
+#all-stocks.mp-terminal .mp-group-head > span:first-child { padding-left:4px; background:linear-gradient(var(--as-rule-strong),var(--as-rule-strong)) right center / 1px 12px no-repeat,var(--mp-head); }
+#all-stocks.mp-terminal .st-head { background:var(--mp-head); border-bottom:0; }
+#all-stocks.mp-terminal .st-head > .mp-colhead { align-self:stretch; }
+#all-stocks.mp-terminal .mp-colhead .th { color:var(--mp-label); font-weight:600; letter-spacing:.01em; transition:color 120ms var(--mp-ease); }
+#all-stocks.mp-terminal .mp-colhead .th:hover { color:var(--mp-ink); }
+#all-stocks.mp-terminal .mp-colhead[aria-sort="ascending"],
+#all-stocks.mp-terminal .mp-colhead[aria-sort="descending"] { box-shadow:inset 0 -2px 0 var(--mp-active); }
+#all-stocks.mp-terminal .mp-colhead .th.on { color:var(--mp-ink); font-weight:680; }
+#all-stocks.mp-terminal .mp-sort-mark { color:var(--mp-active); font-weight:800; }
+#all-stocks.mp-terminal .mp-colhead .mp-colfilter { opacity:.38; }
+#all-stocks.mp-terminal .mp-colhead:hover .mp-colfilter { opacity:.8; }
+#all-stocks.mp-terminal .mp-colfilter.active { opacity:1; color:var(--mp-active); }
+#all-stocks.mp-terminal .st-head > :first-child { box-shadow:1px 0 0 var(--mp-rule); }
+#all-stocks.mp-terminal .st-head > :first-child[aria-sort="ascending"],
+#all-stocks.mp-terminal .st-head > :first-child[aria-sort="descending"] { box-shadow:1px 0 0 var(--mp-rule),inset 0 -2px 0 var(--mp-active); }
+
+/* ---------------------------------------------------------------- rows */
+#all-stocks.mp-terminal .mp-ledger-scroll {
+  background:var(--mp-row); scrollbar-width:thin; scrollbar-color:var(--as-scroll) transparent;
+}
+#all-stocks.mp-terminal .mp-ledger-scroll::-webkit-scrollbar { width:10px; height:10px; }
+#all-stocks.mp-terminal .mp-ledger-scroll::-webkit-scrollbar-thumb { border:3px solid transparent; border-radius:8px; background:var(--as-scroll) padding-box; }
+#all-stocks.mp-terminal .mp-ledger-scroll::-webkit-scrollbar-track { background:transparent; }
+#all-stocks.mp-terminal .st-row {
+  border-bottom:0; font-weight:560; letter-spacing:-.003em;
+  box-shadow:inset 0 -1px 0 var(--mp-rule);
+  transition:background-color 90ms linear;
+}
+.mp-light #all-stocks.mp-terminal .st-row { background:#ffffff; box-shadow:inset 0 -1px 0 #eceef1, inset 0 1px 0 #ffffff; }
+.mp-dark #all-stocks.mp-terminal .st-row[data-alt="1"] { background:var(--mp-row-alt); }
+/* Hover: a soft wash and a cobalt spine on the symbol, so the eye can follow one stock across 13 columns. */
+.mp-light #all-stocks.mp-terminal .st-row:hover,.mp-light #all-stocks.mp-terminal .st-row:focus-within { background:var(--mp-hover); box-shadow:inset 0 -1px 0 #e3e7ef, inset 0 1px 0 #e3e7ef; }
+.mp-dark #all-stocks.mp-terminal .st-row:hover,.mp-dark #all-stocks.mp-terminal .st-row:focus-within { background:var(--mp-hover); box-shadow:inset 0 -1px 0 #2c2f36; }
+#all-stocks.mp-terminal .st-row > :first-child { box-shadow:1px 0 0 var(--mp-rule); }
+#all-stocks.mp-terminal .st-row:is(:hover,:focus-within) > :first-child { box-shadow:inset 2px 0 0 var(--mp-active),1px 0 0 var(--mp-rule); }
+
+/* Symbol and sector */
+#all-stocks.mp-terminal .sym { font-weight:680; letter-spacing:.012em; }
+#all-stocks.mp-terminal .sym:hover { color:var(--mp-active); text-decoration:none; box-shadow:inset 0 -1px 0 currentColor; }
+#all-stocks.mp-terminal .sym-cell .sub { color:var(--mp-label); font-weight:440; letter-spacing:.005em; }
+#all-stocks.mp-terminal .mp-chart-link { border-radius:5px; opacity:.5; transition:opacity 120ms var(--mp-ease),background-color 120ms var(--mp-ease); }
+#all-stocks.mp-terminal .st-row:hover .mp-chart-link { opacity:.85; }
+#all-stocks.mp-terminal .mp-chart-link:hover { opacity:1; color:var(--mp-active); text-decoration:none; background:color-mix(in oklab,var(--mp-active) 12%,transparent); }
+
+/* Signed figures: market colour, tabular, a touch heavier for Price, the column the table opens sorted by. */
+#all-stocks.mp-terminal .r.b { font-weight:580; }
+#all-stocks.mp-terminal .st-row > :nth-child(4) { font-weight:640; }
+#all-stocks.mp-terminal .r.muted { color:color-mix(in oklab,var(--mp-label) 80%,var(--mp-row)); }
+
+/* Sector and industry state pills: the state colour stays the inline one from core.js; this adds the cut. */
+#all-stocks.mp-terminal .pill.sm {
+  height:22px; padding:0 7px 0 6px; gap:5px; border-radius:6px; font-weight:620; letter-spacing:.005em;
+  box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--mp-ink) 8%,transparent),inset 0 1px 0 rgba(255,255,255,.06);
+}
+#all-stocks.mp-terminal .pill .g { font-size:7.5px; letter-spacing:-.5px; }
+#all-stocks.mp-terminal .pill.thin { box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--mp-ink) 22%,transparent); outline:1px dashed color-mix(in oklab,var(--mp-ink) 20%,transparent); outline-offset:-1px; }
+
+/* Emergence and Momentum: the number over a fine meter, with ticks at the 40 and 60 colour bands. */
+#all-stocks.mp-terminal .rsc { gap:4px; }
+#all-stocks.mp-terminal .rsc b { font-weight:640; }
+#all-stocks.mp-terminal .rsc.mid b { color:var(--mp-ink); }
+#all-stocks.mp-terminal .rsc-m {
+  height:3px; border-radius:2px; overflow:hidden;
+  background:
+    linear-gradient(90deg,transparent calc(40% - 1px),var(--as-rule-strong) calc(40% - 1px) 40%,transparent 40% calc(60% - 1px),var(--as-rule-strong) calc(60% - 1px) 60%,transparent 60%),
+    color-mix(in oklab,var(--mp-ink) 8%,transparent);
+}
+#all-stocks.mp-terminal .rsc-m i { border-radius:2px; background:color-mix(in oklab,var(--mp-label) 75%,transparent); }
+#all-stocks.mp-terminal .rsc.up .rsc-m i { background:linear-gradient(90deg,color-mix(in oklab,var(--mp-positive) 45%,transparent),var(--mp-positive)); }
+#all-stocks.mp-terminal .rsc.dn .rsc-m i { background:linear-gradient(90deg,color-mix(in oklab,var(--mp-negative) 45%,transparent),var(--mp-negative)); }
+
+/* Location: one tinted capsule per state, so above/below reads before the letters do. */
+#all-stocks.mp-terminal .st-row .pdt {
+  gap:3px; max-width:100%; padding:3px 6px; border-radius:6px;
+  background:color-mix(in oklab,var(--c) 10%,transparent); box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--c) 22%,transparent);
+}
+#all-stocks.mp-terminal .st-row .pdt.mid { background:color-mix(in oklab,var(--mp-ink) 5%,transparent); box-shadow:inset 0 0 0 1px var(--mp-rule); }
+#all-stocks.mp-terminal .pdt-a b { font-weight:720; letter-spacing:.03em; }
+#all-stocks.mp-terminal .pdt-s { font-weight:700; font-size:9.5px; letter-spacing:.1em; }
+
+/* OI pulse: the squares sit in a recessed tape. */
+#all-stocks.mp-terminal .st-row .oid {
+  padding:3px; border-radius:5px; background:var(--as-trough);
+  box-shadow:inset 0 1px 1px rgba(0,0,0,.06),inset 0 0 0 1px color-mix(in oklab,var(--mp-ink) 5%,transparent);
+}
+#all-stocks.mp-terminal .mp-oi-plot .mp-oi-missing { stroke-width:.8; }
+
+/* ---------------------------------------------------------------- footer */
+#all-stocks.mp-terminal .mp-terminal-footer {
+  padding:10px 14px; border-top:1px solid var(--mp-rule); border-radius:0 0 12px 12px; background:var(--as-bar); font-size:10.5px;
+}
+#all-stocks .mp-legend-title { font-weight:700; letter-spacing:.12em; text-transform:uppercase; font-size:9.5px; color:var(--mp-label); }
+#all-stocks .mp-legend-item { gap:5px; }
+#all-stocks .mp-swatch { width:9px; height:9px; border-radius:2px; }
+#all-stocks .mp-footer-note { font-feature-settings:'tnum' 1; }
+#all-stocks.mp-terminal .empty-row { padding:40px 12px; font-size:12.5px; }
+
+/* ---------------------------------------------------------------- phones: each stock is a small card */
+@media (max-width:760px) {
+  #all-stocks.mp-terminal { border-radius:10px; }
+  #all-stocks.mp-terminal::before { left:16px; right:16px; }
+  #all-stocks.mp-terminal .mp-terminal-tools { padding:10px; border-radius:10px 10px 0 0; }
+  #all-stocks.mp-terminal .mp-terminal-tools .seg button { height:36px; }
+  #all-stocks.mp-terminal .st-row { box-shadow:inset 0 -1px 0 var(--mp-rule); }
+  .mp-light #all-stocks.mp-terminal .st-row { box-shadow:inset 0 -6px 0 var(--mp-head), inset 0 -7px 0 #e6e8ec; }
+  .mp-dark #all-stocks.mp-terminal .st-row { box-shadow:inset 0 -6px 0 var(--as-canvas), inset 0 -7px 0 var(--mp-rule); }
+  #all-stocks.mp-terminal .st-row > :first-child,
+  #all-stocks.mp-terminal .st-row:is(:hover,:focus-within) > :first-child { box-shadow:none; }
+  #all-stocks.mp-terminal .st-row > [data-label]:not(:first-child):not(:nth-child(12))::before { font:650 9px/1 var(--I); letter-spacing:.1em; text-transform:uppercase; }
+  #all-stocks.mp-terminal .st-row > :nth-child(12) { border-top:0; }
+  #all-stocks.mp-terminal .mp-terminal-footer { border-radius:0 0 10px 10px; }
+  #all-stocks .mp-clock + .mp-clock { padding-left:0; border-left:0; }
+}
