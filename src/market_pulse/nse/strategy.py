@@ -150,10 +150,13 @@ def run(con) -> int:
                 ridx = f.index[(f.trade_date == as_of) & (f.symbol == kd["symbol"])]
                 why = E.why_chain(kd, readings_for(R, kd["side"], ridx[0]) if len(ridx) else None)
                 kd["why"] = why
-                bucket = ({"act": "act", "frozen": "watch"}.get(kd.get("decision"), "none") if stage is None else
-                          ("none" if kd.get("veto") else "watch"))
+                bucket = ({"act": "act", "frozen": "watch", "watch": "watch"}.get(kd.get("decision"), "none")
+                          if stage is None else ("none" if kd.get("veto") else "watch"))
+                if stage is not None:
+                    kd["state"] = "observed"   # a setup that has not triggered: no plan yet (plan B2)
                 cand.append({"run_id": run_id, "as_of": as_of, "symbol": kd["symbol"], "side": kd["side"],
-                             "playbook": kd["playbook"], "stage": stage or ("triggered" if kd.get("decision") in ("act", "frozen") else "rejected"),
+                             "playbook": kd["playbook"],
+                             "stage": stage or ("triggered" if kd.get("decision") in ("act", "frozen", "watch") else "rejected"),
                              "bucket": bucket, "phase": kd.get("phase"), "tide": kd.get("tide"),
                              "conviction": kd.get("conviction"), "side_threshold": kd.get("side_threshold"),
                              **{x: kd.get(x) for x in SCORE_COLS}, "trigger_text": kd.get("trigger_text"),
@@ -168,6 +171,19 @@ def run(con) -> int:
                         "trigger_text, "
                         "reject_reason, why FROM _c")
             con.unregister("_c")
+            # plan B2: each candidate's state, futures flags and hypothetical cash size (insert-only, beside
+            # strategy.candidate so an earlier release still writes that table unchanged)
+            st = pd.DataFrame([{"run_id": run_id, "as_of": as_of, "symbol": x["symbol"], "side": x["side"],
+                                "playbook": x["playbook"], "state": x["_card"].get("state") or "observed",
+                                "futures_flags": x["_card"].get("futures_flags"), "shares": x["_card"].get("shares"),
+                                "notional_rupees": x["_card"].get("notional_rupees"),
+                                "risk_rupees": x["_card"].get("risk_rupees"),
+                                "not_executed": x["_card"].get("not_executed")} for x in cdf.to_dict("records")])
+            con.register("_s", st)
+            con.execute("INSERT INTO strategy.candidate_state (run_id, as_of, symbol, side, playbook, state, futures_flags, "
+                        "shares, notional_rupees, risk_rupees, not_executed) SELECT run_id, as_of, symbol, side, playbook, "
+                        "state, futures_flags, CAST(shares AS INTEGER), notional_rupees, risk_rupees, not_executed FROM _s")
+            con.unregister("_s")
         if len(plans):
             tp = plans.copy()
             tp["run_id"], tp["as_of"] = run_id, as_of
@@ -181,7 +197,8 @@ def run(con) -> int:
         con.execute("INSERT INTO strategy.run_log VALUES (?, ?, ?, ?, 'ok', ?, ?)",
                     [run_id, started, dt.datetime.now(), as_of,
                      f"stocks={f.symbol.nunique()} cases={len(outc)} act={int((plans.decision == 'act').sum()) if len(plans) else 0} "
-                     f"watch={int((cdf.bucket == 'watch').sum()) if len(cdf) else 0}", c["version"]])
+                     f"watch={int((cdf.bucket == 'watch').sum()) if len(cdf) else 0} "
+                     + " ".join(f"{k}={v}" for k, v in state_counts(cdf).items()), c["version"]])
         con.execute("COMMIT")
     except Exception:
         con.execute("ROLLBACK")
@@ -192,6 +209,12 @@ def run(con) -> int:
     S.log_pipeline("run_strategy", "ok", f"run {run_id} as of {as_of} in {time.time() - t0:.0f}s")
     log(f"done in {time.time() - t0:.0f}s")
     return 0
+
+
+def state_counts(cdf: pd.DataFrame) -> dict:
+    """Candidates per state (plan B2), every state listed, setups counted as observed."""
+    got = [r["_card"].get("state") or "observed" for r in cdf.to_dict("records")] if len(cdf) else []
+    return {k: got.count(k) for k in E.STATES}
 
 
 def write_weekly_cards(con, f, wkf, sb, as_of, c) -> None:
@@ -212,8 +235,11 @@ def card(k: dict, c: dict) -> dict:
     keep = ["symbol", "side", "playbook", "stage", "phase", "tide", "conviction", "side_threshold", "energy", "absorption",
             "sponsorship", "ignition", "entry", "stop", "target1", "target2", "time_stop_sessions", "rr", "p",
             "p_low", "p_high", "break_even", "independent", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
-            "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why"]
+            "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why",
+            "state", "shares", "notional_rupees", "not_executed"]
     out = {x: k.get(x) for x in keep}
+    out["state"] = out["state"] or "observed"
+    out["futures_flags"] = E.futures_flag_text(k.get("futures_flags"), c)
     out["playbook_name"] = E.playbook_name(k.get("playbook"), k.get("side"))
     return jsonable(out)
 
@@ -223,9 +249,11 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
     state.mkdir(parents=True, exist_ok=True)
     cards = [r["_card"] for r in cdf.to_dict("records")] if len(cdf) else []
     act = [card(k, c) for k in cards if k.get("decision") == "act"]
-    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") not in ("act", "frozen")]
-    # a plan that passed every test while "act" is frozen (tracker 17) leads the watch list
-    watch = [card(k, c) for k in cards if (k.get("stage") == "setup" and not k.get("veto")) or k.get("decision") == "frozen"]
+    rejected = [card(k, c) for k in cards if k.get("stage") is None and k.get("decision") not in ("act", "frozen", "watch")]
+    # a plan that passed every test while "act" is frozen (tracker 17) leads the watch list; a qualified plan that
+    # sizing or a limit did not fit stays on it too (plan B2)
+    watch = [card(k, c) for k in cards
+             if (k.get("stage") == "setup" and not k.get("veto")) or k.get("decision") in ("frozen", "watch")]
     watch.sort(key=lambda x: -(x.get("conviction") or 0))
     t = tide.sort_values("trade_date").tail(10)
     n_days = f.trade_date.nunique()
@@ -238,12 +266,15 @@ def export(con, f, tide, cdf, plans, odds, outc, open_rev, as_of, run_id, c) -> 
         "Act is frozen until a backtest on real data shows evidence for a playbook: plans that pass every test stay on "
         "the watch list." if c["odds"].get("act_frozen", True) else None,
         "Entries in past cases are the next session's open; the cards' entry is today's close as a reference.",
+        "Cash is the execution instrument: the F&O ban and thin futures turnover are futures flags on a card, never "
+        "vetoes. Sizes are whole shares for hypothetical (paper) execution only; shorts are not sized, because a cash "
+        "short cannot be held overnight.",
     ]
     snap = {
         "as_of": as_of, "run_id": run_id, "generated_at": S.now_ist().strftime("%Y-%m-%d %H:%M"),
         "config_version": c["version"], "provisional": True, "capital_set": bool(c["sizing"].get("capital_rupees")),
         "tide": [jsonable(r) for r in t.to_dict("records")],
-        "act": act, "watch": watch[:60], "rejected": rejected,
+        "act": act, "watch": watch[:60], "rejected": rejected, "states": state_counts(cdf),
         "open_trades": jsonable(open_rev),
         "odds": jsonable(odds.to_dict("records")) if len(odds) else [],
         "cases": {"total": int(len(outc)), "by_result": jsonable(outc.result.value_counts().to_dict()) if len(outc) else {}},

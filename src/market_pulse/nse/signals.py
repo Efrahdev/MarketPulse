@@ -175,8 +175,15 @@ def volume_signals(p: pd.DataFrame, c: dict) -> pd.DataFrame:
             dq < s["dry_up_delivery_ratio"] * g["deliv_qty_avg_20"])
         g["evr_rank_60d"] = own_rank(g["effort_vs_result"])
         g["deliv_pct_falling"] = dp.rolling(5, min_periods=5).mean() < dp.shift(5).rolling(15, min_periods=8).mean()
+        # cash traded value, for the thin-stock test of the pump veto (plan B2: futures turnover is evidence only)
+        traded = (g["turnover_rs"].astype(float) if "turnover_rs" in g else pd.Series(np.nan, index=g.index)).fillna(
+            v * g["close"].astype(float))
+        g["cash_turnover_avg_cr"] = traded.rolling(c["vetoes"]["cash_turnover_days"], min_periods=5).mean() / 1e7
         return g
-    return per_symbol(p, f)
+    out = per_symbol(p, f)
+    fno = out["is_fno"].fillna(False).astype(bool) if "is_fno" in out else pd.Series(True, index=out.index)
+    out["cash_turnover_rank"] = out["cash_turnover_avg_cr"].where(fno).groupby(out["trade_date"]).rank(pct=True) * 100.0
+    return out
 
 
 # ----------------------------------------------------------------------------- open interest

@@ -3,6 +3,11 @@
 Stages: gate (tide, vetoes) -> setup (phase, playbook, levels) -> evidence (four ingredients, conviction)
 -> odds and payoff (past cases, shrinkage, R:R, expected value) -> decision, size and the three buckets.
 Every number comes from strategy_config.json. A reading with no data is NULL and its weight is shared out.
+
+Cash is the execution instrument; futures data is evidence only (plan B2, 15 Dec 2026). The F&O ban and thin futures
+turnover are futures flags on a candidate, never cash vetoes. Every candidate has one of four states (STATES), and
+sizing or portfolio limits never remove one: they only decide whether a qualified candidate gets a hypothetical
+whole-share cash execution (`execute`).
 """
 from __future__ import annotations
 
@@ -22,6 +27,23 @@ SIDES = ("long", "short")
 # lens were removed on 15 Dec 2026 (tracker 19): the data cannot identify who is trapped or which flow is an algorithm,
 # and nothing wrote the two intraday tables, so those readings were always empty.
 INGREDIENTS = ("energy", "absorption", "sponsorship", "ignition")
+
+# Plan B2: nested candidate states, each candidate in the furthest one it reached.
+#   observed      every candidate, with the reasons it fell short
+#   qualified     passes every analytical test (no cash veto, conviction, reward to risk, odds, expected value)
+#   hypothetical  qualified and given a whole-share cash size inside the capital and risk limits (paper only)
+#   authorised    hypothetical while act is not frozen; empty while it is (tracker 17)
+STATES = ("observed", "qualified", "hypothetical", "authorised")
+# Futures evidence flags: shown on the candidate, never a reason to drop the cash trade.
+FUTURES_FLAGS = {
+    "fno_ban": "F&O ban or no fresh futures positions for the planned entry (the cash stock still trades)",
+    "thin_futures": "futures turnover below Rs {min_avg_futures_turnover_cr} cr a day (thin futures evidence)",
+}
+
+
+def futures_flag_text(codes, c: dict) -> list[str]:
+    """Display text for a comma-separated list of futures flag codes."""
+    return [FUTURES_FLAGS[x].format(**c["vetoes"]) for x in (codes or "").split(",") if x in FUTURES_FLAGS]
 
 
 # ----------------------------------------------------------------------------- percentiles
@@ -396,18 +418,21 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
         r = fi.loc[(k["trade_date"], k["symbol"])]
         side = k["side"]
         L = side == "long"
-        reasons, notes = [], []
+        reasons, notes, futures = [], [], []
         if r["rvol_20"] > v["cooked_volume_ratio"] and (r["deliv_rvol_20"] if pd.notna(r["deliv_rvol_20"]) else 9) < v["cooked_delivery_ratio"]:
             reasons.append("cooked data: volume over 3x normal with delivery below normal")
         c5 = f"{'up' if L else 'down'}"
         move5 = r["ret_5d_pct"] / r["atr_14_pct"] * (1 if L else -1) if pd.notna(r["ret_5d_pct"]) and r["atr_14_pct"] else np.nan
-        if L and move5 > v["pump_move_atr_5d"] and bool(r["deliv_pct_falling"]) and (r["fut_turnover_rank"] or 100) <= v["pump_thin_turnover_rank"]:
+        thin_cash = r.get("cash_turnover_rank")
+        if L and move5 > v["pump_move_atr_5d"] and bool(r["deliv_pct_falling"]) and pd.notna(thin_cash) and \
+                thin_cash <= v["pump_thin_turnover_rank"]:
             reasons.append(f"cooked data: price {c5} more than {v['pump_move_atr_5d']} ATR in 5 days on falling delivery in a thin stock")
+        # futures evidence flags, not cash vetoes (plan B2)
         ban_key = "in_ban" if k.get("intraday_entry", False) else "in_ban_next"
         if pd.notna(r.get(ban_key)) and bool(r.get(ban_key)):
-            reasons.append("F&O ban or no fresh positions for the planned entry")
+            futures.append("fno_ban")
         if pd.isna(r["fut_turnover_avg_cr"]) or r["fut_turnover_avg_cr"] < v["min_avg_futures_turnover_cr"]:
-            reasons.append(f"futures liquidity below Rs {v['min_avg_futures_turnover_cr']} cr a day")
+            futures.append("thin_futures")
         if results is None:
             notes.append("results date not checked: no results calendar yet")
         else:
@@ -435,13 +460,14 @@ def gate(cands: pd.DataFrame, f: pd.DataFrame, tide: pd.DataFrame, c: dict, resu
         t = ti.loc[k["trade_date"]] if k["trade_date"] in ti.index else None
         tide_s = t["tide"] if t is not None and isinstance(t["tide"], str) else "neutral"
         thr = float(t[f"{side}_threshold"]) if t is not None else float(c["tide"]["thresholds"]["neutral"][side])
-        out.append({"veto": "; ".join(reasons) or None, "notes": "; ".join(notes) or None, "tide": tide_s,
+        out.append({"veto": "; ".join(reasons) or None, "notes": "; ".join(notes) or None,
+                    "futures_flags": ",".join(futures) or None, "tide": tide_s,
                     "side_threshold": thr, "conviction": r[f"conviction_rank_{side}"],
                     "conviction_raw": r[f"conviction_raw_{side}"],
                     **{ing: r[f"{ing}_{side}"] for ing in INGREDIENTS},
                     "phase": r["phase"], "sector": r.get("tv_sector"), "lot_size": r.get("lot_size")})
     res = pd.concat([cands.reset_index(drop=True), pd.DataFrame(out)], axis=1)
-    for col in ("veto", "notes", "trigger_text"):  # keep "nothing" as None, never NaN
+    for col in ("veto", "notes", "futures_flags", "trigger_text"):  # keep "nothing" as None, never NaN
         res[col] = res[col].astype(object).where(res[col].notna(), None)
     return res
 
@@ -587,8 +613,7 @@ def lookup_odds(odds: pd.DataFrame, playbook, side, tide, band, rr, c: dict) -> 
 
 # ----------------------------------------------------------------------------- decision and size
 def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -> pd.DataFrame:
-    o, sz = c["odds"], c["sizing"]
-    cap = sz.get("capital_rupees")
+    o = c["odds"]
     rows = []
     for _, k in trig.iterrows():
         L = k["side"] == "long"
@@ -625,48 +650,72 @@ def decide(trig: pd.DataFrame, odds: pd.DataFrame, open_trades: list, c: dict) -
     d = pd.DataFrame(rows)
     if not len(d):
         return d
-    # size and the portfolio caps, best expected value first
+    return execute(d, open_trades, c)
+
+
+def execute(d: pd.DataFrame, open_trades: list, c: dict) -> pd.DataFrame:
+    """Plan B2: each candidate's state (STATES), and a whole-share cash size for hypothetical execution only.
+
+    Best expected value first, a qualified long gets floor(risk budget / risk per share) shares, no more than the
+    capital today's earlier plans left, inside the sector and total open risk limits. A short is not sized: a cash
+    short cannot be held overnight. A qualified candidate that sizing or a limit does not fit stays qualified, with
+    the reason in `not_executed`: nothing is dropped. Futures lots are retired (`lots` stays empty)."""
+    o, sz = c["odds"], c["sizing"]
+    cap = sz.get("capital_rupees")
+    frozen = o.get("act_frozen", True)
     d = d.sort_values("ev_r", ascending=False, na_position="last").reset_index(drop=True)
     used_risk = sum(t.get("risk_rupees") or 0 for t in open_trades)
+    free = float(cap) if cap else 0.0
     per_sector = {}
     for t in open_trades:
         per_sector[t.get("sector")] = per_sector.get(t.get("sector"), 0) + 1
-    d["lots"], d["risk_rupees"], d["decision"] = None, None, None
+    d["state"] = np.where(d["passes"].astype(bool), "qualified", "observed").astype(object)
+    for col in ("lots", "shares", "notional_rupees", "risk_rupees", "not_executed"):
+        d[col] = None
     for i, k in d.iterrows():
-        if not k["passes"]:
-            d.at[i, "decision"] = "rejected"
+        if k["state"] != "qualified":
             continue
-        if per_sector.get(k["sector"], 0) >= sz["max_per_sector"]:
-            d.at[i, "decision"], d.at[i, "reject_reason"] = "rejected", f"already {sz['max_per_sector']} stocks in {k['sector']}"
-            continue
-        if not cap:
-            d.at[i, "decision"] = "act"
-            per_sector[k["sector"]] = per_sector.get(k["sector"], 0) + 1
-            continue
-        scale = sz["swing_scale_min"] + (k["ev_r"] - o["min_expected_value_r"]) / (
-            sz["swing_ev_for_max_scale"] - o["min_expected_value_r"]) * (sz["swing_scale_max"] - sz["swing_scale_min"])
-        scale = min(max(scale, sz["swing_scale_min"]), sz["swing_scale_max"])
-        pct = min(sz["swing_risk_pct"] * scale, sz["swing_risk_cap_pct"])
-        budget = cap * pct / 100
-        lot = k["lot_size"] or 0
-        lots = int(budget // (k["risk_per_share"] * lot)) if lot else 0
-        if lots < 1:
-            d.at[i, "decision"], d.at[i, "reject_reason"] = "rejected", "one lot already breaks the risk limit"
-            continue
-        risk_r = lots * lot * k["risk_per_share"]
-        if used_risk + risk_r > cap * sz["total_open_risk_cap_pct"] / 100:
-            d.at[i, "decision"], d.at[i, "reject_reason"] = "rejected", f"total open risk would pass {sz['total_open_risk_cap_pct']}%"
+        why, shares, risk_r = None, 0, 0.0
+        if k["side"] != "long":
+            why = "not sized: a cash short cannot be held overnight"
+        elif not cap:
+            why = "not sized: set capital"
+        elif per_sector.get(k["sector"], 0) >= sz["max_per_sector"]:
+            why = f"not sized: already {sz['max_per_sector']} stocks in {k['sector']}"
+        else:
+            scale = sz["swing_scale_min"] + (k["ev_r"] - o["min_expected_value_r"]) / (
+                sz["swing_ev_for_max_scale"] - o["min_expected_value_r"]) * (sz["swing_scale_max"] - sz["swing_scale_min"])
+            scale = min(max(scale, sz["swing_scale_min"]), sz["swing_scale_max"])
+            pct = min(sz["swing_risk_pct"] * scale, sz["swing_risk_cap_pct"])
+            by_risk = int(cap * pct / 100 // k["risk_per_share"])
+            shares = min(by_risk, int(free // k["entry"]))
+            risk_r = shares * k["risk_per_share"]
+            if by_risk < 1:
+                why = "not sized: one share already breaks the risk limit"
+            elif shares < 1:
+                why = "not sized: no capital left for one share"
+            elif used_risk + risk_r > cap * sz["total_open_risk_cap_pct"] / 100:
+                why = f"not sized: total open risk would pass {sz['total_open_risk_cap_pct']}%"
+        if why:
+            d.at[i, "not_executed"] = why
             continue
         used_risk += risk_r
+        free -= shares * k["entry"]
         per_sector[k["sector"]] = per_sector.get(k["sector"], 0) + 1
-        d.at[i, "lots"], d.at[i, "risk_rupees"], d.at[i, "decision"] = lots, risk_r, "act"
-    if o.get("act_frozen", True):
+        d.at[i, "state"], d.at[i, "shares"] = "hypothetical", shares
+        d.at[i, "notional_rupees"], d.at[i, "risk_rupees"] = shares * k["entry"], risk_r
+    if not frozen:
+        d.loc[d["state"] == "hypothetical", "state"] = "authorised"
+    # the legacy decision column: act only when authorised
+    d["decision"] = np.select([d["state"] == "authorised", d["state"].isin(["qualified", "hypothetical"])],
+                              ["act", "frozen" if frozen else "watch"], "rejected").astype(object)
+    if frozen:
         # Tracker 17: no "act" until a backtest on real data shows evidence for the playbook (backtest/evidence.py).
-        # A plan that would have been acted on stays on the watch list, without a size.
-        frozen = d["decision"] == "act"
-        d.loc[frozen, "decision"] = "frozen"
-        d.loc[frozen, ["lots", "risk_rupees"]] = None
-        d.loc[frozen, "reject_reason"] = FROZEN
+        # A plan that passes every test stays on the watch list; its cash size is hypothetical (paper) only.
+        d.loc[d["decision"] == "frozen", "reject_reason"] = FROZEN
+    else:
+        watch = d["decision"] == "watch"
+        d.loc[watch, "reject_reason"] = d.loc[watch, "not_executed"]
     return d
 
 

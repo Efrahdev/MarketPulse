@@ -144,7 +144,7 @@ function setupDetail(k) {
         k.stop ? fact('Stop', n(k.stop, 2)) : null, k.target1 ? fact('Target', n(k.target1, 2)) : null, k.rr ? fact('R:R', n(k.rr, 2)) : null,
         fact('Odds', isNum(k.p) ? `${pct(k.p)} (${pct(k.p_low)}–${pct(k.p_high)})` : 'no past cases yet'),
         isNum(k.ev_r) ? fact('Expected value', `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R`) : null,
-        fact('Size', k.lots ? `${k.lots} lot${k.lots === 1 ? '' : 's'}` : '–'), fact('Time stop', k.time_stop_sessions ? `${k.time_stop_sessions} sessions` : '–'))),
+        fact('Size', isNum(k.shares) ? `${k.shares} shares (paper)` : (k.not_executed || '–')), fact('Time stop', k.time_stop_sessions ? `${k.time_stop_sessions} sessions` : '–'))),
     h('div', { class: 'st-det-b' },
       why.evidence ? h('p', { class: 'st-chain', text: why.evidence }) : null,
       why.odds ? h('p', { class: 'st-chain', text: `Odds: ${why.odds}` }) : null,

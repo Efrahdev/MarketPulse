@@ -1,9 +1,10 @@
 """L6 stock selection after sector discovery: independent setups and a gated ranking (17.1, 17.2).
 
 Gates, in order (a failed gate is shown with its reason; a high momentum score never overrides one):
-  1. data valid and eligible (universe.py)          2. not in the F&O ban
-  3. risk below `max_risk`                             4. data coverage at least `min_data_coverage`
-  5. at least one setup qualifies
+  1. data valid and eligible (universe.py)          2. risk below `max_risk`
+  3. data coverage at least `min_data_coverage`        4. at least one setup qualifies
+The F&O ban is not a gate: cash is the execution instrument and the ban stops only fresh futures positions
+(plan B2, 15 Dec 2026). Selection shows it as a futures flag.
 Then the ranking score (research configuration, config "weights.opportunity"):
   Opportunity = (context 30% + leadership 30% + entry quality 25% + participation 15%) / available weight
                 - risk_penalty x max(0, risk - 50)
@@ -78,8 +79,6 @@ def rank(panel, eligible, valid, feats, ss, context_m, context_e, t, settings=No
         gate = None
         if not (eligible[t, j] and valid[t, j]):
             gate = "not eligible or invalid data"
-        elif panel.in_ban[t, j]:
-            gate = "in F&O ban"
         elif not np.isnan(risk[j]) and risk[j] >= GATES["max_risk"]:
             gate = f"risk {risk[j]:.0f} >= {GATES['max_risk']:.0f}"
         elif not (ss["data_coverage"][t, j] >= GATES["min_data_coverage"]):

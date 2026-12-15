@@ -174,7 +174,7 @@ function whyBody(x) {
   }
   const cl = x.classification;
   wrap.append(h('div', { class: 'rt-wf' }, h('div', { class: 'rt-wf-h' }, h('b', { text: 'Selection tests' }), h('span', { class: 'muted small', text: x.sources.selection })),
-    h('ul', { class: 'rt-ul' }, ...(cl.reasons || []).map((r) => h('li', { class: r.startsWith('not_') ? 'no' : 'yes', text: reasonText(r) }))),
+    h('ul', { class: 'rt-ul' }, ...(cl.reasons || []).map((r) => h('li', { class: r.startsWith('not_') ? 'no' : r.startsWith('futures_flag_') ? 'flag' : 'yes', text: reasonText(r) }))),
     cl.setups && cl.setups.length ? h('p', { class: 'small', text: 'Qualifying setups: ' + cl.setups.join(', ') }) : null));
   const src = x.sources;
   wrap.append(h('div', { class: 'rt-wf' }, h('div', { class: 'rt-wf-h' }, h('b', { text: 'Sources' })),

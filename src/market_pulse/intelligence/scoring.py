@@ -68,7 +68,8 @@ def risk_components(panel, feats, scores, settings):
         extension = np.where(np.isnan(e), np.nan, 100.0 * np.clip(np.maximum(e, 0.0) / max_ext, 0.0, 1.0))
         gap = np.where(np.isnan(v["gap_atr"]), 0.0, np.clip(v["gap_atr"] * 25.0, 0.0, 100.0))
     near_expiry = (feats.days_to_expiry <= 1)[:, None] & panel.fno
-    event = np.maximum.reduce([np.where(panel.in_ban, 100.0, 0.0), np.where(near_expiry, 60.0, 0.0), gap])
+    # the F&O ban is futures evidence, not a cash event risk (plan B2, 15 Dec 2026)
+    event = np.maximum.reduce([np.where(near_expiry, 60.0, 0.0), gap])
     return {"volatility": scores["volatility_20"], "extension": extension, "beta": scores["beta"], "event": event}
 
 

@@ -166,6 +166,7 @@
 .rt-ul { margin: 6px 0 0; padding-left: 18px; font: 400 12px/1.5 var(--I); color: var(--ink2); }
 .rt-ul li.yes::marker { content: '✓  '; color: var(--up); }
 .rt-ul li.no::marker { content: '✕  '; color: var(--down); }
+.rt-ul li.flag::marker { content: '⚑  '; color: var(--ink3); }
 
 /* stock card: capsule and module */
 .rt-capsule { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 9px; border-radius: 999px; border: 1px solid color-mix(in oklab, var(--c, var(--ink3)) 50%, var(--line)); background: color-mix(in oklab, var(--c, var(--ink3)) 10%, var(--surface)); color: var(--ink); font: 500 12px/1 var(--I); cursor: pointer; white-space: nowrap; }

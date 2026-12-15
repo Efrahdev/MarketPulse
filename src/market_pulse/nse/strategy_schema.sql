@@ -75,6 +75,17 @@ CREATE TABLE IF NOT EXISTS strategy.candidate (
     PRIMARY KEY (run_id, symbol, side, playbook)
 );
 
+-- Plan B2 (15 Dec 2026): each candidate's state, beside strategy.candidate (insert-only, one row per candidate per run).
+-- state: observed | qualified | hypothetical | authorised (engine.STATES; authorised stays empty while act is frozen).
+-- futures_flags: fno_ban, thin_futures (futures evidence, never a cash veto). shares, notional_rupees, risk_rupees:
+-- the whole-share cash size, for hypothetical execution only. not_executed: why a qualified candidate has no size.
+CREATE TABLE IF NOT EXISTS strategy.candidate_state (
+    run_id BIGINT NOT NULL, as_of DATE NOT NULL, symbol VARCHAR NOT NULL, side VARCHAR NOT NULL,
+    playbook VARCHAR NOT NULL, state VARCHAR NOT NULL, futures_flags VARCHAR,
+    shares INTEGER, notional_rupees DOUBLE, risk_rupees DOUBLE, not_executed VARCHAR,
+    PRIMARY KEY (run_id, symbol, side, playbook)
+);
+
 CREATE TABLE IF NOT EXISTS strategy.trade_plan (
     run_id BIGINT NOT NULL, as_of DATE NOT NULL, symbol VARCHAR NOT NULL, side VARCHAR NOT NULL,
     playbook VARCHAR NOT NULL, tide VARCHAR, score_band VARCHAR,

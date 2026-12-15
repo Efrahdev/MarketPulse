@@ -65,7 +65,8 @@ export const LABEL = {
   leadership: 'Leadership',
 };
 const REASON = {
-  eligible: 'Eligible and valid today', not_eligible: 'Not eligible, in the F&O ban or invalid data today',
+  eligible: 'Eligible and valid today', not_eligible: 'Not eligible or invalid data today',
+  futures_flag_fno_ban: 'Futures flag: in the F&O ban (no fresh futures positions); the cash stock still trades',
   data_coverage: 'Data coverage ≥ 80', not_data_coverage: 'Data coverage below 80',
   sector_not_weakening: 'Sector not weakening', not_sector_not_weakening: 'Sector confirmed weakening',
   participation: 'Participation ≥ 55 (or not valid)', not_participation: 'Participation below 55',
