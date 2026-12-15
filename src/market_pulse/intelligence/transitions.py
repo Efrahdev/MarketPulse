@@ -10,8 +10,8 @@ Live shortlist of D: starts as the pre-market list and is updated at every intra
   - hold: a member stays while it still qualifies with the relaxed exit thresholds (`exit_margin`: entry
     threshold minus a few points), so 65.1 then 64.9 does not flip it in and out.
   - removal: after failing the relaxed test for `remove_minutes` (fading or extended counts as failing: an
-    intraday deterioration is provisional until it persists); at once on a hard failure (not eligible, F&O ban,
-    invalid data or data coverage below the floor).
+    intraday deterioration is provisional until it persists); at once on a hard failure (not eligible,
+    invalid data or data coverage below the floor; the F&O ban is a futures flag, not a failure, since plan B2).
   - status: existing (from pre-market) or new; strengthening / deteriorating when momentum moved by at least
     the configured points against its reading at entry (pre-market reading for existing ones); removed.
 Every change is journalled (intel.candidate_event). The state is stored (intel.live_shortlist) so a restart
@@ -119,7 +119,7 @@ def step(live: LiveList, strict, loose, at: str, cfg):
         m.momentum = (s or {}).get("momentum")
         hard = None
         if s is None or any(x in s["reasons"] for x in HARD):  # safety, eligibility, data quality: at once
-            hard = "not eligible, in the F&O ban or invalid data"
+            hard = "not eligible or invalid data"
         if hard:
             _remove(live, m, at, hard)
             continue

@@ -1,6 +1,6 @@
 {
   "_help": "Every threshold and weight of the Market Pulse short-term strategy. Each number is a STARTING VALUE to tune, taken from the agreed spec (STRATEGY_SPEC.md). Change a number here, then press 'Run strategy only' on the Setup tab. Keys starting with _ are notes.",
-  "version": "1.1-provisional",
+  "version": "1.2-provisional",
   "universe": {
     "_help": "Only F&O stocks are scored. The exclusion rule is the one used since workbook v8.",
     "score_only_fno": true,
@@ -62,9 +62,11 @@
     "cooked_delivery_ratio": 1.0,
     "pump_move_atr_5d": 1.5,
     "pump_thin_turnover_rank": 20,
-    "_pump": "Price up more than 1.5 ATR in 5 days while delivery % keeps falling (5-day average below the 15 days before) in a thin stock (futures turnover in the bottom 20% of F&O stocks).",
+    "_pump": "Price up more than 1.5 ATR in 5 days while delivery % keeps falling (5-day average below the 15 days before) in a thin stock (cash turnover over cash_turnover_days in the bottom 20% of F&O stocks).",
+    "cash_turnover_days": 20,
     "min_avg_futures_turnover_cr": 25,
     "futures_turnover_days": 20,
+    "_futures": "Plan B2 (15 Dec 2026): cash is the execution instrument. The F&O ban and futures turnover below min_avg_futures_turnover_cr are futures flags on a candidate (fno_ban, thin_futures), never vetoes.",
     "results_calendar_file": "config/results_calendar.csv",
     "_results": "NSE results dates are not downloaded yet. Fill results_calendar.csv (symbol,result_date) by hand; until then every card says 'check the results date'."
   },
@@ -185,7 +187,7 @@
     "same_day_stop_and_target": "loss",
     "_same_day": "With daily bars we cannot see which came first when one day touches both the stop and the target. We count it as a loss (the cautious choice).",
     "act_frozen": true,
-    "_act_frozen": "Tracker 17 (15 Dec 2026): no act decision until a backtest on real data (backtest/evidence.py, after the data vendor is chosen) shows evidence for the playbook. Plans that pass every test are kept on the watch list, without a size."
+    "_act_frozen": "Tracker 17 (15 Dec 2026): no act decision until a backtest on real data (backtest/evidence.py, after the data vendor is chosen) shows evidence for the playbook. Plans that pass every test are kept on the watch list; their whole-share cash size is a hypothetical (paper) execution only (plan B2), and the authorised state stays empty."
   },
   "sizing": {
     "capital_rupees": 200000.0,

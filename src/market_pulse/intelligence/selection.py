@@ -16,8 +16,9 @@ Buckets, in precedence order (each stock gets at most one primary bucket, plus s
               an "emerging recovery", which also needs RS5 and acceleration scores >= 70 and positive directional
               volume.
   early_observation  passes every emerging test except the setup: shown, never shortlisted.
-Common gates: eligible and valid today, not in the F&O ban, data coverage >= 80, entry quality >= 65, risk < 60
-(unknown risk fails), participation >= 55 when valid, a qualifying setup, sector not confirmed weakening.
+Common gates: eligible and valid today, data coverage >= 80, entry quality >= 65, risk < 60 (unknown risk fails),
+participation >= 55 when valid, a qualifying setup, sector not confirmed weakening. The F&O ban is a futures flag
+(reason code futures_flag_fno_ban), not a gate: cash is the execution instrument (plan B2, 15 Dec 2026).
 
 Primary group: the industry; the sector only when the industry is structurally too small (fewer than the
 configured eligible members). An industry that is big enough but lacks today's evidence is not replaced: the
@@ -201,7 +202,7 @@ def evaluate(result, t, cfg=None, settings=None):
     ranked = opportunities.rank(p, result.eligible, result.valid, result.feats, ss, gM, gE, t, settings)
     setups = [r["setups"] for r in ranked]
     has_setup = np.array([bool(s) for s in setups])
-    eligible = result.eligible[t] & result.valid[t] & ~p.in_ban[t]
+    eligible = result.eligible[t] & result.valid[t]      # the F&O ban is a futures flag, not a cash gate (plan B2)
     valid = eligible & _ge(C, com["min_data_coverage"])
     p_ok = np.isnan(P) | _ge(P, com["min_participation"])
     entry_risk = _ge(Q, com["min_entry_quality"]) & (_gt(com["max_risk"] - R, 0))  # unknown risk fails
@@ -325,6 +326,8 @@ def reasons(j, scope):
         out.append("fading_momentum_drop" if s["drop"][j] else "fading_peer_rs_turned_negative")
     if s["extended"][j]:
         out.append("extended_over_%.1f_atr" % s["ex"]["max_extension_atr"])
+    if s["p"].in_ban[s["t"], j]:
+        out.append("futures_flag_fno_ban")
     if s["groups"][j][3]:
         if s["groups"][j][0] == "sector":
             out.append("sector_fallback")

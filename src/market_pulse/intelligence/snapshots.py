@@ -535,7 +535,7 @@ def build(result, t, *, clock, replayed=False, fpi=None, full_stocks=True, setti
         "classification": classification_summary,
         "availability_rules": availability.RULES,
         "unavailable": {"capitalisation_weighted_index": "no point-in-time market capitalisation in this app",
-                        "earnings_calendar": "event risk uses F&O ban, expiry and opening gaps only",
+                        "earnings_calendar": "event risk uses expiry and opening gaps only",
                         "structural_60_session": None if not np.isnan(result.feats.values["rs_market_60"][t]).all()
                         else "needs 61 sessions of eligible returns"},
         "institutional": {k: v for k, v in fpi_view.items() if k != "sectors"},

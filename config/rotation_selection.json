@@ -1,7 +1,7 @@
 {
   "_note": "Candidate selection, live shortlist, Rotation Impulse and radar settings. Research heuristics, not calibrated: every number here is a starting point to be tested by replay. The core scoring model (rotation_model.json) is not changed by this file. Each block has its own version; the hash of the block is published with every snapshot.",
   "selection": {
-    "version": "selection-1.0",
+    "version": "selection-1.1",
     "common": {
       "min_data_coverage": 80, "min_entry_quality": 65, "max_risk": 60, "min_participation": 55,
       "require_setup": true, "sector_veto_states": ["weakening"]
