@@ -525,9 +525,67 @@ test('a click or label always resolves to the point it names', () => {
   assert.doesNotMatch(view, /field\.addEventListener\('pointerover'/);
 });
 
-test('desktop caps only the ladder so the crossings stay beside the map', () => {
-  assert.match(css, /#ladder\{max-height:var\(--lad-max,none\);overflow-y:auto/);
-  assert.match(view, /function fitLadder\(\)/);
+// Owner brief (15 Dec 2026), points 18 to 24: Sectors by stage is a primary panel beside the map, shows every sector
+// at once with no inner scroll in either direction, and the map shares its top and bottom edges.
+test('Sectors by stage shows every sector with no inner scroll, beside the map with matching edges', () => {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(plain, /\.atlas #ladder\{max-height:none;overflow:visible\}/);
+  assert.doesNotMatch(plain, /#ladder\{[^}]*overflow-(x|y):(auto|scroll)/);
+  assert.doesNotMatch(plain, /\.atlas \.lad\{[^}]*overflow/);
+  assert.doesNotMatch(plain, /\.atlas \.lr\{[^}]*width:calc\(100% \+/);           // the old row overhang that caused a sideways scroll
+  assert.match(plain, /\.atlas \.lad\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(228px,1fr\)\)/);
+  assert.match(plain, /\.atlas \.rgrid\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\);[^}]*align-items:stretch\}/);
+  assert.match(plain, /\.atlas \.fwrap\{[^}]*display:flex;flex-direction:column/);
+  assert.match(plain, /\.atlas \.field\{[^}]*flex:1 1 0/);
+  assert.match(shell, /<aside class="side stagep">[\s\S]*?id="ladder"[\s\S]*?<\/aside>/);
+  assert.doesNotMatch(shell.slice(shell.indexOf('<aside class="side stagep">'), shell.indexOf('</aside>')), /id="pick"|id="cross"/);
+  assert.match(view, /function fitLadder\(\) \{ const lad = \$\('#ladder'\); if \(lad\) lad\.style\.removeProperty\('--lad-max'\); \}/);
+});
+
+test('the expanded map is an accessible dialog of about 90% of the viewport that hands focus back', () => {
+  assert.match(shell, /<button class="fx" id="fExpand" type="button" aria-haspopup="dialog" aria-controls="radarDlg" aria-expanded="false" aria-label="Expand the map"/);
+  assert.match(shell, /<dialog id="radarDlg" class="atlas-dlg radar-dlg" aria-labelledby="radarT">/);
+  assert.match(shell, /<button id="radarX" type="button" aria-label="Close the expanded map">Close<\/button>/);
+  assert.match(css, /dialog\.atlas-dlg\.radar-dlg\{width:90vw;height:90vh;max-width:none;max-height:none\}/);
+  assert.match(view, /d\.showModal\(\); drawField\(\); \$\('#radarX'\)\.focus\(\);/);
+  assert.match(view, /radar\.addEventListener\('close', \(\) => restoreMap\(true\)\)/);
+  assert.match(view, /if \(focus\) \$\('#fExpand'\)\.focus\(\);/);
+  assert.match(view, /if \(\$\('#radarDlg'\)\.open && e\.key === 'Escape'\) return;/);     // Esc closes the dialog, not "back to sectors"
+  assert.match(view, /if \(RADAR_HOME && !\$\('#radarDlg'\)\.open\) restoreMap\(false\);/); // leaving the tab never strands the map
+  assert.match(view, /if \(!r\) \{ stopPlay\(\); hideTip\(\); if \(\$\('#radarDlg'\)\.open\) \$\('#radarDlg'\)\.close\(\); \} paint\(\); \}/); // switching to Evidence shuts the expanded map
+});
+
+test('Esc on an open (i) note closes only the note, before the dialog and back-out cases', () => {
+  const kd = view.slice(view.indexOf("document.addEventListener('keydown'"));
+  const guard = kd.indexOf("if (e.key === 'Escape' && closeOpenNote(ROOT)) { e.preventDefault(); e.stopImmediatePropagation(); return; }");
+  assert.ok(guard > 0, 'the capture-phase key handler checks for an open note');
+  assert.ok(guard < kd.indexOf("if ($('#radarDlg').open && e.key === 'Escape') return;"), 'the note comes before the expanded-map dialog');
+  assert.ok(guard < kd.indexOf("case 'Escape':"), 'the note comes before clearing the stock or going back to sectors');
+  assert.ok(guard < kd.indexOf("ev.sheet) return own("), 'the note comes before closing the Evidence sheet');
+  // run the helper itself against a stand-in root: one open note, its button, and a selection that must not move
+  const src = view.match(/function closeOpenNote\(root\) \{[\s\S]*?\n\}/)[0];
+  const closeOpenNote = new Function(src + '; return closeOpenNote;')();
+  const log = [];
+  const pop = { id: 'atlas-ladder-info', hidePopover: () => log.push('hide') };
+  const btn = { focus: () => log.push('focus') };
+  const root = { querySelector: q => q === '.pulse-info-pop:popover-open' ? pop : q === '[popovertarget="atlas-ladder-info"]' ? btn : null };
+  assert.equal(closeOpenNote(root), true);
+  assert.deepEqual(log, ['hide', 'focus']);
+  assert.equal(closeOpenNote({ querySelector: () => null }), false);                                   // nothing open: Esc goes on as before
+  assert.equal(closeOpenNote({ querySelector: () => { throw new SyntaxError(':popover-open'); } }), false); // older engine
+});
+
+test('Atlas commentary lives in (i) notes, not under the map; data gaps stay visible', () => {
+  assert.doesNotMatch(view, /id="rfoot"|\$\('#rfoot'\)/);
+  assert.doesNotMatch(view, /<p class="empty">Click a sector to see its stocks/);
+  assert.doesNotMatch(view, /<p class="empty">Pick a stock on the map/);
+  assert.doesNotMatch(view, /'Every eligible stock with both gates known' : 'Sector medians/);
+  assert.doesNotMatch(view, /<span>Every freeze is reconstructed/);
+  assert.match(view, /pulseInfo\('atlas-map-info', 'Reading the map'/);
+  assert.match(view, /pulseInfo\('atlas-ladder-info', 'Reading Sectors by stage'/);
+  for (const t of ['Resilience (x)', 'Peer strength (y)', 'gate stage', 'Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.', 'not a rule'])
+    assert.ok(view.includes(t), t);
+  assert.match(view, /Not plotted: \$\{un\.map/);
 });
 
 // ---- 35b1a6dd / 078073d9 PC review (13 Dec): phone replay bar, copy, sector tiles, quadrant labels as obstacles
@@ -783,9 +841,16 @@ test('latest-only: the view disables replay and shows time-dependent panels as u
   assert.match(view, /function togglePlay\(\) \{ if \(rot\.play\) return stopPlay\(\); if \(M\.latestOnly\) return;/);
   assert.match(view, /earlier: 'this release shows only the latest completed EOD freeze'/);
   assert.match(view, /if \(M\.latestOnly\) return `Unavailable: \$\{NA\.earlier\}, so no stage change can be seen\.`/);
-  assert.match(view, /Trail: unavailable \(latest freeze only\)/);
+  assert.match(view, /const gaps = M\.latestOnly \? \['Latest freeze only: no trails or crossings'\] : \[\];/);   // one concise notice
+  assert.doesNotMatch(view, /Trail: unavailable \(latest freeze only\)|Crossed this week: unavailable/);
   assert.match(view, /5-day drift: unavailable/);
-  assert.match(view, /Crossed this week: unavailable/);
+  // the crossings panel can never fill in a latest-only release, so it is hidden, and the row under the map with it
+  // when nothing is picked; Sectors by stage and the picked sector or stock stay
+  assert.match(shell, /<section id="crossSec"><div class="sh"><h2 id="crossT">Crossed this week<\/h2>/);
+  assert.match(view, /\$\('#crossSec'\)\.hidden = M\.latestOnly; \$\('\.rlow'\)\.hidden = \$\('#pickSec'\)\.hidden && M\.latestOnly;/);
+  assert.match(view, /if \(M\.latestOnly\) \{ \$\('#cross'\)\.replaceChildren\(\); return; \}/);
+  assert.match(view, /A release that holds only the latest completed freeze has no trails, replay, drift or crossings/);
+  assert.match(css.replace(/\/\*[\s\S]*?\*\//g, ''), /\.atlas \.rlow:has\(>#crossSec\[hidden\]\)\{grid-template-columns:1fr\}/);   // a picked card alone takes the full row
   assert.match(view, /Fresh union watch unknown: \$\{esc\(NA\.earlier\)\}/);
   assert.match(view, /M\.latestOnly \? 'Latest freeze only' : 'Last five freezes'/);
   assert.match(view, /function setI\(i\) \{ rot\.i = Math\.max\(M\.I0, Math\.min\(M\.IN, i\)\)/);   // arrows clamp to the one freeze

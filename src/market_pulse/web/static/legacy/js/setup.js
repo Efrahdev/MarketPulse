@@ -8,6 +8,7 @@
 import { api, h, toast, hooks, RD } from './core.js';
 import { cache, load, refresh } from './strategy.js';
 import { dataParts, fmtDay } from './data.js';
+import { pulseInfo } from './util.js';
 
 const GROUPS = [['su-run', 'End of day data'], ['su-kite', 'From Zerodha']];
 const DAYS_SHOWN = 5;  // weekdays of report status beside each report
@@ -24,7 +25,8 @@ export function renderSetup(el) {
     h('h1', { text: 'Setup' }), h('p', { text: 'The NSE end-of-day reports, and the data Zerodha sent each day.' }))));
 
   // ---------------------------------------------------------------- 1. end of day data
-  el.append(groupHead('su-run', 'End of day data', 'Each evening the app downloads these NSE reports, checks every file and loads it.'));
+  el.append(groupHead('su-run', 'End of day data', 'Each evening the app downloads these NSE reports, checks every file and loads it.',
+    { p: [{ b: 'By hand' }, ': a file you dropped in the inbox yourself.'] }, 'Today shows missing until NSE publishes, usually after 19:30.'));
   if (pendingFocus) {
     const id = pendingFocus;
     // keep aiming until the reports have loaded, because the parts above the target change height when they do
@@ -73,7 +75,7 @@ function reports(d) {
         const s = r.holiday ? 'holiday' : r.files[f.folder];
         return h('span', { class: 'su-st su-st-' + s, title: `${f.title}, ${fmtDay(String(r.date), true)}: ${s === 'got' ? 'received' : s}`, text: mark[s] || '·' });
       })))),
-    h('div', { class: 'muted small', text: '✓ received · ✗ missing · H holiday · by hand: dropped in the inbox yourself. Today shows missing until NSE publishes, usually after 19:30.' }));
+    h('div', { class: 'muted small', text: '✓ received · ✗ missing · H holiday · by hand' }));
 }
 const firstSentence = (text) => String(text || '').split(/(?<=\.)\s/)[0];
 
@@ -104,8 +106,9 @@ function received(d, error) {
       h('td', { class: 'num', title: r.last_saved || '', text: at(r.last_saved, r.day) }))))));
 }
 
-function groupHead(id, title, sub) {
-  return h('div', { id, class: 'su-group' }, h('div', { class: 'su-group-n' }, h('h2', { text: title }), h('p', { text: sub })));
+// The explanation sits behind an (i) note beside the heading (owner brief 05-07), not under it.
+function groupHead(id, title, sub, ...more) {
+  return h('div', { id, class: 'su-group' }, h('div', { class: 'su-group-n' }, h('h2', { text: title }), pulseInfo(id + '-info', title, sub, ...more)));
 }
 
 function poll() {

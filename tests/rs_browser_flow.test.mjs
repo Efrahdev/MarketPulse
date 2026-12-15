@@ -152,10 +152,15 @@ function status({ session = FREEZE, snapshot = SNAP, state = 'ready', map = atla
 }
 
 const asked = [];
+// A scripted server for the readiness lifecycle test (null: the fixtures below). It answers a path, throws a refusal
+// as core.js api() does ({status, data}), or returns undefined to fall through to the fixtures.
+let SERVER = null;
+const refuse = (status, data) => { const e = new Error(data.error); e.status = status; e.data = data; throw e; };
 globalThis.window = { addEventListener() {}, scrollY: 0, scrollTo() {}, innerWidth: 1440, open: () => null,
   MP_SNAPSHOT: { api: async (path) => {
     asked.push(path);
     const u = new URL(path, 'https://sample.invalid');
+    if (SERVER) { const r = SERVER(u); if (r !== undefined) return r; }
     if (u.pathname === '/api/rotation/atlas') return atlas();
     if (u.pathname === '/api/rotation/atlas/status') return { atlas: status() };
     if (u.pathname === '/api/rotation/workspace' && u.searchParams.get('prepared') === '1') return reply();
@@ -512,7 +517,8 @@ test('A/B: pins from the ledger fill the comparison with signed differences from
   assert.ok(refRow.classList.contains('rsv-ref'), 'the first pin is the reference');
   const hdfc = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'HDFCBANK');
   assert.match(hdfc.textContent, /Δ \+5\.50 log pp/, 'RS 20D difference 3.5 − (−2.0), in log percentage points');
-  assert.match(by('rsv-cmp-note').textContent, /log percentage points \(log pp\), not a % return/);
+  assert.match(by('rsv-cmp-note').textContent, /^All values from daily snapshot .+ against the equal-weight market\.$/);  // provenance stays in view
+  assert.match(by('rsv-cmp-foot').textContent, /log percentage points \(log pp\), not a % return/);    // the definitions sit in its (i) note
   await click(hdfc.all().find((n) => n.classList.contains('rsv-mkref')));
   assert.equal(R.rvState().ref.stocks, 'HDFCBANK');
   const icici = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'ICICIBANK');
@@ -604,4 +610,162 @@ test('A/B: sector points carry their group for the Leadership card, and a point 
   const dot = main.all().find((n) => n.tagName === 'circle' && n.classList.contains('rsx-dot') && n.attrs['data-key'] === 'sector:sector:banks');
   assert.ok(dot, 'the Banks point is drawn');
   assert.equal(dot.dataset.group, 'sector:banks', 'the card finds the point by data-group');
+});
+
+// ---------------------------------------------------------------- 8. row actions (owner, 15 Dec 2026)
+// Open chart and Open stock card sit on every stock row. Both open a new tab from the row itself, so the chart need
+// not be scrolled to; this page keeps its sort, pins, selection and scroll, nothing is redrawn and the server is not
+// asked. + stays the pin alone, and the name still selects the stock on the chart (its radar highlight).
+test('Stocks ranked: Chart and Stock card open from the row, change nothing on the page; + only pins', async () => {
+  await start(); await toStocks();
+  const opened = [], charts = [], open0 = window.open;
+  window.open = (url, target) => { opened.push([String(url), target]); return null; };
+  window.mpChartMark = { open: (sym) => { charts.push(sym); return true; } };
+  loc.href = 'http://127.0.0.1:8768/';              // rotationStock builds the address from the page's own
+  try {
+    const row = (id) => by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === id);
+    const act = (id, label) => row(id).all().find((n) => n.tagName === 'button' && n.classList.contains('rsv-act') && n.textContent === label);
+    for (const id of ledgerIds()) {
+      assert.ok(act(id, 'Chart') && act(id, 'Stock card'), 'both actions on ' + id);
+      assert.equal(act(id, 'Chart').attrs['aria-label'], `Open ${id} chart in a new tab`);
+    }
+    await click(sortBtn('RS 5D'));
+    await pinRow('SBIN');
+    const before = JSON.stringify(R.rvState()), ids = ledgerIds(), calls = asked.length, drawn = renders;
+    await click(act('ICICIBANK', 'Chart'));
+    assert.deepEqual(charts, ['ICICIBANK'], 'the chart opens for that row');
+    await click(act('ICICIBANK', 'Stock card'));
+    assert.equal(opened.length, 1, 'one new tab for the stock card');
+    assert.equal(opened[0][1], '_blank');
+    assert.match(opened[0][0], /#stock\?.*sym=ICICIBANK/);
+    assert.match(opened[0][0], /day=live%7C2026-12-11/, 'the card opens on the reading\'s own stored day, never today');
+    assert.equal(JSON.stringify(R.rvState()), before, 'sort, pins, scope and selection are unchanged');
+    assert.deepEqual(ledgerIds(), ids, 'the order is unchanged');
+    assert.equal(renders, drawn, 'nothing is redrawn');
+    assert.equal(asked.length, calls, 'the server is not asked');
+    assert.equal(R.rvState().sym, null, 'neither action selects the stock on the chart');
+    // + is the pin and nothing else
+    await pinRow('ICICIBANK');
+    assert.deepEqual(R.rvState().pins.stocks, ['SBIN', 'ICICIBANK']);
+    assert.equal(opened.length, 1); assert.deepEqual(charts, ['ICICIBANK']);
+    // the name still selects the stock, which highlights it on the chart
+    await click(row('HDFCBANK').all().find((n) => n.classList.contains('rsv-name')));
+    assert.equal(R.rvState().sym, 'HDFCBANK');
+    // a chart the app does not know says so instead of opening a blank tab
+    const note = h('div', { id: 'toast' }); doc.body.append(note);
+    window.mpChartMark = { open: () => false };
+    await click(act('ONGC', 'Chart'));
+    assert.equal(opened.length, 1);
+    assert.equal(note.textContent, 'No chart is available for ONGC right now.');
+    note.remove();
+    // sectors have no stock card or chart: no actions on their rows
+    await click(main.all().find((n) => n.tagName === 'button' && n.textContent === 'Sectors'));
+    assert.ok(!by('rsv-ledger-table').all().some((n) => n.classList.contains('rsv-act')));
+    assert.deepEqual(errors, []);
+  } finally { window.open = open0; delete window.mpChartMark; delete loc.href; }
+});
+
+// ---------------------------------------------------------------- Stocks ranked readiness (15 Dec 2026)
+// The page through a restart: the map is withdrawn while the server rebuilds it, the refusal names the build phase
+// and its times, a failed build names its reason and next try, a new map whose daily snapshot Rotation has not
+// reached yet is refused (never paired with the older reply), and the same page recovers on its existing status tick
+// with no reload to a populated ranking whose Chart, Stock card and + behave as shipped. Times are IST, as the server
+// writes them.
+test('Stocks ranked readiness: restart, building, failed, mismatched, then recovery to a populated ranking', async () => {
+  await start(); await toStocks();
+  assert.ok(ledgerIds().length > 0, 'populated before the restart');
+  const gateText = () => by('rsx-gate')?.textContent || '';
+  const P2 = { ...atlas(), published_at: '2026-12-15T09:25:00+05:30' };             // the rebuilt map after the restart
+  const building = { state: 'pending', detail: 'Building the map for 2026-12-11 in the background.', retry: null, last_good: null,
+    progress: { phase: 'building', at: '2026-12-15T09:20:05+05:30', queued_at: '2026-12-15T09:18:40+05:30', target_session: '2026-12-11' } };
+  const failed = { state: 'failed', detail: 'Unavailable: Warm-start manifest not found (warmstart_manifest.json)', retry: 'Attempt 1 failed; next try in 60 s.',
+    last_good: null, progress: { phase: 'failed', at: '2026-12-15T09:21:00+05:30', queued_at: '2026-12-15T09:18:40+05:30', target_session: '2026-12-11' } };
+  const readyP2 = { state: 'ready', model_version: P2.model.version, source_fingerprint: P2.source.fingerprint, published_at: P2.published_at, detail: null, retry: null, progress: null, last_good: null };
+  let st = building, wsSnap = 41;
+  SERVER = (u) => {
+    if (u.pathname === '/api/rotation/atlas') return st.state === 'ready' ? P2 : refuse(503, { error: 'No Atlas map is published yet.', atlas: st });
+    if (u.pathname === '/api/rotation/atlas/status') return { atlas: st.state === 'ready' ? status({ map: P2, snapshot: 42 }) : st };
+    if (u.pathname === '/api/rotation/workspace') return reply({ snapshot: wsSnap });
+    return undefined;
+  };
+  const tick = async (s2) => { st = s2; R.relativeStrengthReadiness(s2.state === 'ready' ? readyP2 : s2); await flush(); };
+  try {
+    // restart: the version tick reports the rebuild; the shown map is withdrawn at once and nothing is paired
+    const n0 = asked.length;
+    await tick(building);
+    assert.ok(by('rsx-a-stage').hidden && ledgerIds().length === 0, 'no ranking from the old map during the rebuild');
+    assert.match(gateText(), /being built.*The map for 2026-12-11 is building in the background since 09:20, queued at 09:18\./);
+    assert.ok(!asked.slice(n0).some((p) => p.includes('/workspace')), 'no Rotation reply is asked for without a current map');
+    // a failed build names its reason and the next try, never an empty table
+    await tick(failed);
+    assert.match(gateText(), /could not be built \(Unavailable: Warm-start manifest not found \(warmstart_manifest\.json\)\)\. Attempt 1 failed; next try in 60 s\./);
+    assert.ok(by('rsx-a-stage').hidden && ledgerIds().length === 0);
+    // published, but Rotation's prepared reply is still the older daily snapshot: refused with the reason, not mixed
+    await tick({ state: 'ready' });
+    assert.match(gateText(), /daily snapshot \(41\) is not the one the Atlas map was built for \(42\)/);
+    assert.ok(by('rsx-a-stage').hidden && ledgerIds().length === 0, 'never paired with the older snapshot');
+    // recovery: the next status tick asks again; both name snapshot 42, and the ranking is drawn from the new map
+    wsSnap = 42;
+    await tick({ state: 'ready' });
+    assert.ok(!by('rsx-a-stage').hidden && !by('rsx-gate'), 'drawn');
+    assert.deepEqual(new Set(ledgerIds()), new Set(['HDFCBANK', 'ICICIBANK', 'AXISBANK', 'KOTAKBANK', 'SBIN', 'RELIANCE', 'ONGC', 'NEWCO']));
+    assert.equal(R.relativeStrengthEvidence().bound, 42);
+    // a settled pair asks nothing more on later ticks
+    const n1 = asked.length;
+    await tick({ state: 'ready' });
+    assert.equal(asked.length, n1);
+    // the populated ranking: Chart and Stock card open from the row and change nothing; + only pins
+    const opened = [], charts = [], open0 = window.open;
+    window.open = (url, target) => { opened.push([String(url), target]); return null; };
+    window.mpChartMark = { open: (sym) => { charts.push(sym); return true; } };
+    loc.href = 'http://127.0.0.1:8768/';
+    try {
+      const row = (id) => by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === id);
+      const act = (id, label) => row(id).all().find((n) => n.tagName === 'button' && n.classList.contains('rsv-act') && n.textContent === label);
+      const before = JSON.stringify(R.rvState()), ids = ledgerIds(), calls = asked.length;
+      await click(act('ICICIBANK', 'Chart'));
+      await click(act('ICICIBANK', 'Stock card'));
+      assert.deepEqual(charts, ['ICICIBANK']);
+      assert.equal(opened.length, 1);
+      assert.match(opened[0][0], /#stock\?.*sym=ICICIBANK/);
+      assert.match(opened[0][0], /day=live%7C2026-12-11/);
+      assert.equal(JSON.stringify(R.rvState()), before);
+      assert.deepEqual(ledgerIds(), ids);
+      assert.equal(asked.length, calls);
+      await pinRow('ICICIBANK');
+      assert.deepEqual(R.rvState().pins.stocks, ['ICICIBANK']);
+      assert.equal(opened.length, 1); assert.deepEqual(charts, ['ICICIBANK']);
+      await pinRow('ICICIBANK');
+    } finally { window.open = open0; delete window.mpChartMark; delete loc.href; }
+    assert.deepEqual(errors, []);
+  } finally {
+    SERVER = null;      // back to the fixture map for anything after this test
+    R.relativeStrengthReadiness({ state: 'ready', model_version: 'atlas-v1', source_fingerprint: 'fp1', published_at: '2026-12-11T19:00:00+05:30' });
+    await flush();
+  }
+});
+
+test('Stocks ranked: a matching reading with no stock rows says so in the table, not a bare header', async () => {
+  await start(); await toStocks();
+  const P3 = { ...atlas({ cells: {} }), published_at: '2026-12-15T10:00:00+05:30' };
+  const st3 = { state: 'ready', model_version: P3.model.version, source_fingerprint: P3.source.fingerprint, published_at: P3.published_at };
+  SERVER = (u) => {
+    if (u.pathname === '/api/rotation/atlas') return P3;
+    if (u.pathname === '/api/rotation/atlas/status') return { atlas: status({ map: P3, snapshot: 43 }) };
+    if (u.pathname === '/api/rotation/workspace') return reply({ snapshot: 43, stocks: {} });
+    return undefined;
+  };
+  try {
+    R.relativeStrengthReadiness(st3); await flush();
+    assert.ok(!by('rsx-gate'), 'the pair is valid, so nothing is refused');
+    assert.deepEqual(ledgerIds(), []);
+    const empty = by('rsv-ledger-table').all().find((n) => n.tagName === 'tr' && n.classList.contains('rsv-empty'));
+    assert.ok(empty, 'a status row in the table');
+    assert.equal(empty.textContent, 'No stocks in the reading for 2026-12-11.');
+    assert.deepEqual(errors, []);
+  } finally {
+    SERVER = null;
+    R.relativeStrengthReadiness({ state: 'ready', model_version: 'atlas-v1', source_fingerprint: 'fp1', published_at: '2026-12-11T19:00:00+05:30' });
+    await flush();
+  }
 });

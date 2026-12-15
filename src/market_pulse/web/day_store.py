@@ -72,12 +72,22 @@ def settings_digest(root):
     return digest.hexdigest()
 
 
+def build_parts(root=None):
+    """The code and settings a day is built with. The RVOL contract this process computes joins them only when it
+    is not 1 (15 Dec 2026), so contract 1 keeps the same fingerprints, and a day stored by a process that had not
+    yet re-read config/dashboard_rules.json after the contract was switched is refiled after the restart."""
+    from market_pulse.web.market_view import rvol_contract  # here, not at the top: market_view is the heavy module
+    contract = rvol_contract()
+    parts = [perf.BUILD, settings_digest(root or history.collector.ROOT)]
+    return parts if contract == 1 else [*parts, f"rvol_contract={contract}"]
+
+
 def fingerprint(db, day, root=None):
     """A short hash of everything the day's products are built from (see the module notes). About 20 ms."""
     first = day - timedelta(days=WINDOW_DAYS)
     tables = {(schema, name) for schema, name in db.execute(
         "SELECT table_schema, table_name FROM information_schema.tables").fetchall()}
-    parts = [perf.BUILD, settings_digest(root or history.collector.ROOT)]
+    parts = build_parts(root)
     # Every writer of a minute sets last_observed_at to its own time, so a correction raises the maximum.
     parts.append(db.execute("""
         SELECT count(*), max(last_observed_at) FROM market.bars_1m WHERE bar_start >= ? AND bar_start < ?

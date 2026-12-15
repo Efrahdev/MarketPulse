@@ -11,6 +11,7 @@ import { h, put, num, pctS, sgn, dayLong, provenance, seg, createSearch, refusal
 import { isNum, layer, domain } from './rs-model.js';
 import { METRICS, SORTABLE, MAX_PINS, cell, sorted, cleanSort, compare, glance } from './rs-rank.js';
 import { createPlot, signClass } from './rs-plot.js';
+import { pulseInfo } from './util.js';
 
 const NA = 'N/A';
 const fmtRS = (v) => (isNum(v) ? pctS(v) : NA);
@@ -60,7 +61,7 @@ export function takeaway(V, D) {
   return parts.join(' ');
 }
 
-export function createDesk({ openStock, dashboardDay = () => null }) {
+export function createDesk({ openStock, openChart = () => false, dashboardDay = () => null }) {
   const cache = {};
   const root = h('section', { class: 'rsx rsx-a rsv rsv-b', 'aria-labelledby': 'rsx-a-title' });
   const search = createSearch('rsx-a-search');
@@ -150,7 +151,14 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
         return h('td', { class: `rsv-num rsv-c-${k}` + (isNum(c.v) ? '' : ' rsv-na'), title: isNum(c.v) ? null : c.why },
           isNum(c.v) ? h('span', { class: 'rsx-mono' + (k === 'R' ? '' : ' rsx-' + signClass(c.v)), text: fmtOf(k)(c.v) }) : h('span', { class: 'rsv-na-v' }, NA, h('span', { class: 'rsx-sr', text: `: ${c.why}` })));
       });
-      const tr = h('tr', { class: 'rsv-row', 'data-id': r.id }, h('th', { scope: 'row', class: 'rsv-first' }, pinBtn, name), ...tds);
+      // Open chart and Open stock card on every stock row (owner, 15 Dec 2026): both open a new tab straight from the
+      // row, so this page keeps its sort, scope, pins, selection and scroll, and nothing here is redrawn. + stays the
+      // pin alone; the name still selects the stock on the chart. Each action reads the newest view (V) when pressed,
+      // so a row kept from an earlier reading never opens a stale day.
+      const acts = r.kind === 'stock' ? h('td', { class: 'rsv-open' },
+        h('button', { type: 'button', class: 'rsx-btn rsx-btn-quiet rsv-act', 'aria-label': `Open ${r.id} chart in a new tab`, title: `Open ${r.id} chart`, onclick: (e) => { e.stopPropagation(); openChart(r.id); } }, 'Chart'),
+        h('button', { type: 'button', class: 'rsx-btn rsx-btn-quiet rsv-act', 'aria-label': `Open ${r.id} stock card in a new tab`, title: `Open ${r.id} stock card`, onclick: (e) => { e.stopPropagation(); openStock(r.id, V); } }, 'Stock card')) : null;
+      const tr = h('tr', { class: 'rsv-row', 'data-id': r.id }, h('th', { scope: 'row', class: 'rsv-first' }, pinBtn, name), ...tds, acts);
       tr.addEventListener('pointerenter', () => plot.highlight(r.id, true));
       tr.addEventListener('pointerleave', () => plot.highlight(r.id, false));
       out.set(r.id, { tr, pinBtn, r });
@@ -170,7 +178,8 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
     const s = cleanSort(V.sort), n = D.rows.length;
     put(ledgerHead, h('h3', { id: 'rsv-ledger-title', text: V.scope === 'stocks' ? (V.group ? `${V.groupLabel} constituents` : 'Stocks ranked') : 'Sectors ranked' }),
       h('span', { class: 'rsv-sec-note', text: `${n} · ${sortLabel(s)} · N/A last` }));
-    put(thead, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first' }, h('span', { text: V.scope === 'stocks' ? 'Stock' : 'Sector' })), ...SORTABLE.map((k) => sortHead(k, s, V.horizon === (k === 'rs5' ? 5 : k === 'rs20' ? 20 : 0) ? ' rsv-hz' : ''))));
+    put(thead, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first' }, h('span', { text: V.scope === 'stocks' ? 'Stock' : 'Sector' })), ...SORTABLE.map((k) => sortHead(k, s, V.horizon === (k === 'rs5' ? 5 : k === 'rs20' ? 20 : 0) ? ' rsv-hz' : '')),
+      V.scope === 'stocks' ? h('th', { scope: 'col', class: 'rsv-open' }, h('span', { class: 'rsx-sr', text: 'Open' })) : null));
     if (setsModel !== V.model) { sets.clear(); setsModel = V.model; cur = null; }
     const sk = V.scope + '|' + (V.groupId || '');
     let S = sets.get(sk);
@@ -178,7 +187,8 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
     const order = s.key + '|' + s.dir;
     if (cur !== S || S.order !== order) {
       if (S.order !== order) { S.order = order; S.rows = sorted([...S.trs.values()], s, (x) => x.r).map((x) => x.tr); }
-      tbody.replaceChildren(...S.rows);
+      // an empty reading says so in the table, never as a bare header (Stocks ranked readiness, 15 Dec 2026)
+      tbody.replaceChildren(...(S.rows.length ? S.rows : [emptyRow()]));
       cur = S; trs = S.trs; hotRow = null;
     }
     table.dataset.hz = String(V.horizon);
@@ -189,6 +199,11 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
     if (S.focus !== V.focus) { S.trs.get(S.focus)?.tr.classList.remove('rsv-on'); S.trs.get(V.focus)?.tr.classList.add('rsv-on'); }
     if (S.hz !== V.horizon) for (const { tr, r } of S.trs.values()) tr.classList.toggle('rsv-off', !!r.why || !isNum(r.x[V.horizon]));
     Object.assign(S, { pins, full, focus: V.focus, hz: V.horizon });
+  }
+  function emptyRow() {
+    const noun = V.scope === 'stocks' ? (V.group ? `${V.groupLabel} stocks` : 'stocks') : 'sectors';
+    return h('tr', { class: 'rsv-empty' }, h('td', { colspan: String(SORTABLE.length + (V.scope === 'stocks' ? 2 : 1)), role: 'status',
+      text: `No ${noun} in the reading for ${V.model.session}.` }));
   }
   function hoverRow(p) {
     if (hotRow) hotRow.classList.remove('rsv-hot');
@@ -211,7 +226,7 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
       groupBar.hidden = false;
     } else { put(groupBar); groupBar.hidden = true; }
     const r = V.focusRec;
-    if (!r) { put(focusBar, h('p', { class: 'rsv-hint', text: 'Select a row or a point to see its values. Pin up to four to compare them.' })); return; }
+    if (!r) { put(focusBar, h('p', { class: 'rsv-hint', text: 'Nothing selected.' }), pulseInfo('rsv-focus-info', 'Selecting and pinning', 'Select a row or a point to see its values.', `Pin up to ${MAX_PINS} to compare them side by side.`)); return; }
     const on = V.pins.includes(r.id), full = !on && V.pins.length >= MAX_PINS;
     const val = (k) => { const c = cell(r, k); return h('span', { class: 'rsv-fv' }, h('span', { class: 'rsv-fk', text: METRICS[k].label }), h('b', { class: 'rsx-mono' + (isNum(c.v) && k !== 'R' ? ' rsx-' + signClass(c.v) : '') + (isNum(c.v) ? '' : ' rsv-na-v'), text: fmtOf(k)(c.v), title: c.why || null })); };
     const why = r.why || (isNum(r.x[V.horizon]) ? null : 'no_x');
@@ -265,7 +280,12 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
           h('caption', { class: 'rsx-sr', text: `Pinned ${noun}, with differences from ${ref ? ref.name : 'the reference'}` }),
           h('thead', {}, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first', text: V.scope === 'stocks' ? 'Stock' : 'Sector' }), ...SORTABLE.map((k) => sortHead(k, s)), h('th', { scope: 'col', class: 'rsv-acts' }, h('span', { class: 'rsx-sr', text: 'Actions' })))),
           h('tbody', {}, ...rows.map(tr)))),
-      h('p', { class: 'rsv-cmp-note', text: `All values from daily snapshot ${C.snapshot} of ${dayLong(C.session)}, against the equal-weight market. RS is a relative log return in %; Δ is the difference from ${ref ? ref.name : 'the reference'} in log percentage points (log pp), not a % return. Atlas R is a robust score; Δ R is in R units.` }),
+      h('div', { class: 'rsv-cmp-foot' },
+        h('p', { class: 'rsv-cmp-note', text: `All values from daily snapshot ${C.snapshot} of ${dayLong(C.session)}, against the equal-weight market.` }),
+        pulseInfo('rsv-cmp-info', 'Reading the differences',
+          { ul: [[{ b: 'RS' }, ' is a relative log return in %.'],
+            [{ b: 'Δ' }, ` is the difference from ${ref ? ref.name : 'the reference'} in log percentage points (log pp), `, { u: 'not a % return' }, '.'],
+            [{ b: 'Atlas R' }, ' is a robust score; Δ R is in R units.']] })),
       V.pins.length === 1 ? h('p', { class: 'rsv-empty', text: `Pin one more ${noun === 'stocks' ? 'stock' : 'sector'} to see differences.` }) : null);
   }
 
@@ -286,7 +306,9 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
       root.setAttribute('class', `rsx rsx-a rsv rsv-${V.layout === 'a' ? 'a' : 'b'}`);
       header(); search.update(V, D ? D.search : null); context();
       if (!D) {
-        take.textContent = ''; put(gate, refusal(V, 'rsx-a-gate')); stage.hidden = true; put(foot); plot.update(V, null); hoverRow(null); return;
+        take.textContent = ''; put(gate, refusal(V, 'rsx-a-gate')); stage.hidden = true; put(foot); plot.update(V, null); hoverRow(null);
+        tbody.replaceChildren(); cur = null; trs = new Map();   // no rows of an earlier reading stay in the page, even hidden
+        return;
       }
       put(gate); stage.hidden = false;
       take.textContent = takeaway(V, D);

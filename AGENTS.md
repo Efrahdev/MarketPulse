@@ -216,3 +216,67 @@ Long NSE sector names show as unique aliases (Auto, FMCG, IT, Financials, Oil & 
   `progress` (queued, reading, building, failed) into the not-ready status and logs each phase.
 - Tests: `Progress`, the engine order check in `test_atlas_latest`, DuckDB cold test in `EngineOffTheLock`.
 - Unchanged: kernels, gates, `atlas.code_version()`, serving rules, admission order. Finish time is not bounded.
+
+### Claude candidate 25: Atlas under the map in a latest-only release (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, live check of the visual refactor): remove the explanatory text and dead space under the radar, keep
+  the guidance in the existing (i), keep one concise data notice, keep Sectors by stage and Leadership Migration.
+- Change (view and CSS only): `#crossSec` hidden when `M.latestOnly`, `.rlow` hidden when the pick card is also
+  hidden, a lone pick card takes the full row; `#fleg` gap lines become one notice; latest-only reason added to the
+  map's (i) note. Tests in `tests/atlas.test.mjs`.
+- Unchanged: kernels, gates, `atlas.code_version()`, publication, routes, ladder, Not plotted list, Evidence.
+- Open: the live overlay's own `atlas.js` was not in the repository; confirm on the PC that it matches the branch
+  base before applying.
+
+### Claude candidate 26: Home RVOL, Price expand and Stocks ranked row actions (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner, after Dot's copied-data Windows run of PR #49 with the PR #50 harness): a narrow release candidate for
+  RVOL, the NIFTY Price expand and the Stocks ranked Chart and Stock card actions, apart from the unproven stock-card
+  speed change, with the patch, prerequisite and object hashes, a validation checklist and rollback steps.
+- Change: branch `release/owner-three-rc` = PR 48's head `d701361` + PR #49's first three commits + docs. Files:
+  `market_view.py`, `approved-pulse.js`, `approved-pulse-style.js`, `rotation.js`, `rs-desk.js`,
+  `rotation-desk.css`, `perf.js`, new `scripts/rvol_trace.py`, and their tests.
+- Unchanged: `server.py`, `shared_reads.py`, `stocks.js`, `stockcharts.js`, `app.js`, Setup, Atlas, headings and type.
+  The stock-card speed change stays in draft (PR #49 and #50).
+- Apply only where each changed file's live blob equals its `d701361` blob; otherwise a three-way merge and review.
+  The build id changes, so stored finished days rebuild once (again on rollback). Rollback: the reverse patch or the
+  backed-up files, then the usual restart. Production apply, restart and validation are Dot's.
+- RVOL follow-up (owner, mixed reference history): the legacy value is kept wherever defined; only a scan blank
+  because of an earlier gap today gets a coverage-matched value (`rvol_recovered`); OI unchanged. Supersedes the
+  per-bucket RVOL in PR #49's first commit; the patch and hashes of the first cut of this candidate are void.
+
+### Claude candidate 27: Stocks ranked readiness (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner): a durable fix for Stocks ranked readiness, not a UI workaround; find the real source of the Atlas 503
+  seen beside a 200 workspace in the 14 Dec preview; keep the gate; clear reasons instead of an empty table; never mix
+  snapshots; tests for publish, restart, stale or mismatched data and recovery; Chart, Stock card and + on a
+  populated ranking. Separate from RVOL, the NIFTY modal and the stock-card speed work.
+- Cause (code): four 503 reasons in `atlas.Store._reply`; after a restart the map is rebuilt in memory, and the build
+  waited up to 10 s at each pause point behind `history`/`warm` with no total cap (the day store refiles every
+  finished day under `history` after a new build). The preview's own body is still to be read on Windows.
+- Design: cap only the Atlas build's total wait behind bulk work (60 s); keep its yield to requests, pre-builds and
+  the collector; expose build progress on the version tick; name phase, times and failure reasons on the page; clear
+  earlier rows on refusal. Rejected: persisting the map across restarts (its inputs cannot be re-checked without the
+  full read, so it could show older data as current) and loosening the gate.
+- Branch `fix/rs-ranked-readiness` on `release/owner-three-rc` (`d3bbbf2`); code commit `53bf60f`. Files:
+  `admission.py`, `intelligence/atlas.py`, `rs-model.js`, `rs-desk.js`, tests. Receipts and rollback in the changelog.
+- Review follow-up (independent review, 15 Dec): the bulk budget is now charged per stretch of the wait, re-read as
+  work starts and stops (the first cut classified a pause once). The per-pause 10 s limit behind requests, pre-builds
+  and the collector is unchanged and is now stated as such. Five mixed-workload tests added. Whether this delay caused
+  the 14 Dec 503 stays unproven until the preview's refusal body is read.
+### Claude candidate 28: RVOL forming-bucket contract, versioned and opt-in (15 Dec 2026; unreleased, no approval recorded)
+
+- Ask (owner): keep the MPZ-verified RVOL candidate `d3bbbf2` as it is; separately design and test a durable
+  forming-bucket contract that tells an in-progress bucket from a historical gap and keeps the current session out of
+  historical references; report exact differences and propose a versioned migration rather than change the metric.
+- Cause: contract 1 counts any short newest bucket by the minute (`bar is bars[-1]`), also after its slot ended or the
+  session closed, and its forming reference reads `volumes[slot - 1]`, which already ends with today's own value.
+- Design: `rvol_contract()` (config `"rvol_contract"`, default 1, unchanged). Contract 2 counts by the minute only
+  while the slot is open in the live session, blanks other short buckets, and drops today's entry from the forming
+  reference; RVOL only. A non-default contract joins the day-store fingerprint (`day_store.build_parts`).
+- Branch `fix/rvol-forming-bucket` on `d3bbbf2`; code commit `3539f6b`. Tests: `tests/test_rvol_contract.py` 13/13,
+  `tests/test_rvol.py` 14/14; the related suites' DuckDB-only errors are the same 44 before and after.
+- Migration and rollback: merge with contract 1 (no value changes); Dot runs `scripts/rvol_trace.py --backup
+  --contracts` on a backup copy; with the owner's approval set the key to 2 and restart (stored days rebuild once);
+  roll back by removing the key and restarting. Production apply, restart and validation are Dot's.
+

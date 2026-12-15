@@ -6,6 +6,7 @@
 // signed contributions, weights, missing inputs, selection reasons) and the sources (verification).
 import { api, h, v, isNum } from './core.js';
 import { openTab } from './links.js';
+import { pulseInfo } from './util.js';
 import { BUCKET, LABEL, GROUP_STATE, reasonText, sg, nf, pickedDate } from './rotation.js';
 
 const cache = new Map();   // url -> promise (kept for two minutes: a new generation arrives at most every 15)
@@ -139,7 +140,8 @@ function impulseLine(x) {
   if (!x.provisional) return null;
   if (!imp || imp.score == null) return h('p', { class: 'bx-s', text: `Rotation Impulse: ${imp?.note || st?.detail || 'not available for this reading'}.` });
   const comps = Object.entries(imp.components).map(([k, c]) => `${IMP[k] || k} ${c.score == null ? 'n/a' : Math.round(c.score)}`).join(' · ');
-  return h('p', { class: 'bx-s' }, h('b', { text: `Rotation Impulse ${nf(imp.score)}` }), h('span', { text: `  (50 = neutral; same-time calibration over ${st?.history_sessions ?? '–'} sessions, slot ${st?.slot ?? '–'}). ${comps}${imp.note ? ' · ' + imp.note : ''}. A diagnostic, not part of any score.` }));
+  return h('p', { class: 'bx-s' }, h('b', { text: `Rotation Impulse ${nf(imp.score)}` }), h('span', { text: `  ${comps}${imp.note ? ' · ' + imp.note : ''}` }),
+    pulseInfo('si-impulse-info', 'Rotation Impulse', { p: [{ b: '50 = neutral.' }, ` Same-time calibration over ${st?.history_sessions ?? '–'} sessions, slot ${st?.slot ?? '–'}.`] }, 'A diagnostic, not part of any score.'));
 }
 
 /** A deterministic summary of the evidence. No forecast, no claim about who is buying. */
