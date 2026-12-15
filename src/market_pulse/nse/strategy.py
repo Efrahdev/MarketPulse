@@ -180,11 +180,16 @@ def run(con) -> int:
                                 "futures_flags": x["_card"].get("futures_flags"), "shares": x["_card"].get("shares"),
                                 "notional_rupees": x["_card"].get("notional_rupees"),
                                 "risk_rupees": x["_card"].get("risk_rupees"),
-                                "not_executed": x["_card"].get("not_executed")} for x in cdf.to_dict("records")])
+                                "not_executed": x["_card"].get("not_executed"),
+                                "event_state": x["_card"].get("event_state"),
+                                "conviction_coverage": x["_card"].get("conviction_coverage"),
+                                "conviction_weights": x["_card"].get("conviction_weights")} for x in cdf.to_dict("records")])
             con.register("_s", st)
             con.execute("INSERT INTO strategy.candidate_state (run_id, as_of, symbol, side, playbook, state, futures_flags, "
-                        "shares, notional_rupees, risk_rupees, not_executed) SELECT run_id, as_of, symbol, side, playbook, "
-                        "state, futures_flags, CAST(shares AS INTEGER), notional_rupees, risk_rupees, not_executed FROM _s")
+                        "shares, notional_rupees, risk_rupees, not_executed, event_state, conviction_coverage, "
+                        "conviction_weights) SELECT run_id, as_of, symbol, side, playbook, state, futures_flags, "
+                        "CAST(shares AS INTEGER), notional_rupees, risk_rupees, not_executed, event_state, "
+                        "CAST(conviction_coverage AS DOUBLE), conviction_weights FROM _s")
             con.unregister("_s")
         if len(plans):
             tp = plans.copy()
@@ -242,8 +247,10 @@ def card(k: dict, c: dict) -> dict:
             "p_low", "p_high", "break_even", "independent", "cases", "playbook_cases", "playbook_rate", "ev_r", "lots", "lot_size", "risk_rupees",
             "sector", "decision", "reject_reason", "veto", "notes", "trigger_text", "provisional", "score_band", "flags", "why",
             "state", "shares", "notional_rupees", "not_executed", "ev_per_trade", "ev_low", "ev_high", "ev_signals",
-            "ev_filled"]
+            "ev_filled", "conviction_coverage", "event_state"]
     out = {x: k.get(x) for x in keep}
+    w = k.get("conviction_weights")
+    out["conviction_weights"] = json.loads(w) if isinstance(w, str) else w
     out["state"] = out["state"] or "observed"
     out["futures_flags"] = E.futures_flag_text(k.get("futures_flags"), c)
     out["playbook_name"] = E.playbook_name(k.get("playbook"), k.get("side"))
@@ -339,7 +346,13 @@ def snapshot(f, tide, cdf, odds, outc, open_rev, as_of, run_id, c, executions=No
     n_days = f.trade_date.nunique()
     gaps = [
         "Implied volatility (IV rank) is not in NSE's files yet: its weight is shared out.",
-        "Results dates are not downloaded: fill 5_scripts\\strategy\\results_calendar.csv, or check each card's results date yourself.",
+        "Results dates are not downloaded: fill config\\results_calendar.csv. Each card's event state is detected (a "
+        "result inside the holding window: vetoed), verified none (the calendar lists the stock's next result after the "
+        "window) or unknown (check the date yourself); an unknown event is never authorised.",
+        f"Conviction is ranked against complete scores (all four ingredients) over the last "
+        f"{c['percentile'].get('conviction_rank_sessions', 60)} sessions; each card shows the share of the ingredients "
+        f"its score covers and the weights it really used, and a score below "
+        f"{c['vetoes'].get('min_conviction_coverage', 1.0):.0%} coverage is vetoed.",
         "OI carried to the close is not read yet: its weight is shared out.",
         f"Odds come from {n_days} sessions of history only, counted as independent cases (overlapping trades once), "
         f"on a prior at break-even: no playbook can act below {c['odds']['min_independent_cases']} independent cases.",

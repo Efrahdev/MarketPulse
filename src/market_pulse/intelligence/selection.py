@@ -20,6 +20,11 @@ Common gates: eligible and valid today, data coverage >= 80, entry quality >= 65
 participation >= 55 when valid, a qualifying setup, sector not confirmed weakening. The F&O ban is a futures flag
 (reason code futures_flag_fno_ban), not a gate: cash is the execution instrument (plan B2, 15 Dec 2026).
 
+Group breadth confirms a stock from its peers only (plan B4, 15 Dec 2026): the leadership breadth and the emerging
+breadth change are recomputed without the stock (leave-one-out) and need at least `min_confirming_peers` peers, or
+the group test fails with the reason too_few_peers_to_confirm. The group's own breadth, as shown for the group,
+keeps every member.
+
 Primary group: the industry; the sector only when the industry is structurally too small (fewer than the
 configured eligible members). An industry that is big enough but lacks today's evidence is not replaced: the
 stock then fails the group test with that reason.
@@ -176,6 +181,8 @@ def evaluate(result, t, cfg=None, settings=None):
         return arr
 
     gE, gM, gP, gAcc, gBc, gB = (np.full(N, np.nan) for _ in range(6))
+    gN, gK, gC = (np.full(N, np.nan) for _ in range(3))      # valid members, outperformers, breadth-change cohort
+    member_then = np.zeros(N, dtype=bool)
     gState, gName, gId = [None] * N, [None] * N, [None] * N
     sector_state = [None] * N
     sec_ev = result.evidence["sector"]
@@ -184,6 +191,9 @@ def evaluate(result, t, cfg=None, settings=None):
             continue
         gE[j], gM[j], gP[j] = gval(level, "emergence")[g], gval(level, "momentum")[g], gval(level, "participation")[g]
         gAcc[j], gBc[j], gB[j] = (gval(level, k, "ev")[g] for k in ("acceleration", "breadth_change_5", "breadth_20"))
+        gN[j], gK[j], gC[j] = (gval(level, k, "ev")[g] for k in ("valid_members", "outperforming_20", "breadth_cohort_5"))
+        ev_l = result.evidence[level]
+        member_then[j] = t >= 5 and bool(ev_l.matrix_at(t - 5)[g][j])
         gState[j] = result.states[level][0][t][g]
         gName[j], gId[j] = result.evidence[level].names[g], result.evidence[level].ids[g]
         gs = g if level == "sector" else other
@@ -208,10 +218,26 @@ def evaluate(result, t, cfg=None, settings=None):
     entry_risk = _ge(Q, com["min_entry_quality"]) & (_gt(com["max_risk"] - R, 0))  # unknown risk fails
     setup_ok = has_setup if com["require_setup"] else np.ones(N, dtype=bool)
 
-    # group tests
-    g_em = _ge(gE, em["min_group_emergence"]) & _gt(gAcc, 0) & _ge(gBc, em["min_group_breadth_change_pp"]) & \
+    # group tests. Plan B4: the group's breadth confirms a stock from its peers only (leave-one-out) and needs at
+    # least min_confirming_peers of them; the group's own breadth (shown for the group) keeps every member.
+    peers_min = com.get("min_confirming_peers", 3)
+    rs20_then = fv["rs_market_20"][t - 5] if t >= 5 else np.full(N, np.nan)
+    own_now = (result.eligible[t] & np.isfinite(rs20)).astype(float)
+    # the stock's place in the fixed cohort, exactly as aggregation.build counts it (the static-matrix path does not
+    # ask for eligibility 5 sessions ago)
+    legacy = result.evidence["sector"].matrix.ndim == 2
+    was_eligible = np.ones(N, dtype=bool) if legacy else (result.eligible[t - 5] if t >= 5 else np.zeros(N, dtype=bool))
+    own_then = own_now * member_then * was_eligible * np.isfinite(rs20_then)
+    peers = gN - own_now
+    cohort_peers = gC - own_then
+    with np.errstate(invalid="ignore", divide="ignore"):
+        gB_peer = np.where(peers >= peers_min, (gK - own_now * (rs20 > 0)) / peers, np.nan)
+        moved = gBc / 100.0 * gC - own_then * ((rs20 > 0).astype(float) - (rs20_then > 0).astype(float))
+        gBc_peer = np.where(cohort_peers >= peers_min, moved / cohort_peers * 100.0, np.nan)
+    few_peers = ~(peers >= peers_min)
+    g_em = _ge(gE, em["min_group_emergence"]) & _gt(gAcc, 0) & _ge(gBc_peer, em["min_group_breadth_change_pp"]) & \
         (np.isnan(gP) | _ge(gP, em["min_group_participation"]))
-    g_ld = np.array([s in ld["group_states"] for s in gState]) & _ge(gB, ld["min_group_breadth"]) & \
+    g_ld = np.array([s in ld["group_states"] for s in gState]) & _ge(gB_peer, ld["min_group_breadth"]) & \
         (np.isnan(gP) | _ge(gP, ld["min_group_participation"]))
     # stock strength tests
     s_em_core = _ge(M, em["min_momentum"]) & _gt(rs5, 0) & _gt(acc, 0) & _gt(abs5, 0) & _gt(peer5, 0)
@@ -291,6 +317,8 @@ def evaluate(result, t, cfg=None, settings=None):
             "momentum": _num(M[j]), "participation": _num(P[j]), "entry_quality": _num(Q[j]), "risk": _num(R[j]),
             "data_coverage": _num(C[j]), "rs5_pct": _pct(rs5[j]), "rs20_pct": _pct(rs20[j]),
             "peer_rs20_pct": _pct(peer20[j]), "acceleration_pct": _pct(acc[j]), "extension_atr": _num(ext[j], 2),
+            "group_peers": None if not np.isfinite(peers[j]) else int(peers[j]),
+            "group_peer_breadth_pct": _pct(gB_peer[j]), "group_peer_breadth_change_pp": _num(gBc_peer[j], 2),
             "setups": setups[j],
             "reasons": reasons(j, locals()),
         })
@@ -326,6 +354,8 @@ def reasons(j, scope):
         out.append("fading_momentum_drop" if s["drop"][j] else "fading_peer_rs_turned_negative")
     if s["extended"][j]:
         out.append("extended_over_%.1f_atr" % s["ex"]["max_extension_atr"])
+    if s["few_peers"][j]:
+        out.append("too_few_peers_to_confirm")
     if s["p"].in_ban[s["t"], j]:
         out.append("futures_flag_fno_ban")
     if s["groups"][j][3]:

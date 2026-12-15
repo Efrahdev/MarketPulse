@@ -39,6 +39,10 @@ export function sessionLiveRun() {
 
 export const n = (x, d = 0) => (x === null || x === undefined || Number.isNaN(x) ? '–' : Number(x).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
 export const pct = (x) => (x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`);
+// plan B4: the results event state and the conviction's ingredient coverage, as the card shows them
+export const EVENT = { detected: 'results inside the window', verified_none: 'none in the window (verified)', unknown: 'unknown: check the date' };
+export const coverageText = (k) => (k.conviction_coverage === null || k.conviction_coverage === undefined ? '–'
+  : `${pct(k.conviction_coverage)} of the ingredients${k.conviction_coverage < 1 ? ' (incomplete)' : ''}`);
 export const symLink = (k) => h('a', { href: '#', class: 'mq-symlink', title: 'Open the stock card', text: k.symbol, onclick: (ev) => { ev.preventDefault(); openStock(k.tv_symbol || k.symbol, { page: true }); } });
 export const sideTag = (s) => h('span', { class: `mq-side ${s || 'none'}`, text: s === 'long' ? 'LONG' : s === 'short' ? 'SHORT' : '—' });
 export const prov = () => h('span', { class: 'badge mq-prov', title: 'Not yet validated: odds come from a short history. Paper trade first.', text: 'PROVISIONAL' });
@@ -80,6 +84,7 @@ export function swingCard(k, bucket) {
           k.target2 ? kv('Target 2', n(k.target2, 2)) : null, kv('Time stop', `${k.time_stop_sessions} sessions`), kv('R:R', n(k.rr, 2)),
           kv('Odds', k.p !== null && k.p !== undefined ? `${pct(k.p)} (range ${pct(k.p_low)}–${pct(k.p_high)}, break-even ${pct(k.break_even)}, ${k.playbook_cases} independent past cases)` : 'no history'),
           kv('Expected value', k.ev_r !== null && k.ev_r !== undefined ? `${k.ev_r >= 0 ? '+' : ''}${n(k.ev_r, 2)}R` : '–'),
+          kv('State', k.state || 'observed'), kv('Coverage', coverageText(k)), kv('Results', EVENT[k.event_state] || '–'),
           kv('Size', k.shares ? `${k.shares} shares, paper (risk ₹${n(k.risk_rupees)}, value ₹${n(k.notional_rupees)})` : (k.not_executed || 'not sized'))),
         h('div', { class: 'mq-plan-r' }, takeButton({ symbol: k.symbol, side: k.side, playbook: k.playbook, entry: k.entry, stop: k.stop, target: k.target1, lots: k.lots, time_exit: `${k.time_stop_sessions} sessions` }))),
     h('details', { class: 'mq-det' }, h('summary', { text: 'Why: the chain' }),
