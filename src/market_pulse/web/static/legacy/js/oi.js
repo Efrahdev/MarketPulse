@@ -416,7 +416,10 @@ function patternCards(later, order, onPulse = false, rotation = null) {
     h('span', {}, h('i', { class: 'sq off' }), 'Read, not qualifying'), h('span', {}, h('i', { class: 'sq miss' }), 'Not uploaded'),
     h('span', {}, h('i', { class: 'ln' }), '100% = its own average'),
     h('span', { class: 'oc-dvk' }, h('i', { class: 'pl' }), 'Divergence: price', h('i', { class: 'ol' }), 'net OI', h('i', { class: 'bd' }), `OI within ±${PAT_DEF.div_oi_max}%`),
-    h('span', { class: 'oc-lnote', text: 'Peak, Latest and OV are % of their own average · Open → close is today\'s open to this candle\'s close · Patterns may overlap, so the counts do not add up · Click a column to sort, a title to fold the card, a row to open the stock card' }));
+    pulseInfo('oi-legend-info', 'Reading these cards',
+      { ul: [[{ b: 'Peak, Latest and OV' }, ' are % of their own average.'], [{ b: 'Open → close' }, ' is today\'s open to this candle\'s close.'],
+        ['Patterns may overlap, so the counts do not add up.']] },
+      { h: 'Using them' }, { ul: [['Click a column to sort.'], ['Click a title to fold the card.'], ['Click a row to open the stock card.']] }));
   return h('div', { class: 'oc-stack' }, ...order.map(card), legend || null);
 }
 

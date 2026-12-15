@@ -83,7 +83,7 @@ A local NSE analytics app for one Windows 11 laptop (i5-1335U, 16 GB RAM, NVMe S
 ## Dashboard and chart
 
 - **Dashboard** (`web/static/legacy/`): tabs Home, Relative Strength (internal id `rotation`), Atlas, Sectors, All Stocks, Setup, plus the stock card. The date picker opens every stored session.
-- **Type and layout** (owner brief, 15 Dec 2026): `legacy/type.css`, linked last, is the one type system for every tab: numbers in 'MP Digits' (the computer's own Arial Bold, digits only, as on the Home timeline), text in Rubik, one size scale and one page-heading token. Explanations sit behind small (i) notes (`pulseInfo` in `util.js`), not on the page. Home: Momentum, Participation, a compact Price card, then OI · RVOL; one PD strip (PDH, PDV, PDL, RVOL) above the cards. Atlas: the map beside Sectors by stage (every sector, no inner scroll, matching edges), an expand button opens the map at about 90% of the screen.
+- **Type and layout** (owner brief, 15 Dec 2026): `legacy/type.css`, linked last, is the one type system for every tab: numbers in 'MP Digits' (the computer's own Arial Bold, digits only, as on the Home timeline), text in Rubik, one size scale and one page-heading token. Explanations sit behind small (i) notes (`pulseInfo` in `util.js`), not on the page. Home: Momentum, Participation, a compact Price card (NIFTY 50's own 15-minute candles with the median stock line), then OI · RVOL; one PD strip (PDH, PDV, PDL, RVOL) above the cards. Atlas: the map beside Sectors by stage (every sector, no inner scroll, matching edges), an expand button opens the map at about 90% of the screen.
 - **Refresh**: `legacy_view.version` moves once per `dashboard_refresh_minutes` (5, `config/dashboard_rules.json`) during the session, and on corrections, uploads, nightly runs and restarts.
 - **Publish before showing** (`web/prebuild.py`): when the version moves, the products pages asked for in the last 15 minutes are rebuilt in the background. Pages see the new version only once those are built (`Prebuild.shown`, at most a 90 s hold), so a reload is answered from memory.
 - **Kept replies** (`server.plan`), **day store** (`web/day_store.py`, finished days kept on disk by fingerprint), **kept walk** (`market_view.PastFold`) and **shared reads** (`web/shared_reads.py`, one build per lane) keep request-time work small.
@@ -114,7 +114,7 @@ GitHub Actions (`.github/workflows/tests.yml`) runs both suites on every push an
     python -m unittest discover -s tests
     node --test tests/*.mjs
 
-Browser checks against a running copy: `scripts/rs_browser_check.py`, `scripts/atlas_browser_check.py`, `scripts/ui_refactor_browser_check.py --base <offline preview>` (type, Home cards, PD strip, Atlas panel and expanded map; screenshots in both themes).
+Browser checks against a running copy: `scripts/rs_browser_check.py`, `scripts/atlas_browser_check.py`, `scripts/ui_refactor_browser_check.py --base <offline preview> --compare <main preview>` (type, Home cards, PD strip, Price candles, Atlas panel and expanded map, numeric and latency parity with main; screenshots in both themes); `scripts/ui_refactor_preview.py` builds the two isolated previews.
 
 ### Relative Strength: isolated QA
 

@@ -8,7 +8,7 @@ import {pulseSectorDatasets} from './participation-ruler.js';
 import {sessionLiveRun} from './strategy.js';
 import {approvedCSS,approvedMarkup,approvedMastCSS} from './approved-pulse-style.js';
 
-const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)';
+const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)',MED='var(--series-med, #2962FF)';
 /* Round axis step (1, 2 or 5 x 10^n), the same rule the stock-detail chart uses. */
 const niceStep=r=>{const e=10**Math.floor(Math.log10(r)),f=r/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e;};
 const PL=49,PR=44,ink='var(--ink-primary)',muted='var(--ink-muted)',up='var(--pos-solid)',down='var(--neg-solid)',oi='var(--series-oi)',price='var(--series-price-neg)',rv='var(--series-rvol)';
@@ -55,6 +55,18 @@ export function applyPulseNumbers(root){
 /* Previous-day level rows for the PD strip. Same arithmetic as the former levels card, unchanged:
    share = qualifying / valid readings; the change is the qualifying-count difference against the previous reading,
    shown only when the valid base moved by at most 10% (otherwise n/c). Pure, so tests can pin it. */
+/** NIFTY 50's own 15-minute candles from the Home payload (the benchmark record's candle_open/high/low and close,
+ * as % of its previous close), so the Price card draws real OHLC; no candle is made up. A scan without all four
+ * values, or without a previous close, has no candle. */
+export function indexCandles(rec,ts){
+  const out=new Map();if(!rec)return out;
+  for(const t of ts){
+    const pc=val(rec,'pd_close',t),o=val(rec,'candle_open',t),h=val(rec,'candle_high',t),l=val(rec,'candle_low',t),c=val(rec,'close',t);
+    if(!(isNum(pc)&&pc>0&&isNum(o)&&isNum(h)&&isNum(l)&&isNum(c)))continue;
+    const p=z=>100*(z/pc-1);out.set(t,{o:p(o),h:p(h),l:p(l),c:p(c),up:c>=o});
+  }
+  return out;
+}
 export function pdItems(rows){
   return rows.map(r=>{
     const share=isNum(r.k)&&r.n>0?100*r.k/r.n:null,was=isNum(r.pk)&&r.pn>0?100*r.pk/r.pn:null;
@@ -201,6 +213,7 @@ export function approvedPulse(a,later,{keyRows}){
   const read=t=>t>=0?st(group,t):{};
   const scan=t=>raw.scans[t]?.range||raw.scans[t]?.label||raw.scans[t]?.time||'—';
   const pts=ts.map(t=>({t,x:raw.xs[t],q:read(t)})),xs=pts.map(p=>p.x);
+  const candles=indexCandles(raw.benchBy?.NIFTY,ts);
   if(UI.day!==state.dayKey){UI.day=state.dayKey;UI.expanded.steady.clear();UI.expanded.unusual.clear();state.oi.pulseSector=null;}
   const root=node('section',{class:'approved-pulse-host','aria-label':'Market vital signs and OI by sector'});
   root.dataset.palette=store.get('pulsePalette','cobalt')==='classic'?'classic':'cobalt';
@@ -267,7 +280,9 @@ export function approvedPulse(a,later,{keyRows}){
     {p:['Select a label to open the qualifying stocks. Hover an item for its counts.']}));
   $('footInfoSlot').replaceChildren(pulseInfo('pulse-chart-help','Using the charts',
     {ul:[['Hover a chart to scrub through the session.'],['Click a candle to select that reading.'],[{k:'\u2190'},' ',{k:'\u2192'},' step between readings when a chart has focus.'],[{k:'Esc'},' returns to the live reading.']]},
-    {p:['With candles picked, the curves still show the whole session for context.']}));
+    {p:['With candles picked, the curves still show the whole session for context.']},
+    {h:'Price card'},{ul:[[{b:'Candles'},': NIFTY 50\u2019s own 15-minute open, high, low and close, as % of its previous close.'],
+      [{b:'Line'},': the median stock\u2019s price % on the day, the badge\u2019s reading. A median of many stocks has no open, high or low of its own, so it stays a line.']]}));
   const setText=(id,text)=>{const el=$(id);el.textContent=text??'';applyPulseNumbers(el);};
   function badge(id,text,tone='neutral'){const el=$(id);el.className='status-chip mono '+tone;setText(id,text);}
   function structural(t,q){
@@ -314,7 +329,7 @@ export function approvedPulse(a,later,{keyRows}){
       }else if(k===3){
         // Compact Price card, drawn like the stock-detail price pane: faint hour verticals, a few round levels on the
         // left, the signed median line with a light wash, and the last value tagged on the right axis.
-        const vals=pts.map(p=>p.q.med).filter(isNum),lo0=Math.min(0,...vals),hi0=Math.max(0,...vals),span0=Math.max(.2,hi0-lo0);
+        const vals=[...pts.map(p=>p.q.med),...[...candles.values()].flatMap(k=>[k.h,k.l])].filter(isNum),lo0=Math.min(0,...vals),hi0=Math.max(0,...vals),span0=Math.max(.2,hi0-lo0);
         const step=niceStep(span0/3),lo=Math.floor((lo0-span0*.06)/step)*step,hi=Math.ceil((hi0+span0*.06)/step)*step,y=scale(lo,hi),zero=y(0);
         for(let t=Math.ceil(open/60)*60;t<close;t+=60){const xx=PL+(t-open)/(close-open)*(w-PL-PR);el('line',{x1:xx,x2:xx,y1:top,y2:bottom,stroke:'var(--p-grid)','stroke-opacity':.7});}
         for(let z=lo;z<=hi+step/2;z+=step)grid(y(z),fmt(Math.abs(z)<1e-9?0:z,step<.1?2:1)+'%',Math.abs(z)<1e-9);
@@ -324,7 +339,17 @@ export function approvedPulse(a,later,{keyRows}){
           s('rect',{x:PL,y:from,width:w-PL-PR,height:Math.max(0,height)},clip);
         }
         const pp=pts.map(p=>isNum(p.q.med)?[x(p.t),y(p.q.med)]:null);
-        for(const segment of lineSegments(pp,xs,tf)){
+        if(candles.size){
+          // NIFTY 50 candles (TradingView colours) with the median stock drawn over them as one neutral line.
+          const W=Math.max(1,pitch*.62);
+          for(const p of pts){const k=candles.get(p.t);if(!k)continue;const cx=x(p.t),col=k.up?CUP:CDN,b=s('g',{class:'idx-candle'},svg);
+            s('line',{x1:cx,x2:cx,y1:y(k.h),y2:y(k.l),stroke:col,'stroke-width':1},b);
+            const y1=y(Math.max(k.o,k.c)),y2=y(Math.min(k.o,k.c));s('rect',{x:cx-W/2,y:y1,width:W,height:Math.max(1,y2-y1),fill:col},b);}
+          for(const segment of lineSegments(pp,xs,tf)){
+            if(segment.length===1){el('circle',{cx:segment[0][0],cy:segment[0][1],r:1.5,fill:MED});continue;}
+            el('polyline',{points:segment.map(p=>p.join(',')).join(' '),fill:'none',stroke:MED,'stroke-width':1.5,'stroke-linejoin':'round','stroke-linecap':'round'});
+          }
+        }else for(const segment of lineSegments(pp,xs,tf)){
           if(segment.length===1){el('circle',{cx:segment[0][0],cy:segment[0][1],r:1.5,fill:segment[0][1]<=zero?CUP:CDN});continue;}
           const line=segment.map(p=>p.join(',')).join(' ');
           const area=line+' '+segment.at(-1)[0]+','+zero+' '+segment[0][0]+','+zero;
@@ -334,10 +359,11 @@ export function approvedPulse(a,later,{keyRows}){
             el('polyline',{points:line,fill:'none',stroke:colour,'stroke-width':1.5,'clip-path':clip,'stroke-linejoin':'round'});
           }
         }
-        const lastP=[...pts].reverse().find(p=>isNum(p.q.med));
-        if(lastP){const yy=Math.max(top+7,Math.min(bottom-7,y(lastP.q.med))),col=lastP.q.med>=0?CUP:CDN;
+        const lastK=[...pts].reverse().map(p=>candles.get(p.t)).find(Boolean),lastP=[...pts].reverse().find(p=>isNum(p.q.med));
+        const tagV=lastK?lastK.c:lastP?lastP.q.med:null;
+        if(isNum(tagV)){const yy=Math.max(top+7,Math.min(bottom-7,y(tagV))),col=lastK?(lastK.up?CUP:CDN):tagV>=0?CUP:CDN;
           el('rect',{x:w-PR+2,y:yy-8,width:PR-4,height:16,rx:2,fill:col});
-          el('text',{x:w-PR/2,y:yy,fill:'#fff','font-weight':600,class:'pulse-axis-number price-tag','dominant-baseline':'central','text-anchor':'middle',text:fmt(lastP.q.med,2)});}
+          el('text',{x:w-PR/2,y:yy,fill:'#fff','font-weight':600,class:'pulse-axis-number price-tag','dominant-baseline':'central','text-anchor':'middle',text:fmt(tagV,2)});}
       }else{
         const max=Math.max(.25,...pts.map(p=>p.q.oi_med).filter(isNum).map(Math.abs)),bound=Math.ceil(max*1.12*4)/4,y=scale(-bound,bound);
         const rvals=pts.map(p=>p.q.rvol_med).filter(isNum).map(v=>v/100),rlo=Math.max(0,Math.floor(Math.min(1,...rvals)*2)/2-.25),rhi=Math.ceil(Math.max(1,...rvals)*2)/2+.25,yr=scale(rlo,rhi);
@@ -388,6 +414,9 @@ export function approvedPulse(a,later,{keyRows}){
     setText('lgOiUp',n(q.oi_up)+'/'+n(q.oi_n));
     badge('convBadge',sc?.label||sc?.time||'—');
     badge('priceBadge',percent(q.med),hue(q.med));
+    { const k=candles.get(i),idx=$('lgIdxItem');setText('lgMed',percent(q.med));
+      setText('lgIdx',k?percent(k.c):candles.size?'—':'unavailable');idx.classList.toggle('unavailable',!candles.size);
+      idx.title=candles.size?'NIFTY 50 15-minute candle, % of its previous close':'NIFTY 50 candles are not in this day\'s data, so only the median stock line is drawn'; }
     setText('lgOi',percent(q.oi_med));setText('lgRvol',isNum(q.rvol_med)?fmt(q.rvol_med/100,2)+'×':'—');
     setText('locBadge',n(raw.stocks.filter(m=>inScope(m)).length)+(state.scope==='fo'?' F&O':' stocks'));
     for(const [id,vf] of [['lgRose','rose'],['lgFell','fell'],['lgAdded','add'],['lgReduced','red'],['lgOiUp','oiup'],['lgOi','oimed']]){

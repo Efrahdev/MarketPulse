@@ -512,7 +512,8 @@ test('A/B: pins from the ledger fill the comparison with signed differences from
   assert.ok(refRow.classList.contains('rsv-ref'), 'the first pin is the reference');
   const hdfc = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'HDFCBANK');
   assert.match(hdfc.textContent, /Δ \+5\.50 log pp/, 'RS 20D difference 3.5 − (−2.0), in log percentage points');
-  assert.match(by('rsv-cmp-note').textContent, /log percentage points \(log pp\), not a % return/);
+  assert.match(by('rsv-cmp-note').textContent, /^All values from daily snapshot .+ against the equal-weight market\.$/);  // provenance stays in view
+  assert.match(by('rsv-cmp-foot').textContent, /log percentage points \(log pp\), not a % return/);    // the definitions sit in its (i) note
   await click(hdfc.all().find((n) => n.classList.contains('rsv-mkref')));
   assert.equal(R.rvState().ref.stocks, 'HDFCBANK');
   const icici = by('rsv-cmp-table').all().find((n) => n.tagName === 'tr' && n.attrs['data-id'] === 'ICICIBANK');

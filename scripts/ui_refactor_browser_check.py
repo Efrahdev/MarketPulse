@@ -11,10 +11,16 @@ narrow viewports in both themes it opens the real app and records:
   Type   computed family, size, weight, line height and letter spacing of headings, chrome, labels and numbers on
          Home, Atlas, Relative Strength, Sectors, Stocks and Setup, and which installed font actually renders them
          (from Chrome's own font report)
+  Price  the compact Price card draws NIFTY 50's own 15-minute candles (or says plainly that they are unavailable)
+         with the median stock line
+  Parity with --compare <main preview>: Home's readings (badges, legends, PD % and changes, median price) and
+         Atlas's sector list and drift read the same on this branch and on main, over the same offline data copy;
+         and time to a drawn Home and a drawn Atlas (median of 5 loads each) is within 10% + 50 ms of main's
 It writes full-page screenshots, the expanded map, and a JSON receipt under runtime/performance/ui-refactor/
 (git-ignored).
 
-  .\\.venv\\Scripts\\python.exe -B scripts\\ui_refactor_browser_check.py --base http://127.0.0.1:<preview port>
+  .\\.venv\\Scripts\\python.exe -B scripts\\ui_refactor_browser_check.py --base http://127.0.0.1:<branch preview port> ^
+      --compare http://127.0.0.1:<main preview port>
 The live app (8766) and the Control Centre (8767) are refused. Exit 0 when every check passes, 1 otherwise.
 """
 from __future__ import annotations
@@ -104,18 +110,76 @@ def check_note(page, tag, button_js, pop_js, label):
     check(closed, f"{tag}: {label} closes on Esc")
 
 
+HOME_READY = "() => { const r = document.querySelector('.approved-pulse-host')?.shadowRoot; return !!(r && r.querySelector('#plotMomentum svg *') && r.querySelector('#sectorBody *')); }"
+# Readings shown on both main and this branch. Main's PD levels were rows in a card; here they are the strip.
+READINGS_JS = """() => { const r = document.querySelector('.approved-pulse-host').shadowRoot, t = id => r.getElementById(id)?.textContent.trim() ?? null;
+  const ids = ['momBadge','lgRose','lgFell','lgAD','lgStreak','partBadge','lgAdded','lgReduced','lgOiUp','convBadge','lgOi','lgRvol','locBadge','sectorSummarySub'];
+  const out = Object.fromEntries(ids.map(id => [id, t(id)]));
+  out.medianPrice = t('lgPrice') ?? t('lgMed');
+  const pct = [...r.querySelectorAll('.level-pct, .pd-value')].map(e => e.textContent.trim());
+  const chg = [...r.querySelectorAll('.level-right .delta-pill, .pd-delta')].map(e => e.textContent.trim().replace(/^\\((.*)\\)$/, '$1'));
+  out.pd = pct.map((p, i) => p + ' ' + chg[i]);
+  out.sectors = [...r.querySelectorAll('.sector-name')].slice(0, 40).map(e => e.textContent.trim());
+  return out; }"""
+ATLAS_JS = "() => [...document.querySelectorAll('.atlas #ladder .lr')].map(r => (r.querySelector('.nm')?.textContent.trim() || '') + ' | ' + (r.querySelector('.dir b')?.textContent.trim() || ''))"
+
+
+def timed_load(browser, url, ready, n=5):
+    """Median milliseconds from navigation to the view being drawn, over n fresh loads (a cold first load is dropped)."""
+    times = []
+    for i in range(n + 1):
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.goto(url, wait_until="commit")
+        page.wait_for_function(ready, timeout=60000)
+        ms = page.evaluate("() => performance.now()")
+        if i:
+            times.append(ms)
+        ctx.close()
+    times.sort()
+    return round(times[len(times) // 2], 1), [round(t, 1) for t in times]
+
+
+def parity(browser, base, main_url):
+    """Numbers and timings on this branch against main, both previews reading the same offline data copy."""
+    out = {}
+    for name, url in (("branch", base), ("main", main_url)):
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.goto(url + "/#pulse", wait_until="domcontentloaded")
+        page.wait_for_function(HOME_READY, timeout=60000)
+        page.wait_for_timeout(800)
+        home = page.evaluate(READINGS_JS)
+        page.goto(url + "/#atlas", wait_until="domcontentloaded")
+        page.locator(".atlas #ladder .lr").first.wait_for(timeout=60000)
+        page.wait_for_timeout(600)
+        out[name] = {"home": home, "atlas": page.evaluate(ATLAS_JS)}
+        ctx.close()
+        out[name]["home_ms"] = timed_load(browser, url + "/#pulse", HOME_READY)
+        out[name]["atlas_ms"] = timed_load(browser, url + "/#atlas", "() => !!document.querySelector('.atlas #ladder .lr')")
+    b, m = out["branch"], out["main"]
+    for key in m["home"]:
+        check(b["home"][key] == m["home"][key], f"parity: Home {key} reads the same on main and the branch ({m['home'][key]!r} vs {b['home'][key]!r})")
+    check(b["atlas"] == m["atlas"], f"parity: Atlas lists the same sectors with the same drift ({len(m['atlas'])} vs {len(b['atlas'])})")
+    for view in ("home_ms", "atlas_ms"):
+        bm, mm = b[view][0], m[view][0]
+        check(bm <= mm * 1.10 + 50, f"parity: time to a drawn {view[:-3]} {bm} ms on the branch against {mm} ms on main (median of 5)")
+    return out
+
+
 def main():
     from playwright.sync_api import sync_playwright
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="the offline preview, for example http://127.0.0.1:8890")
     ap.add_argument("--out", default="runtime/performance/ui-refactor")
     ap.add_argument("--channel", default="chrome")
+    ap.add_argument("--compare", help="a main preview over the same offline data copy, for numeric and latency parity")
     args = ap.parse_args()
-    if urlparse(args.base).port in (8766, 8767):
+    if any(urlparse(u).port in (8766, 8767) for u in (args.base, args.compare) if u):
         raise SystemExit("Refused: 8766 is the live app and 8767 the Control Centre. Use an offline preview port.")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    receipt = {"base": args.base, "runs": []}
+    receipt = {"base": args.base, "compare": args.compare, "runs": []}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=args.channel, headless=True)
         for (w, h) in VIEWPORTS:
@@ -151,6 +215,11 @@ def main():
                 check(home["strips"] == 1 and home["items"] == 4, f"{tag}: exactly one PD strip with four items")
                 check(home["decorative"] == 0, f"{tag}: the PD strip has no bars or graphics")
                 check(all("(" in t and "%" in t or "—" in t for t in home["itemText"]), f"{tag}: each PD item shows label, % and (change) {home['itemText']}")
+                price = page.evaluate("""() => { const r = document.querySelector('.approved-pulse-host').shadowRoot;
+                  return {candles: r.querySelectorAll('#plotPrice .idx-candle').length, nifty: r.getElementById('lgIdx')?.textContent.trim(),
+                    median: r.getElementById('lgMed')?.textContent.trim(), sub: r.querySelector('.band-price .card-sub')?.textContent.trim()}; }""")
+                run["price"] = price
+                check(price["candles"] > 0 or price["nifty"] == "unavailable", f"{tag}: Price card draws NIFTY 50 candles, or says they are unavailable {price}")
                 run["home_type"] = record_type(page, cdp, HOME_TYPE, True)
                 run["chrome_type"] = record_type(page, cdp, PAGE_TYPE, False)
                 run["fonts_loaded"] = page.evaluate("""async () => { await document.fonts.ready;
@@ -224,6 +293,8 @@ def main():
                 receipt["runs"].append(run)
                 print(json.dumps({k: run[k] for k in ("view", "home", "atlas", "expanded")}), flush=True)
                 ctx.close()
+        if args.compare:
+            receipt["parity"] = parity(browser, args.base, args.compare)
         browser.close()
     receipt["failures"] = FAILS
     (out / "receipt.json").write_text(json.dumps(receipt, indent=1), encoding="utf-8")

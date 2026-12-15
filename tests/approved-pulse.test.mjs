@@ -261,17 +261,34 @@ test('the PD strip shows label, percentage and (change) only, and keeps counts, 
   assert.ok(!/level-track|level-fill|level-was-marker/.test(js));                      // no decorative bars or markers
   assert.ok(approvedCSS.includes('--pd-h:calc(var(--pd-base, 30px) * 1.1);'));          // the region is 10% taller than a card header
 });
-test('the compact Price card shows the same median price reading, in the shared candle colours',()=>{
-  assert.ok(js.includes("badge('priceBadge',percent(q.med),hue(q.med));"));
-  assert.ok(js.includes("const pp=pts.map(p=>isNum(p.q.med)?[x(p.t),y(p.q.med)]:null);"));
-  assert.ok(js.includes("const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)';"));
+test('the compact Price card draws real NIFTY 50 OHLC candles and keeps the median price reading',()=>{
+  assert.ok(js.includes("badge('priceBadge',percent(q.med),hue(q.med));"));           // header badge: the same median reading
+  assert.ok(js.includes("const pp=pts.map(p=>isNum(p.q.med)?[x(p.t),y(p.q.med)]:null);")); // same median series, now a line over the candles
+  assert.ok(js.includes("const candles=indexCandles(raw.benchBy?.NIFTY,ts);"));        // NIFTY 50's existing benchmark record, no new fetch
+  assert.ok(js.includes("const CUP='var(--cup, #089981)',CDN='var(--cdn, #F23645)'"));
+  assert.ok(approvedMarkup.includes('NIFTY 50 candles · median stock · % on the day'));
+  assert.ok(approvedMarkup.includes('id="lgIdx"')&&approvedMarkup.includes('id="lgMed"'));
+  assert.ok(js.includes("candles.size?'—':'unavailable'"));                          // no candles: said plainly, line only
   assert.ok(approvedCSS.includes('.band-price .plot-area {flex:none;height:clamp(68px,19.2cqw,175px);min-height:68px;}'));
   // OI and RVOL keep their own series, scales and drill-downs in the fourth card
   assert.ok(js.includes("series(getRV,yr,rv,1.75);series(q=>q.oi_med,y,oi,2);"));
   assert.ok(js.includes("setText('lgOi',percent(q.oi_med));setText('lgRvol',isNum(q.rvol_med)?fmt(q.rvol_med/100,2)+'×':'—');"));
+  // stock detail keeps its own candle pair
   const sc=fs.readFileSync(new URL(base+'../stockcard.css',import.meta.url),'utf8');
-  assert.ok(!/sc2-card[^}]*--cup:#089582/.test(sc));                                  // stock detail now uses the same pair
-  assert.ok(sc.includes('.mp-dark { --volc: #303C4D; --dlvc: #4A73A3; --cup: #089981; --cdn: #F23645; }'));
+  assert.ok(sc.includes('--volc:#b3c5d6; --dlvc:#4a779e; --cup:#089582; --cdn:#e64c5d;'));
+});
+test('indexCandles returns the benchmark record\'s own OHLC as % of its previous close, and invents nothing',()=>{
+  const src=js.slice(js.indexOf('export function indexCandles'),js.indexOf('export function pdItems')).replace('export function','function');
+  const val=(m,key,t)=>(m&&m.m[key]?m.m[key][t]:null);
+  const {indexCandles}=new Function('isNum','val',src+';return {indexCandles};')(isNum,val);
+  const rec={m:{pd_close:[25000,25000,25000,null],candle_open:[25000,25100,25080,25000],candle_high:[25150,25120,25100,25010],
+    candle_low:[24950,25050,null,24990],close:[25100,25060,25090,25005]}};
+  const got=indexCandles(rec,[0,1,2,3]);
+  assert.deepEqual([...got.keys()],[0,1]);                      // missing low (2) or previous close (3): no candle
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-12,a+' vs '+b);
+  near(got.get(0).o,0);near(got.get(0).h,.6);near(got.get(0).l,-.2);near(got.get(0).c,.4);assert.equal(got.get(0).up,true);
+  near(got.get(1).o,.4);near(got.get(1).c,.24);assert.equal(got.get(1).up,false);
+  assert.equal(indexCandles(undefined,[0]).size,0);
 });
 test('Home explanations sit behind (i) notes, and the footer is status only',()=>{
   assert.ok(js.includes("$('pdInfoSlot').replaceChildren(pulseInfo('pd-strip-info','Previous-day levels'"));

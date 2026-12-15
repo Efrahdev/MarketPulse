@@ -89,3 +89,9 @@ html body #rail .rchip.on, html body #rail .rchip.cur { font-weight: 650 !import
 :is(.pulse-info-pop, .ix-pop) li + li { margin-top: 3px; }
 :is(.pulse-info-pop, .ix-pop) kbd { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 3px; text-align: center; font-size: var(--mp-size-label); color: var(--ink); }
 .pulse-info-pop p { margin: 6px 0 0; }
+
+/* Contextual notes (owner brief 05-07): an (i) button sits beside a heading or legend in place of the inline text. */
+.su-group-n { display: flex; align-items: center; gap: 8px; }
+.oc-legend .pulse-info { margin-left: auto; }
+.rsv-cmp-foot { display: flex; align-items: center; gap: 6px; }
+.rsv-cmp-foot .rsv-cmp-note { margin: 0; }

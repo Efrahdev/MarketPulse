@@ -11,6 +11,7 @@ import { h, put, num, pctS, sgn, dayLong, provenance, seg, createSearch, refusal
 import { isNum, layer, domain } from './rs-model.js';
 import { METRICS, SORTABLE, MAX_PINS, cell, sorted, cleanSort, compare, glance } from './rs-rank.js';
 import { createPlot, signClass } from './rs-plot.js';
+import { pulseInfo } from './util.js';
 
 const NA = 'N/A';
 const fmtRS = (v) => (isNum(v) ? pctS(v) : NA);
@@ -211,7 +212,7 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
       groupBar.hidden = false;
     } else { put(groupBar); groupBar.hidden = true; }
     const r = V.focusRec;
-    if (!r) { put(focusBar, h('p', { class: 'rsv-hint', text: 'Select a row or a point to see its values. Pin up to four to compare them.' })); return; }
+    if (!r) { put(focusBar, h('p', { class: 'rsv-hint', text: 'Nothing selected.' }), pulseInfo('rsv-focus-info', 'Selecting and pinning', 'Select a row or a point to see its values.', `Pin up to ${MAX_PINS} to compare them side by side.`)); return; }
     const on = V.pins.includes(r.id), full = !on && V.pins.length >= MAX_PINS;
     const val = (k) => { const c = cell(r, k); return h('span', { class: 'rsv-fv' }, h('span', { class: 'rsv-fk', text: METRICS[k].label }), h('b', { class: 'rsx-mono' + (isNum(c.v) && k !== 'R' ? ' rsx-' + signClass(c.v) : '') + (isNum(c.v) ? '' : ' rsv-na-v'), text: fmtOf(k)(c.v), title: c.why || null })); };
     const why = r.why || (isNum(r.x[V.horizon]) ? null : 'no_x');
@@ -265,7 +266,12 @@ export function createDesk({ openStock, dashboardDay = () => null }) {
           h('caption', { class: 'rsx-sr', text: `Pinned ${noun}, with differences from ${ref ? ref.name : 'the reference'}` }),
           h('thead', {}, h('tr', {}, h('th', { scope: 'col', class: 'rsv-first', text: V.scope === 'stocks' ? 'Stock' : 'Sector' }), ...SORTABLE.map((k) => sortHead(k, s)), h('th', { scope: 'col', class: 'rsv-acts' }, h('span', { class: 'rsx-sr', text: 'Actions' })))),
           h('tbody', {}, ...rows.map(tr)))),
-      h('p', { class: 'rsv-cmp-note', text: `All values from daily snapshot ${C.snapshot} of ${dayLong(C.session)}, against the equal-weight market. RS is a relative log return in %; Δ is the difference from ${ref ? ref.name : 'the reference'} in log percentage points (log pp), not a % return. Atlas R is a robust score; Δ R is in R units.` }),
+      h('div', { class: 'rsv-cmp-foot' },
+        h('p', { class: 'rsv-cmp-note', text: `All values from daily snapshot ${C.snapshot} of ${dayLong(C.session)}, against the equal-weight market.` }),
+        pulseInfo('rsv-cmp-info', 'Reading the differences',
+          { ul: [[{ b: 'RS' }, ' is a relative log return in %.'],
+            [{ b: 'Δ' }, ` is the difference from ${ref ? ref.name : 'the reference'} in log percentage points (log pp), `, { u: 'not a % return' }, '.'],
+            [{ b: 'Atlas R' }, ' is a robust score; Δ R is in R units.']] })),
       V.pins.length === 1 ? h('p', { class: 'rsv-empty', text: `Pin one more ${noun === 'stocks' ? 'stock' : 'sector'} to see differences.` }) : null);
   }
 
