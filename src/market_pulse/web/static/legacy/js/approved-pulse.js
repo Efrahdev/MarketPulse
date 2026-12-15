@@ -78,6 +78,33 @@ export function pdItems(rows){
   });
 }
 const hue=v=>!isNum(v)||v===0?'neutral':v>0?'pos':'neg';
+/* Expanded NIFTY 50 chart, OI strip (owner, 15 Dec 2026). A candle is named by its start, drawn at its slot's centre. */
+/** The start minute of the slot under a pointer `pos` px into a plot `w` px wide: slotPixel's inverse; null outside
+ * the session. */
+export function slotAt(pos,w,open,close,tf,left=PL,right=PR){
+  const inner=w-left-right;if(!(inner>0)||!(tf>0))return null;
+  const m=open+(pos-left)/inner*Math.max(tf,close-open);
+  return m<open||m>=close?null:open+Math.floor((m-open)/tf)*tf;
+}
+/** A slot inside the drawn session (first to last candle) with no stored scan is a gap: it reads as nothing, never as
+ * the neighbouring candle. Outside that span the pointer keeps the nearest candle, as on every other chart. */
+export function gapAt(slot,ts,xs){
+  if(slot==null||!ts.length||slot<xs[ts[0]]||slot>xs[ts.at(-1)])return null;
+  return ts.some(t=>xs[t]===slot)?null:slot;
+}
+/** The strip's reading of stored scan t (q = that scan's own market-group record, st(group,t)), or of a gap slot.
+ * Values are the server's fields as stored, the same ones the Participation and OI · RVOL cards read: nothing is
+ * recalculated or combined across picked candles. null = no reading (shown as —); 0 is a reading. */
+export function oiReadout(raw,t,q,gap,tf){
+  const none={add:null,red:null,up:null,n:null,med:null,forming:false};
+  if(gap!=null)return {...none,kind:'gap',time:hhmm(gap),range:hhmm(gap)+'–'+hhmm(Math.min(raw.close,gap+tf))};
+  const sc=t==null?null:raw.scans[t];
+  if(!sc)return {...none,kind:'none',time:'—',range:'—'};
+  const counted=sc.candles>0,oiN=isNum(q.oi_n)&&q.oi_n>0;
+  return {kind:'scan',time:hhmm(raw.xs[t]),range:sc.range||hhmm(raw.xs[t]),forming:!!sc.forming,
+    add:counted&&isNum(q.add_new)?q.add_new:null,red:counted&&isNum(q.red_new)?q.red_new:null,
+    up:oiN&&isNum(q.oi_up)?q.oi_up:null,n:oiN?q.oi_n:null,med:isNum(q.oi_med)?q.oi_med:null};
+}
 const metric=(c,mode)=>mode==='steady'?c.score:c.k;
 const scoreText=(c,mode)=>isNum(metric(c,mode))?String(Math.round(metric(c,mode))):'—';
 // Stable baseline rank follows the existing share-descending order, regardless
@@ -227,7 +254,7 @@ export function approvedPulse(a,later,{keyRows}){
   const $=id=>shadow.getElementById(id);
   const body=$('syncStack'),ledger=$('sectorBody'),sectorScroll=$('sectorScroll'),search=$('sectorSearch');
   const bands=[{plot:$('plotMomentum')},{plot:$('plotParticipation')},{plot:$('plotPrice')},{plot:$('plotOiRvol')}];
-  let geometry=[],hovered=null,frame=0,currentRight=undefined;
+  let geometry=[],hovered=null,gap=null,frame=0,currentRight=undefined;
   /* Expanded NIFTY 50 Price chart (owner, 15 Dec 2026), the Atlas expand pattern: the same #plotPrice element moves
      into a dialog of about 75% of the viewport and back. Its data, 15-minute interval, hover, click and arrow keys
      are the card's own, and opening it fetches nothing and adds no subscription or timer. A data render while it is
@@ -240,6 +267,31 @@ export function approvedPulse(a,later,{keyRows}){
   const priceX=node('button',{type:'button',class:'price-dlg-x','aria-label':'Close the expanded chart',text:'Close'});
   const priceBody=node('div',{class:'price-dlg-body'});
   const priceDlg=node('dialog',{id:'priceDlg',class:'price-dlg','aria-labelledby':'priceDlgT'},node('div',{class:'card-head price-dlg-head'},priceTitle,priceX),priceBody);
+  /* The OI strip under the expanded chart only (owner, 15 Dec 2026): stock futures participation of the candle under
+     the pointer, at rest the candle the guide rests on. Built once per render and only its text changes on hover. */
+  const poiV=cls=>span('poi-v pulse-number'+(cls?' '+cls:''),'—');
+  const poi={time:span('poi-time pulse-number','—'),chip:span('poi-chip',''),add:poiV('pos'),red:poiV('neg'),up:poiV(),med:poiV()};
+  const poiItem=(label,v)=>node('span',{class:'poi-item'},span('poi-l',label),v);
+  const priceOi=node('div',{class:'price-oi',role:'group','aria-label':'Stock futures OI for the candle in view'},
+    node('span',{class:'poi-when'},poi.time,poi.chip),
+    node('span',{class:'poi-group'},span('poi-cap','Stock futures OI · this candle'),poiItem('Added',poi.add),poiItem('Reduced',poi.red)),
+    node('span',{class:'poi-group'},span('poi-cap','Since previous close'),poiItem('OI up',poi.up),poiItem('Median OI',poi.med)),
+    node('span',{class:'mp-info-slot'},pulseInfo('price-oi-info','Stock futures OI under the chart',
+      {p:['F&O ',{b:'stock futures'},' of the Home universe, not NIFTY futures. Each figure is the stored reading of the candle under the pointer, or of the candle the guide rests on; picked candles are never added together here.']},
+      {ul:[[{b:'Added'},' / ',{b:'Reduced'},': stocks whose futures OI rose (fell) in this 15-minute candle by more than their average 15-minute addition (reduction) over the previous 19 sessions, as on the Participation card.'],
+        [{b:'OI up'},': stocks whose futures OI is above the previous close, of those with a reading.'],
+        [{b:'Median OI'},': the median change in futures OI since the previous close.']]},
+      {p:[{b:'Forming'},': the candle is still open, so its figures can change. ',{b:'No scan'},': nothing is stored for this candle. A dash means no reading; 0 is a reading.']})));
+  priceDlg.append(priceOi);
+  let poiKey;
+  function showOi(t){
+    const key=gap!=null?'g'+gap:t;if(key===poiKey)return;poiKey=key;
+    const r=oiReadout(raw,t,t==null?{}:read(t),gap,tf);
+    const chip=r.kind==='gap'?'No scan':r.forming?'Forming':r.kind==='scan'&&!candles.has(t)?'No NIFTY candle':'';
+    poi.time.textContent=r.range;poi.chip.textContent=chip;poi.chip.className='poi-chip'+(chip?' '+(r.forming?'forming':'gap'):'');
+    poi.add.textContent=r.add==null?'—':'+'+r.add;poi.red.textContent=r.red==null?'—':'−'+r.red;
+    poi.up.textContent=r.up==null?'—':r.up+'/'+r.n;poi.med.textContent=percent(r.med);
+  }
   priceHead.append(expandBtn);shadow.append(priceDlg);
   let priceClosing=0;
   const priceBig=()=>pricePlot.parentNode===priceBody;
@@ -259,7 +311,8 @@ export function approvedPulse(a,later,{keyRows}){
   function restorePrice(){
     clearTimeout(priceClosing);priceClosing=0;priceDlg.classList.remove('closing','instant');
     if(!root.isConnected)return;   // replaced by a newer render, which owns the chart now
-    UI.priceOpen=false;priceCard.append(pricePlot);expandBtn.setAttribute('aria-expanded','false');draw();
+    UI.priceOpen=false;priceCard.append(pricePlot);expandBtn.setAttribute('aria-expanded','false');
+    hovered=null;gap=null;readings(null);draw();   // the sectors were not redrawn behind the dialog: sync them now
     expandBtn.focus({preventScroll:true});window.scrollTo({top:UI.priceScroll});
   }
   expandBtn.addEventListener('click',()=>openPrice());
@@ -323,7 +376,8 @@ export function approvedPulse(a,later,{keyRows}){
     {ul:[['Hover a chart to scrub through the session.'],['Click a candle to select that reading.'],[{k:'\u2190'},' ',{k:'\u2192'},' step between readings when a chart has focus.'],[{k:'Esc'},' returns to the live reading.']]},
     {p:['With candles picked, the curves still show the whole session for context.']},
     {h:'Price card'},{ul:[[{b:'Candles'},': NIFTY 50\u2019s own 15-minute open, high, low and close, as % of its previous close.'],
-      ['A reading without all four prices or a previous close draws no candle. The right-hand tag is the last candle\u2019s close.']]}));
+      ['A reading without all four prices or a previous close draws no candle. The right-hand tag is the last candle\u2019s close.'],
+      ['Expanded: the strip under the chart reads stock futures OI for the candle under the pointer; its (i) explains each figure.']]}));
   const setText=(id,text)=>{const el=$(id);el.textContent=text??'';applyPulseNumbers(el);};
   function badge(id,text,tone='neutral'){const el=$(id);el.className='status-chip mono '+tone;setText(id,text);}
   function structural(t,q){
@@ -341,11 +395,15 @@ export function approvedPulse(a,later,{keyRows}){
   function mark(t){
     for(const g of geometry){
       if(!g)continue;
-      g.cursor.setAttribute('visibility',t==null?'hidden':'visible');
-      if(t!=null){const x=g.x(t);g.cursor.setAttribute('x1',x);g.cursor.setAttribute('x2',x);}
+      const m=g.cap&&gap!=null?gap:t==null?null:raw.xs[t];   // a gap moves only the expanded chart's guide
+      g.cursor.setAttribute('visibility',m==null?'hidden':'visible');
+      if(m!=null){const x=g.at(m);g.cursor.setAttribute('x1',x);g.cursor.setAttribute('x2',x);}
+      if(g.cap){g.cap.setAttribute('visibility',m==null?'hidden':'visible');
+        if(m!=null){g.cap.setAttribute('transform','translate('+Math.max(24,Math.min(g.w-24,g.at(m)))+','+(g.H-9)+')');g.cap.lastChild.textContent=hhmm(m);}}
       // Hover is alignment only: never dim other candles or obscure the plots.
       for(const [i,b] of g.bars)b.style.opacity=picked&&!picked.has(i)?'.28':'1';
     }
+    if(priceBig())showOi(t);
   }
 
   function draw(){
@@ -399,6 +457,9 @@ export function approvedPulse(a,later,{keyRows}){
         for(let t=Math.ceil(open/60)*60;t<close;t+=hourStep){text(PL+(t-open)/(close-open)*(w-PL-PR),H-9,hhmm(t),muted,'middle');}
       }
       const cursor=el('line',{class:'plot-alignment-guide',x1:0,x2:0,y1:top,y2:bottom,visibility:'hidden','aria-hidden':'true'});
+      // Expanded chart only: the candle's start time in a capsule on the time axis, under the guide.
+      const cap=k===3&&priceBig()?el('g',{class:'price-time-cap',visibility:'hidden'}):null;
+      if(cap){s('rect',{x:-23,y:-8,width:46,height:16,rx:3},cap);s('text',{x:0,y:0,'text-anchor':'middle','dominant-baseline':'central'},cap);}
       plot.replaceChildren(svg);
       // The SVG is now connected and its actual glyph boxes are measurable.
       // Keep all axis ink inside the plot, even with different font metrics.
@@ -409,7 +470,7 @@ export function approvedPulse(a,later,{keyRows}){
         if(dx)label.setAttribute('x',Number(label.getAttribute('x'))+dx);
         if(dy)label.setAttribute('y',Number(label.getAttribute('y'))+dy);
       });
-      return{x,cursor,bars};
+      return{x,at:m=>slotPixel(m,open,close,w,tf,PL,PR),w,H,cap,cursor,bars};
     });mark(hovered??last);
   }
 
@@ -445,7 +506,7 @@ export function approvedPulse(a,later,{keyRows}){
     }
     structural(t,q);mark(t??last);
     setText('footerStatus',t!=null?'Preview · '+scan(t):picked?'Snapshot · '+picked.size+' picked':scan(i));
-    if(currentRight!==t){renderSectors(t);currentRight=t;}
+    if(currentRight!==t&&!priceDlg.open){renderSectors(t);currentRight=t;}   // hidden behind the expanded chart: skipped
   }
   function stockValue(c,t,field){
     const m=raw.stockBy[c.sym];return m&&m.pres?.[t]?val(m,field,t):null;
@@ -577,15 +638,16 @@ export function approvedPulse(a,later,{keyRows}){
   search.addEventListener('input',e=>{UI.search=e.target.value;renderSectors(hovered);});
   shadow.querySelectorAll('.f-pill').forEach(b=>b.addEventListener('click',()=>{selectSectorFilter(UI,search,b.dataset.filter);renderSectors(hovered);}));
   function nearest(e){if(!ts.length)return null;const rect=e.currentTarget.getBoundingClientRect(),pos=e.clientX-rect.left;return ts.reduce((best,t)=>Math.abs(slotPixel(raw.xs[t],open,close,rect.width,tf,PL,PR)-pos)<Math.abs(slotPixel(raw.xs[best],open,close,rect.width,tf,PL,PR)-pos)?t:best,ts[0]);}
+  const gapUnder=e=>{if(e.currentTarget!==pricePlot||!priceBig())return null;const r=e.currentTarget.getBoundingClientRect();return gapAt(slotAt(e.clientX-r.left,r.width,open,close,tf),ts,raw.xs);};
   for(const {plot} of bands){
     plot.tabIndex=0;plot.setAttribute('aria-label','Time-series chart; use arrow keys to select a candle.');
-    plot.addEventListener('pointermove',e=>{const t=nearest(e);if(t===hovered)return;hovered=t;if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(root.isConnected)readings(hovered);});});
-    plot.addEventListener('click',e=>{const t=nearest(e);if(t!=null){noteSelect();hooks.setAsof(t);}});
-    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;if(e.key==='Escape'&&plot===pricePlot&&priceDlg.open){e.preventDefault();e.stopPropagation();closePrice();return;}e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;readings(null);return;}const i=ts.indexOf(hovered??last),t=ts[Math.max(0,Math.min(ts.length-1,i+(e.key==='ArrowLeft'?-1:1)))];if(t!=null){noteSelect();hooks.setAsof(t);}});
+    plot.addEventListener('pointermove',e=>{const t=nearest(e),g=gapUnder(e);if(t===hovered&&g===gap)return;hovered=t;gap=g;if(!frame)frame=requestAnimationFrame(()=>{frame=0;if(root.isConnected)readings(hovered);});});
+    plot.addEventListener('click',e=>{const t=nearest(e);if(t!=null&&gapUnder(e)==null){noteSelect();hooks.setAsof(t);}});
+    plot.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;if(e.key==='Escape'&&plot===pricePlot&&priceDlg.open){e.preventDefault();e.stopPropagation();closePrice();return;}e.preventDefault();e.stopPropagation();if(e.key==='Escape'){hovered=null;gap=null;readings(null);return;}const left=e.key==='ArrowLeft',i=ts.indexOf(hovered??last),t=gap!=null?(left?ts.findLast(u=>raw.xs[u]<gap):ts.find(u=>raw.xs[u]>gap)):ts[Math.max(0,Math.min(ts.length-1,i+(left?-1:1)))];/* from an empty slot: the candle on that side */if(t!=null){noteSelect();hooks.setAsof(t);}});
   }
-  for(const area of [body,priceBody])area.addEventListener('pointerleave',()=>{hovered=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
+  for(const area of [body,priceBody])area.addEventListener('pointerleave',()=>{hovered=null;gap=null;if(frame){cancelAnimationFrame(frame);frame=0;}if(root.isConnected)readings(null);});
   const popOpen=()=>{if(priceDlg.open)return true;try{return !!shadow.querySelector(':popover-open');}catch{return false;}};   // the expanded chart closes itself on Escape
-  shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popOpen()){hovered=null;UI.search='';search.value='';readings(null);renderSectors(null);}});
+  shadow.addEventListener('keydown',e=>{if(e.key==='Escape'&&!popOpen()){hovered=null;gap=null;UI.search='';search.value='';readings(null);renderSectors(null);}});
   applyPulseNumbers(shadow);
   readings(null);
   later.push(()=>{

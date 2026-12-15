@@ -2,6 +2,12 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 16 December 2026: expanded NIFTY 50 chart OI hover readout restored (from PR #55)
+
+- The laptop app was running commit `5d1c56b` (PR #55's second commit) for `approved-pulse.js` and `approved-pulse-style.js`; PR #55 was left unmerged as a duplicate and the release candidate carried only its first commit (the 75% expand dialog), so the hover readout was missing from main. Cherry-picked onto main (`-x`); the code applied cleanly on main's dialog, only docs needed merging.
+- Expanded Price chart only: a strip under the chart reads stock futures OI (Added, Reduced, OI up, Median OI) from the stored scan of the candle under the pointer; a capsule on the time axis shows that candle's start; a slot with no stored scan reads "No scan", a dash is a missing reading, never 0. The compact card is unchanged. No server, API or data change.
+- Tests: `tests/price_oi_hover.test.mjs` (11).
+
 ## 16 December 2026: Stock card Price & futures OI range switch (20D / 7D) restored
 
 - The switch existed only as uncommitted edits on the laptop (kept in `stash@{0}` "pre-sync-20261216" and `MarketPulse-archive/stock-card-20D-7D-range-uncommitted.patch`). It is rebuilt on the current `stocks.js` and `stockcharts.js`; the old files and patch were not applied, and the old patch's dark-theme colour changes to `stockcard.css` were left out, so the card looks as it does today.
