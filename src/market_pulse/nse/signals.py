@@ -4,8 +4,10 @@ Fills: sig.stock_price_1d, sig.stock_volume_delivery_1d, sig.stock_oi_1d, sig.st
 sig.sector_1d, sig.market_1d, sig.market_tide_1d, sig.stock_setup_1d.
 (The five ingredients and phases are in engine.py; intraday tables in intraday.py.)
 
-Rules: analysis days only (the 8 Nov Muhurat session is left out); look-backs at most 60 sessions; prices and
-quantities are split- and bonus-adjusted from the corporate-action register (adjust.py);
+Rules: analysis days only (the 8 Nov Muhurat session is left out); look-backs at most 60 sessions; daily returns
+come from the one price kernel (market_pulse/price_kernel.py: a Muhurat session folds into the next analysis day, a
+blocked day blocks every return window across it); price levels and quantities are split- and bonus-adjusted from
+the corporate-action register (adjust.py);
 "normal" means the PREVIOUS N sessions (today is never part of its own yardstick); a missing value stays NULL.
 """
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from market_pulse import oi_states, relative_strength as K
+from market_pulse import oi_states, price_kernel, relative_strength as K
 from market_pulse.intelligence.settings import model as rotation_model
 
 from . import adjust
@@ -69,8 +71,28 @@ def load_inputs(con) -> dict:
     part = con.execute("""
         SELECT trade_date, participant, long_contracts, short_contracts FROM clean.participant_position_1d
         WHERE measure = 'oi' AND instrument = 'future_index'""").df()
-    eod, fno = adjust.apply(eod, fno)  # splits and bonuses restated in today's share terms (nse/adjust.py)
+    returns = price_kernel.load(con, sorted(eod["symbol"].unique()), *_span(eod)) if not eod.empty else None
+    eod = with_returns(eod, returns)
+    # splits and bonuses restated in the last day's share terms; a stock starts again after a complex action or a
+    # basis break (nse/adjust.py)
+    eod, fno = adjust.apply(eod, fno, breaks=returns.break_days() if returns else None)
     return {"days": days, "inst": inst, "eod": eod, "fno": fno, "idx": idx, "part": part}
+
+
+def _span(frame):
+    days = pd.to_datetime(frame["trade_date"])
+    return days.min().date(), days.max().date()
+
+
+def with_returns(eod: pd.DataFrame, returns) -> pd.DataFrame:
+    """eod with `ret`: the kernel's accepted daily return of each row (a fraction; missing when blocked)."""
+    ret = np.full(len(eod), np.nan)
+    if returns is not None and returns.sessions and len(eod):
+        t = pd.Index(pd.to_datetime(list(returns.sessions))).get_indexer(pd.to_datetime(eod["trade_date"]))
+        j = pd.Index(returns.symbols).get_indexer(eod["symbol"])
+        ok = (t >= 0) & (j >= 0)
+        ret[ok] = returns.ret[t[ok], j[ok]]
+    return eod.assign(ret=ret)
 
 
 # ----------------------------------------------------------------------------- price
@@ -81,8 +103,11 @@ def price_signals(eod: pd.DataFrame, c: dict) -> pd.DataFrame:
         g = g.copy()
         cl, hi, lo = g["close"], g["high"], g["low"]
         pc = cl.shift(1)
-        for n in (1, 5, 10, 20, 40, 60):
-            g[f"ret_{n}d_pct"] = 100.0 * (cl / cl.shift(n) - 1)
+        # the kernel's daily returns, chained: a window holding a blocked day is missing (price_kernel.py)
+        growth = np.log1p(g["ret"].astype(float))
+        g["ret_1d_pct"] = 100.0 * g["ret"].astype(float)
+        for n in (5, 10, 20, 40, 60):
+            g[f"ret_{n}d_pct"] = 100.0 * np.expm1(growth.rolling(n, min_periods=n).sum())
         for n in (10, 20, 40, 50):
             g[f"sma_{n}"] = cl.rolling(n, min_periods=n).mean()
         g["ema_9"] = cl.ewm(span=9, adjust=False, min_periods=9).mean()
@@ -203,13 +228,11 @@ def oi_signals(p: pd.DataFrame, fno: pd.DataFrame, c: dict) -> pd.DataFrame:
 
 # ----------------------------------------------------------------------------- relative strength
 def _panel(m: pd.DataFrame):
-    """[T, N] daily returns (close / NSE previous close - 1) and F&O membership, with the row positions."""
+    """[T, N] daily returns (the price kernel's, from load_inputs) and F&O membership, with the row positions."""
     days, symbols = pd.Index(np.sort(m["trade_date"].unique())), pd.Index(np.sort(m["symbol"].unique()))
     t, j = days.get_indexer(m["trade_date"]), symbols.get_indexer(m["symbol"])
-    close, previous = m["close"].to_numpy(float), m["prev_close"].to_numpy(float)
     ret = np.full((len(days), len(symbols)), np.nan)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        ret[t, j] = np.where((close > 0) & (previous > 0), close / previous - 1, np.nan)
+    ret[t, j] = m["ret"].to_numpy(float)
     fno = np.zeros(ret.shape, dtype=bool)
     fno[t, j] = m["is_fno"].fillna(False).astype(bool).to_numpy()
     return days, symbols, t, j, ret, fno

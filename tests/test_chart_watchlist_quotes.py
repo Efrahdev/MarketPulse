@@ -19,7 +19,7 @@ class TestWatchlistQuotes(TestCase):
             return SimpleNamespace(times=[t], bar=lambda i: f"[{t},0,0,0,{price}]")
         days = {date(2026, 12, 7): day(100, 90), date(2026, 12, 8): day(200, 100)}
         def entry(contract):
-            return SimpleNamespace(lock=Lock(), spec=SimpleNamespace(contract=contract), days={3: days})
+            return SimpleNamespace(lock=Lock(), spec=SimpleNamespace(contract=contract, symbol="TEST"), days={3: days})
         self.store.entries = {"NSE:TEST": entry(False), "NFO:TESTFUT": entry(True)}
 
     def test_cached_cash_and_no_futures(self):
