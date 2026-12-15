@@ -312,6 +312,17 @@ def main():
                 page.click("#radarX")
                 page.wait_for_timeout(200)
                 check(not page.evaluate("document.getElementById('radarDlg').open"), f"{tag}: Close shuts the dialog")
+                # E inside the expanded map goes to Evidence and shuts the dialog; R comes back to the map in place
+                page.focus(".atlas #fExpand")
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(300)
+                page.keyboard.press("e")
+                page.wait_for_timeout(400)
+                evs = page.evaluate("() => ({open: document.getElementById('radarDlg').open, ev: !document.querySelector('.atlas #vEv').hidden, home: !!document.querySelector('.atlas .rgrid #fwrap')})")
+                check(not evs["open"] and evs["ev"] and evs["home"], f"{tag}: E in the expanded map opens Evidence with the dialog shut and the map back in place {evs}")
+                page.keyboard.press("r")
+                page.wait_for_timeout(400)
+                check(page.evaluate("() => !document.querySelector('.atlas #vRot').hidden"), f"{tag}: R returns to the map")
 
                 # ---------------------------------------------------------------- other tabs: headings and numbers
                 run["tabs"] = {}

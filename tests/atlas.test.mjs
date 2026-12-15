@@ -552,6 +552,7 @@ test('the expanded map is an accessible dialog of about 90% of the viewport that
   assert.match(view, /if \(focus\) \$\('#fExpand'\)\.focus\(\);/);
   assert.match(view, /if \(\$\('#radarDlg'\)\.open && e\.key === 'Escape'\) return;/);     // Esc closes the dialog, not "back to sectors"
   assert.match(view, /if \(RADAR_HOME && !\$\('#radarDlg'\)\.open\) restoreMap\(false\);/); // leaving the tab never strands the map
+  assert.match(view, /if \(!r\) \{ stopPlay\(\); hideTip\(\); if \(\$\('#radarDlg'\)\.open\) \$\('#radarDlg'\)\.close\(\); \} paint\(\); \}/); // switching to Evidence shuts the expanded map
 });
 
 test('Esc on an open (i) note closes only the note, before the dialog and back-out cases', () => {

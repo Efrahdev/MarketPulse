@@ -518,7 +518,7 @@ function back() { rot.sec = null; rot.sym = null; rot.hl = null; rot.mode = 'sec
 function pickStock(sym) { if (!M.cell(sym, rot.i)) return; if (rot.mode === 'sectors' && !rot.sec) rot.sec = M.secOf(sym, rot.i); rot.sym = sym; paint(); }
 function stopPlay() { if (rot.play) { clearInterval(rot.play); rot.play = null; ROOT && renderBar(); } }
 function togglePlay() { if (rot.play) return stopPlay(); if (M.latestOnly) return; rot.i = rot.i >= M.IN ? M.I0 : rot.i; rot.play = setInterval(() => { if (!ROOT?.isConnected || rot.i >= M.IN) return stopPlay(); setI(rot.i + 1); }, matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 650); renderRot(); }
-function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); } paint(); }
+function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); if ($('#radarDlg').open) $('#radarDlg').close(); } paint(); }   // E or O inside the expanded map: Evidence never opens under it
 function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }
 const live = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && !!M;   // keys and resize act only on a shown map
