@@ -16,6 +16,14 @@ Two modes, both read-only:
       (market_view.rvol_recovered, 15 Dec 2026).
 
 The first mode answers "what does the page get"; the second answers "why".
+
+  python scripts/rvol_trace.py --backup --contracts [--db PATH] [--date YYYY-MM-DD]
+      Also print the exact differences between RVOL contract 1 (the current metric) and contract 2 (the opt-in
+      forming-bucket contract, 15 Dec 2026) on the stored data: every scan of the stored sessions whose value
+      contract 2 leaves blank (a short bucket after its slot ended), and, for each scan of the day whose buckets are
+      whole from 09:15, how a forming bucket of 1, 5, 10 or 14 minutes would be compared under each contract (the
+      reference with and without the day's own volume). Nothing is invented: the second part compares the two
+      references, which depend only on stored whole buckets.
 """
 from __future__ import annotations
 
@@ -53,7 +61,7 @@ def live(base, day):
               f"  {g.get('rvol_med')!s:>8}  {g.get('oi_med')!s:>6}")
 
 
-def backup(db_path, day):
+def backup(db_path, day, contracts=False):
     from market_pulse.connectors.kite import history
     from market_pulse.storage import research
     from market_pulse.web import market_view
@@ -119,6 +127,86 @@ def backup(db_path, day):
     print("scan  ends   RVOL now  whole chain from 09:15 (legacy value kept; the rest of RVOL now is recovered)")
     for s in range(slots):
         print(f"{s:4d}  {market_view.slot_end(day, s):%H:%M}  {now_rule[s]:8d}  {chain[s]:8d}")
+    if contracts:
+        contract_differences(buckets, ids, day)
+
+
+def contract_differences(buckets, ids, day, minutes=(1, 5, 10, 14)):
+    """RVOL contract 1 against contract 2 on stored buckets (read-only; see the module notes)."""
+    from statistics import median
+    from market_pulse.web import market_view
+    days = sorted({d for (_, d) in buckets if d <= day})
+    after = history_open(day + timedelta(days=1))
+
+    def view(contract, walk_days):
+        data = market_view.DashboardData.__new__(market_view.DashboardData)
+        data.day, data.now, data.slot = day, after, None
+        data.include_open_slot, data.compact_history = False, False
+        data.delivery, data.eod = {}, defaultdict(dict)
+        data.candles, data.yardsticks, data.intraday, data.points = defaultdict(dict), defaultdict(dict), {}, {}
+        data.rolls, data.past_states = set(), {}
+        data.days, data.cycle_start = walk_days, walk_days[0]
+        return data
+
+    original = market_view.rvol_contract
+    blanked, forming, scans = Counter(), defaultdict(list), 0
+    try:
+        for identity in ids:
+            item = {"symbol": identity.split(":", 1)[1], "cash": identity}
+            runs = []
+            for contract in (1, 2):
+                market_view.rvol_contract = lambda contract=contract: contract
+                data = view(contract, days)
+                data.fill_stock(item, buckets, [])
+                runs.append(data.intraday)
+            for key, snaps in runs[0].items():
+                for slot, snap in snaps.items():
+                    scans += 1
+                    other = runs[1][key][slot]["rvol"]
+                    if snap["rvol"] is not None and other is None:
+                        blanked["this day" if key[1] == day else "earlier days"] += 1
+                    elif snap["rvol"] != other:
+                        raise AssertionError(f"unexpected difference {identity} {key[1]} {slot}")
+            earlier = [d for d in days if d < day]
+            if not earlier:
+                continue
+            market_view.rvol_contract = original
+            data = view(1, earlier)
+            data.fill_stock(item, buckets, [], days=earlier, boundary=day)
+            past = data.past_states[item["symbol"]][9]
+            today = {b.slot: b for b in buckets.get((identity, day), ())}
+            last = market_view.expected_slots(day) - 1
+            cumulative = 0
+            for s in range(1, last + 1):
+                b = today.get(s - 1)
+                if b is None or b.volume is None or b.minutes != market_view.INTERVAL:
+                    break
+                cumulative += b.volume
+                with_today = {**past, s - 1: [*past.get(s - 1, []), cumulative]}
+                for m in minutes:
+                    one = market_view.rvol_reference(with_today, s, m, s == last)
+                    two = market_view.rvol_reference(past, s, m, s == last)
+                    if one and two:
+                        forming[m].append(one / two)   # RVOL 2 / RVOL 1 for the same forming volume
+                    elif one or two:
+                        forming[m, "defined under one contract only"].append(1)
+    finally:
+        market_view.rvol_contract = original
+    print(f"RVOL contract 1 vs 2 on stored data ({len(ids)} stocks, {len(days)} sessions, {scans} scans)")
+    print(f"  short bucket after its slot ended, value under 1, blank under 2: {dict(blanked) or 0}")
+    print("  forming bucket (minutes so far): scans compared, changed by more than 1%, RVOL 2 / RVOL 1 min, median, max")
+    for m in minutes:
+        r = sorted(forming[m])
+        if r:
+            moved = sum(abs(x - 1) > 0.01 for x in r)
+            print(f"  {m:2d} min: {len(r):6d}  {moved:6d}  {r[0]:.4f}  {median(r):.4f}  {r[-1]:.4f}"
+                  f"  (defined under one only: {len(forming[m, 'defined under one contract only'])})")
+    return blanked, forming
+
+
+def history_open(day):
+    from market_pulse.connectors.kite import history
+    return history.session_time(day, history.OPEN)
 
 
 def main(argv=None):
@@ -128,11 +216,12 @@ def main(argv=None):
     mode.add_argument("--backup", action="store_true", help="read the newest verified nightly backup")
     parser.add_argument("--db", help="a backup or a copy (never the live file)")
     parser.add_argument("--date", help="YYYY-MM-DD (default: today on --base, the newest stored day on --backup)")
+    parser.add_argument("--contracts", action="store_true", help="with --backup: RVOL contract 1 against 2 (15 Dec 2026)")
     args = parser.parse_args(argv)
     if args.base:
         live(args.base, args.date)
     else:
-        backup(args.db, args.date)
+        backup(args.db, args.date, args.contracts)
 
 
 if __name__ == "__main__":
