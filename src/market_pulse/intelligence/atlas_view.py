@@ -296,9 +296,12 @@ class Consumer:
         """atlas.Store.readiness keys, plus the publication identity, byte count and digest of the served body."""
         st = self.effective_status() or {}
         lg = st.get("last_good")
+        pr = st.get("progress") if st.get("state") != "ready" else None
         return {"state": st.get("state"), "model_version": st.get("model_version"),
                 "source_fingerprint": st.get("source_fingerprint"), "published_at": st.get("published_at"),
                 "publication_id": st.get("publication_id"), "bytes": st.get("bytes"), "sha256": st.get("sha256"),
                 "producer": st.get("producer"), "last_session": st.get("last_session"),
                 "detail": st.get("detail"), "retry": st.get("retry"),
+                "progress": {k: pr.get(k) for k in ("phase", "at", "queued_at", "target_session")}
+                if isinstance(pr, dict) else None,
                 "last_good": {k: lg.get(k) for k in ("last_session", "published_at")} if lg else None}
