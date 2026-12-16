@@ -1,4 +1,5 @@
-"""OI participation counts each stock's own chart OI change: parity with /api/bars, missing data reported apart."""
+"""OI participation counts each stock's own chart OI change: parity with /api/bars, missing data reported apart,
+only on the NIFTY 50 (all configured F&O stocks) and NIFTY BANK (the banks) charts."""
 from datetime import date, datetime, time, timedelta
 import json
 from pathlib import Path
@@ -13,7 +14,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from market_pulse.connectors.kite import history
 from market_pulse.web import bar_store
 from market_pulse.web.bar_store import BarStore, cutoff
-from market_pulse.web.participation import Participation, tally
+from market_pulse.web import participation as participation_module
+from market_pulse.web.participation import Participation, tally, universes
 
 DAYS = [date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 7)]
 NOW = history.session_time(date(2026, 12, 7), time(11, 7, 30))
@@ -21,6 +23,9 @@ NEAR_EXPIRY, NEXT_EXPIRY = date(2026, 12, 29), date(2027, 1, 25)
 # Universe: ADD always adds OI, CUT always cuts, FLAT never changes, MIXED adds on one leg and cuts the same on the
 # other (a real zero), NOFUT has no futures (its change can never be observed), GHOST has no instrument at all.
 SYMBOLS = ["ADD", "CUT", "FLAT", "MIXED", "NOFUT", "GHOST"]
+# The bank universe for NIFTY BANK: a subset, with one stock that has no instrument.
+BANKS = ["CUT", "MIXED", "GHOST"]
+NIFTY, BANK = "NSE:NIFTY 50", "NSE:NIFTY BANK"
 # MIXED's next-month leg prints nothing from 10:00 to 10:05 on 3 Dec (one whole 3-minute bar and part of the next).
 GAP = (history.session_time(DAYS[1], time(10, 0)), history.session_time(DAYS[1], time(10, 6)))
 # ADD's near leg prints one absurd value at 11:02 on 3 Dec, the last minute of the 11:00 bar: a bad print (a move
@@ -46,7 +51,8 @@ def database():
         open_interest BIGINT, oi_observed_at TIMESTAMPTZ, source VARCHAR, quality VARCHAR, closed BOOLEAN,
         last_observed_at TIMESTAMPTZ, PRIMARY KEY(instrument_id, bar_start, source))""")
     history.init_tables(db, [])
-    instruments = [("NSE:NIFTY 50", "NIFTY", "INDEX", None)]
+    instruments = [(NIFTY, "NIFTY", "INDEX", None), (BANK, "BANKNIFTY", "INDEX", None),
+                   ("NFO:NIFTY26DECFUT", "NIFTY", "FUT", NEAR_EXPIRY)]
     for symbol in SYMBOLS[:5]:
         instruments.append((f"NSE:{symbol}", symbol, "EQ", None))
         if symbol != "NOFUT":
@@ -58,7 +64,7 @@ def database():
         db.execute("INSERT INTO market.instrument_underlying VALUES (?, ?, ?)", [key, underlying, DAYS[-1]])
     rows = []
     for key, underlying, kind, expiry in instruments:
-        leg = None if kind != "FUT" else (0 if expiry == NEAR_EXPIRY else 1)
+        leg = None if kind != "FUT" or underlying == "NIFTY" else (0 if expiry == NEAR_EXPIRY else 1)
         oi = 1_000_000
         for day in DAYS:
             minute = history.session_time(day, history.OPEN)
@@ -124,22 +130,24 @@ class ParticipationTests(TestCase):
         self.now = NOW
         self.store = BarStore(self.db, clock=lambda: self.now)
         self.refresh, bar_store.REFRESH_SECONDS = bar_store.REFRESH_SECONDS, 0
-        self.part = Participation(self.store, SYMBOLS + ["ADD"])  # a repeated symbol counts once
+        # a repeated symbol counts once
+        self.part = Participation(self.store, {"NIFTY": SYMBOLS + ["ADD"], "BANKNIFTY": BANKS}, autostart=False)
 
     def tearDown(self):
         bar_store.REFRESH_SECONDS = self.refresh
 
-    def reply(self, interval, start=None, end=None, **options):
+    def reply(self, interval, start=None, end=None, instrument=NIFTY, **options):
         start = ts(DAYS[0], time.min) if start is None else start
         end = ts(DAYS[-1], time(23)) if end is None else end
-        return json.loads(self.part.reply(interval, start, end, **options))
+        return json.loads(self.part.reply(interval, start, end, instrument=instrument, **options))
 
     def chart(self, symbol, interval):
         return json.loads(self.store.bars(f"NSE:{symbol}", interval))["bars"]
 
     def test_before_the_first_pass_the_reply_is_pending_and_empty(self):
         got = self.reply(3)
-        self.assertEqual((got["pending"], got["rows"], got["universe"], got["as_of"]), (True, [], 6, None))
+        self.assertEqual((got["pending"], got["rows"], got["universe"], got["as_of"], got["scope"]),
+                         (True, [], 6, None, "NIFTY"))
 
     def test_counts_match_every_stock_charts_own_oi_change(self):
         self.part.update()
@@ -204,17 +212,17 @@ class ParticipationTests(TestCase):
         self.assertEqual(cut[-1][0], ts(day, time(10, 12)))
         # 75 minutes: a replay inside the first bucket shows no unfinished 75-minute bar, as the chart does.
         chart = json.loads(self.store.bars("NSE:ADD", 75, until=until))["bars"]
-        cut75 = self.reply(75, ts(day, time.min), ts(day, time(23)), until=until, instrument="NSE:ADD")["rows"]
+        cut75 = self.reply(75, ts(day, time.min), ts(day, time(23)), until=until)["rows"]
         self.assertEqual([row[0] for row in cut75], [b[0] for b in chart if b[0] >= ts(day, time.min)])
 
     def test_finished_sessions_are_tallied_once_and_today_again(self):
         self.part.update()
-        before = {day: kept for day, kept in self.part.tallies[3].items()}
+        before = {day: kept for day, kept in self.part.tallies["NIFTY"][3].items()}
         self.now = NOW + timedelta(minutes=1)
         self.db.execute("""UPDATE market.bars_1m SET open_interest = open_interest - 1000
             WHERE instrument_id = 'NFO:FLAT26DECFUT' AND bar_start = ?""", [history.session_time(DAYS[-1], time(11, 7))])
         self.part.update()
-        after = self.part.tallies[3]
+        after = self.part.tallies["NIFTY"][3]
         for day in DAYS[:-1]:
             self.assertIs(after[day], before[day], day)
         self.assertIsNot(after[DAYS[-1]], before[DAYS[-1]])
@@ -223,15 +231,121 @@ class ParticipationTests(TestCase):
 
     def test_index_charts_are_not_in_the_universe(self):
         self.part.update()
-        self.assertNotIn("NSE:NIFTY 50", self.part.members.values())
-        self.assertEqual(sorted(self.part.members), ["ADD", "CUT", "FLAT", "MIXED", "NOFUT"])
+        for key in ("NIFTY", "BANKNIFTY"):
+            self.assertFalse({NIFTY, BANK, "NFO:NIFTY26DECFUT"} & set(self.part.members[key].values()))
+        self.assertEqual(sorted(self.part.members["NIFTY"]), ["ADD", "CUT", "FLAT", "MIXED", "NOFUT"])
+        self.assertEqual(sorted(self.part.members["BANKNIFTY"]), ["CUT", "MIXED"])
 
     def test_bad_interval_is_refused(self):
         with self.assertRaises(ValueError):
-            self.part.reply(5, 0, 1)
+            self.part.reply(5, 0, 1, instrument=NIFTY)
 
     def test_older_than_any_stock_has_is_not_pending(self):
         self.part.update()
         start = ts(DAYS[0] - timedelta(days=20), time.min)
         got = self.reply(3, start, ts(DAYS[0], time.min))
         self.assertEqual((got["rows"], got["pending"]), ([], False))  # every chart read back to its first minute
+
+    # ---- scope (owner, 16 Dec 2026): NIFTY 50 = every configured stock, NIFTY BANK = the banks, nothing else ----
+    def test_only_the_two_index_charts_have_participation(self):
+        self.part.update()
+        self.assertEqual(self.part.scope(NIFTY), "NIFTY")
+        self.assertEqual(self.part.scope(BANK), "BANKNIFTY")
+        for instrument in ("NSE:ADD", "NSE:CUT", "NFO:ADD26DECFUT", "NFO:NIFTY26DECFUT", "NSE:UNKNOWN", "", None):
+            self.assertIsNone(self.part.scope(instrument), instrument)
+            with self.assertRaises(LookupError):
+                self.part.reply(3, 0, 1, instrument=instrument)
+        self.assertEqual(self.part.asked.keys(), set())  # a refused request marks no universe as wanted
+        # The chart tells the page: only the two index charts carry a scope.
+        meta = lambda instrument: json.loads(self.store.bars(instrument, 3))["instrument"]["participation"]
+        self.assertEqual((meta(NIFTY), meta(BANK), meta("NSE:ADD"), meta("NFO:NIFTY26DECFUT")),
+                         ("NIFTY", "BANKNIFTY", None, None))
+
+    def test_bank_universe_counts_and_denominator_at_every_interval(self):
+        self.part.update()
+        for interval in (3, 15, 75):
+            charts = {symbol: {b[0]: b for b in self.chart(symbol, interval)} for symbol in ("CUT", "MIXED")}
+            bank = self.reply(interval, instrument=BANK)
+            nifty = self.reply(interval)
+            self.assertEqual((bank["scope"], bank["universe"], bank["mapped"], bank["pending"]),
+                             ("BANKNIFTY", 3, 2, False), interval)
+            self.assertEqual((nifty["universe"], nifty["mapped"]), (6, 5), interval)
+            self.assertEqual([row[0] for row in bank["rows"]], sorted(set().union(*charts.values())), interval)
+            for t, a, r, u, n, flags in bank["rows"]:
+                changes = [charts[s][t][9] for s in charts if t in charts[s]]
+                self.assertEqual((a, r, u), (sum(1 for c in changes if c is not None and c > 0),
+                                             sum(1 for c in changes if c is not None and c < 0),
+                                             sum(1 for c in changes if c == 0)), (interval, t))
+                self.assertEqual(n, a + r + u)
+                self.assertLessEqual(n, 2)   # GHOST (no instrument) is always missing: universe 3 - N >= 1
+        rows = {row[0]: row[1:] for row in self.reply(3, instrument=BANK)["rows"]}
+        self.assertEqual(rows[ts(DAYS[1], time(12, 0))][:4], [0, 1, 1, 2])         # CUT cuts, MIXED is a real zero
+        self.assertEqual(rows[ts(DAYS[1], time(10, 0))][:4], [0, 1, 0, 1])         # MIXED's silent leg: missing
+        self.assertEqual(rows[ts(DAYS[1], time(10, 6))][:4], [1, 1, 0, 2])         # MIXED +5 after the gap (MAIN)
+
+    def test_a_pass_reads_only_the_universes_asked_for(self):
+        self.part.update(scopes=["BANKNIFTY"])
+        self.assertEqual(sorted(self.part.snapshots), ["NSE:CUT", "NSE:MIXED"])
+        self.assertIsNone(self.part.last_pass["NIFTY"])
+        self.assertTrue(self.reply(3)["pending"])                      # NIFTY not built yet
+        self.assertFalse(self.reply(3, instrument=BANK)["pending"])
+
+    def test_universes_from_the_classification(self):
+        classes = {"HDFCBANK": ("HDFC Bank", "Financial Services", "Banks"),
+                   "BAJFINANCE": ("Bajaj Finance", "Financial Services", "Finance"),
+                   "TCS": ("TCS", "Information Technology", "IT - Software")}
+        got = universes(["TCS", "HDFCBANK", "BAJFINANCE", "NEW", "HDFCBANK"], classes.get)
+        self.assertEqual(got, {"NIFTY": ["TCS", "HDFCBANK", "BAJFINANCE", "NEW"], "BANKNIFTY": ["HDFCBANK"]})
+        with self.assertRaises(ValueError):
+            Participation(self.store, {"FINNIFTY": ["ADD"]})
+
+
+class LifecycleTests(TestCase):
+    """Nothing runs before a chart asks; the passes stop when no chart asks and on stop() (server_close)."""
+
+    def setUp(self):
+        self.db = database()
+        self.store = BarStore(self.db, clock=lambda: NOW)
+        self.saved = (participation_module.IDLE_STOP, participation_module.LIVE_SECONDS, participation_module.IDLE_SECONDS)
+        participation_module.LIVE_SECONDS = participation_module.IDLE_SECONDS = 0.2
+        self.part = Participation(self.store, {"NIFTY": SYMBOLS, "BANKNIFTY": BANKS})
+
+    def tearDown(self):
+        self.part.stop()
+        participation_module.IDLE_STOP, participation_module.LIVE_SECONDS, participation_module.IDLE_SECONDS = self.saved
+
+    def wait(self, test, seconds=20):
+        from time import monotonic, sleep
+        end = monotonic() + seconds
+        while not test():
+            self.assertLess(monotonic(), end)
+            sleep(0.05)
+
+    def test_no_pass_until_an_index_chart_asks(self):
+        self.assertIsNone(self.part.thread)
+        with self.assertRaises(LookupError):
+            self.part.reply(3, 0, 1, instrument="NSE:ADD")   # a stock's chart starts nothing
+        self.assertIsNone(self.part.thread)
+        self.assertEqual(self.part.passes, 0)
+        self.part.reply(3, 0, 1, instrument=BANK)
+        self.wait(lambda: self.part.passes >= 1)
+        self.assertIsNotNone(self.part.last_pass["BANKNIFTY"])
+        self.assertIsNone(self.part.last_pass["NIFTY"])      # only the universe asked for is read
+
+    def test_passes_end_when_no_chart_asks_and_restart_on_the_next_request(self):
+        participation_module.IDLE_STOP = 0.5
+        self.part.reply(3, 0, 1, instrument=NIFTY)
+        self.wait(lambda: self.part.passes >= 1)
+        self.wait(lambda: self.part.thread is None)          # nobody asked for 0.5 s: the thread has ended
+        done = self.part.passes
+        self.part.reply(3, 0, 1, instrument=NIFTY)
+        self.wait(lambda: self.part.passes > done)
+
+    def test_stop_ends_the_thread_and_nothing_restarts_it(self):
+        self.part.reply(3, 0, 1, instrument=NIFTY)
+        self.wait(lambda: self.part.passes >= 1)
+        thread = self.part.thread
+        self.part.stop()
+        self.assertFalse(thread.is_alive())
+        self.part.reply(3, 0, 1, instrument=NIFTY)
+        self.assertIsNone(self.part.thread)

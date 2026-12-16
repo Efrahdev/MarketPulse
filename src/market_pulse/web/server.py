@@ -19,7 +19,7 @@ from market_pulse.connectors.kite.collector import trade_rank
 from market_pulse.nse import inbox, pipeline, readings
 from market_pulse.storage import delivery_upload
 from market_pulse.web.bar_store import BarStore, cutoff as bar_cutoff
-from market_pulse.web.participation import Participation
+from market_pulse.web.participation import Participation, universes as participation_universes
 from market_pulse.web.shared_reads import ReadBusy, SharedReads
 from market_pulse import perf
 from market_pulse.admission import ADMISSION
@@ -27,7 +27,7 @@ from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
 from market_pulse.web import day_store, legacy_view
 from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistory, PastFold, SlotIndex, available_dates,
-                                          available_table, configured_symbols, watchlist)
+                                          available_table, configured_symbols, reference, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
 from market_pulse.intelligence import api as rotation_api
 from market_pulse.intelligence import atlas
@@ -411,7 +411,7 @@ def serve(db, port, day_folder=None):
     nightly = pipeline.Nightly(db)
     settings = performance_settings()
     bar_store = BarStore(db, cursors=settings["chart_cursors"], budget_mb=settings["chart_cache_mb"])
-    participation = Participation(bar_store, configured_symbols())
+    participation = Participation(bar_store, participation_universes(configured_symbols(), reference().get))
     streams_closing = Event()
     slot_index = SlotIndex()
     past_fold = PastFold()
@@ -761,8 +761,13 @@ def serve(db, port, day_folder=None):
                         until = bar_cutoff(day, slot)
                 self.reply(200, "application/json", participation.reply(
                     interval, start, end, until, args.get("instrument", [None])[0]))
-            except (KeyError, ValueError) as exc:
-                self.json(400, {"error": str(exc) if isinstance(exc, ValueError) else "Give start and end."})
+            except LookupError as exc:
+                if isinstance(exc, KeyError):
+                    self.json(400, {"error": "Give start and end."})
+                else:
+                    self.json(404, {"error": str(exc)})
+            except ValueError as exc:
+                self.json(400, {"error": str(exc)})
             except Exception as exc:
                 print(f"OI participation failed ({type(exc).__name__}: {exc}).", flush=True)
                 self.json(500, {"error": "OI participation could not be loaded."})
@@ -1052,6 +1057,7 @@ def serve(db, port, day_folder=None):
 
         def server_close(self):
             streams_closing.set()  # open chart streams end within STREAM_WAIT, so closing never waits on them
+            participation.stop()  # no participation pass reads the database once the server is closing
             prebuild.stop()
             rotation.stop()
             nightly.join()
@@ -1082,6 +1088,5 @@ def serve(db, port, day_folder=None):
         bar_store.warm([item["instrument"] for item in order if item.get("instrument")], delay=10)
     except Exception as exc:
         print(f"Chart warm-up skipped ({type(exc).__name__}).", flush=True)
-    # OI participation tallies the stocks' own chart bars, after the warm-up has begun building them.
-    participation.start()
+    # OI participation starts on the first request from the NIFTY 50 or NIFTY BANK chart (web/participation.py).
     return server

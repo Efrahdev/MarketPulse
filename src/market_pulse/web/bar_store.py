@@ -52,6 +52,8 @@ AVG_LENGTH = {interval: EMA_LENGTH * 3 // interval for interval in INTERVALS}
 MAX_CURSORS = 3  # chart SQL can run on up to this many cursors at once; how many is set by `cursors`
 CLOSED, PROVISIONAL = 1, 2
 INDEX = ("NIFTY", "BANKNIFTY")
+# The index charts that carry OI participation (web/participation.py), by underlying: the index chart itself only.
+SCOPED = ("NIFTY", "BANKNIFTY")
 
 # One-minute rows -> 3-, 15- and 75-minute bars inside DuckDB, with the same rules as
 # pine_indicators.aggregate (tested against it): only regular sessions, buckets from 09:15,
@@ -125,13 +127,14 @@ class Spec:
         self.expiry = expiry
         self.contract = expiry is not None
         self.index = underlying in INDEX
+        self.scope = underlying if underlying in SCOPED and not self.contract else None
         self.legs = legs  # futures id -> expiry, used for cash open interest
         self.months = {(e.year, e.month): key for key, e in legs.items()}
         self.ids = [instrument] if self.contract else [instrument, *legs]
 
     def describe(self):
         return {"id": self.id, "symbol": self.symbol, "underlying": self.underlying,
-                "expiry": self.expiry, "exchange": self.id.split(":", 1)[0]}
+                "expiry": self.expiry, "exchange": self.id.split(":", 1)[0], "participation": self.scope}
 
     def oi_legs(self, day):
         """Near and next monthly futures for a cash session."""

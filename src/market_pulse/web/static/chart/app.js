@@ -90,7 +90,7 @@ const ITEMS = [
   {key: "ov", label: "OV ratio per bar (with OI change)", types: lineTypes.slice(0, 2), colours: [["color", "Colour"]], width: true, style: true},
   {key: "oi", label: "Open interest", types: lineTypes, selects: [["placement", "Placement", PLACEMENTS]],
     colours: [["color", "Colour"]], width: true, style: true},
-  {key: "part", label: "OI participation (F&O stocks adding vs cutting OI)", types: [["columns", "Columns"], ["histogram", "Histogram"]],
+  {key: "part", label: "OI participation (NIFTY 50: F&O stocks, NIFTY BANK: banks; adding vs cutting OI)", types: [["columns", "Columns"], ["histogram", "Histogram"]],
     selects: [["mode", "Show", [["counts", "Stock counts"], ["percent", "% of stocks with data"]]]],
     colours: [["add", "Adding OI"], ["cut", "Cutting OI"], ["line", "Breadth line"]], width: true,
     extra: [["breadth", "Breadth line: 100 × (adding − cutting) ÷ stocks with data"]]},
@@ -218,10 +218,26 @@ const series = {}, built = {};
 const state = {bars: [], index: new Map(), instrument: null, interval: "3", revision: null, version: null, more: false,
   loadingOlder: false, group: null, items: [], generation: 0, hover: null, meta: null};
 const cache = new Map();  // "id|interval" -> last reply, for an instant switch back
-// OI participation rows per interval (the same for every chart): interval -> Map(bar time -> [t, A, R, U, N, flags]).
-const participation = {rows: {}, universe: null, mapped: null, asOf: null, pending: false};
-const partRows = (interval = state.interval) => participation.rows[interval] || (participation.rows[interval] = new Map());
+// OI participation exists for the NIFTY 50 chart (every configured F&O stock) and the NIFTY BANK chart (the configured
+// banks) only. The server names it in the bars reply (instrument.participation: "NIFTY", "BANKNIFTY" or null); on every
+// other chart the pane is not drawn, no legend row is shown and nothing is asked.
+const partScope = () => state.meta?.participation || null;
+// The style the chart is drawn with: the saved style, with the participation pane off where the chart has none. The
+// saved choice is kept, so the pane comes back on the next NIFTY 50 or NIFTY BANK chart.
+const view = () => partScope() || !style.part.visible ? style : {...style, part: {...style.part, visible: false}};
+const partOn = () => view().part.visible;
+// Rows per scope and interval: "NIFTY|3" -> Map(bar time -> [t, A, R, U, N, flags]); the denominator per scope.
+const participation = {rows: {}, scopes: {}, scope: null, universe: null, mapped: null, asOf: null, pending: false};
+const partRows = (interval = state.interval, scope = partScope()) => {
+  const key = scope + "|" + interval;
+  return participation.rows[key] || (participation.rows[key] = new Map());
+};
 const participationAt = t => Layout.derive(partRows().get(t), style.part.mode, participation.universe);
+// The legend's denominator follows the chart on screen.
+function partFocus() {
+  const scope = partScope(), info = participation.scopes[scope] || {universe: null, mapped: null, asOf: null, pending: false};
+  Object.assign(participation, {scope}, info);
+}
 
 function applyCanvas() {
   const c = style.canvas;
@@ -248,7 +264,7 @@ function definition(key) {
       crosshairMarkerVisible: false, autoscaleInfoProvider: () => ({priceRange: {minValue: -100, maxValue: 100}}),
       ...lineOptions({width: 1, style: "solid", type: "line"}, rgba(style.part.line))}];
   }
-  const s = style[key], scaleId = Layout.scale(style, key).id;
+  const s = style[key], scaleId = Layout.scale(view(), key).id;
   if (key === "price") {
     const common = {priceLineVisible: s.priceLine, priceLineStyle: L.LineStyle.Dotted, priceLineWidth: 1, lastValueVisible: true,
       priceFormat: PRICE_FORMAT};
@@ -291,8 +307,8 @@ function definition(key) {
 const ORDER = ["volume", "price", "pdVwap", "vwap", "doi", "doiAvg", "ovAvg", "ov", "partAdd", "partCut", "breadth", "oi"];
 // Panes and scales: layout.js. Price first, then the OI change pane, OI participation and open interest, each only
 // while shown in a pane of its own.
-const paneOf = key => Layout.paneIndex(style, key);
-const shown = key => Layout.shown(style, key);
+const paneOf = key => Layout.paneIndex(view(), key);
+const shown = key => Layout.shown(view(), key);
 let layoutKey = null;
 function dropSeries(key) {
   if (key === "price") series.price.detachPrimitive(gaps);
@@ -304,7 +320,7 @@ function ensureSeries(key) {
   const old = series[key];
   if (!shown(key)) { if (old) dropSeries(key); return; }
   const [kind, options] = definition(key);
-  const pane = paneOf(key), {id, margins} = Layout.scale(style, key);
+  const pane = paneOf(key), {id, margins} = Layout.scale(view(), key);
   if (old && built[key]?.kind === kind && built[key].scale === id) old.applyOptions(options);
   else {
     if (old) dropSeries(key);
@@ -318,7 +334,7 @@ function applyStyle() {
   applyCanvas();
   // A change of panes (placement, or a pane shown or hidden) rebuilds every series in pane order, so no series is
   // ever moved into a pane that another group still holds.
-  const panes = Layout.panes(style), key = panes.join("|");
+  const panes = Layout.panes(view()), key = panes.join("|");
   if (key !== layoutKey) {
     for (const name of Object.keys(series)) dropSeries(name);
     for (let i = chart.panes().length - 1; i > 0; i--) chart.removePane(i);
@@ -328,7 +344,7 @@ function applyStyle() {
   const live = chart.panes(), factors = Layout.weights(panes);
   live.forEach((pane, i) => pane.setStretchFactor(factors[i] ?? 1));
   drawAll();
-  if (style.part.visible) loadParticipation();
+  if (partOn()) loadParticipation();
 }
 
 // ------------------------------------------------------------------ bars -> points
@@ -495,13 +511,19 @@ function store() {
 function show(data, keepView) {
   const range = keepView && state.bars.length ? chart.timeScale().getVisibleRange() : null;
   state.bars = data.bars.slice(); reindex();
-  state.revision = data.revision; state.version = data.version; state.more = data.more; state.meta = data.instrument;
+  state.revision = data.revision; state.version = data.version; state.more = data.more;
+  const scope = partScope();
+  state.meta = data.instrument;
+  partFocus();
+  // Moving to or from a chart with participation adds or removes its pane (and applyStyle asks for its rows).
+  const moved = partScope() !== scope && style.part.visible;
+  if (moved) applyStyle();
   $("empty").hidden = state.bars.length > 0;
   if (!state.bars.length) $("empty").textContent = historical ? `No bars for ${selectedDay || "this day"}.` : "Waiting for Kite one-minute candles.";
   describe();
   drawAll();
   if (range) chart.timeScale().setVisibleRange(range); else resetView();
-  loadParticipation();
+  if (!moved) loadParticipation();
 }
 const prefetching = new Set();
 function prefetch(id, interval) {
@@ -535,15 +557,20 @@ function partQuery(start, end, interval) {
   return q;
 }
 async function loadParticipation(start, end) {
-  if (!style.part.visible || !state.bars.length) return;
+  if (!partOn() || !state.bars.length) return;
+  const scope = partScope();
   start = start ?? state.bars[0][0];
   end = end ?? state.bars.at(-1)[0] + 86400;
   try {
     const response = await fetch("/api/participation?" + partQuery(start, end, state.interval), {cache: "no-store"});
     if (!response.ok) return;
-    const data = await response.json(), interval = String(data.interval), rows = partRows(interval);
+    const data = await response.json(), interval = String(data.interval);
+    if (data.scope !== scope) return;  // a reply for another chart's universe is never drawn here
+    const rows = partRows(interval, scope);
     for (const row of data.rows) rows.set(row[0], row);
-    Object.assign(participation, {universe: data.universe, mapped: data.mapped, asOf: data.as_of, pending: data.pending});
+    participation.scopes[scope] = {universe: data.universe, mapped: data.mapped, asOf: data.as_of, pending: data.pending};
+    if (scope !== partScope()) return;  // the chart changed while this was loading
+    partFocus();
     if (interval === state.interval) drawParticipation();
     // Still being built (just after start-up, or older sessions being read): ask again shortly.
     if (!data.pending) partTries = 0;
@@ -555,7 +582,7 @@ function drawParticipation() {
   paintLegend();
 }
 function pollParticipation() {
-  if (!historical && style.part.visible && state.bars.length && !document.hidden) {
+  if (!historical && partOn() && state.bars.length && !document.hidden) {
     const last = state.bars.at(-1)[0];
     loadParticipation(dayOf(last) * 86400 - IST, last + 86400);
   }
@@ -706,8 +733,11 @@ function paintLegend() {
   else { doiLegend.replaceChildren(); legend.append(...doiRows); }
   const oiRow = legendRow("oi", "Open interest", recent(bar, 6), fmtBig);
   if (style.oi.visible && style.oi.placement === "pane") oiLegend.replaceChildren(oiRow); else { oiLegend.replaceChildren(); legend.append(oiRow); }
-  const partRow = legendRow("part", "OI participation", bar && participationAt(bar[0]), fmtParticipation);
-  if (style.part.visible) partLegend.replaceChildren(partRow); else { partLegend.replaceChildren(); legend.append(partRow); }
+  // A chart without participation shows no row for it at all.
+  const partRow = partScope() && legendRow("part", partScope() === "BANKNIFTY" ? "OI participation (banks)" : "OI participation",
+    bar && participationAt(bar[0]), fmtParticipation);
+  if (partRow && style.part.visible) partLegend.replaceChildren(partRow);
+  else { partLegend.replaceChildren(); if (partRow) legend.append(partRow); }
   placePaneLegend();
   const state_ = !bar ? "" : !(bar[8] & 1) ? "Forming bar" : bar[8] & 2 ? "Live feed, Kite history pending" : "Kite history";
   $("bar-state").textContent = bar ? `${fullTime.format(new Date(toChart(bar[0]) * 1000))} IST · ${state_}` : "";
@@ -1048,5 +1078,5 @@ poll();
 pollParticipation();
 feed();
 // For checks from the browser console (and tests/chart_layout.test.mjs).
-window.marketPulseChart = {chart, state, series, participation, applyStyle, get style() { return style; }};
+window.marketPulseChart = {chart, state, series, participation, applyStyle, show, get style() { return style; }};
 })();

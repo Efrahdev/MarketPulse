@@ -326,13 +326,27 @@ class HistoryTests(TestCase):
                 self.assertIn(b"latest_completed_api_bar", response.read())
             with urlopen(base + "/chart/layout.js", timeout=5) as response:
                 self.assertIn(b"PulseChartLayout", response.read())
-            # OI participation answers at once, before its first background pass: pending, no rows, the universe size.
-            with urlopen(base + "/api/participation?interval=3&start=0&end=86400", timeout=5) as response:
+            # OI participation exists for the NIFTY 50 and NIFTY BANK index charts only: no other chart gets an answer,
+            # and an out-of-scope request starts no background pass.
+            day = stamp(4).date()
+            history.init_tables(self.db, [("NSE:NIFTY 50", "NIFTY", day), ("NSE:SBIN", "SBIN", day)])
+            self.db.executemany("INSERT INTO market.instruments VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+                ("NSE:NIFTY 50", 256265, "NSE", "NIFTY 50", "EQ", None, 1, day),
+                ("NSE:SBIN", 779521, "NSE", "SBIN", "EQ", None, 1, day)])
+            for query in ("", "&instrument=NSE:SBIN", "&instrument=NSE:UNKNOWN"):
+                with self.subTest(query=query), self.assertRaises(HTTPError) as refused:
+                    urlopen(base + "/api/participation?interval=3&start=0&end=86400" + query.replace(" ", "%20"), timeout=5)
+                self.assertEqual(refused.exception.code, 404)
+            with urlopen(base + "/api/build", timeout=5) as response:
+                state = json.loads(response.read())["participation"]
+                self.assertEqual((state["running"], state["passes"]), (False, 0))
+            # The NIFTY 50 chart is answered at once, before its first background pass: pending, no rows, every configured stock.
+            with urlopen(base + "/api/participation?interval=3&start=0&end=86400&instrument=NSE:NIFTY%2050", timeout=5) as response:
                 reply = json.loads(response.read())
-                self.assertEqual((reply["rows"], reply["pending"], reply["interval"]), ([], True, 3))
-                self.assertEqual(reply["universe"], len(json.loads((ROOT / "config/universe.json").read_text(encoding="utf-8-sig"))["stocks"]))
+                self.assertEqual((reply["rows"], reply["pending"], reply["interval"], reply["scope"]), ([], True, 3, "NIFTY"))
+                self.assertEqual(reply["universe"], len(set(json.loads((ROOT / "config/universe.json").read_text(encoding="utf-8-sig"))["stocks"])))
             with self.assertRaises(HTTPError) as refused:
-                urlopen(base + "/api/participation?interval=3", timeout=5)
+                urlopen(base + "/api/participation?interval=3&instrument=NSE:NIFTY%2050", timeout=5)
             self.assertEqual(refused.exception.code, 400)
         finally:
             s.shutdown()

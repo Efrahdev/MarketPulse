@@ -72,7 +72,15 @@ const BARS = [0, 1, 2, 3].map(i => [T0 + 180 * i, 100, 101, 99, 100.5, 1000, 5_0
 // [time, A, R, U, N, flags]: a normal bar, a bar with no stock observed, and the forming bar. Bar 1 has no row.
 const ROWS = [[T0, 3, 2, 1, 6, 1], [T0 + 360, 0, 0, 0, 0, 1], [T0 + 540, 5, 1, 0, 6, 2], [T0 + 9999, 9, 9, 9, 27, 1]];
 
-async function page(saved) {
+// The charts: the NIFTY 50 and NIFTY BANK index charts carry participation (the server names it); a stock does not.
+const CHARTS = {
+  "NSE:NIFTY 50": {symbol: "NIFTY 50", exchange: "NSE", expiry: null, participation: "NIFTY"},
+  "NSE:NIFTY BANK": {symbol: "NIFTY BANK", exchange: "NSE", expiry: null, participation: "BANKNIFTY"},
+  "NSE:SBIN": {symbol: "SBIN", exchange: "NSE", expiry: null, participation: null},
+};
+const UNIVERSE = {NIFTY: 10, BANKNIFTY: 4};
+
+async function page(saved, id = "NSE:NIFTY 50", partRows = {NIFTY: ROWS, BANKNIFTY: []}) {
   const {L, chart} = fakeCharts();
   const ids = new Map();
   const byId = id => {
@@ -88,10 +96,15 @@ async function page(saved) {
   const reply = body => ({ok: true, json: async () => body, text: async () => JSON.stringify(body)});
   const fetch = async url => {
     asked.push(url);
-    if (url.startsWith("/api/watchlist")) return reply([{symbol: "SBIN", instrument: "NSE:SBIN", instruments: [{id: "NSE:SBIN", expiry: null}]}]);
-    if (url.startsWith("/api/bars")) return reply({kind: "full", bars: BARS, revision: 1, version: 1, more: false,
-      instrument: {symbol: "SBIN", exchange: "NSE", expiry: null}});
-    if (url.startsWith("/api/participation")) return reply({interval: 3, universe: 10, mapped: 9, pending: false, as_of: 1, rows: ROWS});
+    const q = new URLSearchParams(url.split("?")[1] || "");
+    if (url.startsWith("/api/watchlist")) return reply([{symbol: CHARTS[id].symbol, instrument: id, instruments: [{id, expiry: null}]}]);
+    if (url.startsWith("/api/bars")) return reply({kind: "full", bars: BARS, revision: 1, version: 1, more: false, instrument: CHARTS[id]});
+    if (url.startsWith("/api/participation")) {
+      // As the server: only the two index charts are answered, each with its own universe.
+      const scope = CHARTS[q.get("instrument")]?.participation;
+      if (!scope) return {ok: false, status: 404, json: async () => ({error: "not here"})};
+      return reply({interval: 3, scope, universe: UNIVERSE[scope], mapped: UNIVERSE[scope] - 1, pending: false, as_of: 1, rows: partRows[scope]});
+    }
     return reply({collector: {}});
   };
   const window = {PulseWatchlist: () => ({set() {}, startQuotes() {}}), LightweightCharts: L};
@@ -112,7 +125,8 @@ async function page(saved) {
   const find = key => api.series[key];
   const where = key => { const s = find(key); return s && {pane: s.getPane().paneIndex(), kind: s.kind, scale: s.options.priceScaleId ?? "right", margins: plain(s.scale.scaleMargins)}; };
   const values = key => plain(find(key).data.map(p => p.value ?? null));
-  return {api, chart, byId, asked, find, where, values, restyle: change => { change(api.style); api.applyStyle(); }};
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+  return {api, chart, byId, asked, find, where, values, settle, restyle: change => { change(api.style); api.applyStyle(); }};
 }
 
 const text = node => node.children.length ? node.children.map(text).join(" ") : node.textContent;
@@ -252,4 +266,69 @@ test("chosen placements persist in the saved style", async () => {
   assert.equal(p.where("doi").pane, 0);
   assert.equal(p.where("oi").pane, 2);
   assert.ok(p.find("breadth"));
+});
+
+// ---------------------------------------------------------------- scope: the NIFTY 50 and NIFTY BANK charts only
+const partAsks = p => p.asked.filter(u => u.startsWith("/api/participation"));
+
+test("a stock chart has no participation pane, no legend row and asks for nothing; OI placement is unchanged", async () => {
+  const p = await page(undefined, "NSE:SBIN");
+  assert.equal(p.chart.panes().length, 2);
+  for (const key of ["partAdd", "partCut", "breadth"]) assert.equal(p.find(key), undefined, key);
+  assert.deepEqual(partAsks(p), []);
+  assert.doesNotMatch(text(p.byId("legend")) + text(p.byId("part-legend")), /participation/);
+  assert.deepEqual(p.where("oi"), {pane: 0, kind: "Line", scale: "oi", margins: {top: 0.1, bottom: 0.22}});
+  assert.deepEqual(p.where("doi"), {pane: 1, kind: "Histogram", scale: "right", margins: undefined});
+  assert.equal(p.api.style.part.visible, true);  // the saved choice is kept for the index charts
+  // Restyling, even switching participation on again, still draws and asks for nothing here.
+  p.restyle(s => { s.part.visible = true; s.part.breadth = true; });
+  assert.equal(p.find("breadth"), undefined);
+  assert.deepEqual(partAsks(p), []);
+});
+
+test("the NIFTY BANK chart counts against the banks' universe and says so", async () => {
+  const p = await page(undefined, "NSE:NIFTY BANK", {NIFTY: ROWS, BANKNIFTY: [[T0, 1, 2, 0, 3, 1]]});
+  assert.equal(p.where("partAdd").pane, 2);
+  assert.ok(partAsks(p).every(u => new URLSearchParams(u.split("?")[1]).get("instrument") === "NSE:NIFTY BANK"));
+  assert.deepEqual(p.values("partAdd"), [1, null, null, null]);
+  p.api.state.hover = T0;
+  p.api.applyStyle();
+  assert.match(text(p.byId("part-legend")), /OI participation \(banks\).*▲ 1  ▼ 2  = 0 · 3 of 4 with data \(1 missing\)/);
+});
+
+test("moving between charts adds and removes the pane, and never shows one universe's rows on another chart", async () => {
+  const p = await page();
+  assert.deepEqual(p.values("partAdd"), [3, null, null, 5]);
+  const full = id => ({kind: "full", bars: BARS, revision: 2, version: 2, more: false, instrument: CHARTS[id]});
+  p.api.state.instrument = "NSE:SBIN";
+  p.api.show(full("NSE:SBIN"));
+  await p.settle();
+  assert.equal(p.chart.panes().length, 2);
+  assert.equal(p.find("partAdd"), undefined);
+  const before = partAsks(p).length;
+  p.api.state.instrument = "NSE:NIFTY BANK";
+  p.api.show(full("NSE:NIFTY BANK"));
+  // Before the banks' reply lands, nothing from the NIFTY rows is drawn.
+  assert.deepEqual(p.values("partAdd"), [null, null, null, null]);
+  await p.settle();
+  assert.equal(p.chart.panes().length, 3);
+  assert.equal(partAsks(p).length, before + 1);  // one request for the new chart, not two
+  assert.equal(p.api.participation.universe, UNIVERSE.BANKNIFTY);
+  assert.deepEqual(p.values("partAdd"), [null, null, null, null]);  // the banks have no rows in this fixture
+  p.api.state.instrument = "NSE:NIFTY 50";
+  p.api.show(full("NSE:NIFTY 50"));
+  assert.deepEqual(p.values("partAdd"), [3, null, null, 5]);  // kept from before, at once
+  await p.settle();
+  assert.equal(p.api.participation.universe, UNIVERSE.NIFTY);
+});
+
+test("a reply for another chart's universe, asked while the chart was changing, is dropped", async () => {
+  const p = await page(undefined, "NSE:NIFTY 50", {NIFTY: ROWS, BANKNIFTY: [[T0 + 180, 7, 0, 0, 7, 1]]});
+  // The page has switched to NIFTY BANK, but its bars (and so its scope) have not arrived yet.
+  p.api.state.instrument = "NSE:NIFTY BANK";
+  p.restyle(() => {});
+  await p.settle();
+  assert.deepEqual(p.values("partAdd"), [3, null, null, 5]);
+  assert.equal(p.api.participation.universe, UNIVERSE.NIFTY);
+  assert.equal(p.api.participation.rows["NIFTY|3"].has(T0 + 180), false);
 });
