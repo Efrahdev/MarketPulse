@@ -31,6 +31,12 @@ joined, and a stock that has left is not counted at all (survivorship). Built in
 stocks' chart bars (BarStore.ready_days), at chart warm-up priority; finished sessions are tallied once and
 kept until any stock's bars for that session change. Replies never run SQL.
 
+First counts (Dot's archive QA, 16 Dec 2026): a pass reads the session on screen first, for all of a universe's
+stocks in a few short reads (BarStore.session_days_many: the same OI change as the chart, without its weeks of
+history), and publishes those counts at once; the reply stays "pending" until the stocks' charts are loaded and
+tallied. The banks go before the 220, a universe asked for mid-pass goes before the rest of the other's pass, and
+older sessions a chart scrolled back to come last (Participation.update).
+
 Lifecycle: nothing runs at start-up. The first request from one of the two charts starts the background passes,
 which cover only the universes asked for in the last IDLE_STOP seconds and end when none has been asked for;
 Participation.stop() (server_close) ends them before the database is checkpointed and closed.
@@ -51,6 +57,9 @@ IDLE_SECONDS = 300
 # The passes stop when no chart has asked for a universe for this long, and start again on the next request.
 IDLE_STOP = 600
 BANK_INDUSTRY = "Banks"
+# Stocks read together in one short read of the session on screen (update(), step 1): the banks in one query,
+# the 220 in nine, with a check for stop() and for a newly asked universe between two queries.
+FOCUS_BATCH = 25
 
 
 def tally(stock_bars):
@@ -118,6 +127,11 @@ class Participation:
         self.tallies = {key: {interval: {} for interval in INTERVALS} for key in self.universes}
         self.asked = {}  # scope -> monotonic time of the last request for it
         self.wanted = None  # oldest session asked for that the stocks' charts may not have loaded yet
+        self.focus = {}  # scope -> the newest session its chart asked for: read first (update(), step 1)
+        self.quick = {}  # scope -> (session, {interval: rows}) from the short reads, until a full tally has it
+        self.quick_at = {}  # scope -> Unix seconds of that publication
+        self.first_asked = {}  # scope -> monotonic time of its first request since start
+        self.first_counts = {}  # scope -> seconds from that request to its first published counts
         self.passes = 0
         self.failures = 0
         self.last_pass = {key: None for key in self.universes}  # Unix seconds of the last pass covering it
@@ -152,48 +166,164 @@ class Participation:
             return self._active_locked()
 
     # ---- one pass ----------------------------------------------------------------------------------
-    def update(self, refresh=True, scopes=None):
-        """Refresh the stocks' chart bars of the given scopes (default: those asked for recently) and tally the
-        sessions whose bars changed. Returns the number of session tallies built."""
-        scopes = list(self.universes) if scopes is None else [key for key in scopes if key in self.universes]
-        members = {key: self._universe(key) for key in scopes}
+    def update(self, refresh=True, scopes=None, follow=False):
+        """Refresh the stocks' chart bars of the given scopes (default: every scope) and tally the sessions whose
+        bars changed. Returns the number of session tallies built. `follow` adds, between two reads, a scope a
+        chart asked for after the pass began (the background passes).
+
+        Order of work (Dot's archive QA, 16 Dec 2026: a cold chart build is about 1.5 s a stock, so a whole pass
+        over 220 stocks takes minutes). Before each read the next piece of work is chosen afresh:
+          1. the session on screen (the newest session a chart asked for), for each scope without a full tally of
+             it yet: short reads of FOCUS_BATCH stocks at a time (BarStore.session_days_many, same OI change as
+             the chart), published as soon as the scope's stocks are read, so first counts come in seconds;
+          2. each stock's chart (ready_days), published per scope as soon as that scope's stocks are done;
+          3. older sessions a chart scrolled back to, last.
+        Smaller universes go first in each step (NIFTY BANK's banks before the 220), and a universe asked for
+        mid-pass joins at step 1: it never waits behind another universe's pass. Counting is the same at every
+        step: tally() of each stock's wire field 9."""
+        keys = list(self.universes) if scopes is None else [key for key in scopes if key in self.universes]
         back_to = self.wanted
-        for instrument in dict.fromkeys(i for found in members.values() for i in found.values()):
-            if self.stopping.is_set():
-                return 0
+        members, published, older_published, built = {}, set(), set(), 0
+        refreshed, older, focus_read = set(), set(), {}  # this pass: instruments done per step
+        while not self.stopping.is_set():
+            if follow:
+                keys += [key for key in self._active() if key not in keys]
+            order = sorted(keys, key=lambda key: len(self.universes[key]))
+            for key in order:
+                if key not in members:
+                    members[key] = self._universe(key)
+            task = self._next(order, members, refreshed, older, focus_read, published, older_published, back_to)
+            if task is None:
+                break
+            kind, key, instrument, day = task
+            if kind == "publish":
+                built += self._publish(key, members[key])
+                (older_published if back_to is not None and key in published else published).add(key)
+                continue
+            if kind == "publish focus":
+                self._publish_focus(key, members[key], focus_read, day)
+                continue
             ADMISSION.pause("warm")
+            if kind == "focus":
+                self._read_focus(instrument, day, focus_read, refreshed, refresh)
+                continue
             try:
-                self.snapshots[instrument] = self.store.ready_days(instrument, refresh=refresh, back_to=back_to)
+                if kind == "full":
+                    self.snapshots[instrument] = self.store.ready_days(instrument, refresh=refresh)
+                else:
+                    self.snapshots[instrument] = self.store.ready_days(instrument, refresh=False, back_to=back_to)
             except Exception:
-                # A stock that failed this pass keeps its last good bars (a failure is not a missing stock).
+                # A stock that failed keeps its last good bars (a failure is not a missing stock).
                 self.failures += 1
-        built = 0
-        tallies = {}
-        for key, found in members.items():
-            tallies[key] = {interval: {} for interval in INTERVALS}
-            instruments = list(found.values())
-            for interval in INTERVALS:
-                days = sorted({day for instrument in instruments
-                               for day in self.snapshots.get(instrument, {}).get(interval, {})})
-                old = self.tallies[key][interval]
-                for day in days:
-                    items = tuple(self.snapshots.get(instrument, {}).get(interval, {}).get(day) for instrument in instruments)
-                    kept = old.get(day)
-                    # Same DayBars objects (held by the cache, so never reused) means the same bars: keep the tally.
-                    if kept is not None and len(kept[0]) == len(items) and all(a is b for a, b in zip(kept[0], items)):
-                        tallies[key][interval][day] = kept
-                        continue
-                    tallies[key][interval][day] = (items, tally(_bars(item) for item in items))
-                    built += 1
-        stamp = int(self.clock().timestamp())
+            (refreshed if kind == "full" else older).add(instrument)
+        else:
+            return built  # stopped mid-pass: not a pass
         with self.lock:
-            for key in members:
-                self.members[key], self.tallies[key] = members[key], tallies[key]
-                self.last_pass[key] = stamp
             if back_to is not None and self.wanted == back_to:
                 self.wanted = None
             self.passes += 1
         note("participation", "pass")
+        return built
+
+    def _read_focus(self, batch, day, focus_read, refreshed, refresh):
+        """Step 1 for a batch of one scope's stocks: one short read of `day` for all of them
+        (BarStore.session_days_many); a stock whose short read cannot be exact has its chart loaded instead
+        (ready_days), which is."""
+        read = focus_read.setdefault(day, {})
+        try:
+            found = self.store.session_days_many(batch, day)
+        except Exception:
+            self.failures += 1
+            found = dict.fromkeys(batch)
+        for instrument in batch:
+            days = found.get(instrument)
+            if days is None and not self.stopping.is_set():
+                try:
+                    self.snapshots[instrument] = self.store.ready_days(instrument, refresh=refresh)
+                    refreshed.add(instrument)
+                    days = {i: {day: d[day]} if day in d else {} for i, d in self.snapshots[instrument].items()}
+                except Exception:
+                    self.failures += 1  # counted as missing in this early count; the full step tries again
+            read[instrument] = days
+
+    def _focus_day(self, key):
+        with self.lock:
+            return self.focus.get(key)
+
+    def _next(self, order, members, refreshed, older, focus_read, published, older_published, back_to):
+        """The next piece of work, in the order update() describes: (kind, scope, instrument or batch, session)
+        or None. The session on screen is fixed in the task, so a chart moving to another session mid-read never
+        mixes two sessions in one count: the new one is read in full after."""
+        for key in order:
+            day = self._focus_day(key)
+            if day is None or key in published:
+                continue
+            with self.lock:
+                covered = any(day in self.tallies[key][interval] for interval in INTERVALS) or \
+                    self.quick.get(key, (None,))[0] == day
+            if covered:
+                continue
+            read = focus_read.get(day, {})
+            batch = [instrument for instrument in members[key].values() if instrument not in read][:FOCUS_BATCH]
+            if batch:
+                return "focus", key, batch, day
+            return "publish focus", key, None, day
+        for key in order:
+            if key in published:
+                continue
+            for instrument in members[key].values():
+                if instrument not in refreshed:
+                    return "full", key, instrument, None
+            return "publish", key, None, None
+        if back_to is not None:
+            for key in order:
+                if key in older_published:
+                    continue
+                for instrument in members[key].values():
+                    if instrument not in older:
+                        return "older", key, instrument, None
+                return "publish", key, None, None
+        return None
+
+    def _publish_focus(self, key, found, focus_read, day):
+        """Publish one scope's counts for the session on screen from the short reads (step 1 of update())."""
+        read = focus_read.get(day, {})
+        rows = {}
+        for interval in INTERVALS:
+            items = [((read.get(instrument) or {}).get(interval) or {}).get(day) for instrument in found.values()]
+            rows[interval] = tally(_bars(item) for item in items)
+        stamp = int(self.clock().timestamp())
+        with self.lock:
+            self.members[key] = found
+            self.quick[key] = (day, rows)
+            if key not in self.first_counts and key in self.first_asked:
+                self.first_counts[key] = round(monotonic() - self.first_asked[key], 2)
+            self.quick_at[key] = stamp
+
+    def _publish(self, key, found):
+        """Publish one scope's tallies from the stocks' charts (steps 2 and 3 of update())."""
+        built = 0
+        tallies = {interval: {} for interval in INTERVALS}
+        instruments = list(found.values())
+        for interval in INTERVALS:
+            days = sorted({day for instrument in instruments
+                           for day in self.snapshots.get(instrument, {}).get(interval, {})})
+            old = self.tallies[key][interval]
+            for day in days:
+                items = tuple(self.snapshots.get(instrument, {}).get(interval, {}).get(day) for instrument in instruments)
+                kept = old.get(day)
+                # Same DayBars objects (held by the cache, so never reused) means the same bars: keep the tally.
+                if kept is not None and len(kept[0]) == len(items) and all(a is b for a, b in zip(kept[0], items)):
+                    tallies[interval][day] = kept
+                    continue
+                tallies[interval][day] = (items, tally(_bars(item) for item in items))
+                built += 1
+        stamp = int(self.clock().timestamp())
+        with self.lock:
+            self.members[key], self.tallies[key] = found, tallies
+            self.last_pass[key] = stamp
+            if key not in self.first_counts and key in self.first_asked:
+                self.first_counts[key] = round(monotonic() - self.first_asked[key], 2)
         return built
 
     # ---- replies ---------------------------------------------------------------------------------
@@ -209,19 +339,26 @@ class Participation:
             end = min(end, page_end(self.store.spec(instrument), interval, until))
         first = datetime.fromtimestamp(start, history.IST).date()
         last = datetime.fromtimestamp(max(start, end - 1), history.IST).date()
+        today = self.clock().date()
         with self.lock:
             self.asked[key] = monotonic()
+            self.first_asked.setdefault(key, self.asked[key])
+            self.focus[key] = min(last, today)  # the session on screen is read first (update())
             members, days, last_pass = self.members[key], self.tallies[key][interval], self.last_pass[key]
             loaded = min(days) if days else None
             pending = last_pass is None or loaded is None or first < loaded
             if pending and last_pass is not None and (self.wanted is None or first < self.wanted):
                 self.wanted = first  # the next pass reads the stocks' older sessions
-            rows = [row for day in sorted(days) if first <= day <= last
-                    for row in days[day][1] if start <= row[0] < end]
+            found = {day: rows for day, (_, rows) in days.items() if first <= day <= last}
+            quick = self.quick.get(key)
+            if quick is not None and first <= quick[0] <= last and quick[0] not in found:
+                found[quick[0]] = quick[1][interval]  # the short read's counts until the full tally has the session
+            rows = [row for day in sorted(found) for row in found[day] if start <= row[0] < end]
+            as_of = last_pass if last_pass is not None else self.quick_at.get(key)
         if self.autostart:
             self.start()  # the first request starts the passes (they stop again when no chart asks)
         head = {"interval": interval, "scope": key, "universe": len(self.universes[key]), "mapped": len(members),
-                "pending": pending and not (last_pass is not None and self._exhausted(members)), "as_of": last_pass}
+                "pending": pending and not (last_pass is not None and self._exhausted(members)), "as_of": as_of}
         body = json.dumps(head, separators=(",", ":"))[:-1]
         return (body + ',"rows":' + json.dumps(rows, separators=(",", ":")) + "}").encode()
 
@@ -237,6 +374,8 @@ class Participation:
             return {"running": running, "passes": self.passes, "failures": self.failures,
                     "scopes": {key: {"universe": len(self.universes[key]), "mapped": len(self.members[key]),
                                      "last_pass": self.last_pass[key],
+                                     "first_counts_seconds": self.first_counts.get(key),
+                                     "focus": str(self.focus[key]) if key in self.focus else None,
                                      "sessions": {i: len(d) for i, d in self.tallies[key].items()}}
                                for key in self.universes}}
 
@@ -255,8 +394,8 @@ class Participation:
                         return
                 began = monotonic()
                 try:
-                    with ADMISSION.background("warm", mark=False):
-                        self.update(scopes=scopes)
+                    with ADMISSION.background("warm", mark=False), self.store.holding():
+                        self.update(scopes=scopes, follow=True)
                 except Exception as exc:
                     self.failures += 1
                     print(f"OI participation pass failed ({type(exc).__name__}).", flush=True)
@@ -275,7 +414,7 @@ class Participation:
             self.thread = Thread(target=run, name="oi-participation", daemon=True)
             self.thread.start()
 
-    def stop(self, wait=30):
+    def stop(self, wait=10):
         """End the passes (between two stocks) and wait for the thread, so nothing reads the database after."""
         self.stopping.set()
         with self.lock:

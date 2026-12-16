@@ -349,3 +349,196 @@ class LifecycleTests(TestCase):
         self.assertFalse(thread.is_alive())
         self.part.reply(3, 0, 1, instrument=NIFTY)
         self.assertIsNone(self.part.thread)
+
+
+class ColdOrderTests(TestCase):
+    """Dot's archive QA, 16 Dec 2026: a cold chart build is about 1.5 s a stock, so first counts waited minutes for a
+    whole pass. The session on screen is now read first with a short read whose OI change is the chart's own, the
+    smaller universe (the banks) is published before the 220, and older sessions come last."""
+
+    def setUp(self):
+        self.db = database()
+        self.now = NOW
+        self.store = BarStore(self.db, clock=lambda: self.now)
+        self.refresh, bar_store.REFRESH_SECONDS = bar_store.REFRESH_SECONDS, 0
+        self.part = Participation(self.store, {"NIFTY": SYMBOLS, "BANKNIFTY": BANKS}, autostart=False)
+        self.calls = []
+        for name in ("ready_days", "session_days_many"):
+            original = getattr(self.store, name)
+
+            def wrapped(instrument, *args, _original=original, _name=name, **kwargs):
+                for one in (instrument if _name == "session_days_many" else [instrument]):
+                    self.calls.append((_name.replace("_many", ""), one))
+                hook = getattr(self, "hook", None)
+                if hook:
+                    hook(_name, instrument)
+                return _original(instrument, *args, **kwargs)
+            setattr(self.store, name, wrapped)
+
+    def tearDown(self):
+        bar_store.REFRESH_SECONDS = self.refresh
+
+    def reply(self, interval, instrument=NIFTY, day=None):
+        start = ts(day or DAYS[0], time.min)
+        end = ts(day or DAYS[-1], time(23))
+        return json.loads(self.part.reply(interval, start, end, instrument=instrument))
+
+    @staticmethod
+    def fields(days):
+        """Wire fields 0, 8 and 9 (time, flags, OI change): all that the counts read."""
+        return {interval: {day: [[b[0], b[8], b[9]] for b in json.loads("[" + item.text() + "]")]
+                           for day, item in found.items()} for interval, found in days.items()}
+
+    def test_short_read_has_the_charts_own_oi_change_at_3_15_and_75(self):
+        chart = BarStore(database(), clock=lambda: self.now)
+        stocks = [f"NSE:{symbol}" for symbol in SYMBOLS[:5]]
+        full = {instrument: chart.ready_days(instrument) for instrument in stocks}
+        for day in DAYS[1:]:
+            # All five stocks in one query: each gets exactly its own rows.
+            many = BarStore(self.db, clock=lambda: self.now).session_days_many(stocks, day)
+            for instrument in stocks:
+                expected = self.fields({i: {day: full[instrument][i][day]} for i in bar_store.INTERVALS})
+                self.assertEqual(self.fields(many[instrument]), expected, (instrument, day))
+                one = BarStore(self.db, clock=lambda: self.now).session_days(instrument, day)
+                self.assertEqual(self.fields(one), expected, (instrument, day))
+        # The bad print on 3 Dec is caught only with the level carried from 2 Dec: the short read carries it.
+        quick = BarStore(self.db, clock=lambda: self.now).session_days("NSE:ADD", DAYS[1])
+        bars = {b[0]: b for b in json.loads("[" + quick[3][DAYS[1]].text() + "]")}
+        self.assertIsNone(bars[ts(DAYS[1], time(11, 0))][9])
+
+    def test_short_read_widens_when_the_previous_session_is_out_of_reach(self):
+        saved = bar_store.SHORT_READS
+        bar_store.SHORT_READS = (1, 30)  # 7 Dec minus one day reaches no session: widened to the month
+        try:
+            store = BarStore(self.db, clock=lambda: self.now)
+            queries = []
+            original = store._query
+            store._query = lambda statement, *a: (statement == bar_store.BARS_SQL and queries.append(1)) or original(
+                statement, *a)
+            quick = store.session_days("NSE:ADD", DAYS[-1])
+        finally:
+            bar_store.SHORT_READS = saved
+        full = BarStore(database(), clock=lambda: self.now).ready_days("NSE:ADD")
+        self.assertEqual(len(queries), 2)
+        self.assertEqual(self.fields(quick), self.fields({i: {DAYS[-1]: full[i][DAYS[-1]]} for i in bar_store.INTERVALS}))
+        # The first session of the archive has nothing before it: no short read can be exact.
+        self.assertIsNone(BarStore(self.db, clock=lambda: self.now).session_days("NSE:ADD", DAYS[0]))
+
+    def test_a_loaded_chart_answers_with_its_own_bars(self):
+        full = self.store.ready_days("NSE:CUT")
+        queries = []
+        original = self.store._query
+        self.store._query = lambda statement, *a: (statement == bar_store.BARS_SQL and queries.append(1)) or original(
+            statement, *a)
+        quick = self.store.session_days("NSE:CUT", DAYS[1])
+        self.assertEqual(queries, [])
+        self.assertIs(quick[15][DAYS[1]], full[15][DAYS[1]])
+
+    def test_first_counts_are_the_session_on_screen_before_any_chart_loads(self):
+        self.reply(3, instrument=BANK)
+        self.reply(3)
+        seen = {}
+
+        def hook(name, instrument):
+            if name == "ready_days" and not seen:
+                seen["bank"], seen["nifty"] = self.reply(3, BANK), self.reply(3)
+        self.hook = hook
+        self.part.update()
+        self.hook = None
+        kinds = [name for name, _ in self.calls]
+        first_full = kinds.index("ready_days")
+        # Step 1 covers both universes before any chart is loaded, the banks first.
+        self.assertTrue(all(k == "session_days" for k in kinds[:first_full]))
+        self.assertEqual([i for _, i in self.calls[:2]], ["NSE:CUT", "NSE:MIXED"])
+        final = {"bank": self.reply(3, BANK), "nifty": self.reply(3)}
+        for key in ("bank", "nifty"):
+            early = seen[key]
+            self.assertTrue(early["pending"])  # the full pass is still to come
+            self.assertIsNotNone(early["as_of"])
+            today = [row for row in final[key]["rows"] if row[0] >= ts(DAYS[-1], time.min)]
+            # The early counts are the session on screen only, and exactly the final counts for it.
+            self.assertEqual(early["rows"], today, key)
+            self.assertFalse(final[key]["pending"])
+        self.assertIsNotNone(self.part.state()["scopes"]["BANKNIFTY"]["first_counts_seconds"])
+
+    def test_banks_are_published_before_the_rest_of_the_220(self):
+        self.part.update()
+        order = [i for name, i in self.calls if name == "ready_days"]
+        self.assertEqual(order[:2], ["NSE:CUT", "NSE:MIXED"])  # the bank universe's charts first
+        self.calls.clear()
+        published = {}
+
+        def hook(name, instrument):
+            if name == "ready_days" and instrument not in ("NSE:CUT", "NSE:MIXED"):
+                published.setdefault(instrument, self.part.last_pass["BANKNIFTY"])
+        self.part.last_pass = {"NIFTY": None, "BANKNIFTY": None}
+        self.hook = hook
+        self.part.update()
+        self.assertTrue(published and all(stamp is not None for stamp in published.values()))
+
+    def test_a_universe_asked_mid_pass_does_not_wait_for_the_other(self):
+        self.reply(3)
+        for key in ("NIFTY", "BANKNIFTY"):
+            self.part.asked.pop(key, None)
+        self.part.asked["NIFTY"] = participation_module.monotonic()
+        state = {}
+
+        def hook(name, instrument):
+            if name == "ready_days" and instrument == "NSE:ADD" and not state:
+                state["asked"] = True
+                self.reply(3, BANK)  # NIFTY BANK opened while the 220's charts load
+            if name == "ready_days" and instrument == "NSE:FLAT":
+                state["bank at FLAT"] = self.part.last_pass["BANKNIFTY"]
+        self.hook = hook
+        self.part.update(scopes=["NIFTY"], follow=True)
+        order = [i for name, i in self.calls if name == "ready_days"]
+        self.assertEqual(order, ["NSE:ADD", "NSE:CUT", "NSE:MIXED", "NSE:FLAT", "NSE:NOFUT"])
+        self.assertIsNotNone(state["bank at FLAT"])  # published before the NIFTY pass went on
+        self.assertFalse(self.reply(3, BANK)["pending"])
+
+    def test_older_sessions_come_after_every_chart(self):
+        self.part.update()
+        self.part.wanted = DAYS[0] - timedelta(days=60)
+        self.calls.clear()
+        self.part.update()
+        kinds = [(name, i) for name, i in self.calls]
+        refreshes = [i for i, (name, _) in enumerate(kinds) if name == "ready_days"]
+        self.assertEqual(len(refreshes), 2 * 5)  # each chart refreshed, then read back
+        self.assertIsNone(self.part.wanted)
+
+    def test_chart_warm_up_waits_for_a_participation_pass(self):
+        from time import sleep
+        with self.store.holding():
+            self.store.warm(["NSE:ADD", "NSE:CUT"], pause=0)
+            sleep(0.5)
+            self.assertEqual([i for i, e in self.store.entries.items() if e.loaded_from is not None], [])
+        self.store.warming.join(10)
+        self.assertEqual(sorted(i for i, e in self.store.entries.items() if e.loaded_from is not None),
+                         ["NSE:ADD", "NSE:CUT"])
+        # And stop() ends a warm-up that is waiting.
+        with self.store.holding():
+            self.store.warming = None
+            self.store.warm(["NSE:FLAT"], pause=0)
+            self.store.stop(wait=5)
+            self.assertFalse(self.store.warming.is_alive())
+
+    def test_a_chart_moving_to_another_session_mid_read_never_mixes_two_sessions(self):
+        saved = participation_module.FOCUS_BATCH
+        participation_module.FOCUS_BATCH = 2
+        self.reply(3)  # the NIFTY 50 chart shows 7 Dec
+        state = {}
+
+        def hook(name, instrument):
+            if name == "session_days_many" and not state:
+                state["moved"] = True
+                self.reply(3, day=DAYS[1])  # scrolled to 3 Dec during the first short read
+        self.hook = hook
+        try:
+            self.part.update(scopes=["NIFTY"])
+        finally:
+            participation_module.FOCUS_BATCH = saved
+            self.hook = None
+        day, rows = self.part.quick["NIFTY"]
+        self.assertEqual(day, DAYS[1])
+        # Every stock was read for 3 Dec: its counts equal the full tally of 3 Dec, with nothing counted missing.
+        self.assertEqual(rows[3], self.part.tallies["NIFTY"][3][DAYS[1]][1])

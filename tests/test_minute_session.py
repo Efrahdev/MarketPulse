@@ -293,6 +293,42 @@ class HistoryTests(TestCase):
             with self.assertRaises(OSError):
                 handler.reply(200, "application/json", b"{}")
 
+    def test_closing_interrupts_a_request_still_reading_before_joining_it(self):
+        # Windows QA, 16 Dec 2026: the process exited with ResourceInUseException because a reader was still inside a
+        # statement when the connection closed. server_close now closes every cursor of the session's gate (busy ones
+        # interrupted) before it joins request threads, so a long read can neither hang nor outlive the close.
+        from market_pulse.storage.db_gate import DatabaseGate
+        gate = DatabaseGate(self.db)
+        reading, outcome = Event(), []
+
+        def slow(handler):
+            with gate.cursor() as cursor:
+                reading.set()
+                try:
+                    cursor.execute("SELECT sum(r.range * random()) FROM range(400000000000) r").fetchall()
+                    outcome.append("finished")
+                except Exception as exc:
+                    outcome.append(type(exc).__name__)
+            handler.send_error(503)
+
+        server = serve(gate, 0)
+        server.RequestHandlerClass.do_GET = slow
+        loop = Thread(target=server.serve_forever, daemon=True)
+        loop.start()
+        client = Thread(target=lambda: self.assertRaises(Exception, urlopen,
+                                                         f"http://127.0.0.1:{server.server_port}/api/slow"), daemon=True)
+        client.start()
+        self.assertTrue(reading.wait(10))
+        server.shutdown()
+        closing = Thread(target=server.server_close, daemon=True)  # a regression hangs in the join: fail, not hang
+        closing.start()
+        closing.join(15)
+        self.assertFalse(closing.is_alive())
+        self.assertEqual(outcome, ["InterruptException"])
+        self.assertEqual(len(gate.report["interrupted"]), 1)
+        self.assertEqual((gate.report["busy"], gate.open_cursors()), ([], 0))
+        self.db.execute("CHECKPOINT")  # the parent is free: nothing is reading
+
     def test_local_dashboard_routes(self):
         s = serve(self.db, 0)
         thread = Thread(target=s.serve_forever)

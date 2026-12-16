@@ -36,6 +36,8 @@ from market_pulse.intelligence.engine import Engine as RotationEngine
 STATIC = Path(__file__).with_name("static")
 LEGACY_STATIC = STATIC / "legacy"
 INTERVALS = {1, 3, 5, 15, 30, 75}
+# Seconds server_close waits for every database cursor to close (busy ones interrupted) before joining requests.
+QUIESCE_SECONDS = 20
 DASHBOARD_PAGES = ("/", "/scan", "/sectors", "/stocks", "/setup", "/eod")
 ASSETS = {page: ("legacy/index.html", "text/html") for page in DASHBOARD_PAGES}
 ASSETS.update({
@@ -1057,12 +1059,27 @@ def serve(db, port, day_folder=None):
 
         def server_close(self):
             streams_closing.set()  # open chart streams end within STREAM_WAIT, so closing never waits on them
-            participation.stop()  # no participation pass reads the database once the server is closing
+            # Background readers stop first; one still inside a statement is interrupted by the database gate before
+            # the checkpoint (storage/db_gate.py, session.py).
+            participation.stop()
+            bar_store.stop()
             prebuild.stop()
             rotation.stop()
             nightly.join()
             perf.RECORDER.close()
+            # Request threads are joined below; one waiting on a long read would hold that join, so every cursor is
+            # closed (busy ones interrupted) first, within a time limit. Only the session's own gate has quiesce.
+            quiesce = getattr(db, "quiesce", None)
+            busy = None
+            if quiesce is not None:
+                try:
+                    quiesce(QUIESCE_SECONDS)
+                except Exception as exc:  # DatabaseBusy: names the threads; skip the join that would hang on them
+                    busy = exc
+                    self.block_on_close = False
             super().server_close()
+            if busy is not None:
+                raise busy
 
     server = Server(("127.0.0.1", port), Handler)
     server.nightly = nightly

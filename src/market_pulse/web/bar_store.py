@@ -23,9 +23,10 @@ ov is the bar's own OV ratio. Chart builds read WARM_DAYS of extra history first
 from array import array
 from bisect import bisect_left
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 import json
-from threading import Condition, Lock, Thread, current_thread
+from threading import Condition, Event, Lock, Thread, current_thread
 from time import monotonic, perf_counter, sleep
 
 from market_pulse.connectors.kite import history
@@ -47,6 +48,8 @@ REFRESH_SECONDS = 0.7
 MAX_ENTRIES = 300
 # Calendar days read before a chunk only to warm the ΔOI and OV averages (about 20 sessions).
 WARM_DAYS = 30
+# Calendar days read before one session for its carried OI level (session_days): a long weekend, then a month.
+SHORT_READS = (5, 30)
 # Average length per chart interval: the MAIN pane's 750 three-minute slots, as the same span of time.
 AVG_LENGTH = {interval: EMA_LENGTH * 3 // interval for interval in INTERVALS}
 MAX_CURSORS = 3  # chart SQL can run on up to this many cursors at once; how many is set by `cursors`
@@ -350,6 +353,8 @@ class BarStore:
         self.specs = {}
         self.specs_read = 0.0
         self.warming = None
+        self.stopping = Event()  # set at shutdown: the warm-up ends before its next chart
+        self.held = 0  # OI participation passes running: the warm-up waits for them (see holding())
 
     def set_cursors(self, count):
         """How many chart queries may run at once (1 to MAX_CURSORS). Takes effect for the next query."""
@@ -691,6 +696,95 @@ class BarStore:
         self._fit(instrument)
         return days
 
+    def session_days(self, instrument, day):
+        """One stock's session_days_many()."""
+        return self.session_days_many([instrument], day)[instrument]
+
+    def session_days_many(self, instruments, day):
+        """{instrument: {interval: {day: DayBars}} or None}: one session of each chart, with the same time, flags and
+        OI change (wire fields 0, 8 and 9) as the chart serves, read without loading the charts' weeks of history
+        (OI participation's first counts, web/participation.py). The charts not loaded yet are read together, in
+        one query. Fields 10 and 12, the MAIN averages, are not warmed here: callers read only 0, 8 and 9. None for
+        a chart where this short read cannot guarantee those fields; the caller then loads the chart (ready_days).
+
+        Why a short read is exact: a bar's OI change depends only on its own session's prints and on the OI level
+        carried into the session, which is used only for the bad-print check. That level is the last valid bar
+        level before the session, so a read that starts a few sessions earlier and finds a valid level in them
+        carries exactly the level the chart's longer read carries. Where no earlier session in the read has one,
+        the read is widened once (SHORT_READS), then None. A stock missing a futures leg that day has no OI change
+        whatever level is carried. A chart that has already loaded `day` answers from its own bars, with no SQL."""
+        result, cold = {}, []
+        now = self.clock()
+        for instrument in instruments:
+            entry = self.entry(instrument)
+            with entry.lock:
+                if entry.loaded_from is not None and entry.loaded_from <= day:
+                    if day >= now.date():
+                        self._refresh(entry, now)
+                    result[instrument] = {interval: ({day: entry.days[interval][day]} if day in entry.days[interval]
+                                                     else {}) for interval in INTERVALS}
+                    continue
+            if day > now.date():
+                result[instrument] = {interval: {} for interval in INTERVALS}
+            else:
+                cold.append(entry.spec)
+        live = day == now.date()
+        end = now if live else history.session_time(day + timedelta(days=1), time.min)
+        for lookback in SHORT_READS:
+            if not cold:
+                break
+            start = history.session_time(day - timedelta(days=lookback), time.min)
+            built = self._build_many(cold, start, end, now, live)
+            widen = []
+            for spec in cold:
+                bars, carried = built[spec.id]
+                legs = spec.oi_legs(day) if not spec.contract else (spec.id,)
+                exact = True
+                for interval in INTERVALS:
+                    if day not in bars[interval] or not (legs and all(legs)):
+                        continue
+                    earlier = [d for d in carried[interval] if d < day]
+                    if not earlier or carried[interval][max(earlier)].level is None:
+                        exact = False  # the carried level could come from further back: read more
+                        break
+                if exact:
+                    result[spec.id] = {interval: ({day: as_day(bars[interval][day])} if day in bars[interval] else {})
+                                       for interval in INTERVALS}
+                else:
+                    widen.append(spec)
+            cold = widen
+        for spec in cold:
+            note("chart", "session read widened to the chart")
+            result[spec.id] = None
+        return result
+
+    def _build_many(self, specs, start, end, now, live):
+        """{instrument: assemble() result} for minutes in [start, end), every chart from an empty Carry, in one
+        query (BARS_SQL groups rows by instrument id, so each chart gets exactly its own rows)."""
+        owner, names, opens, closes = {}, [], [], []
+        for spec in specs:
+            ids = [spec.id]
+            if not spec.contract:
+                ids += [k for k, e in spec.legs.items()
+                        if start.date() - timedelta(days=5) <= e <= end.date() + timedelta(days=70)]
+            if any(owner.get(key, spec.id) != spec.id for key in ids) and len(specs) > 1:
+                # Two charts reading one instrument (never two stocks): each on its own, so each gets every row.
+                return {k: v for one in specs for k, v in self._build_many([one], start, end, now, live).items()}
+            for key in ids:
+                owner[key] = spec.id
+            n, o, c = sessions(spec, ids, start.date(), end.date())
+            names += n
+            opens += o
+            closes += c
+        rows_of = {spec.id: [] for spec in specs}
+        if names:
+            ids = list(dict.fromkeys(names))
+            memory = LIVE.rows(ids, int(start.timestamp()), int(end.timestamp())) if live else [[] for _ in range(10)]
+            for row in self._query(BARS_SQL, [names, opens, closes, *memory, start, end, list(INTERVALS),
+                                              int(now.timestamp())]):
+                rows_of[owner[row[0]]].append(row)
+        return {spec.id: assemble(spec, rows_of[spec.id], now, {i: Carry() for i in INTERVALS}) for spec in specs}
+
     # ---- warming -------------------------------------------------------------------------------
     def warm(self, instruments, pause=0.05, delay=0):
         """Build the given instruments in the background so their first open is instant."""
@@ -699,6 +793,10 @@ class BarStore:
             # Lowest priority: each chart waits while anything more urgent runs (admission.py).
             with ADMISSION.background("warm", mark=False):
                 for instrument in instruments:
+                    while self.held and not self.stopping.is_set():
+                        sleep(0.1)  # a participation pass, which a person asked for, goes first
+                    if self.stopping.is_set():
+                        return
                     ADMISSION.pause("warm")
                     try:
                         entry = self.entry(instrument)
@@ -713,6 +811,26 @@ class BarStore:
             return
         self.warming = Thread(target=run, name="chart-warm", daemon=True)
         self.warming.start()
+
+    @contextmanager
+    def holding(self):
+        """While inside, the warm-up waits before its next chart. OI participation passes hold it: a person is
+        looking at the NIFTY 50 or NIFTY BANK chart, and the pass loads the same stock charts the warm-up would."""
+        with self.lock:
+            self.held += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.held -= 1
+
+    def stop(self, wait=5):
+        """Stop the warm-up before its next chart and wait for it a little: a chart it is building now is cut
+        short at shutdown by the database gate (storage/db_gate.py), which interrupts its query."""
+        self.stopping.set()
+        warming = self.warming
+        if warming is not None and warming.is_alive():
+            warming.join(wait)
 
 
 def page_end(spec, interval, until):

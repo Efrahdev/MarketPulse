@@ -17,6 +17,7 @@ from datetime import datetime, time, timedelta
 import json
 from pathlib import Path
 import sys
+from contextlib import contextmanager
 from threading import Event, Thread
 import webbrowser
 
@@ -30,6 +31,7 @@ from market_pulse.control.instance import session_lock
 from market_pulse.control.services import ControlError, LiveConnection, Services  # noqa: F401  (LiveConnection kept here too)
 from market_pulse.nse import pipeline
 from market_pulse.storage import backup
+from market_pulse.storage.db_gate import DatabaseBusy, DatabaseGate
 from market_pulse.web.server import serve
 
 
@@ -158,6 +160,31 @@ def stop_when_stdin_closes(services, stream=None):
     return thread
 
 
+# Seconds the shutdown waits for every cursor to close (busy ones are interrupted) before the checkpoint.
+QUIESCE_SECONDS = 20
+
+
+@contextmanager
+def open_database():
+    """The process's database (storage/db_gate.py). On the way out every cursor is closed first (busy ones
+    interrupted, within QUIESCE_SECONDS); only then is the connection closed. If a cursor is still busy at the
+    deadline the connection is left open and DatabaseBusy names the threads: committed data is in the WAL."""
+    db = DatabaseGate(collector.create_database())
+    try:
+        yield db
+    finally:
+        db.quiesce(QUIESCE_SECONDS)
+        db.close()
+
+
+def quiet_database(db):
+    """Close every reader before the final checkpoint and backup; one line on what that took."""
+    report = db.quiesce(QUIESCE_SECONDS)
+    print(f"Database readers closed: {report['closed']} cursors in {report['seconds']} s"
+          + (f", interrupted: {', '.join(report['interrupted'])}" if report["interrupted"] else "") + ".", flush=True)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--until", type=time.fromisoformat, default=time(16, 0), help="Live stop time in IST")
@@ -195,7 +222,7 @@ def main():
     for warning in market_calendar.warnings(now.date()):
         print(warning, flush=True)
     clean = {"collection_saved": None, "backup": None}
-    with lock, collector.create_database() as db:
+    with lock, open_database() as db:
         history.init_tables(db, [])
         if not args.history_only:
             pipeline.init(db)
@@ -251,6 +278,8 @@ def main():
                 clean["collection_saved"] = services.close() or None
                 server.shutdown()
                 chart.join()
+        # No checkpoint or close while any thread still reads: every cursor is closed first (storage/db_gate.py).
+        clean["database"] = quiet_database(db)
         db.execute("CHECKPOINT")
         if live:
             clean["backup"] = backup_after_close(db)
@@ -266,7 +295,9 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     except Exception as exc:
-        safe = str(exc) if isinstance(exc, (collector.login.CheckError, history.HistoryError)) else type(exc).__name__
+        safe = str(exc) if isinstance(exc, (collector.login.CheckError, history.HistoryError, DatabaseBusy)) \
+            else type(exc).__name__
         print("Market Pulse stopped (" + safe + ").", flush=True)
         Services.write_exit(clean=False, error=safe)
+        # A DatabaseBusy stop is reported as failed with the readers named; the process is never force-killed.
         raise SystemExit(1) from None
