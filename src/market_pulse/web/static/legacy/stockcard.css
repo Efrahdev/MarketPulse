@@ -255,7 +255,8 @@
   padding:clamp(10px,1.45vw,22px);
 }
 .mp-dark .detail.bento-card.sc2-card {
-  --sc-paper:#161e2a; --sc-white:#202b3a; --sc-edge:#37465b; --sc-ink:#e7eef7;
+  --sc-paper:var(--bg); --sc-white:var(--surface); --sc-edge:var(--line2); --sc-ink:var(--ink);
+  --sc-d20-price-line:#f3f6fb;
   --sc-muted:#b2c0d0; --sc-depth:0 3px 8px rgba(0,0,0,.22);
   --up:#62d6ba; --down:#ff8b97; --oiadd:#62d6ba; --oired:#ff8b97;
 }

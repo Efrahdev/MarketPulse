@@ -120,7 +120,10 @@ const shell = view.slice(view.indexOf('const SHELL = `'), view.indexOf('</dialog
 test('every element the view looks up exists in its markup', () => {
   const ids = [...view.matchAll(/\$\('#([A-Za-z][\w-]*)/g)].map(m => m[1]);
   assert.ok(ids.length > 30);
-  for (const id of new Set(ids)) assert.ok(shell.includes(`id="${id}"`), `#${id} missing from the shell`);
+  // the map note's own parts are made by mapNotes() inside the (i) note, not by the shell
+  const madeByNote = new Set(['atlas-map-availability', 'atlas-map-provenance', 'atlas-map-info']);
+  for (const id of madeByNote) assert.ok(view.includes(`'${id}'`), `#${id} made somewhere`);
+  for (const id of new Set(ids)) if (!madeByNote.has(id)) assert.ok(shell.includes(`id="${id}"`), `#${id} missing from the shell`);
 });
 
 test('the stylesheet is scoped, loads nothing from outside and follows the dashboard theme', () => {
@@ -585,7 +588,20 @@ test('Atlas commentary lives in (i) notes, not under the map; data gaps stay vis
   assert.match(view, /pulseInfo\('atlas-ladder-info', 'Reading Sectors by stage'/);
   for (const t of ['Resilience (x)', 'Peer strength (y)', 'gate stage', 'Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.', 'not a rule'])
     assert.ok(view.includes(t), t);
-  assert.match(view, /Not plotted: \$\{un\.map/);
+  // Not plotted moved into the map's own (i) note (laptop release, 15 Dec 2026): a list of clickable names
+  assert.doesNotMatch(view, /id="fleg"|\$\('#fleg'\)/);
+  assert.match(view, /function renderMapAvailability\(\)/);
+  assert.match(view, /availability\.id = 'atlas-map-availability'/);
+  assert.match(view, /title\.textContent = 'Not plotted'/);
+  assert.match(view, /if \(u\.sec\) drill\(u\.sec\); else pickStock\(u\.sym\);/);
+  assert.match(view, /panel\.hidden = rows\.length === 0 && notices\.length === 0/);
+});
+test('Atlas model and source footer shows on Evidence only; its text is copied into the map note', () => {
+  assert.match(view, /<footer id="afoot" hidden><\/footer>/);
+  assert.match(view, /footer\.hidden = rot\.view !== 'ev'/);
+  assert.match(view, /\$\('#afoot'\)\.hidden = r;/);
+  assert.match(view, /provenance\.id = 'atlas-map-provenance'/);
+  assert.match(view, /source\.textContent = footer\.textContent/);
 });
 
 // ---- 35b1a6dd / 078073d9 PC review (13 Dec): phone replay bar, copy, sector tiles, quadrant labels as obstacles

@@ -91,3 +91,16 @@ test('the card wires the 20D / 7D knob: default 20, remembered, title follows, c
   assert.match(card, /h\('div', \{ class: 'bx-h' \}, pxTitle,/);
   assert.match(card, /dailyPair\(dBox, dHead, daily, \{ \.\.\.pref, oic: oicD, compact: true \}\)/);
 });
+
+test('dark stock card follows the theme tokens; light card unchanged; compact close line uses the card colour', () => {
+  const css = fs.readFileSync(path.join(legacy, 'stockcard.css'), 'utf8').replace(/\r\n/g, '\n');
+  const dark = css.slice(css.indexOf('.mp-dark .detail.bento-card.sc2-card {'), css.indexOf('}', css.indexOf('.mp-dark .detail.bento-card.sc2-card {')));
+  assert.match(dark, /--sc-paper:var\(--bg\); --sc-white:var\(--surface\); --sc-edge:var\(--line2\); --sc-ink:var\(--ink\);/);
+  assert.match(dark, /--sc-d20-price-line:#f3f6fb;/);
+  assert.match(css, /--sc-paper: #edf1f6; --sc-white: #fff; --sc-edge: #d9e1eb; --sc-ink: #26374c;/);   // light theme as before
+  assert.equal((css.match(/--sc-d20-price-line/g) || []).length, 1);                                        // set only in the dark card
+  const c = draw(20);
+  const strokes = c.svg('px').all().map((n) => n.attrs.style || '').filter((st) => st.includes('--sc-d20-price-line'));
+  assert.ok(strokes.length >= 1);
+  assert.ok(strokes.every((st) => st.includes('var(--sc-d20-price-line, var(--up))')));
+});

@@ -2,6 +2,13 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 16 December 2026: Atlas map note and dark stock card restored from the laptop release
+
+- Found by rebuilding the tree the laptop app was started from (main `16842f2` + its uncommitted edits) and comparing every changed file with main: two edits existed only there (made 15 Dec 12:27 IST, after main's last Atlas change `d701361`). Re-implemented on main's current files, not copied.
+- Atlas (`js/atlas.js`): the "Not plotted" row under the map (`#fleg`) is gone; the list sits in the map's (i) note (`renderMapAvailability`, `#atlas-map-availability`), each name a button that opens the sector or picks the stock. The latest-only notice ("Latest freeze only: no trails or crossings", `d701361`) stays with that list, so the missing-data notice is not lost (the laptop copy had dropped it, which main's tests reject). The model / source footer (`#afoot`) shows only on the Evidence view and its text is copied into the note (`#atlas-map-provenance`). Main's wording ("peer strength") is kept.
+- Stock card, dark theme (`stockcard.css`): paper, panels, edges and ink follow the theme tokens (`var(--bg)`, `var(--surface)`, `var(--line2)`, `var(--ink)`) instead of fixed hex, and the card's close line uses `--sc-d20-price-line` (#f3f6fb) in dark (`stockcharts.js` falls back to the up colour, so the light card is unchanged).
+- Tests: `tests/atlas.test.mjs` (the note list and the Evidence-only footer; the shell lookup check allows the three ids the note creates), `tests/stock_card_range.test.mjs` (dark tokens, light unchanged, the close line's colour). JavaScript 331/331; Python `test_relative_strength`, `test_dashboard_migration` 13/13. Static files only.
+
 ## 16 December 2026: expanded NIFTY 50 chart OI hover readout restored (from PR #55)
 
 - The laptop app was running commit `5d1c56b` (PR #55's second commit) for `approved-pulse.js` and `approved-pulse-style.js`; PR #55 was left unmerged as a duplicate and the release candidate carried only its first commit (the 75% expand dialog), so the hover readout was missing from main. Cherry-picked onto main (`-x`); the code applied cleanly on main's dialog, only docs needed merging.

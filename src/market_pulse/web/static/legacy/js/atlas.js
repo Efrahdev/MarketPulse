@@ -56,7 +56,6 @@ const SHELL = `
    </div>
    <svg class="field" id="field" role="group" aria-label="Resilience against peer strength"></svg>
    <div class="tip" id="tip" role="status"></div>
-   <div class="fleg" id="fleg"></div>
   </div>
   <aside class="side stagep">
    <section><div class="sh"><h2>Sectors by stage</h2><span class="s" id="ladS">last 10 freezes</span><span class="finfo" id="ladInfo"></span></div><div class="ribh" aria-hidden="true"><span id="ribd"></span><span id="ribx">5-day drift</span></div><div class="lad" id="ladder"></div></section>
@@ -89,7 +88,7 @@ const SHELL = `
  <section class="panel record" aria-label="Forward record"><div class="rtabs" role="tablist" id="rtabs"><button data-r="tape" class="on">Session</button><button data-r="ledger">Ledger</button><button data-r="score">Scorecard</button><button data-r="contract">Open contract items</button><button data-r="about">Sources</button></div><div class="rbody" id="rbody"></div></section>
 </main>
 </section>
-<footer id="afoot"></footer>
+<footer id="afoot" hidden></footer>
 <dialog id="keys" class="atlas-dlg" aria-labelledby="keysT"><div class="dh"><strong id="keysT">Keys</strong><button id="keysX">Close</button></div><div class="db">
 <h4>Anywhere on Atlas</h4><table><tr><td><kbd>R</kbd> <kbd>E</kbd></td><td>Rotation or Evidence</td></tr><tr><td><kbd>?</kbd></td><td>This list</td></tr></table>
 <h4>Rotation</h4><table><tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous or next freeze</td></tr><tr><td><kbd>Tab</kbd> then <kbd>Enter</kbd></td><td>Open a sector or pick a stock</td></tr><tr><td><kbd>S</kbd></td><td>Sectors or all stocks</td></tr><tr><td><kbd>Esc</kbd></td><td>Back to sectors</td></tr><tr><td><kbd>O</kbd></td><td>Open the picked stock in Evidence</td></tr><tr><td><kbd>P</kbd></td><td>Replay the last ten freezes</td></tr></table>
@@ -297,15 +296,36 @@ function renderBar() {
   $('#fzd').innerHTML = d; $('#fzl').textContent = M.dl(i, true);
   $('#fzPrev').disabled = i <= M.I0; $('#fzNext').disabled = i >= M.IN; $('#fzPlay').textContent = rot.play ? '❚❚' : '▶'; $('#fzPlay').setAttribute('aria-label', rot.play ? 'Pause' : M.latestOnly ? 'Replay unavailable: ' + NA.earlier : 'Replay the last ten freezes');
   $('#fzPlay').disabled = M.latestOnly; $('#fzPlay').title = M.latestOnly ? 'Replay unavailable: ' + NA.earlier : '';
-  const un = unplotted(), dot = q => `<svg viewBox="-7 -7 14 14"><circle r="5" style="fill:${COL[q]}"/></svg>`;
-  // The reading guide (bubbles, rings, trails, the usual order of a rotation) lives in the map's (i) note.
-  // Data that is missing stays on the surface: what the latest-only release cannot show, and what is not plotted.
+  renderMapAvailability();
+}
+// Availability belongs in the existing map note, not in a row below the radar (laptop release, 15 Dec 2026).
+function renderMapAvailability() {
+  const panel = $('#atlas-map-availability'); if (!panel) return;
+  // what the latest-only release cannot show stays with the list (one concise notice, d701361)
   const gaps = M.latestOnly ? ['Latest freeze only: no trails or crossings'] : [];
-  $('#fleg').innerHTML = gaps.map(g => `<span>${g}</span>`).join('') + (un.length ? `<span>Not plotted: ${un.map(u => u.sec ? `<button class="btnl" data-rsec="${esc(u.sec)}">${esc(u.name)}</button> (${esc(u.why)})` : `<button class="btnl" data-rsym="${esc(u.sym)}">${esc(u.sym)}</button> (${esc(u.why)})`).join(', ')}</span>` : '');
+  const omissions = unplotted(), list = document.createElement('ul');
+  const rows = omissions.map(u => {
+    const li = document.createElement('li'), button = document.createElement('button');
+    button.type = 'button'; button.className = 'btnl'; button.dataset.atlasOmitted = u.sec || u.sym;
+    button.textContent = u.sec ? u.name : u.sym;
+    button.addEventListener('click', () => {
+      closeOpenNote(ROOT);
+      if (u.sec) drill(u.sec); else pickStock(u.sym);
+      $('#fInfo button')?.focus();
+    });
+    li.append(button, document.createTextNode(' (' + u.why + ')'));
+    return li;
+  });
+  list.append(...rows);
+  const title = document.createElement('h4'); title.textContent = 'Not plotted';
+  const notices = gaps.map(g => { const n = document.createElement('p'); n.textContent = g; return n; });
+  panel.replaceChildren(...notices, ...(rows.length ? [title, list] : [])); panel.hidden = rows.length === 0 && notices.length === 0;
 }
 function renderFoot() {
   const P = M.P, s = P.source;
-  $('#afoot').innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span>`;
+  const footer = $('#afoot'); footer.hidden = rot.view !== 'ev';
+  footer.innerHTML = `<span>Model ${esc(P.model.version.slice(0, 12))} · gates ${esc(P.model.gates.commit.slice(0, 7))} · source ${esc(s.fingerprint.slice(0, 12))} (${esc(s.first)} to ${esc(s.last)}, ${s.sessions} sessions) · published ${esc(P.published_at || 'unknown')}</span>`;
+  const source = $('#atlas-map-provenance'); if (source) source.textContent = footer.textContent;
 }
 function renderRot() { if (RADAR_HOME && !$('#radarDlg').open) restoreMap(false); renderHead(); renderBar(); drawField(); renderLadder(); renderPick(); renderCross(); fitLadder(); }
 /** Sectors by stage shows every sector at once (owner brief 22, 23): no cap and no inner scroll. Kept as a hook so an
@@ -522,7 +542,7 @@ function back() { rot.sec = null; rot.sym = null; rot.hl = null; rot.mode = 'sec
 function pickStock(sym) { if (!M.cell(sym, rot.i)) return; if (rot.mode === 'sectors' && !rot.sec) rot.sec = M.secOf(sym, rot.i); rot.sym = sym; paint(); }
 function stopPlay() { if (rot.play) { clearInterval(rot.play); rot.play = null; ROOT && renderBar(); } }
 function togglePlay() { if (rot.play) return stopPlay(); if (M.latestOnly) return; rot.i = rot.i >= M.IN ? M.I0 : rot.i; rot.play = setInterval(() => { if (!ROOT?.isConnected || rot.i >= M.IN) return stopPlay(); setI(rot.i + 1); }, matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 650); renderRot(); }
-function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); if ($('#radarDlg').open) $('#radarDlg').close(); } paint(); }   // E or O inside the expanded map: Evidence never opens under it
+function setView(v) { rot.view = v; const r = v === 'rot'; $('#vRot').hidden = !r; $('#vEv').hidden = r; $('#afoot').hidden = r; $('#tRot').setAttribute('aria-selected', String(r)); $('#tEv').setAttribute('aria-selected', String(!r)); if (!r) { stopPlay(); hideTip(); if ($('#radarDlg').open) $('#radarDlg').close(); } paint(); }   // E or O inside the expanded map: Evidence never opens under it
 function openEvidence(sym) { ev.sym = sym; setView('ev'); try { window.scrollTo(0, 0); } catch (x) { /* ignore */ } }
 function paint() { if (!M) return; if (rot.view === 'rot') renderRot(); else renderEv(); }
 const live = () => !!ROOT && ROOT.isConnected && state.tab === 'atlas' && !!M;   // keys and resize act only on a shown map
@@ -551,6 +571,10 @@ function mapNotes() {
     'Every freeze is reconstructed from stored daily data; none is a decision recorded at the time. No orders.',
     'A release that holds only the latest completed freeze has no trails, replay, drift or crossings: those need an earlier freeze, so they are marked unavailable or left out.',
     { p: ['Select a sector to see its stocks; ', { k: 'Esc' }, ' goes back to sectors.'] }));
+  const note = $('#atlas-map-info');
+  const availability = document.createElement('section'); availability.id = 'atlas-map-availability'; availability.hidden = true;
+  const provenance = document.createElement('p'); provenance.id = 'atlas-map-provenance';
+  note.append(availability, provenance);
   $('#ladInfo').replaceChildren(pulseInfo('atlas-ladder-info', 'Reading Sectors by stage',
     { ul: [[{ b: 'Ribbon' }, ': the sector’s stage on each of the last 10 freezes, oldest on the left.'], [{ b: 'Drift' }, ': how the sector point moved over the last 5 freezes.'], [{ b: 'Bar' }, ': its eligible names by stage.'], [{ b: 'Coverage' }, ': ' + COVT]] },
     { p: ['Sorted by stage, then by position on the map. Select a sector to see its stocks.'] }));

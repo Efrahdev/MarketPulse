@@ -413,7 +413,8 @@ export function dailyPair(els, heads, data, o = {}) {
       });
     } else {
       const pts = days.map((d, i) => (isNum(d.close) ? [f.X(i), Yp(d.close)] : null));
-      line(svg, pts, v(o.compact ? 'up' : 'ink'), 1.6);
+      // the card's close line: --sc-d20-price-line in the dark card (stockcard.css), the up colour otherwise
+      line(svg, pts, o.compact ? 'var(--sc-d20-price-line, var(--up))' : v('ink'), 1.6);
       if (!o.compact) pts.forEach((p) => { if (p) s('circle', { cx: p[0], cy: p[1], r: 2, style: `fill:${v('surface')};stroke:${v('ink')};stroke-width:1.3` }, svg); });
     }
     // the OIC: one sharp dashed step line across the sessions (a gap where those 3 sessions held no big addition), on
