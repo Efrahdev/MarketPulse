@@ -103,7 +103,8 @@ async function page(saved, id = "NSE:NIFTY 50", partRows = {NIFTY: ROWS, BANKNIF
       // As the server: only the two index charts are answered, each with its own universe.
       const scope = CHARTS[q.get("instrument")]?.participation;
       if (!scope) return {ok: false, status: 404, json: async () => ({error: "not here"})};
-      return reply({interval: 3, scope, universe: UNIVERSE[scope], mapped: UNIVERSE[scope] - 1, pending: false, as_of: 1, rows: partRows[scope]});
+      const given = Array.isArray(partRows[scope]) ? {rows: partRows[scope]} : partRows[scope];  // or a whole reply
+      return reply({interval: 3, scope, universe: UNIVERSE[scope], mapped: UNIVERSE[scope] - 1, pending: false, as_of: 1, ...given});
     }
     return reply({collector: {}});
   };
@@ -141,16 +142,16 @@ test("participation arithmetic: counts, shares of stocks with data, breadth and 
   assert.equal(d.breadth, 100 * (92 - 61) / 171);
   assert.ok(Math.abs(d.breadth - 18.128654970760234) < 1e-12);
   assert.ok(Math.abs(d.coverage - 77.72727272727273) < 1e-12);
-  assert.ok(Math.abs(d.addPct + d.cutPct + d.unchangedPct - 100) < 1e-12);  // the three shares cover the valid stocks
+  assert.ok(Math.abs(d.addPct + d.cutPct + d.restPct - 100) < 1e-12);  // rises, falls and the rest cover N
   const p = derive([T0, 92, 61, 18, 171, 1], "percent", 220);
   assert.equal(p.add, 100 * 92 / 171);
   assert.equal(p.cut, -100 * 61 / 171);
   assert.equal(p.breadth, d.breadth);  // breadth does not depend on the display mode
-  // Bounds: all adding = +100, all cutting = -100, all unchanged = 0.
+  // Bounds: every valid stock an unusual rise = +100, every one an unusual fall = -100, none unusual = 0.
   assert.equal(derive([T0, 5, 0, 0, 5, 1], "counts", 5).breadth, 100);
   assert.equal(derive([T0, 0, 5, 0, 5, 1], "counts", 5).breadth, -100);
   assert.equal(derive([T0, 0, 0, 5, 5, 1], "counts", 5).breadth, 0);
-  // Unchanged stocks dilute breadth: they are in N.
+  // Stocks with usable data but no unusual move dilute breadth: they are in N (owner, 16 Dec 2026).
   assert.equal(derive([T0, 2, 0, 2, 4, 1], "counts", 4).breadth, 50);
 });
 
@@ -210,7 +211,7 @@ test("participation bars: additions up, reductions down, only at the chart's own
   assert.deepEqual(p.values("partCut"), [-2, null, null, -1]);
   const legend = text(p.byId("part-legend"));
   assert.match(legend, /OI participation/);
-  assert.match(legend, /▲ 5  ▼ 1  = 0 · 6 of 10 with data \(4 missing\) · forming/);  // the latest bar, not closed
+  assert.match(legend, /▲ 5  ▼ 1 · 6 of 10 with data \(4 missing\) · forming/);  // the latest bar, not closed
 });
 
 test("percent mode and the breadth line", async () => {
@@ -221,7 +222,7 @@ test("percent mode and the breadth line", async () => {
   assert.deepEqual(p.values("breadth"), [100 * (3 - 2) / 6, null, null, 100 * (5 - 1) / 6]);
   assert.deepEqual(p.where("breadth"), {pane: 2, kind: "Line", scale: "breadth", margins: {top: 0.08, bottom: 0.08}});
   assert.deepEqual(plain(p.find("breadth").options.autoscaleInfoProvider()), {priceRange: {minValue: -100, maxValue: 100}});
-  assert.match(text(p.byId("part-legend")), /▲ 83\.3%  ▼ 16\.7%  = 0\.0% · 6 of 10 with data \(4 missing\) · breadth \+66\.7/);
+  assert.match(text(p.byId("part-legend")), /▲ 83\.3%  ▼ 16\.7% · 6 of 10 with data \(4 missing\) · breadth \+66\.7/);
 });
 
 test("OI change over price keeps its average on its scale, OV on its own, both clear of volume", async () => {
@@ -293,11 +294,12 @@ test("the NIFTY BANK chart counts against the banks' universe and says so", asyn
   assert.deepEqual(p.values("partAdd"), [1, null, null, null]);
   p.api.state.hover = T0;
   p.api.applyStyle();
-  assert.match(text(p.byId("part-legend")), /OI participation \(banks\).*▲ 1  ▼ 2  = 0 · 3 of 4 with data \(1 missing\)/);
+  assert.match(text(p.byId("part-legend")), /OI participation \(banks\).*▲ 1  ▼ 2 · 3 of 4 with data \(1 missing\)/);
 });
 
 // A candle with no stock observed (N = 0) reads Unavailable with its coverage, never 0 or 0%, in either mode, on
-// either chart; a genuinely unchanged reading (one stock observed, unchanged) is still = 100.0%.
+// either chart; one stock observed with no unusual move is 0.0% rises and 0.0% falls of 1 with data, and the page never
+// shows the ordinary ("steady") share (owner, 16 Dec 2026).
 for (const [id, scope] of [["NSE:NIFTY 50", "NIFTY"], ["NSE:NIFTY BANK", "BANKNIFTY"]]) {
   test(`hover over a candle with no valid stock on ${scope}: Unavailable in Percent and Counts mode`, async () => {
     const rows = [[T0, 0, 0, 0, 0, 1], [T0 + 180, 0, 0, 1, 1, 1]];
@@ -311,7 +313,8 @@ for (const [id, scope] of [["NSE:NIFTY 50", "NIFTY"], ["NSE:NIFTY BANK", "BANKNI
     assert.deepEqual(p.values("partAdd").slice(0, 1), [null]);  // nothing drawn for that candle
     p.api.state.hover = T0 + 180;
     p.api.applyStyle();
-    assert.match(text(p.byId("part-legend")), new RegExp(`▲ 0\\.0%  ▼ 0\\.0%  = 100\\.0% · 1 of ${universe} with data \\(${universe - 1} missing\\)`));
+    assert.match(text(p.byId("part-legend")), new RegExp(`▲ 0\\.0%  ▼ 0\\.0% · 1 of ${universe} with data \\(${universe - 1} missing\\)`));
+    assert.doesNotMatch(text(p.byId("part-legend")), /=|100\.0%/);
     p.restyle(style => { style.part.mode = "counts"; });
     p.api.state.hover = T0;
     p.api.applyStyle();
@@ -319,6 +322,22 @@ for (const [id, scope] of [["NSE:NIFTY 50", "NIFTY"], ["NSE:NIFTY BANK", "BANKNI
     assert.doesNotMatch(text(p.byId("part-legend")), /▲ 0/);
   });
 }
+
+// Unusual moves only (owner, 16 Dec 2026): the counts wait for every stock's chart, and the pane says how far that is;
+// the row explains the yardstick and that the Home page's 15-minute counts use their own.
+test("while the first counts are built the legend shows how many stock charts are loaded, then the note", async () => {
+  const q = await page(undefined, "NSE:NIFTY 50", {NIFTY: {rows: [], pending: true, ready: 4, as_of: null}, BANKNIFTY: []});
+  assert.match(text(q.byId("part-legend")), /being built… 4 of 9 stock charts loaded/);
+  // Every chart loaded, the tally not yet published: no count of charts left to load.
+  const p = await page(undefined, "NSE:NIFTY 50", {NIFTY: {rows: [], pending: true, ready: 9, as_of: null}, BANKNIFTY: []});
+  assert.match(text(p.byId("part-legend")), /being built…/);
+  assert.doesNotMatch(text(p.byId("part-legend")), /charts loaded/);
+  const done = await page();
+  const row = done.byId("part-legend").children[0];
+  assert.match(row.title, /at or above that stock's own OI change average for this timeframe/);
+  assert.match(row.title, /Home page's 15-minute Added \/ Reduced use their own yardstick/);
+  assert.doesNotMatch(text(row), /being built/);
+});
 
 test("moving between charts adds and removes the pane, and never shows one universe's rows on another chart", async () => {
   const p = await page();
