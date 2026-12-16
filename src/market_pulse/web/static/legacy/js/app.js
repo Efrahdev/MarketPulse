@@ -13,6 +13,7 @@ import { alertBanner } from './strategy.js';
 import { renderSetup, focusSetupGroup } from './setup.js';
 import { renderRotation, relativeStrengthReadiness } from './rotation.js';
 import { renderAtlas, atlasReadiness } from './atlas.js';
+import { renderPlans } from './plans.js';
 import { useSectorCodes } from './atlas-model.js';
 import { mountSearch } from './search.js';
 import { renderTray } from './tray.js';
@@ -22,7 +23,7 @@ import { parseHash, routeDay, applyRoute } from './links.js';
 
 const $ = (id) => document.getElementById(id);
 // The Data tab folded into Setup on 1 Dec 2026 (Arhaan): its parts are drawn by setup.js, and an old '#data' lands on Setup.
-const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, setup: renderSetup, rotation: renderRotation, atlas: renderAtlas };
+const RENDER = { pulse: renderPulse, sectors: renderSectors, stocks: renderStocks, stock: renderStockPage, setup: renderSetup, rotation: renderRotation, atlas: renderAtlas, plans: renderPlans };
 
 const fmtIso = (iso) => { const [y, m, d] = iso.split('-'); return `${+d} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[+m - 1]} ${y}`; };
 
@@ -391,7 +392,15 @@ async function refreshFeedStatus() {
   if (el.textContent !== label) el.textContent = label;
   setTimeout(refreshFeedStatus, 15000);
 }
-function emptyState(el) {
+function emptyState(el, d) {
+  // An earlier day picked in the date menu that holds nothing says so, by date: never the first-run screen (16 Dec 2026).
+  if (d && d.date && d.date !== state.meta?.today_ist) {
+    el.replaceChildren(h('div', { class: 'empty', role: 'status' },
+      h('div', { class: 'eyebrow', text: 'No data' }),
+      h('h1', { text: `Nothing is stored for ${fmtDay(d.date, true)}.` }),
+      h('p', { text: 'No Zerodha candles and no NSE end-of-day rows for this session. Pick another day in the date menu.' })));
+    return;
+  }
   el.replaceChildren(h('div', { class: 'empty' },
     h('div', { class: 'eyebrow', text: 'No scans yet' }),
     h('h1', { text: 'Waiting for market data.' }),
@@ -506,11 +515,11 @@ function render() {
   const d = D(), holdY = window.scrollY, later = [];
   const existingLedger = state.tab === 'stocks' && d?.T ? $('main').querySelector('.view-stocks') : null;
   // All retained dashboard tabs show the shared scan chronometer. Retired whole-session views remain unchanged.
-  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'atlas');  // Atlas has its own freeze stepper
+  document.documentElement.classList.toggle('no-rail', state.tab === 'momentum' || state.tab === 'atlas' || state.tab === 'plans');  // Atlas has its own freeze stepper; Strategy reads the nightly run, not a scan
   const el = existingLedger || h('div', { class: 'view view-' + state.tab });
   try {
     if (state.tab === 'stock' || OWN_DATA_TABS.includes(state.tab)) RENDER[state.tab](el, later);
-    else if (!d || !d.T) emptyState(el);
+    else if (!d || !d.T) emptyState(el, d);
     else RENDER[state.tab](el, later);
   } catch (e) {
     console.error(e);

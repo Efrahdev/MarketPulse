@@ -1,0 +1,47 @@
+/* Strategy tab (plans.js, 16 Dec 2026). Scoped to .view-plans; type sizes come from type.css, linked after this. */
+.view-plans .pl-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
+.view-plans .pl-meta { color: var(--ink3); font: 500 12px/1.2 var(--I); }
+.view-plans .pl-sec { margin: 0 0 16px; overflow: hidden; }
+.view-plans .pl-sec-h, .view-plans .pl-vetoed > summary { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.view-plans .pl-sec-h h2, .view-plans .pl-vetoed > summary h2 { margin: 0; font: 600 15px/1.2 var(--I); }
+.view-plans .pl-vetoed > summary { cursor: pointer; list-style: none; }
+.view-plans .pl-n { font: 600 12px/1 var(--I); color: var(--ink2); background: var(--raised); border: 1px solid var(--line2); border-radius: 999px; padding: 3px 8px; }
+.view-plans .pl-scroll { overflow-x: auto; }
+.view-plans .pl-t { width: 100%; border-collapse: collapse; font: 400 12.5px/1.35 var(--I); }
+.view-plans .pl-t th { text-align: left; font: 600 11px/1.2 var(--I); color: var(--ink3); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--surface); }
+.view-plans .pl-t td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.view-plans .pl-t td.n, .view-plans .pl-t th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.view-plans .pl-t td.pl-wrap { white-space: normal; min-width: 260px; color: var(--ink2); }
+.view-plans .pl-t tr.fail td { color: var(--ink2); }
+.view-plans .pl-t tr.pass td:first-child { box-shadow: inset 3px 0 0 var(--up); }
+.view-plans .pl-t .up { color: var(--up); }
+.view-plans .pl-t .down { color: var(--down); }
+.view-plans .pl-t .muted { color: var(--ink3); }
+.view-plans .pl-sym { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); }
+.view-plans .pl-more { width: 20px; height: 20px; margin-right: 6px; padding: 0; border-radius: 5px; border: 1px solid var(--line2); background: var(--raised); color: var(--ink2); font: 600 12px/1 var(--I); cursor: pointer; }
+.view-plans .pl-detail td { white-space: normal; background: var(--sunk); }
+.view-plans .pl-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 4px 0; }
+.view-plans .pl-dl dt { color: var(--ink3); font: 600 11.5px/1.35 var(--I); }
+.view-plans .pl-dl dd { margin: 0; color: var(--ink); font: 400 12.5px/1.4 var(--I); }
+.view-plans .pl-state { font: 600 11px/1 var(--I); padding: 3px 7px; border-radius: 999px; border: 1px solid var(--line2); color: var(--ink2); }
+.view-plans .pl-state.hypothetical, .view-plans .pl-state.qualified, .view-plans .pl-state.authorised { color: var(--up); border-color: color-mix(in oklab, var(--up) 50%, var(--line2)); }
+.view-plans .pl-fill { color: var(--up); }
+.view-plans .pl-skip { color: var(--ink3); white-space: normal; display: inline-block; max-width: 240px; }
+.view-plans .pl-res b { font-weight: 600; }
+.view-plans .pl-warn { color: var(--warn); font-style: normal; }
+.view-plans .pl-track tbody tr { cursor: pointer; }
+.view-plans .pl-track tbody tr:hover td, .view-plans .pl-track tbody tr:focus td { background: var(--raised); }
+.view-plans .pl-track tbody tr.on td { background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.view-plans .pl-none { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+.view-plans .pl-rules { margin: 0 0 16px; }
+.view-plans .pl-rules > summary { cursor: pointer; padding: 14px 16px; font: 600 15px/1.2 var(--I); }
+.view-plans .pl-rule-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; padding: 0 16px 16px; }
+.view-plans .pl-rule { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.view-plans .pl-rule.wide { grid-column: 1 / -1; }
+.view-plans .pl-rule h3 { margin: 0 0 8px; font: 600 13px/1.3 var(--I); }
+.view-plans p.pad { padding: 0 16px 14px; margin: 0; }
+@media (max-width: 720px) {
+  .view-plans .pl-t td, .view-plans .pl-t th { padding: 7px 8px; }
+  .view-plans .pl-dl { grid-template-columns: 1fr; gap: 2px; }
+  .view-plans .pl-dl dd { margin-bottom: 6px; }
+}
