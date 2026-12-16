@@ -148,6 +148,69 @@ class DashboardTests(TestCase):
         complete = DashboardData(self.db, listing, day, clock(4, 9, 30), include_open_slot=True)
         self.assertFalse(legacy_day(complete)["scans"][0]["forming"])
 
+    def write_zigzag(self, day, step):
+        """Futures OI that alternates every 15-minute candle: flat, then up `step`, then back down `step`, on both
+        legs. So each candle's combined OI moves by exactly 2 x `step`, up or down."""
+        for index, (identity, future) in enumerate(self.ids):
+            start = clock(day, 9, 15)
+            minutes = 385 if future else 360
+            rows = {}
+            for i in range(minutes):
+                when = start + timedelta(minutes=i)
+                price = 1130 + i / 100
+                oi = 50000 + index * 10000 + (step if (i // 15) % 2 else 0) if future else None
+                rows[when] = (when, price, price + 1, price - 1, price, 1000, oi)
+            history.store(self.db, identity, start, start + timedelta(minutes=minutes), rows, [], future)
+
+    def test_unusual_oi_counts_are_unavailable_without_a_yardstick(self):
+        """16 Dec 2026 (Dot's live QA): the first-paint overview reads only today, so no stock has an addition or
+        reduction yardstick. It showed +0 / -0 Added / Reduced: a candle whose OI fell was read as a 0 % addition
+        (and a rise as a 0 % reduction), i.e. "tested and not unusual". Untested must stay None, and a real 0
+        (yardstick present, nothing above it) must stay 0."""
+        self.write_zigzag(1, 3000)
+        self.write_zigzag(2, 3000)
+        self.write_zigzag(3, 1000)   # today: every move is a third of the yardstick, so no candle is unusual
+        listing = watchlist(list_instruments(self.db))
+        day, now = date(2026, 12, 3), clock(3, 11)
+        full = legacy_day(DashboardData(self.db, listing, day, now, include_open_slot=True))
+        quick = legacy_day(DashboardData(self.db, listing, day, now, include_open_slot=True, overview=True))
+        # with yardsticks (6000 average move both ways, today's are 2000): every candle tested, none unusual; a real 0
+        stock = full["stocks"][0]
+        self.assertEqual(stock["m"]["avg_oi_added_k"][1], 6.0)
+        self.assertEqual(stock["m"]["avg_oi_reduced_k"][1], 6.0)
+        self.assertEqual(stock["m"]["oi_added_pct"][1:4], [33.3333, 0.0, 33.3333])
+        self.assertEqual(stock["m"]["oi_reduced_pct"][1:4], [0.0, 33.3333, 0.0])
+        self.assertEqual(stock["d"]["add_new"][1:], [0] * (len(full["scans"]) - 1))
+        self.assertEqual(stock["d"]["red_new"][1:], [0] * (len(full["scans"]) - 1))
+        market = full["groups"]["market"]["all"]["series"]
+        self.assertEqual([x["add_new"] for x in market[1:]], [0] * (len(market) - 1))
+        self.assertEqual([x["red_new"] for x in market[1:]], [0] * (len(market) - 1))
+        # without them (today only): nothing tested on either side, so no count at all, never 0
+        stock = quick["stocks"][0]
+        for key in ("oi_added_pct", "oi_reduced_pct", "avg_oi_added_k", "avg_oi_reduced_k"):
+            self.assertEqual(set(stock["m"][key]), {None}, key)
+        for key in ("add_new", "red_new", "add_k", "red_k"):
+            self.assertEqual(set(stock["d"][key]), {None}, key)
+        for x in quick["groups"]["market"]["all"]["series"]:
+            self.assertIsNone(x["add_new"])
+            self.assertIsNone(x["red_new"])
+            self.assertEqual(x["add_new_names"], 0)
+        # the OI changes themselves are the full board's (the first candle's needs yesterday's close, which the
+        # overview does not read)
+        self.assertEqual(quick["stocks"][0]["m"]["doi_k"][1:], full["stocks"][0]["m"]["doi_k"][1:])
+
+    def test_oi_event_percent(self):
+        from market_pulse.web.legacy_view import delta_percent
+        self.assertEqual(delta_percent(1500, 3000, 1), 50.0)
+        self.assertEqual(delta_percent(-1500, 3000, -1), 50.0)
+        self.assertEqual(delta_percent(-1500, 3000, 1), 0.0)   # a fall is a real 0 % addition when tested
+        self.assertEqual(delta_percent(0, 3000, 1), 0.0)
+        for average in (None, 0):
+            for delta in (-1500, 0, 1500):
+                for sign in (1, -1):
+                    self.assertIsNone(delta_percent(delta, average, sign))
+        self.assertIsNone(delta_percent(None, 3000, 1))
+
     def test_official_close_populates_preview_without_intraday_candles(self):
         self.db.execute(nse_settings.path("schema_sql").read_text(encoding="utf-8"))
         self.db.execute("""

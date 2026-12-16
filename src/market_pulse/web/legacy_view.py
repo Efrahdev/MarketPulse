@@ -90,10 +90,14 @@ def metadata(db, now, revision=0, slots=None, counters=None):
 
 
 def delta_percent(delta, average, sign):
-    if delta is None:
+    """One side's OI change as a % of its own average (the event yardstick). None = no reading: the change or
+    its yardstick is missing. Without a yardstick a candle cannot be tested against it on either side, so a
+    fall in OI is no more a "0, not unusual" addition than a rise is (16 Dec 2026: the first-paint overview,
+    which reads only today, showed +0 / -0 Added / Reduced from these false zeros). With one, 0.0 is real."""
+    if delta is None or not average:
         return None
     change = delta * sign
-    return 0.0 if change <= 0 else 100 * change / average if average else None
+    return 0.0 if change <= 0 else 100 * change / average
 
 
 def legacy_day(data):
