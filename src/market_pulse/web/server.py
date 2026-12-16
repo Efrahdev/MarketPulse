@@ -25,7 +25,8 @@ from market_pulse import perf
 from market_pulse.admission import ADMISSION
 from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
-from market_pulse.web import day_store, legacy_view
+from market_pulse.web import day_store, legacy_view, plans
+from market_pulse.nse.common import cfg as strategy_settings
 from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistory, PastFold, SlotIndex, available_dates,
                                           available_table, configured_symbols, reference, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
@@ -408,7 +409,7 @@ def serve(db, port, day_folder=None):
     small = {"/api/watchlist", "/api/symbols", "/api/version", "/api/meta", "/api/instruments", "/api/status"}
     routes = small | legacy_view.DAY_DATA | {
         "/api/chart", "/api/prices", "/api/strategy", "/api/export.csv", "/api/sessions",
-        "/api/market", "/api/scan", "/api/stock", "/api/setup", "/api/eod", "/api/continuity",
+        "/api/market", "/api/scan", "/api/stock", "/api/setup", "/api/eod", "/api/continuity", "/api/plans",
     }
     nightly = pipeline.Nightly(db)
     settings = performance_settings()
@@ -493,9 +494,16 @@ def serve(db, port, day_folder=None):
                 seen = conn.execute("SELECT 1 FROM market.bars_1m WHERE closed AND bar_start >= ? AND bar_start < ? LIMIT 1", [start, end]).fetchone()
                 data = DashboardData(conn, watchlist(list_instruments(conn)), day, now, compact_history=True, market_history=market_history, counters=counters,
                                      past_fold=past_fold) if seen else None
-                result = {"nightly": pipeline.read_snapshot("strategy_latest.json"),
+                # the nightly snapshot is the newest run only: an earlier session gets it only when it is that
+                # session's own run (its plans by date: /api/plans). It used to come back for every date.
+                snapshot = pipeline.read_snapshot("strategy_latest.json")
+                own = day == now.date() or str(snapshot.get("as_of", ""))[:10] == day.isoformat()
+                result = {"nightly": snapshot if own else None, "nightly_as_of": snapshot.get("as_of"),
                           "intraday": data.live_steady() if data else None,
                            "intraday_history": data.live_steady_history() if data else [], "alerts": []}
+            elif path == "/api/plans":
+                # the Strategy page: the nightly run of that session, read from the run tables (web/plans.py)
+                result = plans.read(conn, day, strategy_settings(), pipeline.read_snapshot("strategy_latest.json"))
             elif path == "/api/export.csv":
                 data = DashboardData(conn, watchlist(list_instruments(conn)), day, now)
                 result = legacy_view.export_csv(data)
@@ -506,9 +514,13 @@ def serve(db, port, day_folder=None):
                 if path in legacy_view.DAILY_ONLY:
                     data = DailyData(conn, listing, day, now, symbols=[symbol] if symbol else [])
                 else:
+                    # past_fold: today's full board walks only today; every earlier session's walk is kept
+                    # (market_view.PastFold; tests/test_phase3.py PastFoldParity compares it byte for byte). It
+                    # was documented on 7 Dec but never passed here, so each 5-minute rebuild walked 100 sessions
+                    # of every stock again (16 Dec 2026).
                     data = DashboardData(conn, listing, day, now, symbols=[symbol] if symbol else [],
                                          include_open_slot=path == "/api/day", overview=overview, compact_history=path == "/api/day", market_history=market_history,
-                                         counters=counters)
+                                         counters=counters, past_fold=past_fold if path == "/api/day" else None)
                 result = legacy_view.day_data(path, data, symbol)
                 if overview:
                     result["overview"] = True
@@ -524,7 +536,7 @@ def serve(db, port, day_folder=None):
                     raise ValueError("Choose a symbol from the watchlist.")
                 selected = [symbol] if path == "/api/stock" else []
                 data = DashboardData(conn, listing, day, now, slot, selected, compact_history=not selected, market_history=market_history,
-                                     counters=counters)
+                                     counters=counters, past_fold=past_fold)
                 if path == "/api/scan":
                     result = data.scan()
                 elif selected:
@@ -732,6 +744,12 @@ def serve(db, port, day_folder=None):
             # Counters first, then the read transaction: a result is never labelled newer than its data.
             counters = REVISIONS.frozen()
             key, lane, ttl = plan(url.path, args, now, counters)
+            # which session and lane each reply served, in the timings (runtime/performance, /api/perf raw): a slow
+            # /api/day could not be told apart as today's board, its overview or a day from the date menu
+            asked = (args.get("day") or args.get("date") or [""])[0]
+            if asked or url.path in SNAPSHOTS:
+                perf.note("day", asked or "today")
+                perf.note("lane", lane)
             if url.path in PREBUILT:
                 prebuild.asked(url.path, args, now)
             try:

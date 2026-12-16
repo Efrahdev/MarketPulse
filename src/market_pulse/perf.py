@@ -305,6 +305,7 @@ class Recorder:
         self.folder = None
         self.thread = None
         self.lags = []
+        self.samplers = []  # callables adding fields to the process sample (the database watch, session.py)
 
     def record(self, kind, name, seconds, stages=None, **extra):
         item = {"t": round(time.time(), 3), "k": kind, "n": name, "ms": round(seconds * 1000, 2)}
@@ -373,6 +374,11 @@ class Recorder:
         memory = memory_bytes()
         if memory:
             extra.update({key: round(value / 1048576, 1) for key, value in memory.items()})
+        for sampler in list(self.samplers):
+            try:
+                extra.update(sampler() or {})
+            except Exception:
+                pass  # Timing must never break the app.
         if lags:
             extra.update({"lag_p50": round(percentile(lags, .5) * 1000, 2),
                           "lag_p95": round(percentile(lags, .95) * 1000, 2),

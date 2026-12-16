@@ -23,12 +23,14 @@ export const store = {
 export const ATLAS_ENABLED = true;
 // End of day left the navigation on 13 Dec 2026 (owner): its run controls live in Setup's Daily run, and an old '#eod',
 // '/eod' or saved tab lands there (links.js parseHash names the su-run section; nothing runs on arrival).
-export const TABS = ['pulse', 'rotation', ...(ATLAS_ENABLED ? ['atlas'] : []), 'sectors', 'stocks', 'stock', 'setup'];
+// Strategy (16 Dec 2026, owner): the nightly strategy's plans for the session in the date menu (plans.js, /api/plans).
+// Its id is 'plans'; an old '#strategy' address (the alert banner's link, the removed Short-term page) lands on it.
+export const TABS = ['pulse', 'rotation', ...(ATLAS_ENABLED ? ['atlas'] : []), 'sectors', 'stocks', 'plans', 'stock', 'setup'];
 export const NAV_TABS = TABS.filter((t) => t !== 'pulse' && t !== 'momentum' && t !== 'stock');
-export const TAB_LABEL = { pulse: 'Home', rotation: 'Relative Strength', atlas: 'Atlas', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', strategy: 'Short-term', setup: 'Setup' };
-export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' || t === 'eod' ? 'setup' : t === 'scan' ? 'rotation' : t === 'atlas' && !ATLAS_ENABLED ? 'rotation' : t);
+export const TAB_LABEL = { pulse: 'Home', rotation: 'Relative Strength', atlas: 'Atlas', momentum: 'Momentum', oi: 'OI Build-up', scan: 'Scan', sectors: 'Sectors', stocks: 'All Stocks', stock: 'Stock', strategy: 'Short-term', plans: 'Strategy', setup: 'Setup' };
+export const tabOf = (t) => (t === 'carry' ? 'momentum' : t === 'data' || t === 'eod' ? 'setup' : t === 'scan' ? 'rotation' : t === 'strategy' ? 'plans' : t === 'atlas' && !ATLAS_ENABLED ? 'rotation' : t);
 /** Tabs that draw without a scan in view (they read the nightly snapshots or the server). */
-export const OWN_DATA_TABS = ['setup', 'rotation', 'atlas'];
+export const OWN_DATA_TABS = ['setup', 'rotation', 'atlas', 'plans'];
 export const hooks = { render: () => {} };
 
 const stockSide = store.get('side', 'all');
