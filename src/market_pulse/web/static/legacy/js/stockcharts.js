@@ -340,11 +340,13 @@ function yLabels(svg, Y, lo, hi, fmtY, n = 3, top = 2) {
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
 /** els/heads: { dlv, px }. data: /api/daily. o: { pxMode: 'candle' | 'line', dlvAvg, pxAvg: show the 20-session average lines,
- *   oic: /api/oic_daily (optional) } */
+ *   oic: /api/oic_daily (optional), pxSessions: 20 (default, every stored session) or 7 (the price and futures OI chart
+ *   draws only the newest 7; delivery and the ΔOI averages still use every session) } */
 export function dailyPair(els, heads, data, o = {}) {
   const days = data.days || [], n = days.length;
   if (!n) { for (const k of ['dlv', 'px']) els[k].replaceChildren(h('p', { class: 'muted small', text: 'No NSE end-of-day sessions are stored for this stock yet.' })); return; }
-  const W = widthOf(els.px, 620), f = dayFrame(W, n), last = n - 1, charts = [];
+  const W = widthOf(els.px, 620), f = dayFrame(W, n), charts = [];
+  const allDays = days;
   // ---- delivery: cash volume (deep slate outer column) with the delivered part inside it (muted steel blue). The
   // delivery % of every day sits inside its inner column, in a regular (not bold) face, all on one line at the foot
   // (30 Nov 2026, Arhaan). The columns are sized from the start so the widest figure fits every inner column, with the
@@ -376,7 +378,7 @@ export function dailyPair(els, heads, data, o = {}) {
     s('line', { x1: ML, y1: base + 0.5, x2: W - MR, y2: base + 0.5, style: `stroke:${v('line2')};stroke-width:1` }, svg);
     if (o.dlvAvg) line(svg, days.map((d, i) => (isNum(d.dq_ma) ? [f.X(i), Y(d.dq_ma)] : null)), v('ink2'), 1.1, 'stroke-dasharray:1.5 3.5;opacity:.5');
     dateAxis(svg, f, days, H - 3);
-    charts.push({ svg, H, PT, AX, el: els.dlv, head: heads.dlv, read: (d) => [
+    charts.push({ svg, H, PT, AX, f, days, offset: 0, el: els.dlv, head: heads.dlv, read: (d) => [
       ['Vol', fmtQty(d.vol), null], ['Delivered', fmtQty(d.dq), null], ['Dlv', isNum(d.dp) ? `${Math.round(d.dp)}%` : '–', null],
       ['vs avg', times(d.dq, d.dq_ma), null]] });
   }
@@ -386,9 +388,13 @@ export function dailyPair(els, heads, data, o = {}) {
   // addition (addition days only) and the average cut (cut days only) over these sessions as two faint dotted lines. An
   // expiry day is shaded and left out of both averages: the expiring month's OI leaves that day, so its cut is mechanical.
   {
+    // the range switch (20D / 7D): 7D draws the newest 7 sessions across the full width; the crosshair still follows
+    // the delivery chart whenever that day is on screen
+    const offset = o.pxSessions === 7 ? Math.max(0, n - 7) : 0;
+    const days = offset ? allDays.slice(offset) : allDays, last = days.length - 1, f = offset ? dayFrame(W, days.length) : dayFrame(W, n);
     const H = o.compact ? clamp(Math.round(W * .140), 65, 150) : 178, PT = o.compact ? 9 : 16, G = o.compact ? 4 : 8, AX = 14;
     const LH = o.compact ? Math.round((H - PT - G - AX) * .59) : 86, BH = o.compact ? H - PT - LH - G - AX : 54, BT = PT + LH + G;
-    const svg = svgEl(W, H, { role: 'img', 'aria-label': 'Daily price with the OIC step line, and each day’s futures OI change, last 20 sessions' });
+    const svg = svgEl(W, H, { role: 'img', 'aria-label': `Daily price with the OIC step line, and each day’s futures OI change, last ${days.length} sessions` });
     days.forEach((d, i) => { if (d.expiry) s('rect', { x: f.X(i) - f.slot / 2, y: PT, width: f.slot, height: BT + BH - PT, style: `fill:${mixc('amber', 7)}` }, svg); });
     const ohl = !!data.has_ohl && o.pxMode !== 'line';
     // the OIC (1 Dec 2026, Arhaan): at each session, the OIC of the 3 sessions ending with it (/api/oic_daily), so the
@@ -431,7 +437,7 @@ export function dailyPair(els, heads, data, o = {}) {
       tag(svg, W - MR + 2, clamp(yc, PT + 7, PT + LH - 7), null, pxT(ld.close), v(up ? 'cup' : 'cdn'), '#FFFFFF');
     }
     // OI change around zero, square-root scale
-    const plain = days.filter((d) => !d.expiry && isNum(d.doi));
+    const plain = allDays.filter((d) => !d.expiry && isNum(d.doi));   // averages over every session, whatever the range
     const avgAdd = mean(plain.filter((d) => d.doi > 0).map((d) => d.doi)), avgCut = mean(plain.filter((d) => d.doi < 0).map((d) => d.doi));
     const pos = Math.max(0, ...days.map((d) => d.doi ?? 0), avgAdd ?? 0), neg = Math.max(0, ...days.map((d) => -(d.doi ?? 0)), -(avgCut ?? 0));
     const sP = Math.sqrt(pos), sN = Math.sqrt(neg), share = sP + sN > 0 ? clamp(sP / (sP + sN), 0.3, 0.72) : 0.5, zero = Math.round(BT + BH * share);
@@ -468,7 +474,7 @@ export function dailyPair(els, heads, data, o = {}) {
       hy.setAttribute('y1', yy); hy.setAttribute('y2', yy); hy.style.opacity = '.8';
       tag(yg, 1, yy, ML - 4, pxFmt(Yinv(sy)), v('line2'), v('ink'));
     };
-    charts.push({ svg, H, PT, AX, probe, el: els.px, head: heads.px, read: (d) => [
+    charts.push({ svg, H, PT, AX, f, days, offset, probe, el: els.px, head: heads.px, read: (d) => [
       ...(isNum(d.open) && o.pxMode !== 'line' ? [['O', pxFmt(d.open), null], ['H', pxFmt(d.high), null], ['L', pxFmt(d.low), null]] : []),
       ['C', pxFmt(d.close), isNum(d.close) && isNum(d.prev_close) ? (d.close >= d.prev_close ? 'up' : 'down') : null],
       ['ΔOI', fmtQty(d.doi, true) + (d.expiry ? ' (expiry)' : ''), isNum(d.doi) ? (d.doi >= 0 ? 'oiadd' : 'oired') : null],
@@ -477,20 +483,31 @@ export function dailyPair(els, heads, data, o = {}) {
   }
   // ---- the shared crosshair: a move on either chart moves both, and both headers read that day
   const paintHead = (c, i) => {
-    const d = days[i];
-    c.head.replaceChildren(h('span', { class: 'd20-date' + (i === last ? ' now' : '') }, dLong(d.date)),
+    const d = c.days[i];
+    c.head.replaceChildren(h('span', { class: 'd20-date' + (i === c.days.length - 1 ? ' now' : '') }, dLong(d.date)),
       ...c.read(d).map(([l, val, hue]) => h('span', { class: 'd20-r' }, h('em', { text: l }), h('b', { style: hue ? { color: v(hue) } : null, text: val }))));
   };
   for (const c of charts) {
-    c.band = s('rect', { y: c.PT, height: c.H - c.AX - c.PT, width: f.slot, rx: 2, style: `fill:${mixc('ink', 7)};opacity:0;pointer-events:none` }, c.svg);
+    c.band = s('rect', { y: c.PT, height: c.H - c.AX - c.PT, width: c.f.slot, rx: 2, style: `fill:${mixc('ink', 7)};opacity:0;pointer-events:none` }, c.svg);
     c.xh = s('line', { y1: c.PT, y2: c.H - c.AX, style: `stroke:${v('ink2')};stroke-width:1;opacity:0;pointer-events:none;stroke-dasharray:2 2` }, c.svg);
   }
-  const show = (i) => { for (const c of charts) { c.xh.setAttribute('x1', f.X(i)); c.xh.setAttribute('x2', f.X(i)); c.xh.style.opacity = '.8'; c.band.setAttribute('x', f.X(i) - f.slot / 2); c.band.style.opacity = '1'; paintHead(c, i); } };
-  const reset = () => { for (const c of charts) { c.xh.style.opacity = '0'; c.band.style.opacity = '0'; paintHead(c, last); } };
+  // index = the session's place among all sessions; a chart whose range leaves that day out rests on its newest day
+  const rest = (c) => { c.xh.style.opacity = '0'; c.band.style.opacity = '0'; paintHead(c, c.days.length - 1); };
+  const show = (index) => {
+    for (const c of charts) {
+      const i = index - c.offset;
+      if (i < 0 || i >= c.days.length) { rest(c); continue; }
+      const x = c.f.X(i);
+      c.xh.setAttribute('x1', x); c.xh.setAttribute('x2', x); c.xh.style.opacity = '.8';
+      c.band.setAttribute('x', x - c.f.slot / 2); c.band.style.opacity = '1'; paintHead(c, i);
+    }
+  };
+  const reset = () => { for (const c of charts) rest(c); };
   for (const c of charts) {
-    for (let i = 0; i < n; i++) {
+    const f = c.f;
+    for (let i = 0; i < c.days.length; i++) {
       const hit = s('rect', { x: f.X(i) - f.slot / 2, y: 0, width: f.slot, height: c.H, style: 'fill:transparent' }, c.svg);
-      hit.addEventListener('pointermove', (ev) => { show(i); if (c.probe) c.probe(ev); });
+      hit.addEventListener('pointermove', (ev) => { show(i + c.offset); if (c.probe) c.probe(ev); });
       hit.addEventListener('pointerleave', () => { reset(); if (c.probe) c.probe(null); });
     }
     c.el.replaceChildren(c.svg, c.head);   // the day's values sit over the chart's top left

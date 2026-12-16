@@ -384,7 +384,7 @@ function detailCard(m, later) {
   // Intraday controls: Candles/Line and 5m/15m. RVOL is shown in the Net OI tile; candle-level readings remain on hover.
   const pick = (key, ok, fb) => { const x = store.get(key, fb); return ok.includes(x) ? x : fb; };
   const pref = { dayMode: pick('sc.dayMode', ['candle', 'line'], 'candle'), dayTf: store.get('sc.dayTf', d.tf),
-    pxMode: pick('sc.pxMode', ['candle', 'line'], 'line'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true), pxRs: store.get('sc.pxRs', true) };
+    pxSessions: pick('sc.pxSessions', [20, 7], 20), pxMode: pick('sc.pxMode', ['candle', 'line'], 'line'), dlvAvg: store.get('sc.dlvAvg', true), pxAvg: store.get('sc.pxAvg', true), pxRs: store.get('sc.pxRs', true) };
   let rs20Value = null;
   const rsMarker = h('span', { class: 'sc2-rs-marker', hidden: true, text: 'RS20 · –' });
   const paintRsMarker = () => {
@@ -505,6 +505,10 @@ function detailCard(m, later) {
   const dBox = { dlv: h('div', { class: 'bx-chart d20-c' }), px: h('div', { class: 'bx-chart d20-c' }) };
   let daily = null, oicD = null;
   const drawDaily = () => { if (daily && dBox.px.isConnected) dailyPair(dBox, dHead, daily, { ...pref, oic: oicD, compact: true }); };
+  // Price & futures OI range: 20D (default) or 7D, kept per browser (sc.pxSessions); the title says which is drawn
+  const pxTitle = h('h3', { class: 'bx-t' });
+  const paintPxTitle = () => { pxTitle.textContent = `Price & futures OI · Last ${pref.pxSessions} sessions`; };
+  paintPxTitle();
   const dlvC = h('div', { class: 'bx sc2-c d20 d20-dlv' },
     h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Delivery · Last 20 sessions' }),
       h('span', { class: 'knobs sc2-chart-tools' }, knob('20-day average delivered', 'dlvAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
@@ -512,20 +516,22 @@ function detailCard(m, later) {
           [barKey(v('volc')), 'Cash volume', 'The day’s traded shares on NSE (the wide column).'],
           [barKey(v('dlvc')), 'Delivered', 'The shares taken into delivery (the narrow column inside it). The figure inside it is the day’s delivery %. Every column stands on a thin strip that holds its figure; sizes are measured from the top of that strip.'],
           [lineKey(v('ink2'), true), '20-day average delivered', 'The 20-session average of delivered shares (the 20-day avg knob).'],
-          [null, 'Reading a day', 'Move over any day: its values show at the top left, on both 20-session charts at once.']]))),
+          [null, 'Reading a day', 'Move over any day: its values show at the top left. The Price & futures OI chart follows when that day is in its range.']]))),
     dBox.dlv);
   const pxC = h('div', { class: 'bx sc2-c d20 d20-px' },
-    h('div', { class: 'bx-h' }, h('h3', { class: 'bx-t', text: 'Price & futures OI · Last 20 sessions' }),
+    h('div', { class: 'bx-h' }, pxTitle,
       rsMarker,
       h('span', { class: 'knobs sc2-chart-tools' },
+        knob('Price and futures OI chart range', 'pxSessions', [[20, '20D', null], [7, '7D', null]], () => { paintPxTitle(); drawDaily(); }),
         knob('Price', 'pxMode', [['candle', 'Candles', null], ['line', 'Line', null]], drawDaily),
         knob('20-day average price', 'pxAvg', [[true, '20-day avg', null], [false, 'Off', null]], drawDaily),
         knob('20-session relative strength', 'pxRs', [[true, 'RS20', null], [false, 'Off', null]], paintRsMarker),
-        info('Price and futures OI, last 20 sessions', [
+        info('Price and futures OI', [
           [candKey(), 'Daily candles', 'NSE’s open, high, low and close for each session. Price › Line draws the close only. The tag on the right is the last close.'],
           [lineKey(v('amber'), true), '20-day average price', 'The 20-session average close (the 20-day avg knob).'],
           [h('span', { class: 'ik lv' }, barKey(v('oiadd')), barKey(v('oired'))), 'ΔOI', 'Each day’s change in futures OI, all expiries together: added above the zero line, cut below, on a square-root scale.'],
-          [h('span', { class: 'ik lv' }, lineKey(v('oiadd'), true), lineKey(v('oired'), true)), 'Average add · average cut', 'The average addition (addition days only) and the average cut (cut days only) over these sessions.'],
+          [h('span', { class: 'ik lv' }, lineKey(v('oiadd'), true), lineKey(v('oired'), true)), 'Average add · average cut', 'The average addition (addition days only) and the average cut (cut days only) over the last 20 sessions, whichever range is shown.'],
+          [null, 'Range', '20D draws the last 20 sessions, 7D the newest 7. Your choice is remembered in this browser.'],
           [barKey(mixc('amber', 30)), 'Expiry', 'An expiry day is shaded and left out of both averages: the expiring month’s OI leaves that day, so its cut is mechanical.']]))),
     dBox.px);
   for (const k of ['dlv', 'px']) dBox[k].append(h('span', { class: 'muted small', text: 'Loading the last 20 sessions…' }));

@@ -2,6 +2,12 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 16 December 2026: Stock card Price & futures OI range switch (20D / 7D) restored
+
+- The switch existed only as uncommitted edits on the laptop (kept in `stash@{0}` "pre-sync-20261216" and `MarketPulse-archive/stock-card-20D-7D-range-uncommitted.patch`). It is rebuilt on the current `stocks.js` and `stockcharts.js`; the old files and patch were not applied, and the old patch's dark-theme colour changes to `stockcard.css` were left out, so the card looks as it does today.
+- What it does: a 20D / 7D knob in the Price & futures OI header, the card's own `knob` control, default 20D (what the card showed before), kept per browser in `sc.pxSessions`. 7D draws the newest 7 sessions across the full width; the title reads "Last 7 sessions". The delivery chart keeps all 20 sessions, and the ΔOI average add / average cut lines stay the 20-session averages in either range. The shared crosshair maps each day across both charts; a day outside the 7D range leaves the price chart resting on its newest day.
+- Tests: `tests/stock_card_range.test.mjs` (5; three fail on the code before the change). JavaScript 318/318; Python `test_relative_strength`, `test_dashboard_migration` pass. No server, API or data change; static files only, so a browser reload shows it. Rollback: revert the commit.
+
 ## 15 December 2026: Stocks ranked readiness (draft, not merged)
 
 Branch `fix/rs-ranked-readiness` on `release/owner-three-rc` (`d3bbbf2`); code commit `53bf60f`.
