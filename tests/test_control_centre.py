@@ -241,5 +241,114 @@ class Controls(unittest.TestCase):
         self.assertEqual(payload["components"]["engine"]["process"]["state"], "unknown")  # no engine attached
 
 
+
+class TokenRefusal(unittest.TestCase):
+    """16 Dec 2026: the collector kept retrying an expired Kite token from 07:06 IST for hours ("reconnecting", 627
+    tries) while a fresh sign-in only reached Kite history. A refused token now stops the collector with its reason,
+    a dropped connection still reconnects, and a new sign-in restarts the collector once."""
+
+    def run_collect(self, failures):
+        """collector.collect against a fake WebSocket whose connect() raises each of `failures` in turn, then halts."""
+        from market_pulse.connectors.kite import collector
+        class Halt(Event):                                      # no real back-off pause between tries
+            def wait(self, timeout=None):
+                return self.is_set()
+        halt, calls, stages = Halt(), [], []
+
+        def connect(*args, **kwargs):
+            calls.append(1)
+            if len(calls) >= len(failures):
+                halt.set()
+            raise failures[min(len(calls), len(failures)) - 1]
+        until = datetime.now(IST) + timedelta(hours=1)
+        with mock.patch.object(collector, "connect", connect), \
+                mock.patch.object(collector, "status", lambda stage, **kw: stages.append((stage, kw))), \
+                mock.patch.object(collector.time, "sleep", lambda s: None), \
+                mock.patch.object(collector, "LIVE", None):
+            error = None
+            try:
+                collector.collect("k", "t", {}, [], mock.MagicMock(), until, halt=halt)
+            except collector.login.CheckError as exc:
+                error = exc
+        return calls, stages, error
+
+    def refused(self, code):
+        from websockets.exceptions import InvalidStatus
+        from websockets.http11 import Response
+        from websockets.datastructures import Headers
+        return InvalidStatus(Response(code, "Forbidden", Headers()))
+
+    def test_refused_token_stops_retrying_and_reports_the_reason(self):
+        from market_pulse.connectors.kite import collector
+        calls, stages, error = self.run_collect([self.refused(403), self.refused(403)])
+        self.assertEqual(len(calls), 1)                         # no second try with the same token
+        self.assertIsInstance(error, collector.TokenRefused)
+        self.assertIn("sign in to Kite again", str(error))
+        self.assertIn("HTTP 403", str(error))
+        self.assertNotIn("reconnecting", [s for s, _ in stages])
+        self.assertIsNone(collector.refused_status(self.refused(500)))   # a server error is not a refusal
+
+    def test_a_dropped_connection_still_reconnects(self):
+        from market_pulse.connectors.kite import collector
+        calls, stages, error = self.run_collect([ConnectionResetError("drop"), self.refused(503)])
+        self.assertIsNone(error)
+        self.assertEqual(len(calls), 2)                         # the drop was retried
+        self.assertEqual([kw.get("error_type") for s, kw in stages if s == "reconnecting"][:1], ["ConnectionResetError"])
+
+    def services(self):
+        from market_pulse.control.services import Services
+        services = Services(duckdb.connect(), FakeServer(), mode="managed", until=datetime.strptime("16:00", "%H:%M").time(),
+                            history_loop=lambda *a: None, backup_after_close=lambda db, nightly=None: None,
+                            resolve_kite=lambda cursor, session, day, symbols: ({"1": {}}, {}, {}, [], {}))
+        return services
+
+    def test_a_new_sign_in_restarts_a_collector_stopped_for_its_token_once(self):
+        from market_pulse.control import services as module
+        services, runs = self.services(), []
+
+        def fake_collect(key, token, selected, missing, db, until, halt=None):
+            runs.append(token)
+            if token == "old":
+                raise module.collector.TokenRefused("Kite refused the live token (HTTP 403): sign in to Kite again.")
+            halt.wait(5)
+        open_clock = {"collect_possible": True}
+        with mock.patch.object(module.collector, "collect", fake_collect), \
+                mock.patch.object(module.collector, "status", lambda *a, **k: None), \
+                mock.patch.object(module.market, "market_clock", lambda now=None: open_clock), \
+                mock.patch.object(module.market, "at", lambda day, t: datetime.now(IST) + timedelta(hours=1)):
+            services.kite = {"key": "k", "token": "old", "selected": {"1": {}}, "jobs": {}, "missing": [], "headers": {},
+                             "day": datetime.now(IST).date()}
+            services.auth.adopt("k", "old")
+            services.start_collector()
+            services.collector_thread.join(2)
+            self.assertFalse(services.collector_alive())
+            self.assertTrue(services.collector_refused)
+            self.assertFalse(services.renew_collector("old"))   # the refused token itself never restarts it
+            services._on_session(None, "k", "new")              # the page's sign-in path
+            for _ in range(40):
+                if services.collector_alive():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(services.collector_alive())
+            self.assertEqual(runs, ["old", "new"])
+            self.assertFalse(services.renew_collector("new"))   # the same token again changes nothing
+            first = services.collector_thread
+            self.assertTrue(services.renew_collector("newer"))  # a running collector on an older token is replaced
+            for _ in range(60):
+                if services.collector_thread is not first and services.collector_alive():
+                    break
+                time.sleep(0.05)
+            self.assertFalse(first.is_alive())
+            self.assertEqual(runs, ["old", "new", "new"])       # restarted with the session's current token
+            services.collector_halt.set()
+            services.collector_thread.join(2)
+
+    def test_a_sign_in_never_starts_a_collector_stopped_on_purpose(self):
+        services = self.services()
+        self.assertFalse(services.renew_collector("new"))       # never started
+        services.collector_refused = False
+        self.assertFalse(services.renew_collector("new"))
+
+
 if __name__ == "__main__":
     unittest.main()

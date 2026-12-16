@@ -63,6 +63,8 @@ class Services:
         self.kite = None
         self.collector_thread = None
         self.collector_halt = Event()
+        self.collector_token = None           # the Kite token the running (or last) collector was started with
+        self.collector_refused = False        # the last collector stopped because Kite refused its token
         self.history_thread = None
         self.history_stop, self.history_final, self.history_rerun = Event(), Event(), Event()
         self.wrote_today = None               # a day on which this process collected or synced minutes
@@ -113,6 +115,7 @@ class Services:
                          "missing": missing, "headers": headers, "day": day}
         self.note(f"Kite session verified: {len(selected)} live instruments, {len(jobs)} history instruments.")
         self.auth.mark_ready()  # before Start All continues, which checks the sign-in
+        self.renew_collector(access_token)
         if self.pending_start_all:
             self.pending_start_all = False
             self.start_all(after_sign_in=True)
@@ -149,6 +152,7 @@ class Services:
                 STOP_FLAG.unlink(missing_ok=True)
                 self.note("Removed runtime\\stop_collection (pressing Start means resume).")
             self.collector_halt = Event()
+            self.collector_token, self.collector_refused = kite["token"], False
             self.collector_thread = Thread(target=self._collect, args=(kite, until, self.collector_halt),
                                            name="kite-collector", daemon=True)
             self.collector_thread.start()
@@ -162,6 +166,11 @@ class Services:
                 collector.collect(kite["key"], kite["token"], kite["selected"], kite["missing"],
                                   LiveConnection(cursor), until, halt=halt)
             self.note("Live collector stopped; its minutes are saved.")
+        except collector.TokenRefused as exc:
+            # an expired or revoked session: no traceback, the reason is the whole story
+            self.collector_refused = True
+            collector.status("error", error=str(exc), subscribed=len(kite["selected"]))
+            self.note(f"{exc} The live collector has stopped; a new sign-in restarts it.")
         except Exception as exc:
             print("[Control Centre] Collector stopped; full traceback:\n" + traceback.format_exc(), flush=True)
             message = str(exc) if isinstance(exc, collector.login.CheckError) else f"Collector stopped ({type(exc).__name__})."
@@ -176,6 +185,33 @@ class Services:
                 self._backup()
             elif self.mode == "console":
                 self.stop_history()
+
+    def renew_collector(self, token):
+        """After a new Kite sign-in (16 Dec 2026): a collector running on an older token, or one that stopped because
+        Kite refused its token, starts again with the new one. The old one saves its minutes and ends first, and
+        start_collector refuses while any collector is alive, so there is never a second collector. Returns True when
+        a restart was scheduled."""
+        with self.lock:
+            alive, thread, halt = self.collector_alive(), self.collector_thread, self.collector_halt
+            if self.collector_token == token:
+                return False          # the same session: running fine, or already refused (retrying cannot help)
+            if not alive and not self.collector_refused:
+                return False          # stopped on purpose or never started: a sign-in does not start it
+
+        def restart():
+            if alive:
+                self.note("New Kite sign-in: restarting the live collector with the new session.")
+                halt.set()
+                thread.join(120)
+                if thread.is_alive():
+                    self.note("The old live collector is still saving; press Start once it has stopped.")
+                    return
+            try:
+                self.start_collector()
+            except ControlError as exc:
+                self.note(f"Live collector not restarted ({exc})")
+        Thread(target=restart, name="kite-collector-renew", daemon=True).start()
+        return True
 
     def stop_collector(self):
         with self.lock:

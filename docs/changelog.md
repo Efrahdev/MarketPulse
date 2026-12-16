@@ -2,6 +2,12 @@
 
 This file keeps the history, measurements and reasons behind Market Pulse Zerodha. `CLAUDE.md` holds only the rules and the current architecture. Newest entries first.
 
+## 16 December 2026: the live collector stops on a refused Kite token and a new sign-in restarts it
+
+- Live finding: last night's session started the collector with the 15 Dec token. Kite expired it in the morning; from 07:06 IST every WebSocket handshake was refused (`InvalidStatus`), and the collector retried with the same token for hours (627 tries, stage "reconnecting"). The owner's fresh sign-in reached Kite history (minutes through 09:40) but not the running collector, and Start All never restarts a running collector, so the 09:30 scan held 1 row and Home showed n/a everywhere.
+- Change: `collector.refused_status` reads the handshake status; 401 or 403 raises `TokenRefused` (a `CheckError`) instead of reconnecting, after the usual save of every minute; the status file and the Control Centre show the reason ("Kite refused the live token (HTTP 403): sign in to Kite again.") and the collector as not running. A dropped connection, timeout or 5xx reconnects as before. `Services.renew_collector(token)`, called from the page sign-in path, restarts a collector running on an older token (it saves and ends first, up to 120 s) or one stopped for a refused token, never for the same token and never one stopped on purpose; `start_collector` still refuses while one is alive, so there is never a second collector. Console sign-in (`adopt_console_sign_in`) is unchanged.
+- Tests: `tests/test_control_centre.py` `TokenRefusal` (4: a refused token is tried once and reports the reason, a 500 is not a refusal; a drop reconnects; a new sign-in restarts a refused collector once and replaces one on an older token; a sign-in never starts a collector stopped on purpose). The Python suites that touch the collector or the Control Centre: 118 run, OK (1 skipped). Takes effect at the next restart.
+
 ## 16 December 2026: Atlas map note and dark stock card restored from the laptop release
 
 - Found by rebuilding the tree the laptop app was started from (main `16842f2` + its uncommitted edits) and comparing every changed file with main: two edits existed only there (made 15 Dec 12:27 IST, after main's last Atlas change `d701361`). Re-implemented on main's current files, not copied.

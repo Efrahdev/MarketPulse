@@ -525,6 +525,20 @@ def save_instruments(db, selected):
     if REVISIONS is not None:
         REVISIONS.saved_instruments()
 
+class TokenRefused(login.CheckError):
+    """Kite refused the live token (16 Dec 2026): an expired or revoked session. Retrying with the same token can never
+    succeed, so the collector stops and says so; a new Kite sign-in restarts it (control/services.py)."""
+
+
+def refused_status(exc):
+    """The HTTP status of a refused WebSocket handshake when it means the token is not accepted (401 or 403), else
+    None. websockets 14+ raises InvalidStatus with .response.status_code; older versions InvalidStatusCode with
+    .status_code. Any other failure (a dropped connection, a timeout, a 5xx) is not a refusal and reconnects."""
+    response = getattr(exc, "response", None)
+    code = getattr(response, "status_code", None) or getattr(exc, "status_code", None)
+    return code if code in (401, 403) else None
+
+
 def collect(api_key, token, selected, missing, db, until, halt=None):
     """Collect until `until`, the stop file, or `halt` (an Event set by the Control Centre's Stop); then save."""
     builder = MinuteBuilder(selected)
@@ -589,6 +603,10 @@ def collect(api_key, token, selected, missing, db, until, halt=None):
                 progress("reconnecting", error_type=type(exc).__name__)
                 (halt.wait if halt else time.sleep)(min(2 * reconnects, 15))
             except Exception as exc:
+                code = refused_status(exc) if type(exc).__module__.startswith("websockets") else None
+                if code:
+                    # never print the exception: its request line carries the authenticated URL
+                    raise TokenRefused(f"Kite refused the live token (HTTP {code}): sign in to Kite again.") from None
                 if type(exc).__module__.startswith("websockets"):
                     connected = False
                     builder.disconnected()
