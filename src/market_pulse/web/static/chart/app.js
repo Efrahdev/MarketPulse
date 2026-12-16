@@ -65,8 +65,9 @@ const DEFAULTS = {
   ov: {visible: false, type: "line", color: {color: "#d39bff", opacity: 45}, width: 1, style: "solid"},
   // Open interest: by default a thin muted line over price, on its own scale (never min-max normalised onto price).
   oi: {visible: true, placement: "overlay", type: "line", color: {color: "#f7a600", opacity: 70}, width: 1, style: "solid"},
-  // OI participation (web/participation.py): F&O stocks adding OI (up) and cutting OI (down) per bar.
-  // mode "counts" or "percent" (of stocks with an observed change); breadth adds 100 x (A - R) / N on a fixed scale.
+  // OI participation (web/participation.py): F&O stocks with an unusual OI rise (up) or fall (down) per bar: a change at
+  // or above the stock's own OI change average for this timeframe, as its own chart shades it.
+  // mode "counts" or "percent" (of stocks with usable data); breadth adds 100 x (A - R) / N on a fixed scale.
   part: {visible: true, type: "columns", mode: "counts", breadth: false, add: {color: "#26a69a", opacity: 80},
     cut: {color: "#ef5350", opacity: 80}, line: {color: "#e0e3eb", opacity: 90}, width: 3},
   gaps: {visible: true, up: {color: "#26a69a", opacity: 14}, down: {color: "#ef5350", opacity: 14}},
@@ -90,10 +91,10 @@ const ITEMS = [
   {key: "ov", label: "OV ratio per bar (with OI change)", types: lineTypes.slice(0, 2), colours: [["color", "Colour"]], width: true, style: true},
   {key: "oi", label: "Open interest", types: lineTypes, selects: [["placement", "Placement", PLACEMENTS]],
     colours: [["color", "Colour"]], width: true, style: true},
-  {key: "part", label: "OI participation (NIFTY 50: F&O stocks, NIFTY BANK: banks; adding vs cutting OI)", types: [["columns", "Columns"], ["histogram", "Histogram"]],
+  {key: "part", label: "OI participation (NIFTY 50: F&O stocks, NIFTY BANK: banks; unusual OI rises vs falls, at or above each stock's own average)", types: [["columns", "Columns"], ["histogram", "Histogram"]],
     selects: [["mode", "Show", [["counts", "Stock counts"], ["percent", "% of stocks with data"]]]],
-    colours: [["add", "Adding OI"], ["cut", "Cutting OI"], ["line", "Breadth line"]], width: true,
-    extra: [["breadth", "Breadth line: 100 × (adding − cutting) ÷ stocks with data"]]},
+    colours: [["add", "Unusual OI rise"], ["cut", "Unusual OI fall"], ["line", "Breadth line"]], width: true,
+    extra: [["breadth", "Breadth line: 100 × (rises − falls) ÷ stocks with data"]]},
   {key: "gaps", label: "Gap zones", colours: [["up", "Up gap"], ["down", "Down gap"]]},
   {key: "canvas", label: "Canvas", colours: [["background", "Background"], ["text", "Scale text"], ["grid", "Grid lines"], ["crosshair", "Crosshair"]]},
 ];
@@ -227,7 +228,7 @@ const partScope = () => state.meta?.participation || null;
 const view = () => partScope() || !style.part.visible ? style : {...style, part: {...style.part, visible: false}};
 const partOn = () => view().part.visible;
 // Rows per scope and interval: "NIFTY|3" -> Map(bar time -> [t, A, R, U, N, flags]); the denominator per scope.
-const participation = {rows: {}, scopes: {}, scope: null, universe: null, mapped: null, asOf: null, pending: false};
+const participation = {rows: {}, scopes: {}, scope: null, universe: null, mapped: null, ready: null, asOf: null, pending: false};
 const partRows = (interval = state.interval, scope = partScope()) => {
   const key = scope + "|" + interval;
   return participation.rows[key] || (participation.rows[key] = new Map());
@@ -235,7 +236,7 @@ const partRows = (interval = state.interval, scope = partScope()) => {
 const participationAt = t => Layout.derive(partRows().get(t), style.part.mode, participation.universe);
 // The legend's denominator follows the chart on screen.
 function partFocus() {
-  const scope = partScope(), info = participation.scopes[scope] || {universe: null, mapped: null, asOf: null, pending: false};
+  const scope = partScope(), info = participation.scopes[scope] || {universe: null, mapped: null, ready: null, asOf: null, pending: false};
   Object.assign(participation, {scope}, info);
 }
 
@@ -568,13 +569,14 @@ async function loadParticipation(start, end) {
     if (data.scope !== scope) return;  // a reply for another chart's universe is never drawn here
     const rows = partRows(interval, scope);
     for (const row of data.rows) rows.set(row[0], row);
-    participation.scopes[scope] = {universe: data.universe, mapped: data.mapped, asOf: data.as_of, pending: data.pending};
+    participation.scopes[scope] = {universe: data.universe, mapped: data.mapped, ready: data.ready ?? null, asOf: data.as_of, pending: data.pending};
     if (scope !== partScope()) return;  // the chart changed while this was loading
     partFocus();
     if (interval === state.interval) drawParticipation();
-    // Still being built (just after start-up, or older sessions being read): ask again shortly.
+    // Still being built (just after start-up, or older sessions being read): ask again shortly. The first counts wait
+    // for every stock's chart (cold, minutes for the 220 on the Windows archive), so it keeps asking, less often.
     if (!data.pending) partTries = 0;
-    else if (partTries++ < 40) setTimeout(() => loadParticipation(start, end), 3000);
+    else if (partTries++ < 200) setTimeout(() => loadParticipation(start, end), partTries <= 40 ? 3000 : 15000);
   } catch { /* The next poll retries. */ }
 }
 function drawParticipation() {
@@ -736,21 +738,30 @@ function paintLegend() {
   // A chart without participation shows no row for it at all.
   const partRow = partScope() && legendRow("part", partScope() === "BANKNIFTY" ? "OI participation (banks)" : "OI participation",
     bar && participationAt(bar[0]), fmtParticipation);
+  if (partRow) partRow.title = PART_NOTE;
   if (partRow && style.part.visible) partLegend.replaceChildren(partRow);
   else { partLegend.replaceChildren(); if (partRow) legend.append(partRow); }
   placePaneLegend();
   const state_ = !bar ? "" : !(bar[8] & 1) ? "Forming bar" : bar[8] & 2 ? "Live feed, Kite history pending" : "Kite history";
   $("bar-state").textContent = bar ? `${fullTime.format(new Date(toChart(bar[0]) * 1000))} IST · ${state_}` : "";
 }
-// One participation reading: stocks adding (▲), cutting (▼) and not changing (=) futures OI in this bar, as counts or
-// as a share of the stocks with an observed change; how many of the universe that is; breadth when shown.
-// A bar with no stock observed is unavailable in either mode, never 0 or 0%: only its coverage is shown.
+// One participation reading: stocks with an unusual OI rise (▲) or fall (▼) in this bar, a change at or above the
+// stock's own OI change average for this timeframe (its chart draws that bar at full strength, "1.0× avg" or more), as
+// counts or as a share of the stocks with usable data (N, unusual or not); how many of the universe that is; breadth
+// when shown. Ordinary moves are not shown. A bar with no stock observed is unavailable in either mode, never 0 or 0%.
+// The Home page's 15-minute Added / Reduced use their own yardstick, so at 15 minutes the two need not match exactly.
+const PART_NOTE = "Counts stocks whose OI change in the bar is at or above that stock's own OI change average for this " +
+  "timeframe (the dashed line on its chart). Percent and breadth divide by every stock with usable data. The Home " +
+  "page's 15-minute Added / Reduced use their own yardstick, so they need not match exactly.";
 function fmtParticipation(d) {
-  if (!d) return participation.pending ? "being built…" : "no data";
+  if (!d) {
+    if (!participation.pending) return "no data";
+    const ready = participation.ready, of = participation.mapped;
+    return ready != null && of > 0 && ready < of ? `being built… ${ready} of ${of} stock charts loaded` : "being built…";
+  }
   if (!(d.n > 0)) return `Unavailable · 0 of ${participation.universe} with data (${participation.universe} missing)${d.closed ? "" : " · forming"}`;
   const pct = v => v.toFixed(1) + "%";
-  const parts = style.part.mode === "percent" ? [`▲ ${pct(d.addPct)}`, `▼ ${pct(d.cutPct)}`, `= ${pct(d.unchangedPct)}`]
-    : [`▲ ${d.a}`, `▼ ${d.r}`, `= ${d.u}`];
+  const parts = style.part.mode === "percent" ? [`▲ ${pct(d.addPct)}`, `▼ ${pct(d.cutPct)}`] : [`▲ ${d.a}`, `▼ ${d.r}`];
   let text = `${parts.join("  ")} · ${d.n} of ${participation.universe} with data`;
   if (d.missing > 0) text += ` (${d.missing} missing)`;
   if (style.part.breadth && d.breadth != null) text += ` · breadth ${d.breadth > 0 ? "+" : ""}${d.breadth.toFixed(1)}`;

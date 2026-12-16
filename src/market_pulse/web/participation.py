@@ -1,4 +1,4 @@
-"""OI participation: how many stocks of an index's universe added or cut futures open interest in each chart bar.
+"""OI participation: how many stocks of an index's universe made an unusual futures OI move in each chart bar.
 
 Scope (owner, 16 Dec 2026): only two charts have it, each with its own universe.
     NIFTY 50 (the index chart, not its futures)    every configured F&O stock (config/universe.json, "stocks")
@@ -7,35 +7,45 @@ Scope (owner, 16 Dec 2026): only two charts have it, each with its own universe.
 Every other chart (stocks, futures, other indices) has no participation: /api/participation answers 404 and the
 page neither draws the pane nor asks. The universe size is the denominator the page reports ("N of universe").
 
-For every 3-, 15- and 75-minute bar time, each stock of the universe counts once, from the OI change (doi, wire
-field 9) of its own cash chart, exactly the value /api/bars serves for that stock (web/bar_store.py: near + next
-monthly futures, MAIN's leg rule):
+What counts (owner, 16 Dec 2026: "unusual" moves only, at every timeframe, no "steady" count). For every 3-, 15-
+and 75-minute bar time, each stock of the universe counts once, from two values of its own cash chart bar, exactly
+as /api/bars serves them for that stock (web/bar_store.py):
+    change   wire field 9, the bar's futures OI change (near + next monthly futures, MAIN's leg rule)
+    average  wire field 10, the same chart's OI change average for that timeframe: the dashed step line its OI
+             change pane draws and shades against (MAIN's average of OI additions, 750 / 150 / 30 bars at 3 / 15 /
+             75 minutes, fixed at the session's open from sessions that had ended: no look-ahead)
 
-    A  additions   doi > 0
-    R  reductions  doi < 0
-    U  unchanged   doi == 0
-    N  valid       A + R + U: stocks with an observed change in that bar
-    M  missing     universe - N: no bar, or a bar whose change is not observable (a futures leg did not print,
-                   a bad print, a stock with no futures mapped). Reported, never counted as unchanged.
+    A  added     change >= average                  (an OI rise at least as large as the stock's own average)
+    R  reduced   -change >= average                 (an OI fall at least as large as that same average)
+    U  the rest  any other observed change, 0 included (wire only: the page does not show it)
+    N  valid     A + R + U: stocks with an observed change and an average > 0
+    M  missing   universe - N: no bar, a change that is not observable (a futures leg did not print, a bad print,
+                 no futures mapped), or no average yet (no OI addition in the chart's history). Never counted as
+                 a stock without an unusual move.
 
-The counts are signs only: one stock adding 10 contracts counts the same as one adding a million. They are not
-the dashboard's "unusual" Added / Reduced counts, which keep only large changes.
+That is exactly the chart's own shading rule (static/chart/app.js strength(): a bar with |change| / average < 1 is
+drawn faded, at 1 or more at full strength), so a stock counts as added or reduced exactly when its own chart draws
+that bar at full strength, at "1.0× avg" or more in its legend. Both directions use the one average the chart
+shows, which MAIN builds from additions only. The Home page's 15-minute Added / Reduced counts use their own
+yardstick (legacy_view, 19 sessions), so at 15 minutes the two need not match exactly.
 
 Wire format of one row (a JSON array): [time, A, R, U, N, flags]; time is the bar start (Unix seconds) and
 matches the chart bar of the same start; flags bit 1 = every counted stock's bar is closed, bit 2 = at least one
 is provisional (WebSocket minutes not yet replaced by Kite history). The page derives percentages (A/N, R/N) and
-breadth 100 x (A - R) / N from these integers (static/chart/layout.js).
+breadth 100 x (A - R) / N from these integers (static/chart/layout.js): N, the base, is every stock with usable
+data, not only the unusual ones.
 
 The universe is today's list applied to every past session: a stock that joined F&O later is missing before it
 joined, and a stock that has left is not counted at all (survivorship). Built in the background from the
 stocks' chart bars (BarStore.ready_days), at chart warm-up priority; finished sessions are tallied once and
 kept until any stock's bars for that session change. Replies never run SQL.
 
-First counts (Dot's archive QA, 16 Dec 2026): a pass reads the session on screen first, for all of a universe's
-stocks in a few short reads (BarStore.session_days_many: the same OI change as the chart, without its weeks of
-history), and publishes those counts at once; the reply stays "pending" until the stocks' charts are loaded and
-tallied. The banks go before the 220, a universe asked for mid-pass goes before the rest of the other's pass, and
-older sessions a chart scrolled back to come last (Participation.update).
+First counts. The average depends on the chart's own history read (weeks of minutes before the session; a
+shorter read gives a different average), so no short read can give the exact count: a universe's counts are
+published once every stock's chart is loaded, and the reply stays "pending" until then, with the number of its
+stocks whose charts are loaded ("ready"). The start-up warm-up loads every stock's chart anyway; a pass holds it
+and loads the universe's stocks first. The banks go before the 220, a universe asked for mid-pass goes before
+the rest of the other's pass, and older sessions a chart scrolled back to come last (Participation.update).
 
 Lifecycle: nothing runs at start-up. The first request from one of the two charts starts the background passes,
 which cover only the universes asked for in the last IDLE_STOP seconds and end when none has been asked for;
@@ -57,29 +67,25 @@ IDLE_SECONDS = 300
 # The passes stop when no chart has asked for a universe for this long, and start again on the next request.
 IDLE_STOP = 600
 BANK_INDUSTRY = "Banks"
-# Stocks read together in one short read of the session on screen (update(), step 1): the banks in one query,
-# the 220 in nine, with a check for stop() and for a newly asked universe between two queries.
-FOCUS_BATCH = 25
-# Calendar days the first read steps back from the requested session to find one with bars (a long weekend).
-FOCUS_BACK = 10
 
 
 def tally(stock_bars):
-    """Rows [time, A, R, U, N, flags] from each stock's bars of one session and interval.
+    """Rows [time, A, R, U, N, flags] from each stock's bars of one session and interval (module docstring).
 
     stock_bars: one list of wire bars per stock (None or empty for a stock with no bars). Only the bar's time
-    (0), flags (8) and OI change (9) are read. A time appears when at least one stock has a bar there."""
+    (0), flags (8), OI change (9) and OI change average (10) are read. A time appears when at least one stock
+    has a bar there."""
     counts = {}
     for bars in stock_bars:
         for bar in bars or ():
             row = counts.get(bar[0])
             if row is None:
                 row = counts[bar[0]] = [0, 0, 0, True, False]
-            change = bar[9]
-            if change is not None:
-                if change > 0:
+            change, average = bar[9], bar[10]
+            if change is not None and average is not None and average > 0:
+                if change >= average:
                     row[0] += 1
-                elif change < 0:
+                elif -change >= average:
                     row[1] += 1
                 else:
                     row[2] += 1
@@ -129,10 +135,6 @@ class Participation:
         self.tallies = {key: {interval: {} for interval in INTERVALS} for key in self.universes}
         self.asked = {}  # scope -> monotonic time of the last request for it
         self.wanted = None  # oldest session asked for that the stocks' charts may not have loaded yet
-        self.requested = {}  # scope -> the newest session its chart asked for (today at most)
-        self.focus = {}  # scope -> the session read first (update(), step 1): requested, or the last one with bars
-        self.quick = {}  # scope -> (session, {interval: rows}) from the short reads, until a full tally has it
-        self.quick_at = {}  # scope -> Unix seconds of that publication
         self.first_asked = {}  # scope -> monotonic time of its first request since start
         self.first_counts = {}  # scope -> seconds from that request to its first published counts
         self.passes = 0
@@ -174,20 +176,16 @@ class Participation:
         bars changed. Returns the number of session tallies built. `follow` adds, between two reads, a scope a
         chart asked for after the pass began (the background passes).
 
-        Order of work (Dot's archive QA, 16 Dec 2026: a cold chart build is about 1.5 s a stock, so a whole pass
-        over 220 stocks takes minutes). Before each read the next piece of work is chosen afresh:
-          1. the session on screen (the newest session a chart asked for), for each scope without a full tally of
-             it yet: short reads of FOCUS_BATCH stocks at a time (BarStore.session_days_many, same OI change as
-             the chart), published as soon as the scope's stocks are read, so first counts come in seconds;
-          2. each stock's chart (ready_days), published per scope as soon as that scope's stocks are done;
-          3. older sessions a chart scrolled back to, last.
-        Smaller universes go first in each step (NIFTY BANK's banks before the 220), and a universe asked for
-        mid-pass joins at step 1: it never waits behind another universe's pass. Counting is the same at every
-        step: tally() of each stock's wire field 9."""
+        Order of work, chosen afresh before each read: each stock's chart (ready_days), published per scope as
+        soon as that scope's stocks are done, then older sessions a chart scrolled back to. Smaller universes go
+        first (NIFTY BANK's banks before the 220), and a universe asked for mid-pass joins ahead of the rest of
+        the other's pass. Counting is tally() of each stock's wire fields 9 and 10 (module docstring): the exact
+        average needs the chart's own history read, so there is no shorter first read (Dot's archive QA, 16 Dec
+        2026: a cold chart build is about 1.5 s a stock on the Windows archive)."""
         keys = list(self.universes) if scopes is None else [key for key in scopes if key in self.universes]
         back_to = self.wanted
         members, published, older_published, built = {}, set(), set(), 0
-        refreshed, older, focus_read = set(), set(), {}  # this pass: instruments done per step
+        refreshed, older = set(), set()  # this pass: instruments done per step
         while not self.stopping.is_set():
             if follow:
                 keys += [key for key in self._active() if key not in keys]
@@ -195,24 +193,18 @@ class Participation:
             for key in order:
                 if key not in members:
                     members[key] = self._universe(key)
-            task = self._next(order, members, refreshed, older, focus_read, published, older_published, back_to)
+            task = self._next(order, members, refreshed, older, published, older_published, back_to)
             if task is None:
                 break
-            kind, key, instrument, day = task
+            kind, key, instrument = task
             if kind == "publish":
                 built += self._publish(key, members[key])
                 (older_published if back_to is not None and key in published else published).add(key)
                 continue
-            if kind == "publish focus":
-                self._publish_focus(key, members[key], focus_read, day)
-                continue
-            # The short reads of the session on screen wait like a pre-build (at most 0.5 s each) while a person's
-            # request runs: under steady cold chart loads a warm-priority wait (up to 5 s each, 60 s a pass) held
-            # NIFTY's first counts past a minute (Dot, 16 Dec 2026). They are 9 small reads; the charts stay warm.
-            ADMISSION.pause("snapshot" if kind == "focus" else "warm")
-            if kind == "focus":
-                self._read_focus(instrument, day, focus_read, refreshed, refresh)
-                continue
+            # A universe's first counts wait like a pre-build (at most 0.5 s a stock, only behind a person's request or
+            # the live collector) while it has none: a person is looking at its chart. Later passes wait at warm
+            # priority (up to 5 s a stock, 60 s a pass), behind every other kind of work (admission.py).
+            ADMISSION.pause("snapshot" if kind == "full" and self.last_pass[key] is None else "warm")
             try:
                 if kind == "full":
                     self.snapshots[instrument] = self.store.ready_days(instrument, refresh=refresh)
@@ -231,91 +223,24 @@ class Participation:
         note("participation", "pass")
         return built
 
-    def _read_focus(self, batch, day, focus_read, refreshed, refresh):
-        """Step 1 for a batch of one scope's stocks: one short read of `day` for all of them
-        (BarStore.session_days_many); a stock whose short read cannot be exact has its chart loaded instead
-        (ready_days), which is."""
-        read = focus_read.setdefault(day, {})
-        try:
-            found = self.store.session_days_many(batch, day)
-        except Exception:
-            self.failures += 1
-            found = dict.fromkeys(batch)
-        for instrument in batch:
-            days = found.get(instrument)
-            if days is None and not self.stopping.is_set():
-                try:
-                    self.snapshots[instrument] = self.store.ready_days(instrument, refresh=refresh)
-                    refreshed.add(instrument)
-                    days = {i: {day: d[day]} if day in d else {} for i, d in self.snapshots[instrument].items()}
-                except Exception:
-                    self.failures += 1  # counted as missing in this early count; the full step tries again
-            read[instrument] = days
-
-    def _focus_day(self, key):
-        with self.lock:
-            return self.focus.get(key)
-
-    def _next(self, order, members, refreshed, older, focus_read, published, older_published, back_to):
-        """The next piece of work, in the order update() describes: (kind, scope, instrument or batch, session)
-        or None. The session on screen is fixed in the task, so a chart moving to another session mid-read never
-        mixes two sessions in one count: the new one is read in full after."""
-        for key in order:
-            day = self._focus_day(key)
-            if day is None or key in published:
-                continue
-            with self.lock:
-                covered = any(day in self.tallies[key][interval] for interval in INTERVALS) or \
-                    self.quick.get(key, (None,))[0] == day
-            if covered:
-                continue
-            read = focus_read.get(day, {})
-            batch = [instrument for instrument in members[key].values() if instrument not in read][:FOCUS_BATCH]
-            if batch:
-                return "focus", key, batch, day
-            return "publish focus", key, None, day
+    def _next(self, order, members, refreshed, older, published, older_published, back_to):
+        """The next piece of work, in the order update() describes: (kind, scope, instrument) or None."""
         for key in order:
             if key in published:
                 continue
             for instrument in members[key].values():
                 if instrument not in refreshed:
-                    return "full", key, instrument, None
-            return "publish", key, None, None
+                    return "full", key, instrument
+            return "publish", key, None
         if back_to is not None:
             for key in order:
                 if key in older_published:
                     continue
                 for instrument in members[key].values():
                     if instrument not in older:
-                        return "older", key, instrument, None
-                return "publish", key, None, None
+                        return "older", key, instrument
+                return "publish", key, None
         return None
-
-    def _publish_focus(self, key, found, focus_read, day):
-        """Publish one scope's counts for the session on screen from the short reads (step 1 of update())."""
-        read = focus_read.get(day, {})
-        rows = {}
-        for interval in INTERVALS:
-            items = [((read.get(instrument) or {}).get(interval) or {}).get(day) for instrument in found.values()]
-            rows[interval] = tally(_bars(item) for item in items)
-        if not any(rows.values()):
-            # No stock has a bar that day (before the open, a holiday, an archive closed earlier): the session on
-            # screen is the last one with bars, so step back one trading day, at most FOCUS_BACK days from the request.
-            earlier = day - timedelta(days=1)
-            while not history.regular_day(earlier):
-                earlier -= timedelta(days=1)
-            with self.lock:
-                requested = self.requested.get(key, day)
-                if self.focus.get(key) == day and (requested - earlier).days <= FOCUS_BACK:
-                    self.focus[key] = earlier
-                    return
-        stamp = int(self.clock().timestamp())
-        with self.lock:
-            self.members[key] = found
-            self.quick[key] = (day, rows)
-            if key not in self.first_counts and key in self.first_asked and any(rows.values()):
-                self.first_counts[key] = round(monotonic() - self.first_asked[key], 2)
-            self.quick_at[key] = stamp
 
     def _publish(self, key, found):
         """Publish one scope's tallies from the stocks' charts (steps 2 and 3 of update())."""
@@ -356,30 +281,31 @@ class Participation:
             end = min(end, page_end(self.store.spec(instrument), interval, until))
         first = datetime.fromtimestamp(start, history.IST).date()
         last = datetime.fromtimestamp(max(start, end - 1), history.IST).date()
-        today = self.clock().date()
         with self.lock:
             self.asked[key] = monotonic()
             self.first_asked.setdefault(key, self.asked[key])
-            if self.requested.get(key) != min(last, today):
-                # The session on screen is read first (update()); a day with no bars yet steps back from it.
-                self.requested[key] = self.focus[key] = min(last, today)
             members, days, last_pass = self.members[key], self.tallies[key][interval], self.last_pass[key]
             loaded = min(days) if days else None
             pending = last_pass is None or loaded is None or first < loaded
             if pending and last_pass is not None and (self.wanted is None or first < self.wanted):
                 self.wanted = first  # the next pass reads the stocks' older sessions
             found = {day: rows for day, (_, rows) in days.items() if first <= day <= last}
-            quick = self.quick.get(key)
-            if quick is not None and first <= quick[0] <= last and quick[0] not in found:
-                found[quick[0]] = quick[1][interval]  # the short read's counts until the full tally has the session
             rows = [row for day in sorted(found) for row in found[day] if start <= row[0] < end]
-            as_of = last_pass if last_pass is not None else self.quick_at.get(key)
         if self.autostart:
             self.start()  # the first request starts the passes (they stop again when no chart asks)
+        if last_pass is None:
+            members = self._universe(key)  # not published yet: how far the first counts are
         head = {"interval": interval, "scope": key, "universe": len(self.universes[key]), "mapped": len(members),
-                "pending": pending and not (last_pass is not None and self._exhausted(members)), "as_of": as_of}
+                "ready": self._loaded(members),
+                "pending": pending and not (last_pass is not None and self._exhausted(members)), "as_of": last_pass}
         body = json.dumps(head, separators=(",", ":"))[:-1]
         return (body + ',"rows":' + json.dumps(rows, separators=(",", ":")) + "}").encode()
+
+    def _loaded(self, members):
+        """How many of these stocks' charts are loaded (the counts need every one; module docstring)."""
+        with self.store.lock:
+            entries = [self.store.entries.get(instrument) for instrument in members.values()]
+        return sum(1 for entry in entries if entry is not None and entry.loaded_from is not None)
 
     def _exhausted(self, members):
         """True when every stock's chart has read as far back as it can: older rows will never come."""
@@ -394,7 +320,6 @@ class Participation:
                     "scopes": {key: {"universe": len(self.universes[key]), "mapped": len(self.members[key]),
                                      "last_pass": self.last_pass[key],
                                      "first_counts_seconds": self.first_counts.get(key),
-                                     "focus": str(self.focus[key]) if key in self.focus else None,
                                      "sessions": {i: len(d) for i, d in self.tallies[key].items()}}
                                for key in self.universes}}
 

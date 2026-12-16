@@ -58,9 +58,11 @@
     return list.length === 2 ? [3.4, 1] : list.map(name => WEIGHT[name]);
   }
 
-  // One participation row [time, A, R, U, N, flags] for display. `mode` "counts" or "percent" (of N, the stocks
-  // with an observed change); `universe` the configured F&O stocks. Missing = universe - N. Breadth = 100(A-R)/N,
-  // from -100 (all valid stocks cut OI) to +100 (all added). With no valid stock, nothing is drawn.
+  // One participation row [time, A, R, U, N, flags] for display (web/participation.py): A and R the stocks with an
+  // unusual OI rise or fall (at or above their own chart's average), U the rest of the stocks with usable data, N =
+  // A + R + U. `mode` "counts" or "percent" (of N); `universe` the configured stocks. Missing = universe - N.
+  // Breadth = 100(A-R)/N, from -100 (every valid stock had an unusual fall) to +100 (every one an unusual rise).
+  // With no valid stock, nothing is drawn. The page shows A and R only; U stays in N (owner, 16 Dec 2026).
   function derive(row, mode, universe) {
     if (!row) return null;
     const [, a, r, u, n, flags] = row;
@@ -71,7 +73,7 @@
       coverage: universe > 0 ? 100 * n / universe : null,
       add: n > 0 ? (mode === "percent" ? pct(a) : a) : null,
       cut: n > 0 ? (mode === "percent" ? -pct(r) : -r) : null,
-      addPct: pct(a), cutPct: pct(r), unchangedPct: pct(u),
+      addPct: pct(a), cutPct: pct(r), restPct: pct(u),
       breadth: n > 0 ? 100 * (a - r) / n : null,
       closed: Boolean(flags & 1), provisional: Boolean(flags & 2),
     };
