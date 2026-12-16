@@ -246,13 +246,39 @@ class RealSessionLifeline(TestCase):
         from market_pulse import session
         read, write = os.pipe()
         services = mock.Mock()
-        with os.fdopen(read, "rb") as stream:
-            thread = session.stop_when_stdin_closes(services, stream)
+        try:
+            thread = session.stop_when_stdin_closes(services, read)
+            time.sleep(0.2)
+            services.request_shutdown.assert_not_called()
+            os.write(write, b"anything the wrapper writes is ignored\n")
             time.sleep(0.2)
             services.request_shutdown.assert_not_called()
             os.close(write)
             thread.join(10)
+        finally:
+            os.close(read)
         services.request_shutdown.assert_called_once_with("QA wrapper ended")
+
+    def test_stopping_another_way_while_the_wrapper_holds_stdin_exits_cleanly(self):
+        # 16 Dec 2026, Windows: a POSTed shutdown while qa_session.py still held the pipe ended the stop cleanly, then
+        # the interpreter aborted at exit ("Fatal Python error: _enter_buffered_busy") because the lifeline thread sat
+        # inside sys.stdin's buffered reader. Reading the descriptor itself leaves no lock for the exit to wait on.
+        child = ("import sys, time; from unittest import mock; sys.path.insert(0, sys.argv[1]);"
+                 "from market_pulse import session; session.stop_when_stdin_closes(mock.Mock()); time.sleep(0.3);"
+                 "print('main thread done', flush=True)")
+        for attempt in range(3):
+            process = subprocess.Popen([sys.executable, "-B", "-c", child, str(ROOT / "src")], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                code = process.wait(120)  # stdin is still held open here, as the wrapper held it
+            finally:
+                process.stdin.close()
+            out, err = process.stdout.read(), process.stderr.read()
+            process.stdout.close()
+            process.stderr.close()
+            self.assertEqual(code, 0, err)
+            self.assertIn("main thread done", out)
+            self.assertNotIn("Fatal Python error", err)
 
     def test_lifeline_is_refused_outside_offline_mode(self):
         for extra in ([], ["--managed"], ["--history-only"]):

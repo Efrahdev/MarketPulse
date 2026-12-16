@@ -296,6 +296,30 @@ test("the NIFTY BANK chart counts against the banks' universe and says so", asyn
   assert.match(text(p.byId("part-legend")), /OI participation \(banks\).*▲ 1  ▼ 2  = 0 · 3 of 4 with data \(1 missing\)/);
 });
 
+// A candle with no stock observed (N = 0) reads Unavailable with its coverage, never 0 or 0%, in either mode, on
+// either chart; a genuinely unchanged reading (one stock observed, unchanged) is still = 100.0%.
+for (const [id, scope] of [["NSE:NIFTY 50", "NIFTY"], ["NSE:NIFTY BANK", "BANKNIFTY"]]) {
+  test(`hover over a candle with no valid stock on ${scope}: Unavailable in Percent and Counts mode`, async () => {
+    const rows = [[T0, 0, 0, 0, 0, 1], [T0 + 180, 0, 0, 1, 1, 1]];
+    const p = await page({part: {mode: "percent"}}, id, {NIFTY: rows, BANKNIFTY: rows});
+    const universe = UNIVERSE[scope];
+    p.api.state.hover = T0;
+    p.api.applyStyle();
+    const empty = text(p.byId("part-legend"));
+    assert.match(empty, new RegExp(`Unavailable · 0 of ${universe} with data \\(${universe} missing\\)`));
+    assert.doesNotMatch(empty, /%|▲|▼/);
+    assert.deepEqual(p.values("partAdd").slice(0, 1), [null]);  // nothing drawn for that candle
+    p.api.state.hover = T0 + 180;
+    p.api.applyStyle();
+    assert.match(text(p.byId("part-legend")), new RegExp(`▲ 0\\.0%  ▼ 0\\.0%  = 100\\.0% · 1 of ${universe} with data \\(${universe - 1} missing\\)`));
+    p.restyle(style => { style.part.mode = "counts"; });
+    p.api.state.hover = T0;
+    p.api.applyStyle();
+    assert.match(text(p.byId("part-legend")), /Unavailable · 0 of/);
+    assert.doesNotMatch(text(p.byId("part-legend")), /▲ 0/);
+  });
+}
+
 test("moving between charts adds and removes the pane, and never shows one universe's rows on another chart", async () => {
   const p = await page();
   assert.deepEqual(p.values("partAdd"), [3, null, null, 5]);

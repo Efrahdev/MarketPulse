@@ -188,3 +188,39 @@ class BuildCheckTests(TestCase):
             old.shutdown()
             thread.join()
             old.server_close()
+
+
+class OnDiskBuildTests(TestCase):
+    """/api/build's on_disk: never hashed on the request thread (16 Dec 2026: up to 4 s under cold chart loads)."""
+
+    def setUp(self):
+        saved = dict(perf._on_disk)
+        self.addCleanup(perf._on_disk.update, saved)
+
+    def test_a_fresh_answer_reads_no_file(self):
+        perf._on_disk.update(value="abc", read_at=perf.time.monotonic(), thread=None)
+        with patch.object(perf, "source_build", side_effect=AssertionError("hashed on the request thread")):
+            value, age = perf.on_disk_build()
+        self.assertEqual(value, "abc")
+        self.assertLess(age, perf.ON_DISK_TTL)
+
+    def test_a_stale_answer_is_returned_at_once_and_refreshed_in_the_background(self):
+        from threading import Event, current_thread
+        release, ran_on = Event(), []
+
+        def slow_hash():
+            ran_on.append(current_thread().name)
+            release.wait(5)
+            return "def"
+        perf._on_disk.update(value="abc", read_at=perf.time.monotonic() - perf.ON_DISK_TTL - 1, thread=None)
+        with patch.object(perf, "source_build", side_effect=slow_hash):
+            value, age = perf.on_disk_build()  # answered while the hash is still running
+            self.assertEqual(value, "abc")
+            self.assertGreater(age, perf.ON_DISK_TTL)
+            perf.on_disk_build()  # a second stale call starts no second refresh
+            release.set()
+            perf._on_disk["thread"].join(5)
+        self.assertEqual(ran_on, ["build-on-disk"])
+        value, age = perf.on_disk_build()
+        self.assertEqual(value, "def")
+        self.assertLess(age, perf.ON_DISK_TTL)

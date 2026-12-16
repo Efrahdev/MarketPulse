@@ -48,8 +48,9 @@ REFRESH_SECONDS = 0.7
 MAX_ENTRIES = 300
 # Calendar days read before a chunk only to warm the ΔOI and OV averages (about 20 sessions).
 WARM_DAYS = 30
-# Calendar days read before one session for its carried OI level (session_days): a long weekend, then a month.
-SHORT_READS = (5, 30)
+# What session_days reads before one session for its carried OI level: first only the previous regular trading
+# session (None), then a month of calendar days. The carried level is all the OI change needs from before the session.
+SHORT_READS = (None, 30)
 # Average length per chart interval: the MAIN pane's 750 three-minute slots, as the same span of time.
 AVG_LENGTH = {interval: EMA_LENGTH * 3 // interval for interval in INTERVALS}
 MAX_CURSORS = 3  # chart SQL can run on up to this many cursors at once; how many is set by `cursors`
@@ -709,7 +710,7 @@ class BarStore:
 
         Why a short read is exact: a bar's OI change depends only on its own session's prints and on the OI level
         carried into the session, which is used only for the bad-print check. That level is the last valid bar
-        level before the session, so a read that starts a few sessions earlier and finds a valid level in them
+        level before the session, so a read that starts at the previous trading session and finds a valid level there
         carries exactly the level the chart's longer read carries. Where no earlier session in the read has one,
         the read is widened once (SHORT_READS), then None. A stock missing a futures leg that day has no OI change
         whatever level is carried. A chart that has already loaded `day` answers from its own bars, with no SQL."""
@@ -733,7 +734,10 @@ class BarStore:
         for lookback in SHORT_READS:
             if not cold:
                 break
-            start = history.session_time(day - timedelta(days=lookback), time.min)
+            first = day - timedelta(days=lookback or 1)
+            while lookback is None and not history.regular_day(first):
+                first -= timedelta(days=1)  # back over a weekend or holiday to the session before
+            start = history.session_time(first, time.min)
             built = self._build_many(cold, start, end, now, live)
             widen = []
             for spec in cold:

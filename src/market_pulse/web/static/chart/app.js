@@ -744,8 +744,10 @@ function paintLegend() {
 }
 // One participation reading: stocks adding (▲), cutting (▼) and not changing (=) futures OI in this bar, as counts or
 // as a share of the stocks with an observed change; how many of the universe that is; breadth when shown.
+// A bar with no stock observed is unavailable in either mode, never 0 or 0%: only its coverage is shown.
 function fmtParticipation(d) {
   if (!d) return participation.pending ? "being built…" : "no data";
+  if (!(d.n > 0)) return `Unavailable · 0 of ${participation.universe} with data (${participation.universe} missing)${d.closed ? "" : " · forming"}`;
   const pct = v => v.toFixed(1) + "%";
   const parts = style.part.mode === "percent" ? [`▲ ${pct(d.addPct)}`, `▼ ${pct(d.cutPct)}`, `= ${pct(d.unchangedPct)}`]
     : [`▲ ${d.a}`, `▼ ${d.r}`, `= ${d.u}`];

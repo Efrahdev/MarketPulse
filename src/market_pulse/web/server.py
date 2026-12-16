@@ -1033,8 +1033,9 @@ def serve(db, port, day_folder=None):
 
     def identity():
         uptime = (datetime.now(history.IST) - perf.STARTED).total_seconds()
+        on_disk, on_disk_age = perf.on_disk_build()  # cached: no file is read on this request (perf.py)
         return {**perf.IDENTITY, "database": database_path, "uptime_s": round(uptime),
-                "chart_entries": len(bar_store.entries), "on_disk": perf.source_build(),
+                "chart_entries": len(bar_store.entries), "on_disk": on_disk, "on_disk_age_s": round(on_disk_age, 1),
                 "chart_memory": bar_store.memory(), "participation": participation.state(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
                 "past_fold": {"hits": past_fold.hits, "misses": past_fold.misses},
                 "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures, "held": prebuild.held},

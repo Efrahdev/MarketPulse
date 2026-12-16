@@ -406,6 +406,20 @@ class ColdOrderTests(TestCase):
         bars = {b[0]: b for b in json.loads("[" + quick[3][DAYS[1]].text() + "]")}
         self.assertIsNone(bars[ts(DAYS[1], time(11, 0))][9])
 
+    def test_short_read_reads_only_the_session_and_the_one_before(self):
+        # Only the carried OI level is needed from before the session, so the first read starts at the previous
+        # trading session: 3 Dec (Thursday) reads from 2 Dec; 7 Dec (Monday) from Friday 4 Dec, which has no bars in
+        # this archive, so it widens once to the month and is still the chart's own.
+        store = BarStore(self.db, clock=lambda: self.now)
+        starts = []
+        original = store._build_many
+        store._build_many = lambda specs, start, *a: starts.append(start.date()) or original(specs, start, *a)
+        store.session_days_many([f"NSE:{symbol}" for symbol in SYMBOLS[:5]], DAYS[1])
+        self.assertEqual(starts, [DAYS[0]])
+        starts.clear()
+        store.session_days("NSE:ADD", DAYS[2])
+        self.assertEqual(starts, [date(2026, 12, 4), DAYS[2] - timedelta(days=30)])
+
     def test_short_read_widens_when_the_previous_session_is_out_of_reach(self):
         saved = bar_store.SHORT_READS
         bar_store.SHORT_READS = (1, 30)  # 7 Dec minus one day reaches no session: widened to the month
@@ -496,6 +510,40 @@ class ColdOrderTests(TestCase):
         self.assertIsNotNone(state["bank at FLAT"])  # published before the NIFTY pass went on
         self.assertFalse(self.reply(3, BANK)["pending"])
 
+    def test_short_reads_wait_at_most_half_a_second_for_a_persons_request(self):
+        # Dot, 16 Dec 2026: under steady cold chart loads NIFTY's first counts took 62 s, each read waiting at warm
+        # priority (up to 5 s). The short reads now wait like a pre-build (0.5 s); the chart loads still wait as warm.
+        from threading import Event, Thread
+        from time import monotonic
+        from market_pulse.admission import ADMISSION
+        self.reply(3, instrument=BANK)
+        self.reply(3)
+        busy, done, seen = Event(), Event(), {}
+
+        def person():
+            with ADMISSION.working("foreground"):  # a chart request computing for the whole test
+                busy.set()
+                done.wait(60)
+        Thread(target=person, daemon=True).start()
+        busy.wait(5)
+
+        publish = self.part._publish_focus
+
+        def published(*args):
+            publish(*args)
+            seen.setdefault("published", []).append(monotonic() - began)
+            if len(seen["published"]) == 2:
+                seen["replies"] = self.reply(3, BANK), self.reply(3)
+                self.part.stopping.set()  # step 1 is what is measured
+        self.part._publish_focus = published
+        began = monotonic()
+        try:
+            self.part.update()
+        finally:
+            done.set()
+        self.assertLess(seen["published"][-1], 3.0)  # two short reads (banks, then the rest) at 0.5 s each
+        self.assertTrue(all(reply["rows"] for reply in seen["replies"]))
+
     def test_older_sessions_come_after_every_chart(self):
         self.part.update()
         self.part.wanted = DAYS[0] - timedelta(days=60)
@@ -542,3 +590,24 @@ class ColdOrderTests(TestCase):
         self.assertEqual(day, DAYS[1])
         # Every stock was read for 3 Dec: its counts equal the full tally of 3 Dec, with nothing counted missing.
         self.assertEqual(rows[3], self.part.tallies["NIFTY"][3][DAYS[1]][1])
+
+    def test_first_counts_step_back_to_the_last_session_with_bars(self):
+        # A closed archive read the next day (Dot's Dec 15 backup on Dec 16): the chart's newest session is the
+        # archive's last, so the first counts are that session's, not an empty today.
+        self.now = history.session_time(date(2026, 12, 8), time(18, 0))
+        self.reply(3, day=date(2026, 12, 8))
+        early = {}
+
+        def hook(name, instrument):
+            if name == "ready_days" and not early:
+                early.update(self.part.quick)
+        self.hook = hook
+        self.part.update(scopes=["NIFTY"])
+        self.hook = None
+        day, rows = early["NIFTY"]
+        self.assertEqual(day, DAYS[-1])
+        self.assertEqual(rows[15], self.part.tallies["NIFTY"][15][DAYS[-1]][1])
+        self.assertTrue(rows[15])
+        # The page's next poll for the same day does not send the read back to the empty day.
+        self.reply(3, day=date(2026, 12, 8))
+        self.assertEqual(self.part.focus["NIFTY"], DAYS[-1])

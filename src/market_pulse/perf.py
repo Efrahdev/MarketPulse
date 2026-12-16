@@ -123,6 +123,27 @@ def _gil_enabled():
 
 
 BUILD = source_build()
+# /api/build reports the files' hash without reading them on the request thread: hashing every file needs the GIL
+# once per file, and under six cold chart builds that took up to 4 s and held /api/build over 5 s (16 Dec 2026).
+# The answer is at most ON_DISK_TTL seconds old plus one hash; a stale answer starts one refresh in the background.
+ON_DISK_TTL = 10.0
+_on_disk = {"value": BUILD, "read_at": time.monotonic(), "thread": None}
+_on_disk_lock = Lock()
+
+
+def on_disk_build():
+    """(hash of the source files, seconds since it was read). Never hashes on the caller's thread."""
+    with _on_disk_lock:
+        age = time.monotonic() - _on_disk["read_at"]
+        running = _on_disk["thread"] is not None and _on_disk["thread"].is_alive()
+        if age > ON_DISK_TTL and not running:
+            def refresh():
+                value = source_build()
+                with _on_disk_lock:
+                    _on_disk.update(value=value, read_at=time.monotonic())
+            _on_disk["thread"] = Thread(target=refresh, name="build-on-disk", daemon=True)
+            _on_disk["thread"].start()
+        return _on_disk["value"], age
 STARTED = datetime.now(IST)
 IDENTITY = {
     "build": BUILD,

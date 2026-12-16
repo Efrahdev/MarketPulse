@@ -15,6 +15,7 @@ the day's backup taken when this process changed minutes after the close.
 import argparse
 from datetime import datetime, time, timedelta
 import json
+import os
 from pathlib import Path
 import sys
 from contextlib import contextmanager
@@ -143,14 +144,20 @@ def wait_until(event, until=None):
             return
 
 
-def stop_when_stdin_closes(services, stream=None):
+def stop_when_stdin_closes(services, fd=None):
     """--lifeline: scripts/qa_session.py holds this process's stdin open. When that wrapper ends, however it ends
-    (even killed outright), the pipe closes and this asks for the same graceful stop as Stop All."""
-    stream = sys.stdin.buffer if stream is None else stream
+    (even killed outright), the pipe closes and this asks for the same graceful stop as Stop All.
+
+    The pipe is read with os.read on its descriptor, never through sys.stdin's buffered reader: a daemon thread
+    blocked inside that reader holds its lock, and when the session stopped another way (a POSTed shutdown while
+    the wrapper still held the pipe) the interpreter's exit aborted with "Fatal Python error: _enter_buffered_busy"
+    (Windows exit 3221225477, 16 Dec 2026). The stop itself had already finished cleanly."""
+    fd = sys.stdin.fileno() if fd is None else fd
 
     def watch():
         try:
-            stream.read()
+            while os.read(fd, 4096):
+                pass
         except (OSError, ValueError):
             pass
         services.request_shutdown("QA wrapper ended")

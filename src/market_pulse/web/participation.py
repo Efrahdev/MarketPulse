@@ -60,6 +60,8 @@ BANK_INDUSTRY = "Banks"
 # Stocks read together in one short read of the session on screen (update(), step 1): the banks in one query,
 # the 220 in nine, with a check for stop() and for a newly asked universe between two queries.
 FOCUS_BATCH = 25
+# Calendar days the first read steps back from the requested session to find one with bars (a long weekend).
+FOCUS_BACK = 10
 
 
 def tally(stock_bars):
@@ -127,7 +129,8 @@ class Participation:
         self.tallies = {key: {interval: {} for interval in INTERVALS} for key in self.universes}
         self.asked = {}  # scope -> monotonic time of the last request for it
         self.wanted = None  # oldest session asked for that the stocks' charts may not have loaded yet
-        self.focus = {}  # scope -> the newest session its chart asked for: read first (update(), step 1)
+        self.requested = {}  # scope -> the newest session its chart asked for (today at most)
+        self.focus = {}  # scope -> the session read first (update(), step 1): requested, or the last one with bars
         self.quick = {}  # scope -> (session, {interval: rows}) from the short reads, until a full tally has it
         self.quick_at = {}  # scope -> Unix seconds of that publication
         self.first_asked = {}  # scope -> monotonic time of its first request since start
@@ -203,7 +206,10 @@ class Participation:
             if kind == "publish focus":
                 self._publish_focus(key, members[key], focus_read, day)
                 continue
-            ADMISSION.pause("warm")
+            # The short reads of the session on screen wait like a pre-build (at most 0.5 s each) while a person's
+            # request runs: under steady cold chart loads a warm-priority wait (up to 5 s each, 60 s a pass) held
+            # NIFTY's first counts past a minute (Dot, 16 Dec 2026). They are 9 small reads; the charts stay warm.
+            ADMISSION.pause("snapshot" if kind == "focus" else "warm")
             if kind == "focus":
                 self._read_focus(instrument, day, focus_read, refreshed, refresh)
                 continue
@@ -292,11 +298,22 @@ class Participation:
         for interval in INTERVALS:
             items = [((read.get(instrument) or {}).get(interval) or {}).get(day) for instrument in found.values()]
             rows[interval] = tally(_bars(item) for item in items)
+        if not any(rows.values()):
+            # No stock has a bar that day (before the open, a holiday, an archive closed earlier): the session on
+            # screen is the last one with bars, so step back one trading day, at most FOCUS_BACK days from the request.
+            earlier = day - timedelta(days=1)
+            while not history.regular_day(earlier):
+                earlier -= timedelta(days=1)
+            with self.lock:
+                requested = self.requested.get(key, day)
+                if self.focus.get(key) == day and (requested - earlier).days <= FOCUS_BACK:
+                    self.focus[key] = earlier
+                    return
         stamp = int(self.clock().timestamp())
         with self.lock:
             self.members[key] = found
             self.quick[key] = (day, rows)
-            if key not in self.first_counts and key in self.first_asked:
+            if key not in self.first_counts and key in self.first_asked and any(rows.values()):
                 self.first_counts[key] = round(monotonic() - self.first_asked[key], 2)
             self.quick_at[key] = stamp
 
@@ -343,7 +360,9 @@ class Participation:
         with self.lock:
             self.asked[key] = monotonic()
             self.first_asked.setdefault(key, self.asked[key])
-            self.focus[key] = min(last, today)  # the session on screen is read first (update())
+            if self.requested.get(key) != min(last, today):
+                # The session on screen is read first (update()); a day with no bars yet steps back from it.
+                self.requested[key] = self.focus[key] = min(last, today)
             members, days, last_pass = self.members[key], self.tallies[key][interval], self.last_pass[key]
             loaded = min(days) if days else None
             pending = last_pass is None or loaded is None or first < loaded
