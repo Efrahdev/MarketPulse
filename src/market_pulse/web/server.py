@@ -19,6 +19,7 @@ from market_pulse.connectors.kite.collector import trade_rank
 from market_pulse.nse import inbox, pipeline, readings
 from market_pulse.storage import delivery_upload
 from market_pulse.web.bar_store import BarStore, cutoff as bar_cutoff
+from market_pulse.web.participation import Participation
 from market_pulse.web.shared_reads import ReadBusy, SharedReads
 from market_pulse import perf
 from market_pulse.admission import ADMISSION
@@ -26,7 +27,7 @@ from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
 from market_pulse.web import day_store, legacy_view
 from market_pulse.web.market_view import (DailyData, DashboardData, MarketHistory, PastFold, SlotIndex, available_dates,
-                                          available_table, watchlist)
+                                          available_table, configured_symbols, watchlist)
 from market_pulse.web.prebuild import PREBUILT, Prebuild
 from market_pulse.intelligence import api as rotation_api
 from market_pulse.intelligence import atlas
@@ -40,6 +41,7 @@ ASSETS = {page: ("legacy/index.html", "text/html") for page in DASHBOARD_PAGES}
 ASSETS.update({
     "/chart": ("chart/index.html", "text/html"), "/preview": ("chart/index.html", "text/html"),
     "/chart/app.js": ("chart/app.js", "text/javascript"), "/chart/app.css": ("chart/app.css", "text/css"),
+    "/chart/layout.js": ("chart/layout.js", "text/javascript"),
     "/vendor/lightweight-charts.js": ("vendor/lightweight-charts.js", "text/javascript"),
     "/watchlist.js": ("watchlist.js", "text/javascript"),
     "/perf.js": ("perf.js", "text/javascript"),
@@ -61,7 +63,7 @@ def rotation_location(args):
 
 
 # Chart files rarely change: the browser revalidates them with an ETag instead of downloading again.
-CACHED_ASSETS = {"/chart/app.js", "/chart/app.css", "/vendor/lightweight-charts.js", "/watchlist.js", "/perf.js"}
+CACHED_ASSETS = {"/chart/app.js", "/chart/layout.js", "/chart/app.css", "/vendor/lightweight-charts.js", "/watchlist.js", "/perf.js"}
 # Pages carry the build id of this process, so an open tab can tell when the server it talks to changed.
 BUILD_META = f'<meta name="mp-build" content="{perf.BUILD}">'.encode()
 _asset_cache = {}
@@ -409,6 +411,7 @@ def serve(db, port, day_folder=None):
     nightly = pipeline.Nightly(db)
     settings = performance_settings()
     bar_store = BarStore(db, cursors=settings["chart_cursors"], budget_mb=settings["chart_cache_mb"])
+    participation = Participation(bar_store, configured_symbols())
     streams_closing = Event()
     slot_index = SlotIndex()
     past_fold = PastFold()
@@ -703,6 +706,9 @@ def serve(db, port, day_folder=None):
             if url.path == "/api/bars":
                 self.chart_bars(args)
                 return
+            if url.path == "/api/participation":
+                self.chart_participation(args)
+                return
             if url.path == "/api/status" and args.get("feed") == ["1"]:
                 self.json(200, {"collector": collector_status()})
                 return
@@ -738,6 +744,28 @@ def serve(db, port, day_folder=None):
             except Exception as exc:
                 print(f"Dashboard request {url.path} failed ({type(exc).__name__}).", flush=True)
                 self.json(500, {"error": "Market data could not be loaded."})
+
+        def chart_participation(self, args):
+            """OI participation rows for the chart's OI participation pane; see web/participation.py."""
+            try:
+                interval = int(args.get("interval", ["3"])[0])
+                start, end = int(args["start"][0]), int(args["end"][0])
+                until = None
+                if args.get("day") or args.get("slot"):
+                    today = datetime.now(history.IST).date()
+                    day = date.fromisoformat(args["day"][0]) if args.get("day") else today
+                    slot = int(args["slot"][0]) if args.get("slot") else None
+                    if slot is not None and not 0 <= slot <= 25:
+                        raise ValueError("Choose a 15-minute slot inside the cash session.")
+                    if day != today or slot is not None:
+                        until = bar_cutoff(day, slot)
+                self.reply(200, "application/json", participation.reply(
+                    interval, start, end, until, args.get("instrument", [None])[0]))
+            except (KeyError, ValueError) as exc:
+                self.json(400, {"error": str(exc) if isinstance(exc, ValueError) else "Give start and end."})
+            except Exception as exc:
+                print(f"OI participation failed ({type(exc).__name__}: {exc}).", flush=True)
+                self.json(500, {"error": "OI participation could not be loaded."})
 
         def chart_bars(self, args):
             """Pre-built 3-, 15- and 75-minute bars; see web/bar_store.py for the reply format."""
@@ -1000,7 +1028,7 @@ def serve(db, port, day_folder=None):
         uptime = (datetime.now(history.IST) - perf.STARTED).total_seconds()
         return {**perf.IDENTITY, "database": database_path, "uptime_s": round(uptime),
                 "chart_entries": len(bar_store.entries), "on_disk": perf.source_build(),
-                "chart_memory": bar_store.memory(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
+                "chart_memory": bar_store.memory(), "participation": participation.state(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
                 "past_fold": {"hits": past_fold.hits, "misses": past_fold.misses},
                 "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures, "held": prebuild.held},
                 "day_store": {"reads": days.reads, "writes": days.writes} if days is not None else None,
@@ -1033,6 +1061,7 @@ def serve(db, port, day_folder=None):
     server = Server(("127.0.0.1", port), Handler)
     server.nightly = nightly
     server.bar_store = bar_store
+    server.participation = participation
     server.prebuild = prebuild
     server.past_fold = past_fold
     server.reads = reads
@@ -1053,4 +1082,6 @@ def serve(db, port, day_folder=None):
         bar_store.warm([item["instrument"] for item in order if item.get("instrument")], delay=10)
     except Exception as exc:
         print(f"Chart warm-up skipped ({type(exc).__name__}).", flush=True)
+    # OI participation tallies the stocks' own chart bars, after the warm-up has begun building them.
+    participation.start()
     return server

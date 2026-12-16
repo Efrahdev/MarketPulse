@@ -1,12 +1,14 @@
 """Offline fixtures for Kite requests, DuckDB reconciliation and the Pine data path."""
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+import json
 from pathlib import Path
 import struct
 import sys
 from threading import Event, Thread
 from unittest import TestCase, main
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -322,6 +324,16 @@ class HistoryTests(TestCase):
                 self.assertEqual(response.read(), b"[]")
             with urlopen(base + "/api/status", timeout=5) as response:
                 self.assertIn(b"latest_completed_api_bar", response.read())
+            with urlopen(base + "/chart/layout.js", timeout=5) as response:
+                self.assertIn(b"PulseChartLayout", response.read())
+            # OI participation answers at once, before its first background pass: pending, no rows, the universe size.
+            with urlopen(base + "/api/participation?interval=3&start=0&end=86400", timeout=5) as response:
+                reply = json.loads(response.read())
+                self.assertEqual((reply["rows"], reply["pending"], reply["interval"]), ([], True, 3))
+                self.assertEqual(reply["universe"], len(json.loads((ROOT / "config/universe.json").read_text(encoding="utf-8-sig"))["stocks"]))
+            with self.assertRaises(HTTPError) as refused:
+                urlopen(base + "/api/participation?interval=3", timeout=5)
+            self.assertEqual(refused.exception.code, 400)
         finally:
             s.shutdown()
             thread.join()

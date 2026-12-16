@@ -424,6 +424,19 @@ class BarStore:
         with self.lock:
             if monotonic() - self.specs_read < 60 and instrument in self.specs:
                 return self.specs[instrument]
+        specs = self._read_specs()
+        if instrument not in specs:
+            raise ValueError("Choose an instrument from the active list.")
+        return specs[instrument]
+
+    def all_specs(self):
+        """Every instrument's Spec, read again at most once a minute (OI participation maps its universe here)."""
+        with self.lock:
+            if monotonic() - self.specs_read < 60 and self.specs:
+                return self.specs
+        return self._read_specs()
+
+    def _read_specs(self):
         rows = self._query("""
             SELECT i.instrument_id, i.trading_symbol, u.underlying, i.expiry
             FROM market.instruments i JOIN market.instrument_underlying u USING (instrument_id)
@@ -438,9 +451,7 @@ class BarStore:
                  for identity, symbol, underlying, expiry in rows}
         with self.lock:
             self.specs, self.specs_read = specs, monotonic()
-        if instrument not in specs:
-            raise ValueError("Choose an instrument from the active list.")
-        return specs[instrument]
+        return specs
 
     def entry(self, instrument):
         with self.lock:
@@ -626,17 +637,7 @@ class BarStore:
             texts, more = self._page(entry, interval, now, end=before)
             return self._reply(head | {"kind": "older", "more": more}, texts)
         if until is not None:
-            if interval == 75:
-                # A dashboard replay can end between 75-minute boundaries. Never return a
-                # cached full candle containing prices or OI after that point. Show completed
-                # buckets only until the relevant regular session(s) have ended.
-                cut = datetime.fromtimestamp(until, history.IST)
-                opening = history.session_time(cut.date(), history.OPEN)
-                _, _, closes = sessions(entry.spec, entry.spec.ids, cut.date(), cut.date())
-                if closes and opening <= cut and until < max(closes):
-                    span = interval * 60
-                    start = int(opening.timestamp())
-                    until = start + (until - start) // span * span
+            until = page_end(entry.spec, interval, until)
             texts, more = self._page(entry, interval, now, end=until)
             return self._reply(head | {"kind": "full", "more": more, "live": False}, texts)
         if version is not None and revision == entry.revision:
@@ -669,6 +670,24 @@ class BarStore:
         body = json.dumps(head, separators=(",", ":"), default=str)[:-1]
         return (body + ',"bars":[' + ",".join(texts) + "]}").encode()
 
+    def ready_days(self, instrument, refresh=True, back_to=None):
+        """{interval: {session date: DayBars}} as this instrument's chart serves them now: the very bar objects
+        /api/bars sends (OI participation counts each stock's own OI change from these). `refresh` brings
+        today's bars up to date first, as a poll would; `back_to` (a date) reads older chunks until that day is
+        loaded or nothing older exists. Background callers only: this can run chart SQL."""
+        entry = self.entry(instrument)
+        with entry.lock:
+            now = self.clock()
+            if refresh or entry.loaded_from is None:
+                self._refresh(entry, now)
+            while back_to is not None and entry.loaded_from > back_to and self._load_back(entry, now):
+                pass
+            # DayBars are replaced, never changed in place, so a shallow copy is a consistent snapshot.
+            days = {interval: dict(entry.days[interval]) for interval in INTERVALS}
+            entry.bytes = entry.size()
+        self._fit(instrument)
+        return days
+
     # ---- warming -------------------------------------------------------------------------------
     def warm(self, instruments, pause=0.05, delay=0):
         """Build the given instruments in the background so their first open is instant."""
@@ -691,6 +710,23 @@ class BarStore:
             return
         self.warming = Thread(target=run, name="chart-warm", daemon=True)
         self.warming.start()
+
+
+def page_end(spec, interval, until):
+    """Where a replay that ends at `until` (Unix seconds) stops showing bars of `interval`.
+
+    A dashboard replay can end between 75-minute boundaries. Never return a cached full candle containing
+    prices or OI after that point. Show completed buckets only until the relevant regular session(s) have ended."""
+    if interval != 75:
+        return until
+    cut = datetime.fromtimestamp(until, history.IST)
+    opening = history.session_time(cut.date(), history.OPEN)
+    _, _, closes = sessions(spec, spec.ids, cut.date(), cut.date())
+    if closes and opening <= cut and until < max(closes):
+        span = interval * 60
+        start = int(opening.timestamp())
+        until = start + (until - start) // span * span
+    return until
 
 
 def cutoff(day, slot):

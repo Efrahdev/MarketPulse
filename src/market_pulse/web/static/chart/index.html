@@ -8,6 +8,7 @@
   <script src="/perf.js" defer></script>
   <script src="/watchlist.js" defer></script>
   <script src="/vendor/lightweight-charts.js" defer></script>
+  <script src="/chart/layout.js" defer></script>
   <script src="/chart/app.js" defer></script>
 </head>
 <body>
@@ -46,10 +47,11 @@
   </header>
   <div class="workspace">
     <section class="chart-area" aria-label="Price chart">
-      <div id="plot" tabindex="0" aria-label="Price chart with volume, open-interest change and open interest. Arrow keys move the crosshair, plus and minus zoom, typing a letter opens symbol search."></div>
+      <div id="plot" tabindex="0" aria-label="Price chart with volume, open-interest change, OI participation and open interest. Arrow keys move the crosshair, plus and minus zoom, typing a letter opens symbol search."></div>
       <div id="legend" class="legend"></div>
       <div id="doi-legend" class="legend pane"></div>
       <div id="oi-legend" class="legend pane"></div>
+      <div id="part-legend" class="legend pane"></div>
       <div id="empty" class="empty" role="status">Loading bars…</div>
       <div id="loading-older" class="loading-older" hidden>Loading earlier bars…</div>
     </section>
