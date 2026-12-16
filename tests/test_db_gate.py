@@ -191,6 +191,18 @@ class HalfReadResults(TestCase):
         self.assertIn("transaction", str(refused.exception).lower())
         idle.close()
 
+    def test_why_only_updates_of_existing_rows_are_held_back(self):
+        # Pure inserts still checkpoint behind an open reader; an update of a row the reader could see does not.
+        idle = self.raw.cursor()
+        idle.execute("SELECT max(i) FROM bars").fetchone()
+        with self.db.cursor() as c:
+            c.execute("INSERT INTO bars SELECT range, 0 FROM range(100000, 101000)")
+            c.execute("CHECKPOINT")
+        self.write(1, 0.5)
+        with self.assertRaises(duckdb.Error):
+            self.raw.cursor().execute("CHECKPOINT")
+        idle.close()
+
     def test_fetchone_on_a_limit_query_ends_its_transaction(self):
         idle = self.db.cursor()
         self.assertEqual(idle.execute("SELECT i FROM bars ORDER BY i LIMIT 1").fetchone(), (0,))

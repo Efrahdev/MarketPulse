@@ -97,7 +97,9 @@ class _Slot:
 
     Why (DuckDB 2.0.1, measured 16 Dec 2026 on a 19.8M-row copy of market.bars_1m): a SELECT streams. Until its
     result is read to the end, the statement's transaction stays open, and while any transaction is open DuckDB
-    skips its automatic checkpoint once a later write has committed. `fetchone()` leaves the result open, even on a
+    skips its automatic checkpoint once a later write that updates or deletes existing rows has committed (the old
+    row versions must be kept for that reader; pure inserts still checkpoint). The live writers update: the collector
+    re-upserts the forming minute every 2 s, history updates changed rows and deletes filled gaps. `fetchone()` leaves the result open, even on a
     one-row aggregate (`SELECT max(...)`, `count(*)`, `... LIMIT 1`): DuckDB ends a stream only when a read finds its
     end. So do `fetchmany` and a SELECT whose rows are never fetched. On a cursor that then sits idle (a background thread's
     long-lived cursor, the connection itself) the write-ahead log grew without limit (111 MB after 60 history
