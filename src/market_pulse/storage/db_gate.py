@@ -95,7 +95,7 @@ def _first_word(text):
 class _Slot:
     """One DuckDB cursor (or the connection itself) whose results are never left half read.
 
-    Why (DuckDB 2.0.1, measured 16 Dec 2026 on a 19.8M-row copy of market.bars_1m): a SELECT streams. Until its
+    Why (DuckDB 2.0.1, measured 16 Dec 2026 on a 19.8M-row copy of the minute bars table): a SELECT streams. Until its
     result is read to the end, the statement's transaction stays open, and while any transaction is open DuckDB
     skips its automatic checkpoint once a later write that updates or deletes existing rows has committed (the old
     row versions must be kept for that reader; pure inserts still checkpoint). The live writers update: the collector
