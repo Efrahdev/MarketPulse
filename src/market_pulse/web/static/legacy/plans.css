@@ -22,7 +22,11 @@
 .view-plans .pl-detail td { white-space: normal; background: var(--sunk); }
 .view-plans .pl-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 4px 0; }
 .view-plans .pl-dl dt { color: var(--ink3); font: 600 11.5px/1.35 var(--I); }
-.view-plans .pl-dl dd { margin: 0; color: var(--ink); font: 400 12.5px/1.4 var(--I); }
+.view-plans .pl-dl dd { margin: 0; color: var(--ink); font: 400 12.5px/1.4 var(--I); overflow-wrap: anywhere; }
+/* The detail row spans the whole (scrolled) table: keep its text inside the visible width, pinned at the left edge. */
+.view-plans .pl-detail .pl-dl { position: sticky; left: 8px; max-width: min(960px, calc(100vw - 96px)); }
+.view-plans .pl-state.wrong { color: var(--down); border-color: color-mix(in oklab, var(--down) 50%, var(--line2)); }
+.view-plans tr.wrong td { opacity: .72; }
 .view-plans .pl-state { font: 600 11px/1 var(--I); padding: 3px 7px; border-radius: 999px; border: 1px solid var(--line2); color: var(--ink2); }
 .view-plans .pl-state.hypothetical, .view-plans .pl-state.qualified, .view-plans .pl-state.authorised { color: var(--up); border-color: color-mix(in oklab, var(--up) 50%, var(--line2)); }
 .view-plans .pl-fill { color: var(--up); }

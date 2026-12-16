@@ -28,13 +28,25 @@ test('app.js mounts the Strategy view and hides the scan rail on it', () => {
 
 test('the page reads the session in the date menu and asks /api/plans for that date only', () => {
   const src = js('plans.js');
-  assert.match(src, /String\(state\.dayKey \|\| ''\)\.split\('\|'\)\[1\]/);
+  // the picked day is read at once (state.requestedDay), not after that day's dashboard board has loaded
+  assert.match(src, /String\(state\.requestedDay \|\| state\.dayKey \|\| ''\)\.split\('\|'\)\[1\]/);
+  // no execution record yet says why, never "not in"
+  assert.match(src, /Awaits next nightly run/);
+  assert.doesNotMatch(src, /Next session not in/);
+  // a target on the wrong side is shown as such, never as a plan to follow
+  assert.match(src, /wrong_side_target/);
   assert.match(src, /'\/api\/plans\?date=' \+ encodeURIComponent\(date\)/);
   // a session without a run says so; nothing here borrows another night's plans
   assert.match(src, /No strategy run for /);
   assert.doesNotMatch(src, /strategy_latest|\/api\/strategy|\/api\/eod/);
   // nothing is computed on the page: no odds, R or size arithmetic
   assert.doesNotMatch(src, /\bentry\s*-\s*k\.stop|\(k\.target1\s*-|Math\.floor\(/);
+});
+
+test('picking a day or following a link on Strategy draws the page before the day board loads', () => {
+  const app = js('app.js');
+  assert.match(app, /if \(state\.tab === 'plans'\) render\(\);/);
+  assert.match(app, /route\.tab === 'plans'[\s\S]{0,200}state\.requestedDay = key; render\(\);/);
 });
 
 test('index.html loads the module and its style sheet before the type system', () => {

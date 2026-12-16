@@ -55,11 +55,14 @@ def candidate(db, run_id, as_of, symbol, stage, *, side="long", playbook="markup
                [run_id, as_of, symbol, side, playbook, state])
 
 
-def plan(db, run_id, as_of, symbol, entry, stop, target, *, side="long", playbook="markup_pullback", decision="rejected"):
+def plan(db, run_id, as_of, symbol, entry, stop, target, *, side="long", playbook="markup_pullback", decision="rejected",
+         passes=None):
+    sign = 1 if side == "long" else -1
     db.execute("""INSERT INTO strategy.trade_plan VALUES (?,?,?,?,?, 'neutral', '70-80', ?, ?, ?, NULL, 10, ?, ?, 0.4, 0.3,
-                  0.5, 12, 0.35, -0.1, false, ?, NULL, NULL, NULL, 'IT', true, '{}')""",
+                  0.5, 12, 0.35, -0.1, ?, ?, NULL, NULL, NULL, 'IT', true, '{}')""",
                [run_id, as_of, symbol, side, playbook, entry, stop, target, abs(entry - stop),
-                abs(target - entry) / abs(entry - stop), decision])
+                sign * (target - entry) / abs(entry - stop),
+                decision in ("act", "frozen", "watch") if passes is None else passes, decision])
 
 
 def outcome(db, signal_date, symbol, result, r, *, stop, target, entry=100.0, side="long", playbook="markup_pullback",
@@ -110,8 +113,41 @@ class PlansRead(TestCase):
         self.assertNotIn("OLD", json.dumps(r, default=str))
         self.assertEqual([k["symbol"] for k in r["setups"]], ["SBIN"])
         self.assertEqual([k["symbol"] for k in r["vetoed"]], ["ITC"])
-        self.assertEqual(r["counts"], {"plans": 2, "passed": 1, "setups": 1, "vetoed": 1,
+        self.assertEqual(r["counts"], {"plans": 2, "passed": 1, "setups": 1, "vetoed": 1, "wrong_side_target": 0,
                                        "states": {"hypothetical": 1, "observed": 3}})
+
+    def test_passed_is_the_stored_verdict_beside_the_stored_decision(self):
+        # Before plan B2 (15 Dec) sizing could still decide a passing plan "rejected": the page keeps both facts.
+        run(self.db, 5, D2)
+        candidate(self.db, 5, D2, "LT", "rejected", reject="one lot already breaks the risk limit")
+        plan(self.db, 5, D2, "LT", 100, 95, 110, decision="rejected", passes=True)
+        r = plans.read(self.db, D2, self.c)
+        (k,) = r["plans"]
+        self.assertTrue(k["passed"])
+        self.assertEqual((k["decision"], k["reject_reason"]), ("rejected", "one lot already breaks the risk limit"))
+        self.assertEqual(r["counts"]["passed"], 1)
+        self.assertEqual(next(t for t in r["track"] if t["session"] == D2)["passed"], 1)
+
+    def test_a_target_on_the_wrong_side_is_flagged_and_listed_last(self):
+        run(self.db, 5, D2)
+        candidate(self.db, 5, D2, "AAA", "rejected", reject="target is not beyond the entry")
+        plan(self.db, 5, D2, "AAA", 100, 95, 98)             # a long whose target is below its entry reference
+        candidate(self.db, 5, D2, "BBB", "rejected", reject="conviction below the bar")
+        plan(self.db, 5, D2, "BBB", 100, 95, 110)
+        r = plans.read(self.db, D2, self.c)
+        self.assertEqual([(k["symbol"], k["wrong_side_target"]) for k in r["plans"]], [("BBB", False), ("AAA", True)])
+        self.assertEqual(r["counts"]["wrong_side_target"], 1)
+
+    def test_retired_playbooks_and_signals_are_named_and_marked(self):
+        run(self.db, 5, D2)
+        candidate(self.db, 5, D2, "ZZZ", "rejected", playbook="trapped_short_squeeze",
+                  reject="no Last 90 long signal")
+        plan(self.db, 5, D2, "ZZZ", 100, 95, 110, playbook="trapped_short_squeeze")
+        (k,) = plans.read(self.db, D2, self.c)["plans"]
+        self.assertEqual(k["playbook_name"], "Trapped-short squeeze (retired)")
+        self.assertTrue(k["retired"])
+        self.assertTrue(k["reject_reason"].startswith("no Last 90 long signal"))
+        self.assertIn("retired signal", k["reject_reason"])
 
     def test_a_session_without_a_run_shows_none_and_names_its_neighbours(self):
         for day, earlier, later in ((D2, D1, D4), (D3, D1, D4)):     # D3 has only a failed run

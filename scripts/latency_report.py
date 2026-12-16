@@ -132,6 +132,19 @@ def report(rows, top=12):
         rows4.append(("process loop lag (worst per 10 s)", len(lags), ms(pct(lags, .5)), ms(pct(lags, .95)), ms(max(lags))))
     out += table(["job", "count", "p50", "p95", "max"], rows4) if rows4 else ["No background records."]
 
+    # 4b. the database's write-ahead log (storage/db_gate.py watch): it should stay near 0 between checkpoints
+    samples = [r.get("x") or {} for r in rows if r["k"] == "process" and r["n"] == "sample"]
+    wal = [x["db_wal_mb"] for x in samples if x.get("db_wal_mb") is not None]
+    if wal:
+        out += ["", "## 4b. Database write log", "",
+                f"- write-ahead log: median {pct(wal, .5)} MB, max {max(wal)} MB over {len(wal)} samples",
+                f"- longest unread result {max(x.get('db_unread_max_s', 0) for x in samples)} s, longest open "
+                f"transaction {max(x.get('db_txn_max_s', 0) for x in samples)} s"]
+    for r in rows:
+        if r["k"] == "database":
+            x = r.get("x") or {}
+            out.append(f"- {clock(r['t'])} {r['n']}: " + json.dumps(x, separators=(",", ":"))[:300])
+
     # 5. slowest requests and what overlapped them
     out += ["", f"## 5. The {top} slowest requests and the background jobs running at the same time", ""]
     spans = [(r["t"] - r["ms"] / 1000, r["t"], r) for r in rows if r["k"] in BACKGROUND and r["ms"] >= 500]

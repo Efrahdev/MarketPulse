@@ -703,6 +703,7 @@ function wire() {
     state.requestedDay = key;
     pickingDay = key; dayNote = '';
     renderNotices();
+    if (state.tab === 'plans') render();  // Strategy reads its own data for the picked day; the board loads behind it
     try {
       const started = Date.now();
       for (let attempt = 0; ; attempt++) {
@@ -832,7 +833,11 @@ function wire() {
       const key = routeDay(route.q);
       if (key && key !== state.dayKey) {
         state.follow = false;
-        if (!await loadDay(key) || hash !== location.hash) return;
+        if (route.tab === 'plans') {  // Strategy draws the linked session at once, not after its dashboard board
+          state.tab = 'plans'; state.requestedDay = key; render();
+          try { if (!await loadDay(key) || hash !== location.hash) return; }
+          finally { if (state.requestedDay === key) state.requestedDay = null; }
+        } else if (!await loadDay(key) || hash !== location.hash) return;
       }
       const note = applyRoute(route.tab, route.q);
       if (route.q.get('day') && !key) toast('That trading day is unavailable. Showing the loaded day.');

@@ -31,6 +31,11 @@ from market_pulse.nse import execution as X
 
 TRACK_RUNS = 40          # sessions in the track record table (newest first, up to the session on screen)
 TRIGGERED = ("triggered", "rejected")      # strategy.candidate stages that carry an evening plan
+# Playbooks and lenses removed on 15 Dec 2026 (tracker 19). Runs before that keep them in their insert-only rows; the
+# page names them and marks them retired instead of showing a raw id or presenting them as current rules.
+RETIRED_PLAYBOOKS = {("trapped_short_squeeze", "long"): "Trapped-short squeeze",
+                     ("trapped_short_squeeze", "short"): "Trapped-long squeeze"}
+RETIRED_WORDS = ("Last 90", "Algo Trail", "trapped", "Fuel")
 
 
 def _has(conn, schema, table):
@@ -130,19 +135,38 @@ def _outcomes(conn, day):
     return {(r["symbol"], r["side"], r["playbook"]): r for r in rows}
 
 
+def _retired_text(value):
+    """A stored sentence that names a retired signal, marked as such (the words stay as the run wrote them)."""
+    if isinstance(value, str) and any(w.lower() in value.lower() for w in RETIRED_WORDS):
+        return value + " (retired signal, 15 Dec 2026)"
+    if isinstance(value, list):
+        return [_retired_text(v) for v in value]
+    return value
+
+
 def _card(row, executions, outcomes):
     key = (row["symbol"], row["side"], row["playbook"])
     why = _json(row.pop("why"), {}) or {}
     plan_why = _json(row.pop("plan_why"), None)
     flags = row.get("futures_flags")
-    card = {**row, "playbook_name": E.playbook_name(row["playbook"], row["side"]),
+    retired = RETIRED_PLAYBOOKS.get((row["playbook"], row["side"]))
+    for k in ("reject_reason", "trigger_text", "not_executed"):
+        row[k] = _retired_text(row.get(k))
+    card = {**row, "playbook_name": retired + " (retired)" if retired else E.playbook_name(row["playbook"], row["side"]),
+            "retired": bool(retired),
             "conviction_weights": _json(row.get("conviction_weights"), row.get("conviction_weights")),
             "futures_flags": [x for x in (flags or "").split(",") if x],
-            "why": {"odds": why.get("odds") or (plan_why or {}).get("odds"), "evidence": why.get("evidence"),
-                    "notes": why.get("notes")},
+            "why": {"odds": why.get("odds") or (plan_why or {}).get("odds"),
+                    "evidence": _retired_text(why.get("evidence")), "notes": _retired_text(why.get("notes"))},
             "state": row.get("state") or "observed"}
     if card["conviction_weights"] is None:
         card.pop("conviction_weights")
+    # Passed = the stored analytical verdict (trade_plan.passes). Before 15 Dec (plan B2) sizing and limits could
+    # still decide a passing plan "rejected" (e.g. "one lot already breaks the risk limit"); the decision and its
+    # reason are shown as stored, beside the verdict.
+    card["passed"] = bool(row["passes"]) if row.get("passes") is not None else row["stage"] == "triggered"
+    # A target on the wrong side of the entry reference (reward to risk at or below 0) is no plan to follow.
+    card["wrong_side_target"] = row.get("rr") is not None and row["rr"] <= 0
     ex = executions.get(key)
     if ex:
         card["execution"] = {k: ex.get(k) for k in ("execution_date", "open", "filled", "reason", "rr_at_entry", "entry")}
@@ -167,6 +191,10 @@ def track(conn, through, limit=TRACK_RUNS):
     if not (_has(conn, "strategy", "run_log") and _has(conn, "strategy", "candidate")):
         return []
     has_out, has_state = _has(conn, "strategy", "outcome"), _has(conn, "strategy", "candidate_state")
+    has_plan = _has(conn, "strategy", "trade_plan")
+    plan_join = (" LEFT JOIN strategy.trade_plan p ON p.run_id = c.run_id AND p.symbol = c.symbol AND p.side = c.side "
+                 "AND p.playbook = c.playbook") if has_plan else ""
+    passed = "coalesce(p.passes, c.stage = 'triggered')" if has_plan else "c.stage = 'triggered'"
     out_join = (" LEFT JOIN strategy.outcome o ON o.signal_date = c.as_of AND o.symbol = c.symbol AND o.side = c.side "
                 "AND o.playbook = c.playbook") if has_out else ""
     st_join = (" LEFT JOIN strategy.candidate_state s ON s.run_id = c.run_id AND s.symbol = c.symbol AND s.side = c.side "
@@ -182,7 +210,7 @@ def track(conn, through, limit=TRACK_RUNS):
             ORDER BY as_of DESC LIMIT ?)
         SELECT l.as_of AS session,
                count(c.symbol) FILTER (WHERE c.stage IN ('triggered', 'rejected')) AS triggered,
-               count(*) FILTER (WHERE c.stage = 'triggered') AS passed,
+               count(*) FILTER (WHERE c.stage IN ('triggered', 'rejected') AND {passed}) AS passed,
                count(*) FILTER (WHERE {state} IN ('hypothetical', 'authorised')) AS paper,
                count(*) FILTER (WHERE c.stage = 'setup') AS setups,
                count(*) FILTER (WHERE c.stage IN ('triggered', 'rejected') AND {result} = 'win') AS wins,
@@ -192,7 +220,7 @@ def track(conn, through, limit=TRACK_RUNS):
                count(*) FILTER (WHERE c.stage IN ('triggered', 'rejected') AND {result} = 'unfilled') AS unfilled,
                sum({r_mult}) FILTER (WHERE c.stage IN ('triggered', 'rejected')
                                        AND {result} IN ('win', 'loss', 'timeout')) AS r_sum
-        FROM latest l LEFT JOIN strategy.candidate c ON c.run_id = l.run_id{st_join}{out_join}
+        FROM latest l LEFT JOIN strategy.candidate c ON c.run_id = l.run_id{st_join}{plan_join}{out_join}
         GROUP BY l.as_of ORDER BY l.as_of DESC""", [through, limit]))
     for r in rows:
         done = r["wins"] + r["losses"] + r["timeouts"]
@@ -289,19 +317,20 @@ def read(conn, day, c, latest_snapshot=None):
     for row in _candidates(conn, run["run_id"]):
         card = _card(row, executions, outcomes)
         if row["stage"] in TRIGGERED:
-            card["passed"] = row["stage"] == "triggered"     # decided act, frozen or watch: passed every test
             reply["plans"].append(card)
         elif row["stage"] == "setup" and not row.get("reject_reason"):
             reply["setups"].append(card)
         else:
             reply["vetoed"].append(card)
-    reply["plans"].sort(key=lambda k: (not k["passed"], -(k.get("conviction") or 0), k["symbol"]))
+    reply["plans"].sort(key=lambda k: (k["wrong_side_target"], not k["passed"], -(k.get("conviction") or 0),
+                                       k["symbol"]))
     reply["setups"].sort(key=lambda k: (-(k.get("conviction") or 0), k["symbol"]))
     reply["vetoed"].sort(key=lambda k: k["symbol"])
     states = {}
     for k in reply["plans"] + reply["setups"] + reply["vetoed"]:
         states[k["state"]] = states.get(k["state"], 0) + 1
     reply["counts"] = {"plans": len(reply["plans"]), "passed": sum(k["passed"] for k in reply["plans"]),
+                       "wrong_side_target": sum(k["wrong_side_target"] for k in reply["plans"]),
                        "setups": len(reply["setups"]), "vetoed": len(reply["vetoed"]), "states": states}
     snap = latest_snapshot or {}
     if str(snap.get("as_of", ""))[:10] == str(day) and snap.get("run_id") == run["run_id"]:

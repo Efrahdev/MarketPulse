@@ -26,7 +26,8 @@ const FLAG = { fno_ban: 'F&O ban', thin_futures: 'Thin futures' };
 
 /** The session the page reads: the day picked in the date menu, else the newest stored day. */
 function session() {
-  const picked = String(state.dayKey || '').split('|')[1];
+  // A day picked in the menu is read at once: the page does not wait for that day's dashboard board to load.
+  const picked = String(state.requestedDay || state.dayKey || '').split('|')[1];
   return /^\d{4}-\d{2}-\d{2}$/.test(picked || '') ? picked : (state.meta?.days?.[0]?.date || state.meta?.today_ist || null);
 }
 /** Open another session on this page: the same route a link uses, so the date menu follows. */
@@ -41,7 +42,9 @@ const side = (s) => h('span', { class: `mq-side ${s || 'none'}`, text: s === 'lo
 
 function execCell(k) {
   const e = k.execution;
-  if (!e) return h('span', { class: 'muted', text: 'Next session not in' });
+  // The fill is decided at the next session's official open, from NSE's end-of-day file: until a nightly run has
+  // loaded that session there is no execution record, even when the session's minutes are already stored.
+  if (!e) return h('span', { class: 'muted', title: 'Recorded by the nightly run that loads the next session', text: 'Awaits next nightly run' });
   if (e.filled) return h('span', { class: 'pl-fill', title: `${e.from === 'played forward' ? 'From the played-forward record. ' : ''}Reward to risk at the open ${num(e.rr_at_entry, 2)}` },
     `Filled ${inr(e.entry)} · ${dshort(e.execution_date)}`);
   return h('span', { class: 'pl-skip', title: e.reason || '' }, `Skipped · ${e.reason || 'no reason recorded'}`);
@@ -61,7 +64,10 @@ function planDetail(k) {
   const lines = [
     ['Why', k.why?.evidence],
     ['Odds', k.why?.odds],
-    ['Did not pass', k.reject_reason],
+    ['Target', k.wrong_side_target ? 'On the wrong side of the entry reference (reward to risk at or below 0): not a plan to follow' : null],
+    [k.passed ? 'Decided' : 'Did not pass', k.passed && k.decision && !['act', 'frozen', 'watch'].includes(k.decision)
+      ? `${k.decision}${k.reject_reason ? ' · ' + k.reject_reason : ''} (sizing could still remove a plan before 15 Dec 2026)`
+      : k.reject_reason],
     ['Notes', k.why?.notes],
     ['Results', k.event_state ? EVENT[k.event_state] || k.event_state : null],
     ['Futures flags', (k.futures_flags || []).map((f) => FLAG[f] || f).join(', ') || null],
@@ -80,9 +86,11 @@ function plansTable(list) {
   const body = [];
   for (const k of list) {
     const open = h('button', { type: 'button', class: 'pl-more', 'aria-expanded': 'false', title: 'Why, odds and size', text: '+' });
-    const tr = h('tr', { class: k.passed ? 'pass' : 'fail' },
+    const tr = h('tr', { class: (k.passed ? 'pass' : 'fail') + (k.wrong_side_target ? ' wrong' : '') },
       h('td', {}, open, sym(k)), h('td', {}, side(k.side)), h('td', { text: k.playbook_name }),
-      h('td', {}, h('span', { class: `pl-state ${k.state}`, title: k.passed ? 'Passed every test' : (k.reject_reason || ''), text: k.passed ? STATE[k.state] || k.state : 'Rejected' })),
+      h('td', {}, k.wrong_side_target
+        ? h('span', { class: 'pl-state wrong', title: 'The target is on the wrong side of the entry reference', text: 'Target wrong side' })
+        : h('span', { class: `pl-state ${k.state}`, title: k.passed ? 'Passed every test' : (k.reject_reason || ''), text: k.passed ? STATE[k.state] || k.state : 'Rejected' })),
       h('td', { class: 'n', text: inr(k.entry) }), h('td', { class: 'n', text: inr(k.stop) }),
       h('td', { class: 'n', text: isNum(k.target2) ? `${inr(k.target1)} / ${inr(k.target2)}` : inr(k.target1) }),
       h('td', { class: 'n', text: isNum(k.time_stop_sessions) ? `${k.time_stop_sessions} d` : '–' }),

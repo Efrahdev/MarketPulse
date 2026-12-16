@@ -177,6 +177,10 @@ def open_database():
     interrupted, within QUIESCE_SECONDS); only then is the connection closed. If a cursor is still busy at the
     deadline the connection is left open and DatabaseBusy names the threads: committed data is in the WAL."""
     db = DatabaseGate(collector.create_database())
+    # Every 10 s: discard results left unread on an idle cursor (they stop DuckDB's automatic checkpoint) and put
+    # the write-ahead log size in the process sample; a log over 64 MB is recorded with what holds it open.
+    db.start_watch(record=perf.RECORDER.record)
+    perf.RECORDER.samplers.append(lambda: {"db_" + key: value for key, value in db.state.items()})
     try:
         yield db
     finally:
