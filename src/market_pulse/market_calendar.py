@@ -18,7 +18,7 @@ def _load(path=CONFIG):
     busy = data.get("busy_hours", {})
     hours = {key: time.fromisoformat(busy.get(key, default)) for key, default in
              (("heavy_work_from", "09:00"), ("heavy_work_until", "15:45"),
-              ("keep_awake_from", "09:00"), ("keep_awake_until", "16:00"))}
+              ("keep_awake_from", "09:00"), ("keep_awake_until", "16:30"))}
     return years, holidays, tuple(eras), hours
 
 

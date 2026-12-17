@@ -4,8 +4,8 @@ The laptop's Modern Standby suspended the whole process in market hours (Kernel-
 09:19-09:26, 17 Dec 11:14-12:48), so no tick, minute or page reply was served. SetThreadExecutionState asks
 Windows to stay awake; the request belongs to the thread that made it, so one daemon thread lives as long as the
 session, makes it on a trading day between keep_awake_from and keep_awake_until (config/market_calendar.json
-busy_hours, 09:00-16:00 IST), and clears it outside those hours and on stop. ES_SYSTEM_REQUIRED only: the screen
-may still turn off. No Windows power setting is changed. Elsewhere than Windows it does nothing.
+busy_hours, 09:00-16:30 IST: past the 16:00 stop, the forward-log freeze and the backup), and clears it outside
+those hours and on stop. ES_SYSTEM_REQUIRED only: the screen may still turn off. No Windows power setting is changed. Elsewhere than Windows it does nothing.
 """
 from datetime import datetime
 import sys

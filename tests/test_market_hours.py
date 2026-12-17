@@ -35,10 +35,10 @@ class Calendar(TestCase):
         self.assertFalse(market_calendar.heavy_work_paused(at(11, 0, date(2026, 12, 25))), "Christmas, an NSE holiday")
         self.assertEqual(market_calendar.heavy_work_resumes(at(11, 7)), at(15, 45))
 
-    def test_keep_awake_hours_run_to_four(self):
+    def test_keep_awake_hours_run_to_half_past_four(self):
         self.assertFalse(market_calendar.keep_awake_hours(at(8, 59)))
-        self.assertTrue(market_calendar.keep_awake_hours(at(15, 59)))
-        self.assertFalse(market_calendar.keep_awake_hours(at(16, 0)))
+        self.assertTrue(market_calendar.keep_awake_hours(at(16, 29)), "the 16:00 stop, forward log and backup run inside it")
+        self.assertFalse(market_calendar.keep_awake_hours(at(16, 30)))
         self.assertFalse(market_calendar.keep_awake_hours(at(11, 0, date(2026, 12, 20))), "a Sunday")
 
 
@@ -115,7 +115,7 @@ class KeepAwakeSchedule(TestCase):
             return result
         return keep_awake.KeepAwake(kernel=kernel, clock=lambda: now[0], interval=0.01)
 
-    def test_asks_from_nine_to_four_on_trading_days_and_lets_go_outside_and_on_stop(self):
+    def test_asks_from_nine_to_half_past_four_on_trading_days_and_lets_go_outside_and_on_stop(self):
         now, calls, threads = [at(8, 59)], [], []
         awake = self.make(now, calls, threads)
         on, off = keep_awake.ES_CONTINUOUS | keep_awake.ES_SYSTEM_REQUIRED, keep_awake.ES_CONTINUOUS
@@ -129,7 +129,7 @@ class KeepAwakeSchedule(TestCase):
             now[0] = at(9, 0)
             self.wait_for(lambda: awake.requested)
             self.assertEqual(calls[-1], on)
-            now[0] = at(16, 0)
+            now[0] = at(16, 30)
             self.wait_for(lambda: not awake.requested)
             self.assertEqual(calls[-1], off)
             now[0] = at(12, 0, date(2026, 12, 25))  # an NSE holiday
