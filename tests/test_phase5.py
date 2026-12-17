@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from market_pulse.connectors.kite import collector, history
+from market_pulse import market_calendar
 from market_pulse.focus import FOCUS
 from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
@@ -24,6 +25,8 @@ from market_pulse.web.server import serve
 
 import test_chart_bars as chart
 from test_phase3 import Fixture, TODAY, at
+
+AFTER_HOURS = datetime(2026, 12, 7, 20, 0, tzinfo=history.IST)  # history passes outside market hours
 
 TRADES_SQL = """CREATE TABLE market.live_heaviest_trade_1m (instrument_id VARCHAR, bar_start TIMESTAMPTZ,
     trade_time TIMESTAMPTZ, price DECIMAL(18,6), quantity BIGINT, session_volume BIGINT,
@@ -130,18 +133,86 @@ class HistoryPriority(TestCase):
         with patch.object(history, "get_gaps", lambda *a: []), \
                 patch.object(history, "store_many", lambda db, items: saved.append([i[0] for i in items]) or original(db, items)):
             covered = history.Coverage(self.db)
-            history.backfill(self.db, client, self.jobs, self.cutoff, covered, focus=lambda: ["NSE:SEEN"])
+            history.backfill(self.db, client, self.jobs, self.cutoff, covered, focus=lambda: ["NSE:SEEN"], now=AFTER_HOURS)
         self.assertEqual(client.asked, [5, 6, 1, 2, 3, 4])
         self.assertEqual(saved, [["NSE:GAP"], ["NSE:SEEN"], ["NSE:R1", "NSE:R2", "NSE:R3", "NSE:R4"]])
         # Coverage is kept in memory: the next pass at the same cutoff asks for nothing.
         for identity in ("NSE:GAP", "NSE:R1", "NSE:SEEN"):
             self.assertEqual(covered.get(identity)[-1][1], self.cutoff)
         client.asked.clear()
-        history.backfill(self.db, client, self.jobs, self.cutoff, covered)
+        history.backfill(self.db, client, self.jobs, self.cutoff, covered, now=AFTER_HOURS)
         self.assertEqual(client.asked, [])
         state = dict(self.db.execute("SELECT instrument_id, covered_through FROM market.history_state").fetchall())
         self.assertEqual(len(state), 6)
         self.assertEqual(state["NSE:R1"], self.cutoff)
+
+    def test_market_hours_fetch_only_today_in_small_saves_below_everything(self):
+        # 17 Dec 2026: a 184,044-row catch-up and 45-day windows ran in market hours and held the collector up.
+        today = chart.DAYS[-1]
+        now = history.session_time(today, time(11, 2))
+        self.assertTrue(market_calendar.heavy_work_paused(now))
+        self.assertFalse(market_calendar.heavy_work_paused(history.session_time(today, time(15, 45))))
+        self.assertFalse(market_calendar.heavy_work_paused(history.session_time(today, time(8, 59))))
+
+        class Client(FakeClient):
+            def get(self, token, start, end, futures):
+                self.asked.append((token, start, end))
+                return {start + timedelta(minutes=i): None for i in range(3000)}  # 3,000 rows per window
+
+        older = self.cutoff - timedelta(minutes=40)
+        self.jobs[7] = ("NSE:HOLE", today, today, False, None)  # covered until 40 minutes ago, nothing stored since
+        self.jobs[8] = ("NSE:LIVE", today, today, False, None)  # the same, but the WebSocket saved every minute
+        for identity in ("NSE:HOLE", "NSE:LIVE"):
+            self.db.execute("INSERT INTO market.history_requests VALUES (?, ?, ?, ?, 0, 0, 0, NULL, NULL, NULL)",
+                            [identity, history.session_time(today, time.min), older, self.cutoff])
+        for n in range(40):
+            minute = older + timedelta(minutes=n)
+            self.db.execute("INSERT INTO market.bars_1m VALUES (?, ?, 20, 21, 19, 20, 5, NULL, NULL, 'kite_websocket', "
+                            "'sampled', true, ?)", ["NSE:LIVE", minute, minute])
+
+        def run(at, client):
+            saved, kinds = [], []
+            record = lambda db, items: saved.append([(i[0], len(i[3])) for i in items])
+            working = history.ADMISSION.working
+            with patch.object(history, "get_gaps", lambda *a: []), patch.object(history, "store_many", record), \
+                    patch.object(history, "BUSY_PAUSE", 0), \
+                    patch.object(history.ADMISSION, "working", lambda kind: kinds.append(kind) or working(kind)):
+                history.backfill(self.db, client, self.jobs, self.cutoff, history.Coverage(self.db),
+                                 focus=lambda: ["NSE:SEEN"], now=at)
+            return {token: (start, end) for token, start, end in client.asked}, saved, kinds
+
+        asked, saved, kinds = run(now, Client())
+        midnight = history.session_time(today, time.min)
+        self.assertEqual(asked[5], (midnight, self.cutoff), "a hole from the open: today only, never earlier days")
+        self.assertEqual(asked[7], (older, self.cutoff), "a hole: its uncovered range, no overlap")
+        self.assertEqual(asked[6], (self.cutoff - timedelta(minutes=10), self.cutoff), "on screen: the overlap again")
+        self.assertNotIn(8, asked, "every minute is stored from the WebSocket: no hole, waits until 15:45")
+        self.assertFalse({1, 2, 3, 4} & set(asked), "the live tail (under GAP_AGE) is no hole: no routine re-check")
+        self.assertTrue(all(sum(rows for _, rows in batch) <= history.BUSY_ROWS for batch in saved))
+        self.assertEqual(sum(len(batch) for batch in saved), 3)
+        self.assertEqual(set(kinds), {"trickle"}, "the lowest admission priority")
+
+        asked, _saved, kinds = run(history.session_time(today, time(15, 45)), Client())
+        self.assertEqual(asked[8], (older - timedelta(minutes=5), self.cutoff), "after 15:45: fetched as before")
+        self.assertTrue({1, 2, 3, 4} <= set(asked))
+        self.assertNotIn("trickle", kinds)
+
+    def test_one_grouped_read_finds_the_holes(self):
+        today = chart.DAYS[-1]
+        jobs = {1: ("NSE:A", today, today, False, None), 2: ("NSE:B", today, today, False, None)}
+        start, cutoff = history.session_time(today, time(10, 0)), history.session_time(today, time(11, 0))
+        for n in range(30):
+            minute = start + timedelta(minutes=n)
+            for identity in ("NSE:A", "NSE:B"):
+                if identity == "NSE:A" or n != 17:  # B misses one minute
+                    self.db.execute("INSERT INTO market.bars_1m VALUES (?, ?, 20, 21, 19, 20, 5, NULL, NULL, "
+                                    "'kite_websocket', 'sampled', true, ?)", [identity, minute, minute])
+        calls = []
+        execute = self.db.execute
+        db = type("Counting", (), {"execute": lambda _s, sql, params=None: calls.append(sql) or execute(sql, params)})()
+        found = history.holes(db, jobs, [(1, [(start, cutoff)]), (2, [(start, cutoff)])], cutoff, today)
+        self.assertEqual(found, {"NSE:B"})
+        self.assertEqual(len(calls), 1, "one query for every instrument")
 
     def test_the_chart_reports_what_is_on_screen(self):
         store = BarStore(self.db, clock=lambda: chart.NOW)

@@ -15,14 +15,45 @@ def _load(path=CONFIG):
     eras = sorted(((date.fromisoformat(era["from"]), time.fromisoformat(era["cash"]),
                     time.fromisoformat(era["futures"]), time.fromisoformat(era["index_futures_on_expiry"]))
                    for era in data["closing_times"]), reverse=True)
-    return years, holidays, tuple(eras)
+    busy = data.get("busy_hours", {})
+    hours = {key: time.fromisoformat(busy.get(key, default)) for key, default in
+             (("heavy_work_from", "09:00"), ("heavy_work_until", "15:45"),
+              ("keep_awake_from", "09:00"), ("keep_awake_until", "16:00"))}
+    return years, holidays, tuple(eras), hours
 
 
-YEARS, HOLIDAYS, ERAS = _load()
+YEARS, HOLIDAYS, ERAS, BUSY_HOURS = _load()
 
 
 def is_holiday(day):
     return day in HOLIDAYS
+
+
+def trading_day(day):
+    """A weekday that is not an NSE holiday."""
+    return day.weekday() < 5 and day not in HOLIDAYS
+
+
+def _within(now, start, end):
+    """`now` (an IST datetime) is on a trading day, at or after `start` and before `end`."""
+    return trading_day(now.date()) and BUSY_HOURS[start] <= now.time().replace(tzinfo=None) < BUSY_HOURS[end]
+
+
+def heavy_work_paused(now):
+    """Market hours for heavy background work (config busy_hours): multi-day Kite history, the nightly NSE run
+    and the day store warm-up wait; the live session needs the laptop (17 Dec 2026)."""
+    return _within(now, "heavy_work_from", "heavy_work_until")
+
+
+def heavy_work_resumes(now):
+    """The IST datetime heavy work may start again on `now`'s day (heavy_work_until)."""
+    return now.replace(hour=BUSY_HOURS["heavy_work_until"].hour, minute=BUSY_HOURS["heavy_work_until"].minute,
+                       second=0, microsecond=0)
+
+
+def keep_awake_hours(now):
+    """Hours in which the session asks Windows not to sleep (config busy_hours)."""
+    return _within(now, "keep_awake_from", "keep_awake_until")
 
 
 @lru_cache(maxsize=4096)

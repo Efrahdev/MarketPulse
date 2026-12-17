@@ -132,6 +132,9 @@ class EndToEnd(unittest.TestCase):
         snap = json.loads((self.state / "strategy_latest.json").read_text(encoding="utf-8"))
         self.assertNotIn("intraday_loaded", snap)
         self.assertFalse(any("Algo Trail" in g or "Last 90" in g for g in snap["data_gaps"]))
+        # a markup pullback setup's trigger named the removed lens until 17 Dec 2026
+        triggers = [t for (t,) in self.db.execute("SELECT DISTINCT trigger_text FROM strategy.candidate WHERE trigger_text IS NOT NULL").fetchall()]
+        self.assertFalse(any("Last 90" in t for t in triggers), triggers)
         ctx = json.loads((self.state / "daily_context.json").read_text(encoding="utf-8"))
         self.assertTrue(all("trail_block" not in s for s in ctx["stocks"].values()))
 

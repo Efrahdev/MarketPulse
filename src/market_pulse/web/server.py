@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from time import monotonic, perf_counter
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,7 +21,7 @@ from market_pulse.storage import delivery_upload
 from market_pulse.web.bar_store import BarStore, cutoff as bar_cutoff
 from market_pulse.web.participation import Participation, universes as participation_universes
 from market_pulse.web.shared_reads import ReadBusy, SharedReads
-from market_pulse import perf
+from market_pulse import market_calendar, perf
 from market_pulse.admission import ADMISSION
 from market_pulse.live_minutes import LIVE
 from market_pulse.revisions import REVISIONS
@@ -920,6 +920,9 @@ def serve(db, port, day_folder=None):
                 except (ValueError, AttributeError) as exc:
                     self.json(400, {"error": str(exc)})
                 return
+            if path == "/api/pipeline/cancel":
+                self.json(200, nightly.cancel())  # drops a run queued for the end of market hours
+                return
             if path in {"/api/pipeline/run", "/api/capital"}:
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
@@ -933,7 +936,7 @@ def serve(db, port, day_folder=None):
                         result = nightly.save_capital(body.get("capital"))
                     else:
                         result = nightly.start(body.get("mode"), allow_missing=body.get("allow_missing") is True,
-                                               offline=body.get("offline") is True)
+                                               offline=body.get("offline") is True, force=body.get("force") is True)
                     self.json(200, result)
                 except (ValueError, TimeoutError) as exc:
                     self.json(400, {"error": str(exc)})
@@ -1005,10 +1008,8 @@ def serve(db, port, day_folder=None):
         kept = day_store.product(path, args, now.date()) if days is not None else None
         if kept is None:
             return None
-        with perf.stage("day store"), db.cursor() as conn:
-            conn.execute("BEGIN TRANSACTION")
-            mark = days.fingerprint(conn, kept[0])
-            conn.execute("COMMIT")
+        with perf.stage("day store"):
+            mark = days.mark(kept[0], counters, db.cursor)  # SQL only when the day's inputs changed (day_store.py)
         body = days.load(*kept, mark)
         if body is not None:
             perf.note("cache", "disk")
@@ -1034,10 +1035,7 @@ def serve(db, port, day_folder=None):
         for day in sessions[:20]:
             args = {"dataset": ["live"], "date": [day.isoformat()]}
             kept = day_store.product("/api/day", args, now.date())
-            with db.cursor() as conn:
-                conn.execute("BEGIN TRANSACTION")
-                mark = days.fingerprint(conn, day)
-                conn.execute("COMMIT")
+            mark = days.mark(day, counters, db.cursor)
             checked["days"].add(day)
             if days.has(*kept, mark):
                 continue
@@ -1049,6 +1047,30 @@ def serve(db, port, day_folder=None):
             checked["rest"] = monotonic() + 60  # every finished day is kept: look again in a minute
         return None
 
+    marks_stop = Event()
+
+    def warm_marks(clock=lambda: datetime.now(history.IST), poll=60.0):
+        """After start-up, at warm priority: the fingerprints of the date menu's newest WARM_DAYS finished
+        sessions, so their first pick runs no SQL either. Never in market hours (it waits for them to end)."""
+        while market_calendar.heavy_work_paused(clock()):
+            if marks_stop.wait(poll):
+                return 0
+        now = clock()
+        counters = REVISIONS.frozen()
+        with db.cursor() as conn:
+            sessions = sorted({day for day, _ in slot_index.rows(conn, now, nightly.revision, counters)
+                               if day < now.date()}, reverse=True)[:day_store.WARM_DAYS]
+        done = 0
+        with ADMISSION.background("warm"):
+            for day in sessions:
+                if marks_stop.is_set() or market_calendar.heavy_work_paused(clock()):
+                    break
+                ADMISSION.pause("warm")
+                with ADMISSION.working("warm"):
+                    days.mark(day, counters, db.cursor)
+                done += 1
+        return done
+
     def identity():
         uptime = (datetime.now(history.IST) - perf.STARTED).total_seconds()
         on_disk, on_disk_age = perf.on_disk_build()  # cached: no file is read on this request (perf.py)
@@ -1057,7 +1079,8 @@ def serve(db, port, day_folder=None):
                 "chart_memory": bar_store.memory(), "participation": participation.state(), "admission": ADMISSION.state(), "live_minutes": LIVE.state(),
                 "past_fold": {"hits": past_fold.hits, "misses": past_fold.misses},
                 "prebuild": {"builds": prebuild.builds, "failures": prebuild.failures, "held": prebuild.held},
-                "day_store": {"reads": days.reads, "writes": days.writes} if days is not None else None,
+                "day_store": {"reads": days.reads, "writes": days.writes, "mark_hits": days.mark_hits,
+                              "mark_misses": days.mark_misses} if days is not None else None,
                 "revisions": {k: str(v) if k == "latest_closed" else v for k, v in REVISIONS.snapshot().items()}}
 
     def perf_report(args):
@@ -1080,10 +1103,12 @@ def serve(db, port, day_folder=None):
             streams_closing.set()  # open chart streams end within STREAM_WAIT, so closing never waits on them
             # Background readers stop first; one still inside a statement is interrupted by the database gate before
             # the checkpoint (storage/db_gate.py, session.py).
+            marks_stop.set()
             participation.stop()
             bar_store.stop()
             prebuild.stop()
             rotation.stop()
+            nightly.cancel()  # a run queued for the end of market hours does not start while the session closes
             nightly.join()
             perf.RECORDER.close()
             # Request threads are joined below; one waiting on a long read would hold that join, so every cursor is
@@ -1109,6 +1134,7 @@ def serve(db, port, day_folder=None):
     server.reads = reads
     server.day_store = days
     server.fill_days = fill_days
+    server.warm_marks = warm_marks
     prebuild.idle = fill_days
     prebuild.start()
     # Sector rotation engine: publishes snapshots in the background at `snapshot` priority (intelligence/engine.py).
@@ -1125,4 +1151,13 @@ def serve(db, port, day_folder=None):
     except Exception as exc:
         print(f"Chart warm-up skipped ({type(exc).__name__}).", flush=True)
     # OI participation starts on the first request from the NIFTY 50 or NIFTY BANK chart (web/participation.py).
+    if days is not None:
+        def warm_marks_once():
+            if marks_stop.wait(30):  # start-up work (sign-in, chart warm-up, first pages) goes first
+                return
+            try:
+                warm_marks()
+            except Exception as exc:  # only the shortcut is lost: a pick then computes its fingerprint
+                print(f"Day store warm-up skipped ({type(exc).__name__}).", flush=True)
+        Thread(target=warm_marks_once, name="day-store-marks", daemon=True).start()
     return server

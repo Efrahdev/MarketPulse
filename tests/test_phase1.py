@@ -211,6 +211,48 @@ class CollectorWriter(TestCase):
         self.assertEqual(len(self.saved()), 5)
         self.assertTrue(all(row[3] for row in self.saved()))
 
+    def test_the_forming_minute_stays_in_memory_and_each_minute_is_inserted_once(self):
+        # 17 Dec 2026: saving the forming minute on every 2 s flush rewrote ~7,000 existing rows a minute.
+        builder = collector.MinuteBuilder(self.selected)
+        clock = self.epoch
+        with patch.object(collector.time, "time", lambda: clock):
+            for second in range(0, 59, 5):
+                clock = self.epoch + second
+                self.tick(builder, 10, second, 100 + second)
+                self.tick(builder, 11, second, 200 + second)
+                self.assertIsNone(builder.batch(), "nothing is written while the minute forms")
+            self.assertEqual(len(builder.unsaved({10, 11})), 2, "the chart still reads it from memory")
+            clock = self.epoch + 60 + collector.SAVE_GRACE - 1
+            self.assertIsNone(builder.batch(), "not before the grace ends")
+            clock = self.epoch + 65
+            self.tick(builder, 10, 63, 999)          # the next minute starts forming
+            batch = builder.batch()
+            self.assertEqual(sorted((row[0], row[11]) for row in batch.rows),
+                             [("NFO:SBIN26DECFUT", True), ("NSE:SBIN", True)], "the closed minute, once")
+            collector.write_batch(self.db, batch)
+            builder.saved(batch)
+            self.assertIsNone(builder.batch(), "the closed minute is not written again")
+            # a tick of the saved minute arriving late (accepted up to 120 s old) updates that row once more
+            self.volume[11] += 10
+            builder.accept({"token": 11, "timestamp": self.epoch + 59, "trade_time": self.epoch + 59, "price": 259,
+                            "volume": self.volume[11], "oi": 5059}, now=clock)
+            late = builder.batch()
+            self.assertEqual([(row[0], float(row[5]), row[11]) for row in late.rows], [("NFO:SBIN26DECFUT", 259.0, True)])
+            collector.write_batch(self.db, late)
+            builder.saved(late)
+            self.assertIsNone(builder.batch())
+        self.assertEqual(self.saved(), [("NFO:SBIN26DECFUT", self.epoch, 259.0, True),
+                                        ("NSE:SBIN", self.epoch, 155.0, True)], "no row with closed = false")
+
+    def test_stopping_saves_the_forming_minute_too(self):
+        builder = collector.MinuteBuilder(self.selected)
+        clock = self.epoch + 30
+        with patch.object(collector.time, "time", lambda: clock):
+            self.tick(builder, 10, 30, 101)
+            self.assertIsNone(builder.batch())
+            builder.flush(self.db, force=True)
+        self.assertEqual(self.saved(), [("NSE:SBIN", self.epoch, 101.0, False)], "saved as not closed, as before")
+
     def test_slow_commit_does_not_hold_up_ticks(self):
         builder = collector.MinuteBuilder(self.selected)
         conn = SlowCommit(self.db)

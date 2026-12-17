@@ -19,6 +19,8 @@ from market_pulse.calculations.pine_indicators import aggregate, indicators, pin
 from market_pulse.connectors.kite import collector, history
 from market_pulse.web.server import candles, continuity, live_trade_dots, serve
 
+AFTER_HOURS = datetime(2026, 12, 7, 20, 0, tzinfo=history.IST)  # history passes outside market hours
+
 
 def stamp(day, hour=9, minute=15):
     return datetime(2026, 12, day, hour, minute, tzinfo=history.IST)
@@ -100,10 +102,10 @@ class HistoryTests(TestCase):
         jobs = {1: (identifier, start.date(), start.date(), True, None)}
         client = Mock(stop=Event())
         client.get.side_effect = [{start: parsed[start]}, {second: parsed[second]}]
-        self.assertEqual(history.backfill(self.db, client, jobs, end), (2, 0))
+        self.assertEqual(history.backfill(self.db, client, jobs, end, now=AFTER_HOURS), (2, 0))
         self.assertEqual(client.get.call_args_list[0].args[1:3], (midnight, end))
         client.get.reset_mock()
-        self.assertEqual(history.backfill(self.db, client, jobs, end), (0, 0))
+        self.assertEqual(history.backfill(self.db, client, jobs, end, now=AFTER_HOURS), (0, 0))
         client.get.assert_not_called()
 
     def test_aggregation_and_pine_session_values(self):

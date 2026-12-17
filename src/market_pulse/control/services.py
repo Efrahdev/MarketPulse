@@ -252,9 +252,13 @@ class Services:
     # ---- NSE end-of-day update -----------------------------------------------------------------
     def update_nse(self):
         try:
-            self.server.nightly.start("full")
+            state = self.server.nightly.start("full")
         except ValueError as exc:
             raise ControlError(str(exc)) from None
+        if state.get("queued"):  # market hours: it starts by itself when they end (nse/pipeline.Nightly)
+            at = state["queued"]["starts_at"]
+            self.note(f"NSE end-of-day update queued for {at}.")
+            return {"message": f"NSE update waits for {at} (market hours). Run it now from Setup if needed."}
         self.note("NSE end-of-day update started.")
         return {"message": "NSE update started: download, check, import, rebuild."}
 

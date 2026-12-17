@@ -414,8 +414,7 @@ def playbook_rows(f: pd.DataFrame, c: dict, only_date=None) -> pd.DataFrame:
                 if trend_now and dip_now:
                     lvl = r["high"] if L else r["low"]
                     rows.append(_row(r, side, "markup_pullback", "setup", None, None, None, mp["time_stop_sessions"],
-                                     trigger=f"close {'above' if L else 'below'} {lvl:,.2f} (today's {'high' if L else 'low'}), "
-                                             f"or a Last 90 {'long' if L else 'short'} signal"))
+                                     trigger=f"close {'above' if L else 'below'} {lvl:,.2f} (today's {'high' if L else 'low'})"))
                 # 5. steady build-up (Module 3): OI added in above-average slices all day, OV good, price agreeing
                 sbp = pb.get("steady_buildup")
                 sb_here = sbp is not None and r.get("sb_side") == side and pd.notna(r.get("sb_score"))

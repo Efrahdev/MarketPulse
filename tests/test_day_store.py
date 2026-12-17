@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from market_pulse import perf
+from market_pulse.revisions import REVISIONS
 from market_pulse.web import day_store
 from market_pulse.web.server import serve
 
@@ -126,6 +127,62 @@ class EarlierDays(DayStoreServer):
             slot.release()
         self.assertEqual(how, "built")
         self.assertEqual(json.loads(body)["date"], self.days[4].isoformat())
+
+
+class FingerprintInMemory(DayStoreServer):
+    """17 Dec 2026: a repeat pick of the same day ran the fingerprint's SQL (minutes of 110 days) every time."""
+
+    def counting(self):
+        calls = []
+        real = day_store.fingerprint
+        patcher = patch.object(day_store, "fingerprint", lambda db, day, root=None: calls.append(day) or real(db, day, root))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_the_second_pick_of_the_same_day_runs_no_sql(self):
+        calls = self.counting()
+        day = self.days[-3]
+        self.assertEqual(self.get(self.day(day))[1], "built")
+        self.assertEqual(calls, [day])
+        self.assertEqual(self.get(self.day(day).replace("anything", "again"))[1], "disk")
+        self.assertEqual(calls, [day], "the second pick reads the fingerprint from memory")
+        self.assertEqual(self.server.day_store.mark_hits, 1)
+
+    def test_a_history_change_to_that_day_or_earlier_forces_a_new_fingerprint(self):
+        calls = self.counting()
+        day = self.days[-3]
+        self.get(self.day(day))
+        REVISIONS.saved_history(self.ids[1][0], [at(self.days[-2], 10, 0)])  # after the day: no new fingerprint
+        self.get(self.day(day))
+        self.assertEqual(calls, [day])
+        REVISIONS.saved_live(at(TODAY, 10, 0))  # today's live minutes are never in an earlier day's window
+        self.get(self.day(day))
+        self.assertEqual(calls, [day])
+        REVISIONS.saved_history(self.ids[1][0], [at(day, 10, 0)])  # that day
+        self.get(self.day(day))
+        self.assertEqual(calls, [day, day])
+        REVISIONS.saved_history(self.ids[1][0], [at(self.days[2], 10, 0)])  # an earlier day in its window
+        self.get(self.day(day))
+        self.assertEqual(calls, [day, day, day])
+        for change in (REVISIONS.saved_eod, REVISIONS.saved_delivery, REVISIONS.saved_instruments):
+            change()
+            self.get(self.day(day))
+        self.assertEqual(len(calls), 6, "NSE rows, delivery and the instrument map each force a new fingerprint")
+
+    def test_the_warm_up_fills_the_date_menu_outside_market_hours_only(self):
+        calls = self.counting()
+        self.assertEqual(self.server.warm_marks(clock=lambda: at(TODAY, 20, 0)), len(self.days) - 1)
+        self.assertEqual(sorted(calls, reverse=True), calls, "newest first")
+        self.assertEqual(len(calls), min(len(self.days) - 1, day_store.WARM_DAYS))
+        calls.clear()
+        self.get(self.day(self.days[-2]))
+        self.assertEqual(calls, [], "a warmed day's first pick runs no fingerprint SQL")
+        times = iter([at(TODAY, 11, 0), at(TODAY, 15, 45), at(TODAY, 15, 45)])
+        self.server.day_store.marks.clear()
+        calls.clear()
+        self.assertEqual(self.server.warm_marks(clock=lambda: next(times, at(TODAY, 15, 45)), poll=0.01),
+                         len(self.days) - 1, "waits for 15:45, then runs")
 
 
 class FillAfterTheClose(DayStoreServer):

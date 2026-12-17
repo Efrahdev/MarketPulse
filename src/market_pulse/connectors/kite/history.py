@@ -361,7 +361,7 @@ def _store_rows(db, identity, start, end, candles, gaps, futures, error=None):
     return [row[0] for row in changed]
 
 
-def windows(start_day, cutoff, covered):
+def windows(start_day, cutoff, covered, overlap=True):
     current = session_time(start_day, time.min)
     for start, end in sorted(covered):
         if start >= cutoff:
@@ -374,8 +374,8 @@ def windows(start_day, cutoff, covered):
     while current < cutoff:
         following = min(current + 45 * DAY, cutoff)
         # A small overlap catches delayed revisions in the previously fetched live tail.
-        overlap = 5 * MINUTE if following == cutoff and covered else timedelta()
-        yield max(session_time(start_day, time.min), current - overlap), following
+        back = 5 * MINUTE if overlap and following == cutoff and covered else timedelta()
+        yield max(session_time(start_day, time.min), current - back), following
         current = following
 
 
@@ -417,29 +417,78 @@ GAP_AGE = timedelta(minutes=30)
 # Routine windows are saved several instruments per transaction (fewer commits competing with the
 # collector), but never held longer than BATCH_SECONDS. Gap and on-screen windows are saved at once.
 BATCH_SIZE, BATCH_SECONDS = 8, 4.0
+# Market hours (market_calendar.heavy_work_paused, 17 Dec 2026): today's minutes stay live WebSocket minutes
+# until the full check after heavy_work_until. A pass reads only instruments with a hole (holes()) and the
+# instruments on screen (with their 5-minute overlap); no earlier days, no 45-day windows, no routine re-check.
+# Saves of at most BUSY_ROWS rows, BUSY_PAUSE seconds apart, at the lowest admission priority ("trickle").
+BUSY_ROWS, BUSY_PAUSE = 5000, 1.0
+
+# One grouped read per pass: per instrument, the distinct minutes stored (either source) inside its ranges.
+HOLES_SQL = """
+    WITH r AS (SELECT unnest(?::VARCHAR[]) AS id, unnest(?::TIMESTAMPTZ[]) AS lo, unnest(?::TIMESTAMPTZ[]) AS hi,
+                      unnest(?::BIGINT[]) AS expected)
+    SELECT r.id, r.lo, r.expected, count(DISTINCT b.bar_start) AS stored
+    FROM r LEFT JOIN market.bars_1m b ON b.instrument_id = r.id AND b.bar_start >= r.lo AND b.bar_start < r.hi
+    GROUP BY r.id, r.lo, r.expected"""
 
 
-def plan_pass(jobs, cutoff, covered):
-    """(gap jobs, routine jobs) as lists of (token, windows); instruments already up to date are left out."""
-    gaps, routine = [], []
-    for token, (identity, start_day, *_rest) in jobs.items():
-        spans = list(windows(start_day, cutoff, covered.get(identity, ())))
-        if not spans:
+def holes(db, jobs, spans_by_token, cutoff, today):
+    """Identities with at least one hole: a regular-session minute of today inside an uncovered window, older
+    than GAP_AGE, with no stored row from either source. One grouped query for every instrument."""
+    ids, los, his, expected = [], [], [], []
+    for token, spans in spans_by_token:
+        identity, _start, eligible, futures, index_expiry = jobs[token]
+        if eligible > today:
             continue
+        opening = session_time(today, OPEN)
+        closing = session_time(today, regular_close(today, futures, today == index_expiry))
+        for start, end in spans:
+            lo, hi = max(start, opening), min(end, cutoff - GAP_AGE, closing)
+            if hi > lo:
+                ids.append(identity), los.append(lo), his.append(hi), expected.append((hi - lo) // MINUTE)
+    if not ids:
+        return set()
+    rows = db.execute(HOLES_SQL, [ids, los, his, expected]).fetchall()
+    return {identity for identity, _lo, wanted, stored in rows if stored < wanted}
+
+
+def plan_pass(jobs, cutoff, covered, today=None, on_screen=(), find_holes=None):
+    """(gap jobs, routine jobs) as lists of (token, windows); instruments already up to date are left out.
+    `today` (market hours): windows start no earlier than that day; only instruments `on_screen` (which re-read
+    the overlap of minutes already covered) and those `find_holes(candidates)` names are kept."""
+    gaps, routine, candidates = [], [], []
+    for token, (identity, start_day, *_rest) in jobs.items():
+        if today is not None:
+            spans = list(windows(max(start_day, today), cutoff, covered.get(identity, ()),
+                                 overlap=identity in on_screen))
+        else:
+            spans = list(windows(start_day, cutoff, covered.get(identity, ())))
+        if spans:
+            candidates.append((token, spans))
+    if today is not None:
+        holed = find_holes(candidates) if find_holes else set()
+        candidates = [(token, spans) for token, spans in candidates
+                      if jobs[token][0] in on_screen or jobs[token][0] in holed]
+    for token, spans in candidates:
         (gaps if len(spans) > 1 or spans[0][0] < cutoff - GAP_AGE else routine).append((token, spans))
     return gaps, routine
 
 
-def backfill(db, client, jobs, cutoff, covered=None, focus=FOCUS.recent):
-    """One pass. `covered` (a Coverage) is kept between passes by the caller; without it the ledger is read."""
+def backfill(db, client, jobs, cutoff, covered=None, focus=FOCUS.recent, now=None):
+    """One pass. `covered` (a Coverage) is kept between passes by the caller; without it the ledger is read.
+    In market hours (`now`, default the clock) the pass is limited to today (see BUSY_ROWS)."""
     covered = covered if covered is not None else Coverage(db)
+    now = now or datetime.now(IST)
+    busy = now.date() if market_calendar.heavy_work_paused(now) else None
     with ADMISSION.background("history", mark=False):
-        return _backfill(db, client, jobs, cutoff, covered, perf_counter(), focus)
+        return _backfill(db, client, jobs, cutoff, covered, perf_counter(), focus, busy)
 
 
-def _ordered(jobs, cutoff, covered, focus, counts):
+def _ordered(jobs, cutoff, covered, focus, counts, busy=None, db=None):
     """Yield (token, windows, urgent) in priority order; the on-screen list is re-read before each job."""
-    gaps, routine = plan_pass(jobs, cutoff, covered)
+    find = (lambda candidates: holes(db, jobs, candidates, cutoff, busy)) if busy and db is not None else None
+    gaps, routine = plan_pass(jobs, cutoff, covered, today=busy, on_screen=set(focus()) if busy else (),
+                              find_holes=find)
     counts["gap"], counts["routine"] = len(gaps), len(routine)
     for token, spans in gaps:
         yield token, spans, True
@@ -455,16 +504,17 @@ def _ordered(jobs, cutoff, covered, focus, counts):
         yield token, waiting.pop(token), urgent
 
 
-def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: ()):
+def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: (), busy=None):
     failed = stored = writes = 0
     write_time = slowest = 0.0
     counts = {"gap": 0, "routine": 0, "focus": 0}
     pending, pending_since = [], 0.0
+    kind = "trickle" if busy else "history"
 
     def save(items):
         nonlocal write_time, slowest, writes
         writing = perf_counter()
-        with ADMISSION.working("history"):
+        with ADMISSION.working(kind):
             store_many(db, items)
         spent = perf_counter() - writing
         write_time, slowest, writes = write_time + spent, max(slowest, spent), writes + 1
@@ -474,6 +524,8 @@ def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: ()):
         for identity, start, end, *_rest, error in items:
             if error is None:
                 covered.add(identity, start, end)
+        if busy and not client.stop.is_set():
+            client.stop.wait(BUSY_PAUSE)  # market hours: a pause between saves (ends at once when stopping)
 
     def flush():
         nonlocal pending
@@ -482,15 +534,18 @@ def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: ()):
             save(items)
 
     try:
-        for token, spans, urgent in _ordered(jobs, cutoff, covered, focus, counts):
+        if busy:
+            ADMISSION.pause(kind)  # the hole read waits behind everything too
+        for token, spans, urgent in _ordered(jobs, cutoff, covered, focus, counts, busy, db):
             identity, start_day, eligible, futures, index_expiry = jobs[token]
             if urgent:
                 flush()
             for start, end in spans:
                 if client.stop.is_set():
                     raise Stopping
-                # Lower priority than the collector, the user's requests and dashboard builds (admission.py).
-                ADMISSION.pause("history")
+                # Lower priority than the collector, the user's requests and dashboard builds (admission.py);
+                # in market hours below everything.
+                ADMISSION.pause(kind)
                 try:
                     candles = client.get(token, start, end, futures)
                     gaps = get_gaps(candles, start, end, eligible, futures, index_expiry)
@@ -510,6 +565,8 @@ def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: ()):
                             repair_error = str(exc)
                             failed += 1
                     item = (identity, start, end, candles, gaps, futures, repair_error)
+                    if busy and pending and sum(len(i[3]) for i in pending) + len(candles) > BUSY_ROWS:
+                        flush()  # market hours: no save over BUSY_ROWS rows
                     if urgent:
                         save([item])
                     else:
@@ -536,5 +593,5 @@ def _backfill(db, client, jobs, cutoff, covered, began, focus=lambda: ()):
     # One line per pass: how long it took, how much was database writing, and the work by priority.
     RECORDER.record("history", "pass", perf_counter() - began, {"write": write_time},
                     instruments=len(jobs), writes=writes, rows=stored, failed=failed,
-                    slowest_write_ms=round(slowest * 1000, 1), **counts)
+                    slowest_write_ms=round(slowest * 1000, 1), market_hours=busy is not None, **counts)
     return stored, failed
