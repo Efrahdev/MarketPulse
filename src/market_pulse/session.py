@@ -29,6 +29,7 @@ import requests
 from market_pulse import forward_log, market_calendar, perf
 from market_pulse.connectors.kite import collector, history
 from market_pulse.control.instance import session_lock
+from market_pulse.keep_awake import KeepAwake
 from market_pulse.control.services import ControlError, LiveConnection, Services  # noqa: F401  (LiveConnection kept here too)
 from market_pulse.nse import pipeline
 from market_pulse.storage import backup
@@ -233,7 +234,10 @@ def main():
     for warning in market_calendar.warnings(now.date()):
         print(warning, flush=True)
     clean = {"collection_saved": None, "backup": None}
-    with lock, open_database() as db:
+    # Windows stays awake in market hours while this session runs (keep_awake.py); never for offline or QA sessions.
+    awake = KeepAwake(enabled=not args.offline, record=perf.RECORDER.record)
+    perf.RECORDER.samplers.append(lambda: {"awake_requested": awake.requested})
+    with lock, awake, open_database() as db:
         history.init_tables(db, [])
         if not args.history_only:
             pipeline.init(db)

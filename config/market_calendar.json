@@ -14,6 +14,11 @@
       "holidays": ["2027-01-26"]
     }
   },
+  "busy_hours": {
+    "about": "On a trading day, heavy background work (multi-day Kite history, the nightly NSE run, the day store warm-up) waits from heavy_work_from until heavy_work_until, and the session asks Windows not to sleep from keep_awake_from until keep_awake_until (16:30: past the 16:00 stop, the forward-log freeze and the backup). IST.",
+    "heavy_work_from": "09:00", "heavy_work_until": "15:45",
+    "keep_awake_from": "09:00", "keep_awake_until": "16:30"
+  },
   "closing_times": [
     {"from": "2026-12-07", "cash": "15:30", "futures": "15:45", "index_futures_on_expiry": "15:30"},
     {"from": "2026-08-03", "cash": "15:15", "futures": "15:40", "index_futures_on_expiry": "15:40"},

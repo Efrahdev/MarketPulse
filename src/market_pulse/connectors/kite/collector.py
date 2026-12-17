@@ -31,7 +31,11 @@ login = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(login)
 IST = login.IST
 STATUS = ROOT / "runtime" / "collector_status.json"
+# Seconds after a minute ends before it is saved, so its late ticks (accepted up to 120 s old) still land in it
+# before the one insert. A tick later than that updates the saved row as before.
+SAVE_GRACE = 2
 DB = ROOT / "data" / "database" / "market_pulse.duckdb"
+
 
 def status(stage, **details):
     """Write the status file. Never raises: on Windows the rename fails while another process (the Control Centre,
@@ -254,21 +258,27 @@ class MinuteBuilder:
             self.touched[token] = self.touched.get(token, 0) + 1
         self.previous[token] = quote
 
-    def batch(self):
-        """Take what needs writing now: minutes that changed, and minutes that closed since they were last saved.
+    def batch(self, final=False):
+        """Take what needs writing now: closed minutes not saved yet, and closed minutes that changed after.
 
+        A minute is saved once, SAVE_GRACE seconds after it ends: a pure insert. The forming minute stays in
+        memory (the chart and the cash quotes read it there, live_minutes.py) and is never written to disk while
+        it forms: saving it on every 2 s flush rewrote about 7,000 existing rows a minute (17 Dec 2026).
+        `final` (the collector stopping) also takes the forming minute, saved with closed = false as before.
         Returns plain rows (values copied now), or None. The bars stay in memory, so a failed write loses
         nothing: give the batch back with failed() and the next batch writes the latest values."""
         with self.lock:
-            return self._batch()
+            return self._batch(final)
 
-    def _batch(self):
+    def _batch(self, final=False):
         started = time.perf_counter()
         now = time.time()
+        due = lambda key: final or key[1] + 60 + SAVE_GRACE <= now
         # Only bars not yet saved as closed are looked at, so this stays small all day (it used to scan
         # every minute of the day on each flush).
-        keys = list(self.dirty | {key for key in self.open if key[1] + 60 <= now})
-        if not keys and not self.dirty_trades:
+        keys = [key for key in self.dirty | self.open if due(key)]
+        trade_keys = [key for key in self.dirty_trades if due(key)]
+        if not keys and not trade_keys:
             return None
         rows = []
         for token, minute in keys:
@@ -280,7 +290,6 @@ class MinuteBuilder:
                          datetime.fromtimestamp(b["oi_time"], IST) if b["oi_time"] else None,
                          "kite_websocket", b["quality"], minute + 60 <= now,
                          datetime.fromtimestamp(b["last_exchange"], IST)))
-        trade_keys = list(self.dirty_trades)
         trades = []
         for token, minute in trade_keys:
             quantity, stamp, volume, price = self.heaviest[token, minute]
@@ -289,7 +298,7 @@ class MinuteBuilder:
             trades.append((identity, datetime.fromtimestamp(minute, IST), datetime.fromtimestamp(stamp, IST),
                            price, quantity, volume))
         self.dirty.difference_update(keys)
-        self.dirty_trades.clear()
+        self.dirty_trades.difference_update(trade_keys)
         self.flight.update(keys)
         self.flight_trades.update(trade_keys)
         return Batch(rows, trades, keys, trade_keys, [key for key in keys if key[1] + 60 <= now],
@@ -314,7 +323,7 @@ class MinuteBuilder:
         if isinstance(target, Writer):
             target.hand_over(self)
             return
-        batch = self.batch()
+        batch = self.batch(final=force)
         if batch is None:
             return
         try:
@@ -480,7 +489,7 @@ class Writer:
         self._settle(builder)
         for attempt in range(3):
             try:
-                builder.flush(self.db)
+                builder.flush(self.db, force=True)  # the forming minute too: nothing stays only in memory
                 return True
             except Exception as exc:
                 self.last_error = type(exc).__name__

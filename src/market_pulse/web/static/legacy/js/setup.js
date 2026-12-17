@@ -36,20 +36,34 @@ export function renderSetup(el) {
   if (!d) {
     el.append(h('div', { class: 'card pad muted', text: c.error ? `Could not load the reports: ${c.error}` : 'Loading the reports…' }));
   } else {
-    const pull = async () => {
-      try { await api('/api/pipeline/run', { mode: 'full', allow_missing: false }); toast('Pulling all data'); refresh('setup'); hooks.render(); poll(); } catch (e) { toast(e.message); }
+    // In market hours the server queues the run for their end (nse/pipeline.Nightly); force runs it now anyway.
+    const ask = async (call, done) => {
+      try {
+        const s = await call();
+        if (cache.setup?.data) cache.setup.data.pipeline = s;
+        toast(s.running ? 'Pulling all data' : s.queued ? `Waits for ${s.queued.starts_at}` : done);
+        refresh('setup'); hooks.render(); poll();
+      } catch (e) { toast(e.message); }
     };
-    const outcome = p.running ? `Running since ${p.started}…` : p.rc === null || p.rc === undefined ? 'Not run since the app started'
+    const run = (force) => ask(() => api('/api/pipeline/run', { mode: 'full', allow_missing: false, force }), 'Pulling all data');
+    const pull = () => run(false);
+    const force = () => run(true);
+    const cancel = () => ask(() => api('/api/pipeline/cancel', {}), 'Queued pull cancelled');
+    const q = p.queued;
+    const outcome = p.running ? `Running since ${p.started}…` : q ? `Waits for ${q.starts_at}`
+      : p.rc === null || p.rc === undefined ? 'Not run since the app started'
       : p.rc === 0 ? 'Last run finished OK' : `Last run stopped (code ${p.rc})`;
     el.append(h('div', { class: 'card su-pull' },
       h('div', { class: 'su-pull-h' },
-        h('button', { type: 'button', class: 'btn primary', disabled: p.running, onclick: pull }, 'Pull all data'),
-        h('span', { class: 'mq-pill' + (p.running ? '' : p.rc === 0 ? ' fin' : p.rc ? ' stop' : ''), role: 'status', text: outcome }),
+        q ? h('button', { type: 'button', class: 'btn primary', onclick: force }, 'Run now anyway')
+          : h('button', { type: 'button', class: 'btn primary', disabled: p.running, onclick: pull }, 'Pull all data'),
+        q ? h('button', { type: 'button', class: 'btn', onclick: cancel }, 'Cancel') : null,
+        h('span', { class: 'mq-pill' + (p.running || q ? '' : p.rc === 0 ? ' fin' : p.rc ? ' stop' : ''), role: 'status', text: outcome }),
         // the saved close the strategy last read (strategy_latest.json as_of); never the day picked on the scan rail
         h('b', { class: 'su-close', text: d.snapshot_as_of ? 'NSE close · ' + d.snapshot_as_of : 'No saved close' })),
       reports(d),
       lastRun(p)));
-    if (p.running) poll();
+    if (p.running || q) poll();
   }
 
   // ---------------------------------------------------------------- 2. from zerodha
@@ -117,6 +131,7 @@ function poll() {
     const s = await api('/api/pipeline/status').catch(() => null);
     if (s && cache.setup && cache.setup.data) { cache.setup.data.pipeline = s; hooks.render(); }
     if (s && s.running) poll();
+    else if (s && s.queued) { clearTimeout(pollT); pollT = setTimeout(poll, 30000); }  // waiting for the hours to end
     else { refresh('setup'); refresh('strategy'); }
   }, 1500);
 }

@@ -102,18 +102,62 @@ def fingerprint(db, day, root=None):
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
+def mark_key(day, counters, root=None):
+    """What a day's fingerprint can change with, from counters kept in memory (revisions.py): every writer of the
+    minutes, NSE rows, delivery rows and instrument map bumps one after its COMMIT, and history_through(day)
+    moves only for a Kite change on that day or before it. The settings and code are re-read (no SQL)."""
+    return (day, counters.process, counters.history_through(day), counters.eod, counters.delivery,
+            counters.instruments, tuple(build_parts(root)))
+
+
+# Sessions whose fingerprint the warm-up computes after start-up, newest first.
+WARM_DAYS = 30
+
+
 class DayStore:
     def __init__(self, folder, root=None):
         self.folder = Path(folder)
         self.root = root
         self.lock = Lock()
         self.reads = self.writes = 0
+        # Fingerprints already computed in this process, by mark_key (17 Dec 2026): a repeat pick of the same day
+        # runs no SQL. One entry per day; a new key replaces the day's older one.
+        self.marks = {}
+        self.mark_hits = self.mark_misses = 0
 
     def path(self, day, name, mark):
         return self.folder / day.isoformat() / f"{name}.{mark}.json.gz"
 
     def fingerprint(self, db, day):
         return fingerprint(db, day, self.root)
+
+    def known(self, day, counters):
+        """The day's fingerprint when its inputs have not changed since it was computed, else None. No SQL."""
+        key = mark_key(day, counters, self.root)
+        with self.lock:
+            kept = self.marks.get(day)
+        if kept is not None and kept[0] == key:
+            self.mark_hits += 1
+            return kept[1]
+        return None
+
+    def mark(self, day, counters, connect):
+        """The day's fingerprint: from memory when its key is unchanged, else computed once with SQL on a cursor
+        from `connect()` (a context manager). `counters` must be frozen before that read (revisions.py)."""
+        mark = self.known(day, counters)
+        if mark is not None:
+            return mark
+        key = mark_key(day, counters, self.root)
+        with connect() as conn:
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                mark = fingerprint(conn, day, self.root)
+            finally:
+                conn.execute("COMMIT")
+        with self.lock:
+            self.marks[day] = (key, mark)
+            self.mark_misses += 1
+        return mark
 
     def load(self, day, name, mark):
         try:

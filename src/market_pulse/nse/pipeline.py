@@ -2,10 +2,10 @@
 from collections import deque
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from threading import RLock, Thread
+from threading import Event, RLock, Thread
 import json
 
-from market_pulse import oi_states
+from market_pulse import market_calendar, oi_states
 from market_pulse.revisions import REVISIONS
 
 from . import build_clean, download, inbox, load_raw, settings as S, strategy
@@ -46,10 +46,18 @@ def read_snapshot(name):
 
 
 class Nightly:
-    def __init__(self, db):
+    # Market hours (market_calendar.heavy_work_paused, 17 Dec 2026): a run asked for from the Setup page or the
+    # Control Centre is queued and starts by itself at heavy_work_until; `force` runs it now anyway. The waiter
+    # re-reads the clock at least every QUEUE_POLL seconds.
+    QUEUE_POLL = 30.0
+
+    def __init__(self, db, clock=None):
         self.db = db
+        self.clock = clock or S.now_ist
         self.lock = RLock()
         self.worker = None
+        self.queued = None        # {"mode", "allow_missing", "offline", "starts_at"} while a run waits for the hours
+        self.queue_wake = Event()  # set on cancel (and by tests) to make the waiter re-check at once
         last_run = read_snapshot("nightly_status.json")
         if not last_run:
             latest = read_snapshot("strategy_latest.json").get("as_of")
@@ -61,20 +69,57 @@ class Nightly:
 
     def status(self):
         with self.lock:
+            queued = dict(self.queued, starts_at=self.queued["starts_at"].strftime("%H:%M")) if self.queued else None
             return {"running": self.worker is not None, "mode": self.mode, "started": self.started,
-                    "rc": self.rc, "lines": list(self.lines)}
+                    "rc": self.rc, "lines": list(self.lines), "queued": queued}
 
-    def start(self, mode, *, allow_missing=False, offline=False):
+    def start(self, mode, *, allow_missing=False, offline=False, force=False):
+        """Start the run now, or in market hours queue it for heavy_work_until (unless `force`)."""
         if mode not in {"full", "strategy"}:
             raise ValueError("Choose the full EOD workflow or strategy only.")
+        now = self.clock()
         with self.lock:
             if self.worker:
                 raise ValueError("The nightly workflow is already running.")
+            if not force and market_calendar.heavy_work_paused(now):
+                fresh = self.queued is None
+                self.queued = {"mode": mode, "allow_missing": allow_missing, "offline": offline,
+                               "starts_at": market_calendar.heavy_work_resumes(now)}
+                if fresh:
+                    Thread(target=self._wait_for_hours, name="nse-nightly-queue", daemon=True).start()
+                return self.status()
+            self.queued = None
+            self.queue_wake.set()
             self.lines.clear()
-            self.mode, self.started, self.rc = mode, S.now_ist().strftime("%H:%M:%S"), None
+            self.mode, self.started, self.rc = mode, now.strftime("%H:%M:%S"), None
             self.worker = Thread(target=self.run, args=(mode, allow_missing, offline), name="nse-nightly")
             self.worker.start()
             return self.status()
+
+    def cancel(self):
+        """Drop a queued run. A run already going is not stopped."""
+        with self.lock:
+            had, self.queued = self.queued is not None, None
+            self.queue_wake.set()
+        return {**self.status(), "cancelled": had}
+
+    def _wait_for_hours(self):
+        while True:
+            with self.lock:
+                job = self.queued
+                if job is None:
+                    return
+                self.queue_wake.clear()
+            if not market_calendar.heavy_work_paused(self.clock()):
+                with self.lock:
+                    if self.queued is not job or self.worker:
+                        return
+                try:
+                    self.start(job["mode"], allow_missing=job["allow_missing"], offline=job["offline"], force=True)
+                except ValueError:
+                    pass
+                return
+            self.queue_wake.wait(self.QUEUE_POLL)
 
     def write_progress(self, message):
         with self.lock:

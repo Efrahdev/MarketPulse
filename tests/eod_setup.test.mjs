@@ -46,7 +46,11 @@ test('Setup has one Pull all data button (full run, never with missing files), d
   for (const gone of ['Fetch EOD data and run strategy', 'Run strategy only', 'Fetch and carry on if a file is missing']) assert.doesNotMatch(su, new RegExp(gone));
   assert.match(su, /disabled: p\.running, onclick: pull/);
   assert.equal((su.match(/\/api\/pipeline\/run/g) || []).length, 1);
-  assert.match(su, /api\('\/api\/pipeline\/run', \{ mode: 'full', allow_missing: false \}\)/);
+  assert.match(su, /api\('\/api\/pipeline\/run', \{ mode: 'full', allow_missing: false, force \}\)/);
+  // market hours (17 Dec 2026): the server queues the run for 15:45; Run now anyway sends force true, Cancel drops it
+  assert.match(su, /const pull = \(\) => run\(false\)/); assert.match(su, /const force = \(\) => run\(true\)/);
+  assert.match(su, /Waits for \$\{q\.starts_at\}/); assert.match(su, /'Run now anyway'/);
+  assert.equal((su.match(/\/api\/pipeline\/cancel/g) || []).length, 1);
   assert.equal((su.match(/\/api\/pipeline\/status/g) || []).length, 1);
   assert.match(su, /Last run finished OK/); assert.match(su, /Last run stopped/);
 });

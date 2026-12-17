@@ -14,6 +14,8 @@ points and lets more urgent work go first. Highest first:
                 (then takes one more step and waits again at the next point), and gives way to history and warm
                 only for ATLAS_BULK_WAIT seconds in total per build, counting only the time when nothing but
                 history or warm was active
+    trickle     Kite minute history during market hours (heavy_work_paused): below everything, up to 2 s per
+                pause point, and nothing else ever waits for it
 
 Only work being computed counts. A request that is waiting (for a shared build, a lane slot, or a lock)
 is not counted, so a background build that a request is waiting for is never held up by that request.
@@ -28,11 +30,14 @@ from time import monotonic
 
 from market_pulse.perf import RECORDER
 
-ORDER = ("ingest", "foreground", "snapshot", "history", "warm", "atlas")
+ORDER = ("ingest", "foreground", "snapshot", "history", "warm", "atlas", "trickle")
 RANK = {kind: n for n, kind in enumerate(ORDER)}
 # Longest single wait, and longest total wait per background task, in seconds. The Atlas build is optional,
 # cancellable work: it keeps yielding for its whole life (no total cap), at most 10 s per pause point.
-BUDGET = {"snapshot": (0.5, 3.0), "history": (2.0, 30.0), "warm": (5.0, 60.0), "atlas": (10.0, float("inf"))}
+# "trickle": Kite history in market hours (connectors/kite/history.py, 17 Dec 2026), below everything, at most
+# 2 s per pause point; nothing waits for it.
+BUDGET = {"snapshot": (0.5, 3.0), "history": (2.0, 30.0), "warm": (5.0, 60.0), "atlas": (10.0, float("inf")),
+          "trickle": (2.0, float("inf"))}
 # Stocks ranked readiness (15 Dec 2026): the Atlas build still yields to a user's request, the live collector and a
 # pre-build as before (up to 10 s at each pause point, no total cap), but to bulk catch-up work (minute history, the finished-day rebuild that follows
 # every new build, chart warm-up) only for this many seconds in total per build. Before, a build reading about 165
